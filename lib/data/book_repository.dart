@@ -1,0 +1,209 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../domain/audit_entry.dart';
+import '../domain/book.dart';
+import '../domain/member.dart';
+import '../domain/role.dart';
+import 'audit_log.dart';
+import 'team_repository.dart';
+
+/// Livres de caisse (`workspaces/{ws}/books`) et accès par livre.
+///
+/// Chaque écriture part dans un lot avec son entrée d'audit, et ne contient
+/// que les champs que les règles de sécurité acceptent.
+class BookRepository {
+  BookRepository(this._db, this._audit);
+
+  final FirebaseFirestore _db;
+  final AuditLog _audit;
+
+  CollectionReference<Map<String, dynamic>> _books(String ws) =>
+      _db.collection('workspaces').doc(ws).collection('books');
+
+  Book _book(String id, Map<String, dynamic> data) =>
+      Book.fromMap(id, Map<String, Object?>.from(data));
+
+  static void _sortByName(List<Book> l) =>
+      l.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  /// Livres visibles de `me`. Le Directeur lit la collection ; les autres
+  /// lisent chaque livre de leur liste par son identifiant (une règle de
+  /// liste ne peut pas filtrer). Un livre absent ou refusé est ignoré.
+  Stream<List<Book>> watchBooks(String ws, Member me) {
+    if (me.role == Role.directeur) {
+      return _books(ws).snapshots().map((snap) {
+        final list = [for (final d in snap.docs) _book(d.id, d.data())];
+        _sortByName(list);
+        return list;
+      });
+    }
+    final ids = me.bookIds.toSet().toList();
+    late StreamController<List<Book>> controller;
+    final subs = <StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>>[];
+    final current = <String, Book?>{};
+    final seen = <String>{};
+
+    void emit() {
+      if (seen.length < ids.length) return;
+      final list = [for (final b in current.values) ?b];
+      _sortByName(list);
+      controller.add(list);
+    }
+
+    controller = StreamController<List<Book>>(
+      onListen: () {
+        if (ids.isEmpty) {
+          controller.add(const []);
+          return;
+        }
+        for (final id in ids) {
+          subs.add(
+            _books(ws)
+                .doc(id)
+                .snapshots()
+                .listen(
+                  (snap) {
+                    final data = snap.data();
+                    current[id] = snap.exists && data != null
+                        ? _book(id, data)
+                        : null;
+                    seen.add(id);
+                    emit();
+                  },
+                  onError: (Object _) {
+                    current[id] = null;
+                    seen.add(id);
+                    emit();
+                  },
+                ),
+          );
+        }
+      },
+      onCancel: () async {
+        for (final s in subs) {
+          await s.cancel();
+        }
+      },
+    );
+    return controller.stream;
+  }
+
+  /// Crée un livre et l'audit `bookCreated` dans un lot. Renvoie son id.
+  Future<String> createBook(
+    String ws,
+    Member by, {
+    required String name,
+    required BookType type,
+    required int color,
+    int openingUsdCents = 0,
+    int openingCdfCents = 0,
+  }) async {
+    final ref = _books(ws).doc();
+    final auditId = _audit.newId(ws);
+    final book = Book(
+      id: ref.id,
+      name: name,
+      type: type,
+      color: color,
+      archived: false,
+      openingUsdCents: openingUsdCents,
+      openingCdfCents: openingCdfCents,
+      balanceUsdCents: openingUsdCents,
+      balanceCdfCents: openingCdfCents,
+      createdAt: DateTime.now().toUtc(),
+    );
+    final batch = _db.batch();
+    batch.set(ref, book.toCreateMap(lastAuditId: auditId));
+    _audit.addTo(
+      batch,
+      ws,
+      auditId,
+      _audit.entryMap(
+        by: by,
+        action: AuditAction.bookCreated,
+        bookId: ref.id,
+        targetId: ref.id,
+        detail: 'Livre créé : $name',
+      ),
+    );
+    await batch.commit();
+    return ref.id;
+  }
+
+  /// Modifie nom, couleur ou archivage (seuls champs donnés) et trace
+  /// `bookUpdated` ; `lastAuditId` change à chaque fois.
+  Future<void> updateBook(
+    String ws,
+    Member by,
+    String bookId, {
+    String? name,
+    int? color,
+    bool? archived,
+  }) async {
+    final auditId = _audit.newId(ws);
+    final changes = [
+      if (name != null) 'nom',
+      if (color != null) 'couleur',
+      if (archived != null) (archived ? 'archivé' : 'désarchivé'),
+    ];
+    final batch = _db.batch();
+    batch.update(_books(ws).doc(bookId), {
+      'name': ?name,
+      'color': ?color,
+      'archived': ?archived,
+      'lastAuditId': auditId,
+    });
+    _audit.addTo(
+      batch,
+      ws,
+      auditId,
+      _audit.entryMap(
+        by: by,
+        action: AuditAction.bookUpdated,
+        bookId: bookId,
+        targetId: bookId,
+        detail: changes.isEmpty
+            ? 'Livre modifié'
+            : 'Livre modifié : ${changes.join(', ')}',
+      ),
+    );
+    await batch.commit();
+  }
+
+  /// Remplace la liste des livres ouverts à `uid` et trace
+  /// `bookAccessChanged`, dans un seul lot. Refuse le Directeur.
+  Future<void> setAccess(
+    String ws,
+    Member by,
+    String uid,
+    List<String> bookIds,
+  ) async {
+    if (uid == by.uid && by.role == Role.directeur) {
+      throw const CannotModifyDirector();
+    }
+    final memberRef = _db
+        .collection('workspaces')
+        .doc(ws)
+        .collection('members')
+        .doc(uid);
+    final auditId = _audit.newId(ws);
+    final batch = _db.batch();
+    batch.update(memberRef, {'bookIds': List<String>.of(bookIds)});
+    _audit.addTo(
+      batch,
+      ws,
+      auditId,
+      _audit.entryMap(
+        by: by,
+        action: AuditAction.bookAccessChanged,
+        targetId: uid,
+        detail: bookIds.isEmpty
+            ? 'Aucun livre ouvert'
+            : 'Livres ouverts : ${bookIds.join(', ')}',
+      ),
+    );
+    await batch.commit();
+  }
+}

@@ -1,0 +1,66 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../domain/audit_entry.dart';
+import '../domain/member.dart';
+import '../domain/role.dart';
+
+/// Construction et lecture du journal d'audit (`workspaces/{ws}/audit`).
+///
+/// Une entrée est toujours créée dans le même lot que l'écriture qu'elle
+/// trace : les règles de sécurité exigent que le document tracé nomme
+/// l'entrée (`lastAuditId`) et que l'entrée vise ce document (`targetId`).
+class AuditLog {
+  AuditLog(this._db);
+
+  final FirebaseFirestore _db;
+
+  /// Longueur maximale du détail acceptée par les règles.
+  static const int maxDetailLength = 300;
+
+  CollectionReference<Map<String, dynamic>> _col(String ws) =>
+      _db.collection('workspaces').doc(ws).collection('audit');
+
+  /// Nouvel identifiant d'entrée (aucune lecture, aucune écriture).
+  String newId(String ws) => _col(ws).doc().id;
+
+  /// Contenu d'une entrée, avec exactement les clés que les règles attendent.
+  Map<String, Object?> entryMap({
+    required Member by,
+    required AuditAction action,
+    String? bookId,
+    String? targetId,
+    String detail = '',
+  }) => {
+    'at': FieldValue.serverTimestamp(),
+    'uid': by.uid,
+    'name': by.displayName,
+    'role': by.role.name,
+    'asInterim': by.role == Role.caissierInterim,
+    'action': action.name,
+    'bookId': bookId,
+    'targetId': targetId,
+    'detail': detail.length > maxDetailLength
+        ? detail.substring(0, maxDetailLength)
+        : detail,
+  };
+
+  /// Ajoute l'entrée `id` au lot.
+  void addTo(
+    WriteBatch batch,
+    String ws,
+    String id,
+    Map<String, Object?> entry,
+  ) => batch.set(_col(ws).doc(id), entry);
+
+  /// Dernières entrées, de la plus récente à la plus ancienne.
+  Stream<List<AuditEntry>> watchRecent(String ws, {int limit = 100}) => _col(ws)
+      .orderBy('at', descending: true)
+      .limit(limit)
+      .snapshots()
+      .map(
+        (snap) => [
+          for (final doc in snap.docs)
+            AuditEntry.fromMap(doc.id, Map<String, Object?>.from(doc.data())),
+        ],
+      );
+}
