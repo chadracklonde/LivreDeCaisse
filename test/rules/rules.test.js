@@ -23,6 +23,8 @@ const {
   assertFails,
   assertSucceeds,
 } = require('@firebase/rules-unit-testing');
+const firebase = require('firebase/compat/app').default;
+require('firebase/compat/firestore');
 
 const PROJECT_ID = 'demo-livre-de-caisse';
 const WS = 'wsA';
@@ -1462,5 +1464,593 @@ describe('11. Équipe : écritures du dépôt et invitations en attente', () => 
 
   it('un Caissier n\'annule pas une invitation', async () => {
     await assertFails(as('cai').doc(invitePath('CODECAISSE')).delete());
+  });
+});
+
+// --- 12. Livres, taux, audit ------------------------------------------------
+//
+// Chaque refus ne change qu'une chose par rapport à un lot de base accepté
+// (premier test de chaque groupe).
+
+describe('12. Livres, taux, audit', () => {
+  const serverNow = () => firebase.firestore.FieldValue.serverTimestamp();
+  const bookPath = (id) => `${ws()}/books/${id}`;
+  const ratePath = (id) => `${ws()}/rates/${id}`;
+  const auditPath = (id) => `${ws()}/audit/${id}`;
+
+  const ROLES = {
+    dir: 'directeur',
+    fin: 'chargeFinances',
+    cai: 'caissier',
+    cai2: 'caissier',
+    rev: 'caissier',
+    intIn: 'caissierInterim',
+    intPast: 'caissierInterim',
+  };
+  const EVERYONE = Object.keys(ROLES);
+
+  /** Même forme que Book.toCreateMap() en Dart. */
+  const book = (over = {}) => ({
+    name: 'Caisse principale',
+    type: 'caisseEspeces',
+    color: 0xff112233,
+    archived: false,
+    openingUsdCents: 1000,
+    openingCdfCents: 500,
+    balanceUsdCents: 1000,
+    balanceCdfCents: 500,
+    createdAt: 1700000000000,
+    lastAuditId: 'aNew',
+    ...over,
+  });
+
+  const rate = (uid, over = {}) => ({
+    at: serverNow(),
+    rateX100: 284550,
+    setByUid: uid,
+    setByName: 'Nom',
+    note: '',
+    lastAuditId: 'aNew',
+    ...over,
+  });
+
+  const audit = (uid, over = {}) => ({
+    at: serverNow(),
+    uid,
+    name: 'Nom',
+    role: ROLES[uid],
+    asInterim: ROLES[uid] === 'caissierInterim',
+    action: 'bookCreated',
+    bookId: 'bNew',
+    targetId: 'bNew',
+    detail: '',
+    ...over,
+  });
+
+  const without = (data, key) => {
+    const copy = { ...data };
+    delete copy[key];
+    return copy;
+  };
+
+  /** Lot de création d'un livre ; `entry: null` omet l'audit. */
+  function createBook(uid, { data = book(), entry = audit(uid) } = {}) {
+    const db = as(uid);
+    const batch = db.batch().set(db.doc(bookPath('bNew')), data);
+    if (entry) batch.set(db.doc(auditPath('aNew')), entry);
+    return batch.commit();
+  }
+
+  /** Lot de mise à jour du livre b1 ; `entry: null` omet l'audit. */
+  function updateBook(uid, changes, options = {}) {
+    const {
+      entry = audit(uid, { action: 'bookUpdated', bookId: 'b1', targetId: 'b1' }),
+    } = options;
+    const db = as(uid);
+    const batch = db
+      .batch()
+      .update(db.doc(bookPath('b1')), { lastAuditId: 'aNew', ...changes });
+    if (entry) batch.set(db.doc(auditPath('aNew')), entry);
+    return batch.commit();
+  }
+
+  const rateAudit = (uid, over = {}) =>
+    audit(uid, { action: 'rateSet', bookId: null, targetId: 'rNew', ...over });
+
+  /** Lot de création d'un taux ; `entry: null` omet l'audit. */
+  function setRate(uid, { data = rate(uid), entry = rateAudit(uid) } = {}) {
+    const db = as(uid);
+    const batch = db.batch().set(db.doc(ratePath('rNew')), data);
+    if (entry) batch.set(db.doc(auditPath('aNew')), entry);
+    return batch.commit();
+  }
+
+  const addAudit = (uid, data = audit(uid)) =>
+    as(uid).doc(auditPath('aNew')).set(data);
+
+  beforeEach(async () => {
+    await seed();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      for (const uid of ['fin', 'rev', 'intIn', 'intPast']) {
+        await db.doc(memberPath(uid)).update({ bookIds: ['b1'] });
+      }
+      await db
+        .doc(memberPath('cai2'))
+        .set(member({ email: 'cai2@exemple.cd', role: 'caissier' }));
+      await db.doc(bookPath('b1')).set(book({ lastAuditId: 'aOld' }));
+      await db.doc(bookPath('b2')).set(book({ lastAuditId: 'aOld' }));
+      await db.doc(ratePath('r1')).set(rate('dir', { lastAuditId: 'aOld' }));
+      // Entrées déjà présentes, chacune visant la bonne cible : seule leur
+      // antériorité empêche de les réutiliser.
+      await db.doc(auditPath('aOld')).set(audit('dir'));
+      await db.doc(auditPath('aOldBook')).set(
+        audit('dir', { action: 'bookUpdated', bookId: 'b1', targetId: 'b1' }),
+      );
+      await db.doc(auditPath('aOldRate')).set(rateAudit('dir'));
+    });
+  });
+
+  describe('livres : création', () => {
+    it('le Directeur crée un livre avec son entrée d\'audit', async () => {
+      await assertSucceeds(createBook('dir'));
+    });
+
+    it('chacun des quatre types est accepté', async () => {
+      for (const type of [
+        'caisseBanque', 'reserveEpargne', 'caisseEspeces', 'capitalProjets',
+      ]) {
+        const db = as('dir');
+        await assertSucceeds(
+          db
+            .batch()
+            .set(db.doc(bookPath(type)), book({ type, lastAuditId: `a-${type}` }))
+            .set(db.doc(auditPath(`a-${type}`)), audit('dir', { targetId: type }))
+            .commit(),
+        );
+      }
+    });
+
+    it('un nom de 1 et de 60 caractères est accepté', async () => {
+      await assertSucceeds(createBook('dir', { data: book({ name: 'a' }) }));
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await ctx.firestore().doc(bookPath('bNew')).delete();
+        await ctx.firestore().doc(auditPath('aNew')).delete();
+      });
+      await assertSucceeds(
+        createBook('dir', { data: book({ name: 'a'.repeat(60) }) }),
+      );
+    });
+
+    it('refusé sans entrée d\'audit', async () => {
+      await assertFails(createBook('dir', { entry: null }));
+    });
+
+    it('refusé avec un audit d\'une autre cible', async () => {
+      await assertFails(
+        createBook('dir', { entry: audit('dir', { targetId: 'b2' }) }),
+      );
+    });
+
+    it('refusé avec un audit d\'une autre action', async () => {
+      await assertFails(
+        createBook('dir', { entry: audit('dir', { action: 'rateSet' }) }),
+      );
+    });
+
+    it('refusé avec un audit qui existait déjà', async () => {
+      await assertFails(
+        createBook('dir', { data: book({ lastAuditId: 'aOld' }), entry: null }),
+      );
+    });
+
+    it('refusé si lastAuditId n\'est pas une chaîne', async () => {
+      await assertFails(createBook('dir', { data: book({ lastAuditId: null }) }));
+      await assertFails(createBook('dir', { data: book({ lastAuditId: 5 }) }));
+    });
+
+    it('refusé si le solde diffère de l\'ouverture', async () => {
+      await assertFails(
+        createBook('dir', { data: book({ balanceUsdCents: 1001 }) }),
+      );
+      await assertFails(
+        createBook('dir', { data: book({ balanceCdfCents: 501 }) }),
+      );
+    });
+
+    it('refusé si les montants ne sont pas entiers', async () => {
+      await assertFails(
+        createBook('dir', {
+          data: book({ openingUsdCents: 1.5, balanceUsdCents: 1.5 }),
+        }),
+      );
+      await assertFails(
+        createBook('dir', {
+          data: book({ openingCdfCents: '5', balanceCdfCents: '5' }),
+        }),
+      );
+    });
+
+    it('refusé avec un type inconnu', async () => {
+      await assertFails(createBook('dir', { data: book({ type: 'autre' }) }));
+    });
+
+    it('refusé avec un nom vide, de 61 caractères ou non textuel', async () => {
+      await assertFails(createBook('dir', { data: book({ name: '' }) }));
+      await assertFails(
+        createBook('dir', { data: book({ name: 'a'.repeat(61) }) }),
+      );
+      await assertFails(createBook('dir', { data: book({ name: ['a'] }) }));
+    });
+
+    it('refusé si color, archived ou createdAt est mal typé', async () => {
+      await assertFails(createBook('dir', { data: book({ color: 'rouge' }) }));
+      await assertFails(createBook('dir', { data: book({ archived: 'non' }) }));
+      await assertFails(createBook('dir', { data: book({ createdAt: 'hier' }) }));
+    });
+
+    it('refusé avec une clé en trop (dont lastOpId) ou une clé manquante', async () => {
+      await assertFails(createBook('dir', { data: book({ extra: 1 }) }));
+      await assertFails(createBook('dir', { data: book({ lastOpId: 'op' }) }));
+      for (const key of Object.keys(book())) {
+        await assertFails(createBook('dir', { data: without(book(), key) }));
+      }
+    });
+
+    it('refusé pour tous les autres que le Directeur', async () => {
+      for (const uid of EVERYONE.filter((u) => u !== 'dir')) {
+        await assertFails(createBook(uid));
+      }
+    });
+  });
+
+  describe('livres : lecture', () => {
+    it('le Directeur lit tous les livres, sans bookIds', async () => {
+      await assertSucceeds(as('dir').doc(bookPath('b1')).get());
+      await assertSucceeds(as('dir').doc(bookPath('b2')).get());
+    });
+
+    it('le Chargé et le Caissier ne lisent que les livres ouverts', async () => {
+      for (const uid of ['fin', 'cai']) {
+        await assertSucceeds(as(uid).doc(bookPath('b1')).get());
+        await assertFails(as(uid).doc(bookPath('b2')).get());
+      }
+    });
+
+    it('un Caissier sans livre ne lit rien', async () => {
+      await assertFails(as('cai2').doc(bookPath('b1')).get());
+    });
+
+    it('un révoqué ne lit pas, même un livre de sa liste', async () => {
+      await assertFails(as('rev').doc(bookPath('b1')).get());
+    });
+
+    it('un intérimaire, même hors période, lit ses livres seulement', async () => {
+      for (const uid of ['intIn', 'intPast']) {
+        await assertSucceeds(as(uid).doc(bookPath('b1')).get());
+        await assertFails(as(uid).doc(bookPath('b2')).get());
+      }
+    });
+
+    it('non connecté, non membre et Directeur d\'un autre espace : non', async () => {
+      await assertFails(anon().doc(bookPath('b1')).get());
+      await assertFails(as('stranger').doc(bookPath('b1')).get());
+      await assertFails(as('dirB').doc(bookPath('b1')).get());
+    });
+
+    it('seul le Directeur liste les livres', async () => {
+      await assertSucceeds(as('dir').collection(`${ws()}/books`).get());
+      for (const uid of EVERYONE.filter((u) => u !== 'dir')) {
+        await assertFails(as(uid).collection(`${ws()}/books`).get());
+      }
+    });
+  });
+
+  describe('livres : mise à jour et suppression', () => {
+    it('le Directeur change nom, couleur et archivage avec audit', async () => {
+      await assertSucceeds(
+        updateBook('dir', { name: 'Nouveau', color: 7, archived: true }),
+      );
+    });
+
+    it('refusé sans audit, avec un audit déjà présent ou lastAuditId inchangé', async () => {
+      await assertFails(updateBook('dir', { name: 'x' }, { entry: null }));
+      await assertFails(
+        updateBook(
+          'dir', { name: 'x', lastAuditId: 'aOldBook' }, { entry: null },
+        ),
+      );
+      await assertFails(updateBook('dir', { name: 'x', lastAuditId: 'aOld' }));
+    });
+
+    it('refusé avec un audit d\'une autre cible ou d\'une autre action', async () => {
+      const ok = { action: 'bookUpdated', bookId: 'b1', targetId: 'b1' };
+      await assertFails(
+        updateBook(
+          'dir', { name: 'x' }, { entry: audit('dir', { ...ok, targetId: 'b2' }) },
+        ),
+      );
+      await assertFails(
+        updateBook(
+          'dir', { name: 'x' }, { entry: audit('dir', { ...ok, action: 'rateSet' }) },
+        ),
+      );
+    });
+
+    it('refusé en touchant au solde sans opération', async () => {
+      await assertFails(updateBook('dir', { balanceUsdCents: 2000 }));
+      await assertFails(updateBook('dir', { balanceCdfCents: 2000 }));
+    });
+
+    it('refusé en touchant à l\'ouverture, au type, à la date ou à lastOpId', async () => {
+      await assertFails(updateBook('dir', { openingUsdCents: 2000 }));
+      await assertFails(updateBook('dir', { openingCdfCents: 2000 }));
+      await assertFails(updateBook('dir', { type: 'caisseBanque' }));
+      await assertFails(updateBook('dir', { createdAt: 1 }));
+      await assertFails(updateBook('dir', { lastOpId: 'op' }));
+    });
+
+    it('refusé avec un nom, une couleur ou un archivage invalide', async () => {
+      await assertFails(updateBook('dir', { name: '' }));
+      await assertFails(updateBook('dir', { name: 'a'.repeat(61) }));
+      await assertFails(updateBook('dir', { color: 'rouge' }));
+      await assertFails(updateBook('dir', { archived: 'oui' }));
+    });
+
+    it('refusé pour tous les autres que le Directeur', async () => {
+      for (const uid of EVERYONE.filter((u) => u !== 'dir')) {
+        await assertFails(updateBook(uid, { name: 'x' }));
+      }
+    });
+
+    it('la suppression est refusée à tous, Directeur compris', async () => {
+      for (const uid of EVERYONE) {
+        await assertFails(as(uid).doc(bookPath('b1')).delete());
+      }
+    });
+  });
+
+  describe('taux', () => {
+    it('le Directeur fixe un taux avec son entrée d\'audit', async () => {
+      await assertSucceeds(setRate('dir'));
+    });
+
+    it('le Chargé des finances fixe un taux avec son entrée d\'audit', async () => {
+      await assertSucceeds(setRate('fin'));
+    });
+
+    it('les bornes 1 et 10000000 et une note de 200 sont acceptées', async () => {
+      await assertSucceeds(
+        setRate('dir', { data: rate('dir', { rateX100: 1 }) }),
+      );
+      const db = as('fin');
+      await assertSucceeds(
+        db
+          .batch()
+          .set(
+            db.doc(ratePath('rMax')),
+            rate('fin', {
+              rateX100: 10000000,
+              note: 'a'.repeat(200),
+              lastAuditId: 'aMax',
+            }),
+          )
+          .set(db.doc(auditPath('aMax')), rateAudit('fin', { targetId: 'rMax' }))
+          .commit(),
+      );
+    });
+
+    it('refusé aux Caissiers, aux intérimaires et au révoqué', async () => {
+      for (const uid of ['cai', 'cai2', 'intIn', 'intPast', 'rev']) {
+        await assertFails(setRate(uid));
+      }
+    });
+
+    it('refusé si at n\'est pas l\'heure du serveur', async () => {
+      const past = firebase.firestore.Timestamp.fromMillis(Date.now() - HOUR);
+      await assertFails(setRate('dir', { data: rate('dir', { at: past }) }));
+      await assertFails(
+        setRate('dir', { data: rate('dir', { at: Date.now() }) }),
+      );
+    });
+
+    it('refusé si rateX100 est nul, négatif, trop grand ou non entier', async () => {
+      for (const rateX100 of [0, -1, 10000001, 1.5, '284550']) {
+        await assertFails(setRate('dir', { data: rate('dir', { rateX100 }) }));
+      }
+    });
+
+    it('refusé si setByUid n\'est pas l\'appelant', async () => {
+      await assertFails(
+        setRate('fin', { data: rate('fin', { setByUid: 'dir' }) }),
+      );
+    });
+
+    it('refusé si setByName ou note est invalide', async () => {
+      await assertFails(
+        setRate('dir', { data: rate('dir', { setByName: '' }) }),
+      );
+      await assertFails(
+        setRate('dir', { data: rate('dir', { note: 'a'.repeat(201) }) }),
+      );
+      await assertFails(setRate('dir', { data: rate('dir', { note: null }) }));
+      await assertFails(setRate('dir', { data: rate('dir', { note: ['x'] }) }));
+    });
+
+    it('refusé avec une clé en trop ou une clé manquante', async () => {
+      await assertFails(setRate('dir', { data: rate('dir', { extra: 1 }) }));
+      for (const key of Object.keys(rate('dir'))) {
+        await assertFails(setRate('dir', { data: without(rate('dir'), key) }));
+      }
+    });
+
+    it('refusé sans audit, ou avec un audit déjà présent', async () => {
+      await assertFails(setRate('dir', { entry: null }));
+      await assertFails(
+        setRate('dir', {
+          data: rate('dir', { lastAuditId: 'aOldRate' }),
+          entry: null,
+        }),
+      );
+    });
+
+    it('refusé avec un audit d\'une autre cible ou d\'une autre action', async () => {
+      await assertFails(
+        setRate('dir', { entry: rateAudit('dir', { targetId: 'r1' }) }),
+      );
+      await assertFails(
+        setRate('dir', { entry: rateAudit('dir', { action: 'bookUpdated' }) }),
+      );
+    });
+
+    it('mise à jour et suppression refusées à tous', async () => {
+      for (const uid of EVERYONE) {
+        await assertFails(as(uid).doc(ratePath('r1')).update({ note: 'x' }));
+        await assertFails(as(uid).doc(ratePath('r1')).delete());
+      }
+    });
+
+    it('la mise à jour est refusée même avec un audit valable', async () => {
+      const db = as('dir');
+      await assertFails(
+        db
+          .batch()
+          .set(db.doc(ratePath('r1')), rate('dir'))
+          .set(db.doc(auditPath('aNew')), rateAudit('dir', { targetId: 'r1' }))
+          .commit(),
+      );
+    });
+
+    it('tout membre actif lit et liste les taux', async () => {
+      for (const uid of ['dir', 'fin', 'cai', 'cai2', 'intIn']) {
+        await assertSucceeds(as(uid).doc(ratePath('r1')).get());
+        await assertSucceeds(
+          as(uid).collection(`${ws()}/rates`).orderBy('at', 'desc').limit(1).get(),
+        );
+      }
+    });
+
+    it('révoqué, intérimaire hors période, non membre, non connecté : non', async () => {
+      for (const db of [as('rev'), as('intPast'), as('stranger'), anon()]) {
+        await assertFails(db.doc(ratePath('r1')).get());
+        await assertFails(db.collection(`${ws()}/rates`).get());
+      }
+    });
+  });
+
+  describe('audit', () => {
+    it('le Directeur et le Chargé lisent et listent', async () => {
+      for (const uid of ['dir', 'fin']) {
+        await assertSucceeds(as(uid).doc(auditPath('aOld')).get());
+        await assertSucceeds(
+          as(uid)
+            .collection(`${ws()}/audit`)
+            .orderBy('at', 'desc')
+            .limit(100)
+            .get(),
+        );
+      }
+    });
+
+    it('personne d\'autre ne lit ni ne liste', async () => {
+      const others = ['cai', 'cai2', 'rev', 'intIn', 'intPast', 'stranger'];
+      for (const db of [...others.map((u) => as(u)), anon()]) {
+        await assertFails(db.doc(auditPath('aOld')).get());
+        await assertFails(db.collection(`${ws()}/audit`).get());
+      }
+    });
+
+    it('un Chargé révoqué ne lit plus le journal', async () => {
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(memberPath('fin')).update({ status: 'revoked' }),
+      );
+      await assertFails(as('fin').doc(auditPath('aOld')).get());
+    });
+
+    it('un membre actif crée une entrée à son nom', async () => {
+      await assertSucceeds(addAudit('fin'));
+    });
+
+    it('un intérimaire dans sa période crée une entrée asInterim', async () => {
+      await assertSucceeds(addAudit('intIn'));
+    });
+
+    it('chacune des six actions est acceptée ; bookId et targetId nuls aussi', async () => {
+      for (const action of [
+        'bookCreated', 'bookUpdated', 'bookAccessChanged',
+        'rateSet', 'operationEdited', 'operationDeleted',
+      ]) {
+        await assertSucceeds(
+          as('dir')
+            .doc(auditPath(`a-${action}`))
+            .set(audit('dir', { action, bookId: null, targetId: null })),
+        );
+      }
+    });
+
+    it('refusé au révoqué, à l\'intérimaire hors période et au non-membre', async () => {
+      await assertFails(addAudit('rev'));
+      await assertFails(addAudit('intPast'));
+      await assertFails(
+        addAudit('stranger', audit('stranger', { role: 'caissier' })),
+      );
+      await assertFails(anon().doc(auditPath('aNew')).set(audit('dir')));
+    });
+
+    it('refusé si uid n\'est pas l\'appelant', async () => {
+      await assertFails(addAudit('fin', audit('fin', { uid: 'dir' })));
+    });
+
+    it('refusé si at n\'est pas l\'heure du serveur', async () => {
+      const past = firebase.firestore.Timestamp.fromMillis(Date.now() - HOUR);
+      await assertFails(addAudit('fin', audit('fin', { at: past })));
+    });
+
+    it('refusé si asInterim ne correspond pas au rôle', async () => {
+      await assertFails(addAudit('intIn', audit('intIn', { asInterim: false })));
+      await assertFails(addAudit('fin', audit('fin', { asInterim: true })));
+    });
+
+    it('refusé si role n\'est pas celui de l\'appelant', async () => {
+      await assertFails(addAudit('fin', audit('fin', { role: 'directeur' })));
+    });
+
+    it('refusé avec une action inconnue', async () => {
+      await assertFails(addAudit('fin', audit('fin', { action: 'autre' })));
+    });
+
+    it('detail : 300 caractères acceptés, 301 ou non textuel refusés', async () => {
+      await assertFails(
+        addAudit('fin', audit('fin', { detail: 'a'.repeat(301) })),
+      );
+      await assertFails(addAudit('fin', audit('fin', { detail: null })));
+      await assertFails(addAudit('fin', audit('fin', { detail: ['x'] })));
+      await assertSucceeds(
+        addAudit('fin', audit('fin', { detail: 'a'.repeat(300) })),
+      );
+    });
+
+    it('refusé si name, bookId ou targetId est invalide', async () => {
+      await assertFails(addAudit('fin', audit('fin', { name: '' })));
+      await assertFails(addAudit('fin', audit('fin', { bookId: 5 })));
+      await assertFails(addAudit('fin', audit('fin', { targetId: 5 })));
+    });
+
+    it('refusé avec une clé en trop ou une clé manquante', async () => {
+      await assertFails(addAudit('fin', audit('fin', { extra: 1 })));
+      for (const key of Object.keys(audit('fin'))) {
+        await assertFails(addAudit('fin', without(audit('fin'), key)));
+      }
+    });
+
+    it('mise à jour et suppression refusées à tous, Directeur compris', async () => {
+      for (const uid of EVERYONE) {
+        await assertFails(
+          as(uid).doc(auditPath('aOld')).update({ detail: 'réécrit' }),
+        );
+        await assertFails(as(uid).doc(auditPath('aOld')).set(audit(uid)));
+        await assertFails(as(uid).doc(auditPath('aOld')).delete());
+      }
+    });
   });
 });

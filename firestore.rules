@@ -8,6 +8,7 @@ rules_version = '2';
 //   - première installation : lot {workspaces/{ws}, members/{uid}, config/app}
 //   - invitation : workspaces/{ws}/invites/{code} (Directeur)
 //   - adhésion : lot {members/{uid} (avec inviteCode), invites/{code} -> used}
+//   - livre et taux : lot {books/{b} ou rates/{id}, audit/{id} créé avec}
 //
 // Données : rôles 'directeur' | 'chargeFinances' | 'caissier' |
 // 'caissierInterim' ; statuts 'active' | 'revoked' ; interimFrom et
@@ -269,6 +270,140 @@ service cloud.firestore {
         && isDisplayName(d.displayName);
     }
 
+    // --------------------------------------------- Livres, taux et audit
+
+    function auditPath(ws, id) {
+      return /databases/$(database)/documents/workspaces/$(ws)/audit/$(id);
+    }
+
+    // Livre ouvert à l'appelant : tous pour le Directeur, sinon ceux de sa
+    // liste (à n'appeler qu'après isMember).
+    function hasBook(ws, b) {
+      return isDirector(ws) || b in myMember(ws).bookIds;
+    }
+
+    // Lecture : un intérimaire hors période garde ses livres en lecture.
+    function canReadBook(ws, b) {
+      return isNotRevokedMember(ws) && hasBook(ws, b);
+    }
+
+    // L'entrée d'audit `id` est créée par ce lot même (absente avant,
+    // présente après), par l'appelant et pour cette cible : une ancienne
+    // entrée ne peut pas resservir.
+    function auditCreatedWith(ws, id, targetId) {
+      return id is string
+        && !exists(auditPath(ws, id))
+        && getAfter(auditPath(ws, id)).data.uid == request.auth.uid
+        && getAfter(auditPath(ws, id)).data.targetId == targetId;
+    }
+
+    // Action de l'entrée d'audit (à n'appeler qu'après auditCreatedWith).
+    function auditActionIs(ws, id, action) {
+      return getAfter(auditPath(ws, id)).data.action == action;
+    }
+
+    function isBookLabel(d) {
+      return d.name is string
+        && d.name.size() > 0
+        && d.name.size() <= 60
+        && d.color is int
+        && d.archived is bool;
+    }
+
+    function bookKeys() {
+      return ['name', 'type', 'color', 'archived',
+              'openingUsdCents', 'openingCdfCents',
+              'balanceUsdCents', 'balanceCdfCents',
+              'createdAt', 'lastAuditId'];
+    }
+
+    // Forme d'un livre à sa création (Book.toCreateMap) : le solde vaut
+    // l'ouverture, lastOpId est absent.
+    function isNewBookShape(d) {
+      return d.keys().hasAll(bookKeys())
+        && d.keys().hasOnly(bookKeys())
+        && isBookLabel(d)
+        && d.type in ['caisseBanque', 'reserveEpargne',
+                      'caisseEspeces', 'capitalProjets']
+        && d.openingUsdCents is int
+        && d.openingCdfCents is int
+        && d.balanceUsdCents is int
+        && d.balanceCdfCents is int
+        && d.balanceUsdCents == d.openingUsdCents
+        && d.balanceCdfCents == d.openingCdfCents
+        && d.createdAt is int;
+    }
+
+    function isBookCreate(ws, b) {
+      let d = request.resource.data;
+      return isDirector(ws)
+        && isNewBookShape(d)
+        && auditCreatedWith(ws, d.lastAuditId, b)
+        && auditActionIs(ws, d.lastAuditId, 'bookCreated');
+    }
+
+    // Le Directeur change nom, couleur et archivage. Jamais le solde ni
+    // l'ouverture.
+    function isBookEdit(ws, b) {
+      let d = request.resource.data;
+      return isDirector(ws)
+        && d.diff(resource.data).affectedKeys()
+             .hasOnly(['name', 'color', 'archived', 'lastAuditId'])
+        && isBookLabel(d)
+        && auditCreatedWith(ws, d.lastAuditId, b)
+        && auditActionIs(ws, d.lastAuditId, 'bookUpdated');
+    }
+
+    // Directeur ou Chargé des finances, actif.
+    function isFinanceManager(ws) {
+      return isDirector(ws)
+        || (isActiveMember(ws) && memberRole(ws) == 'chargeFinances');
+    }
+
+    function rateKeys() {
+      return ['at', 'rateX100', 'setByUid', 'setByName', 'note', 'lastAuditId'];
+    }
+
+    function isRateCreate(ws, id) {
+      let d = request.resource.data;
+      return isFinanceManager(ws)
+        && d.keys().hasAll(rateKeys())
+        && d.keys().hasOnly(rateKeys())
+        && d.at == request.time
+        && d.rateX100 is int
+        && d.rateX100 >= 1
+        && d.rateX100 <= 10000000
+        && d.setByUid == request.auth.uid
+        && isDisplayName(d.setByName)
+        && d.note is string
+        && d.note.size() <= 200
+        && auditCreatedWith(ws, d.lastAuditId, id)
+        && auditActionIs(ws, d.lastAuditId, 'rateSet');
+    }
+
+    function auditKeys() {
+      return ['at', 'uid', 'name', 'role', 'asInterim',
+              'action', 'bookId', 'targetId', 'detail'];
+    }
+
+    function isAuditCreate(ws) {
+      let d = request.resource.data;
+      return isActiveMember(ws)
+        && d.keys().hasAll(auditKeys())
+        && d.keys().hasOnly(auditKeys())
+        && d.at == request.time
+        && d.uid == request.auth.uid
+        && isDisplayName(d.name)
+        && d.role == memberRole(ws)
+        && d.asInterim == (memberRole(ws) == 'caissierInterim')
+        && d.action in ['bookCreated', 'bookUpdated', 'bookAccessChanged',
+                        'rateSet', 'operationEdited', 'operationDeleted']
+        && (d.bookId == null || d.bookId is string)
+        && (d.targetId == null || d.targetId is string)
+        && d.detail is string
+        && d.detail.size() <= 300;
+    }
+
     // -------------------------------------------------------------- Chemins
 
     // Lisible par tout utilisateur connecté (identifiant de l'espace) ;
@@ -326,6 +461,30 @@ service cloud.firestore {
       match /branding/{doc} {
         allow read: if isActiveMember(ws);
         allow write: if isDirector(ws);
+      }
+
+      match /books/{b} {
+        // Une règle de liste ne peut pas filtrer par bookIds : seul le
+        // Directeur liste, les autres lisent chaque livre par son identifiant.
+        allow get: if canReadBook(ws, b);
+        allow list: if isDirector(ws);
+        allow create: if isBookCreate(ws, b);
+        allow update: if isBookEdit(ws, b);
+        allow delete: if false;
+      }
+
+      // Historique des taux : on ajoute, on ne corrige ni n'efface.
+      match /rates/{id} {
+        allow read: if isActiveMember(ws);
+        allow create: if isRateCreate(ws, id);
+        allow update, delete: if false;
+      }
+
+      // Journal d'audit : ajout seul, inaltérable même par le Directeur.
+      match /audit/{id} {
+        allow read: if isFinanceManager(ws);
+        allow create: if isAuditCreate(ws);
+        allow update, delete: if false;
       }
     }
 
