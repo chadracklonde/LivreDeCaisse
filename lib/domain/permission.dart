@@ -1,0 +1,61 @@
+import 'role.dart';
+
+enum Permission {
+  viewBooks,
+  manageTeam,
+  manageBooks,
+  editOrganization,
+  setExchangeRate,
+  recordCash,
+  editOrDeleteCash,
+  transfers,
+  closingSubmit,
+  closingValidate,
+  manageDocuments,
+  collectPayment,
+  cancelPayment,
+  manageBudgets,
+  manageDebts,
+  payDebts,
+  exportReports,
+  viewAudit,
+  useAi,
+  useWeb,
+}
+
+const Set<Permission> _caissier = {
+  Permission.viewBooks,
+  Permission.recordCash,
+  Permission.transfers,
+  Permission.closingSubmit,
+  Permission.collectPayment,
+  Permission.payDebts,
+  Permission.useWeb,
+};
+
+const Set<Permission> _interimInactif = {
+  Permission.viewBooks,
+  Permission.useWeb,
+};
+
+final Map<Role, Set<Permission>> _droits = {
+  Role.directeur: Permission.values.toSet(),
+  Role.chargeFinances: Permission.values.toSet()
+    ..removeAll({
+      Permission.manageTeam,
+      Permission.manageBooks,
+      Permission.editOrganization,
+      Permission.cancelPayment,
+    }),
+  Role.caissier: _caissier,
+  Role.caissierInterim: _caissier,
+};
+
+/// Un caissier par intérim n'a ses droits que pendant sa période ;
+/// hors période, il est en lecture seule.
+bool roleCan(Role role, Permission permission, {bool interimActive = true}) {
+  if (role == Role.caissierInterim && !interimActive) {
+    return _interimInactif.contains(permission);
+  }
+  return _droits[role]!.contains(permission);
+}

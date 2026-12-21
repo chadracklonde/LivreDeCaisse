@@ -1,0 +1,52 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:livre_de_caisse/domain/permission.dart';
+import 'package:livre_de_caisse/domain/role.dart';
+
+void main() {
+  const toutes = Permission.values;
+  final attendu = <Role, Set<Permission>>{
+    Role.directeur: toutes.toSet(),
+    Role.chargeFinances: toutes.toSet()
+      ..removeAll({
+        Permission.manageTeam,
+        Permission.manageBooks,
+        Permission.editOrganization,
+        Permission.cancelPayment,
+      }),
+    Role.caissier: {
+      Permission.viewBooks,
+      Permission.recordCash,
+      Permission.transfers,
+      Permission.closingSubmit,
+      Permission.collectPayment,
+      Permission.payDebts,
+      Permission.useWeb,
+    },
+  };
+  attendu[Role.caissierInterim] = attendu[Role.caissier]!;
+
+  test('matrice des droits du cahier', () {
+    for (final role in Role.values) {
+      for (final p in Permission.values) {
+        expect(roleCan(role, p), attendu[role]!.contains(p),
+            reason: '$role / $p');
+      }
+    }
+  });
+
+  test('intérim inactif : lecture seule', () {
+    for (final p in Permission.values) {
+      expect(
+        roleCan(Role.caissierInterim, p, interimActive: false),
+        p == Permission.viewBooks || p == Permission.useWeb,
+        reason: '$p',
+      );
+    }
+  });
+
+  test('les autres rôles ignorent interimActive', () {
+    expect(
+        roleCan(Role.caissier, Permission.recordCash, interimActive: false),
+        isTrue);
+  });
+}
