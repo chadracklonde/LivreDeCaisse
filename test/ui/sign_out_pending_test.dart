@@ -1,0 +1,245 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:livre_de_caisse/app.dart';
+import 'package:livre_de_caisse/data/auth_service.dart';
+import 'package:livre_de_caisse/data/cash_services.dart';
+import 'package:livre_de_caisse/data/member_session.dart';
+import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/data/team_repository.dart';
+import 'package:livre_de_caisse/data/workspace_repository.dart';
+import 'package:livre_de_caisse/domain/link_state.dart';
+import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/ui/app_root.dart';
+import 'package:livre_de_caisse/ui/home_shell.dart';
+
+import '../helpers/fake_auth_service.dart';
+import '../helpers/gated_firestore.dart';
+
+const _dir = AuthUser(uid: 'dir', email: 'directeur@radio.cd');
+const _director = Member(
+  uid: 'dir',
+  displayName: 'Awa',
+  email: 'directeur@radio.cd',
+  role: Role.directeur,
+);
+
+const _warning =
+    "Des opérations n'ont pas encore été envoyées. Si vous vous déconnectez "
+    'maintenant, elles seront perdues définitivement.';
+
+class _FakeWipe implements LocalWipe {
+  int calls = 0;
+
+  @override
+  Future<void> wipe() async => calls++;
+}
+
+void main() {
+  late GatedFirestore db;
+  late FakeAuthService auth;
+  late CashServices cash;
+  late _FakeWipe wipe;
+  late String ws;
+  late Future<void> Function() waitForServer;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    db = GatedFirestore();
+    auth = FakeAuthService()..signedInUser = _dir;
+    cash = CashServices.fromFirestore(db);
+    wipe = _FakeWipe();
+    waitForServer = () async {};
+    ws = await WorkspaceRepository(db)
+        .createWorkspace(director: _dir, name: 'Radio', displayName: 'Awa');
+  });
+
+  Future<void> pumpApp(
+    WidgetTester tester, {
+    LinkState link = LinkState.online,
+    Size size = const Size(1000, 900),
+    double textScale = 1,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      LivreDeCaisseApp(
+        home: AppRoot(
+          services: AppServices(
+            auth: auth,
+            workspaces: WorkspaceRepository(db),
+            session: FirestoreMemberSession(db),
+            wipe: wipe,
+            organizations: OrganizationRepository(db),
+            team: TeamRepository(db),
+            cash: cash,
+            link: () => Stream.value(link),
+            pendingWrites: () => cash.pendingWrites.count,
+            waitForPendingWrites: () => waitForServer(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeShell), findsOneWidget);
+  }
+
+  /// Lance une écriture que le serveur ne confirme pas.
+  Completer<void> startWrite() {
+    final gate = db.gate = Completer<void>();
+    unawaited(cash.rates.setRate(ws, _director, 280000).catchError((_) {}));
+    return gate;
+  }
+
+  Future<void> tapSignOut(WidgetTester tester) async {
+    await tester.tap(find.text('Se déconnecter'));
+    await tester.pumpAndSettle();
+  }
+
+  void expectSignedIn() {
+    expect(find.byType(HomeShell), findsOneWidget);
+    expect(wipe.calls, 0);
+    expect(auth.signOutCalls, 0);
+  }
+
+  void expectSignedOut() {
+    expect(find.byType(HomeShell), findsNothing);
+    expect(wipe.calls, 1);
+    expect(auth.signOutCalls, 1);
+  }
+
+  testWidgets('bandeau en ligne : 1, 2, puis plus rien', (tester) async {
+    await pumpApp(tester);
+    expect(find.textContaining('en attente'), findsNothing);
+    final first = startWrite();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Synchronisation en cours… 1 opération en attente.'),
+      findsOneWidget,
+    );
+    final second = startWrite();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Synchronisation en cours… 2 opérations en attente.'),
+      findsOneWidget,
+    );
+    first.complete();
+    second.completeError(
+      FirebaseException(plugin: 'firestore', code: 'permission-denied'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('en attente'), findsNothing);
+  });
+
+  testWidgets('bandeau hors ligne : avec le nombre', (tester) async {
+    await pumpApp(tester, link: LinkState.offline);
+    startWrite();
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Hors ligne — vos saisies seront synchronisées dès le retour du '
+        'réseau. 1 opération en attente.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('rien en attente : déconnexion sans question', (tester) async {
+    await pumpApp(tester);
+    await tapSignOut(tester);
+    expect(find.text(_warning), findsNothing);
+    expectSignedOut();
+  });
+
+  testWidgets('en attente : « Rester connecté » garde tout', (tester) async {
+    await pumpApp(tester);
+    final gate = startWrite();
+    await tapSignOut(tester);
+    expect(find.text(_warning), findsOneWidget);
+    expectSignedIn();
+    final stay = find.widgetWithText(FilledButton, 'Rester connecté');
+    expect(tester.widget<FilledButton>(stay).autofocus, isTrue);
+    await tester.tap(stay);
+    await tester.pumpAndSettle();
+    expect(find.text(_warning), findsNothing);
+    expectSignedIn();
+
+    // L'écriture arrive ensuite, et la déconnexion ne demande plus rien.
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect((await db.collection('workspaces/$ws/rates').get()).size, 1);
+    await tapSignOut(tester);
+    expect(find.text(_warning), findsNothing);
+    expectSignedOut();
+  });
+
+  testWidgets('en attente : toucher à côté garde la session', (tester) async {
+    await pumpApp(tester);
+    startWrite();
+    await tapSignOut(tester);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.text(_warning), findsNothing);
+    expectSignedIn();
+  });
+
+  testWidgets('en attente : « Me déconnecter quand même »', (tester) async {
+    await pumpApp(tester);
+    startWrite();
+    await tapSignOut(tester);
+    await tester.tap(find.text('Me déconnecter quand même'));
+    await tester.pumpAndSettle();
+    expectSignedOut();
+  });
+
+  testWidgets("écritures d'avant un redémarrage : question après 2 s", (
+    tester,
+  ) async {
+    waitForServer = () => Completer<void>().future;
+    await pumpApp(tester);
+    await tester.tap(find.text('Se déconnecter'));
+    await tester.pump(const Duration(milliseconds: 1900));
+    expect(find.text(_warning), findsNothing);
+    expectSignedIn();
+    // Un second appui pendant l'attente ne double pas la question.
+    await tester.tap(find.text('Se déconnecter'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.text(_warning), findsOneWidget);
+    expectSignedIn();
+  });
+
+  testWidgets('révocation : jamais de question, la question se ferme', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    startWrite();
+    await tapSignOut(tester);
+    expect(find.text(_warning), findsOneWidget);
+    await db.doc('workspaces/$ws/members/dir').update({'status': 'revoked'});
+    await tester.pumpAndSettle();
+    expect(find.text(_warning), findsNothing);
+    expectSignedOut();
+  });
+
+  testWidgets('question lisible à 360×640, texte ×1,5', (tester) async {
+    await pumpApp(tester, size: const Size(360, 640), textScale: 1.5);
+    startWrite();
+    await tester.pumpAndSettle();
+    await tapSignOut(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Rester connecté').hitTestable(), findsOneWidget);
+    expect(
+      find.text('Me déconnecter quand même').hitTestable(),
+      findsOneWidget,
+    );
+  });
+}

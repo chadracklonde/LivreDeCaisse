@@ -10,6 +10,7 @@ import '../domain/operation.dart';
 import '../domain/permission.dart';
 import '../domain/role.dart';
 import 'audit_log.dart';
+import 'pending_writes.dart';
 
 /// Taille maximale d'une photo acceptée par les règles, en octets.
 const int maxPhotoBytes = 256000;
@@ -30,10 +31,12 @@ class OperationException implements Exception {
 /// livre et `lastOpId` : les règles refusent l'un sans l'autre. Le lot le plus
 /// lourd atteint déjà leur plafond de lectures : ne pas y ajouter de document.
 class OperationRepository {
-  OperationRepository(this._db, this._audit);
+  OperationRepository(this._db, this._audit, {PendingWrites? pending})
+    : _pending = pending ?? PendingWrites();
 
   final FirebaseFirestore _db;
   final AuditLog _audit;
+  final PendingWrites _pending;
 
   static const int _maxTitleLength = 120;
   static const int _maxNoteLength = 500;
@@ -134,7 +137,7 @@ class OperationRepository {
       'lastOpId': ref.id,
     });
     if (photo != null) _addPhoto(batch, ws, bookId, ref.id, photo);
-    await batch.commit();
+    await _pending.track(batch.commit());
     return ref.id;
   }
 
@@ -162,7 +165,17 @@ class OperationRepository {
     }
     _checkValues(after);
     _checkPhoto(newPhoto);
+    // L'écran annonce déjà la modification : la relecture compte aussi.
+    await _pending.track(_commitEdit(ws, by, before, after, newPhoto));
+  }
 
+  Future<void> _commitEdit(
+    String ws,
+    Member by,
+    Operation before,
+    Operation after,
+    Uint8List? newPhoto,
+  ) async {
     final current = await _current(ws, before);
     // Une date inchangée garde son instant : la ramener au minuit d'ici la
     // décalerait d'un jour si la saisie vient d'un autre fuseau horaire.
@@ -209,6 +222,10 @@ class OperationRepository {
   Future<void> delete(String ws, Member by, Operation op) async {
     _checkCanChange(by);
     if (op.status == OpStatus.deleted) throw _alreadyDeleted;
+    await _pending.track(_commitDelete(ws, by, op));
+  }
+
+  Future<void> _commitDelete(String ws, Member by, Operation op) async {
     final current = await _current(ws, op);
     final batch = _db.batch();
     _addTracedChange(

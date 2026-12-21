@@ -52,6 +52,7 @@ class HomeShell extends StatefulWidget {
     required this.workspaces,
     required this.link,
     required this.pendingWrites,
+    required this.waitForPendingWrites,
     this.pickImage,
     this.pickDate,
     this.now = DateTime.now,
@@ -69,6 +70,7 @@ class HomeShell extends StatefulWidget {
   final WorkspaceRepository workspaces;
   final Stream<LinkState> Function() link;
   final Stream<int> Function() pendingWrites;
+  final Future<void> Function() waitForPendingWrites;
   final PickImage? pickImage;
   final PickDate? pickDate;
   final DateTime Function() now;
@@ -142,6 +144,32 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  /// Vrai du premier appui sur « Se déconnecter » jusqu'à la décision.
+  bool _signingOut = false;
+
+  /// La déconnexion efface les données de l'appareil : s'il y reste peut-être
+  /// des écritures non envoyées, on demande d'abord.
+  Future<void> _signOut() async {
+    if (_signingOut) return;
+    _signingOut = true;
+    try {
+      final atRisk = await widget.cash.pendingWrites.mayRemain(
+        widget.waitForPendingWrites,
+      );
+      if (!mounted) return;
+      if (atRisk) {
+        final leave = await showDialog<bool>(
+          context: context,
+          builder: (_) => const _SignOutDialog(),
+        );
+        if (leave != true || !mounted) return;
+      }
+      widget.onSignOut();
+    } finally {
+      _signingOut = false;
+    }
+  }
+
   List<_Dest> _destinations() {
     final now = widget.now();
     return [
@@ -208,7 +236,7 @@ class _HomeShellState extends State<HomeShell> {
             title: Text(selected.label),
             actions: [
               TextButton.icon(
-                onPressed: widget.onSignOut,
+                onPressed: _signOut,
                 icon: const Icon(Icons.logout),
                 label: const Text('Se déconnecter'),
               ),
@@ -260,6 +288,38 @@ class _HomeShellState extends State<HomeShell> {
                 ),
         );
       },
+    );
+  }
+}
+
+class _SignOutDialog extends StatelessWidget {
+  const _SignOutDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    const style = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+    );
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Se déconnecter ?'),
+      content: const Text(
+        "Des opérations n'ont pas encore été envoyées. Si vous vous "
+        'déconnectez maintenant, elles seront perdues définitivement.',
+      ),
+      actions: [
+        TextButton(
+          style: style,
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('Me déconnecter quand même'),
+        ),
+        FilledButton(
+          autofocus: true,
+          style: style,
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Rester connecté'),
+        ),
+      ],
     );
   }
 }

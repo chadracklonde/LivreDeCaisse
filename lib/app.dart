@@ -41,6 +41,7 @@ class AppServices {
     required this.cash,
     required this.link,
     required this.pendingWrites,
+    required this.waitForPendingWrites,
     this.pickImage,
     this.pickDate,
   });
@@ -56,6 +57,9 @@ class AppServices {
   /// Fabriques : chaque bandeau s'abonne à son propre flux.
   final Stream<LinkState> Function() link;
   final Stream<int> Function() pendingWrites;
+
+  /// Se termine quand tout ce qui attendait sur l'appareil est envoyé.
+  final Future<void> Function() waitForPendingWrites;
 
   final PickImage? pickImage;
   final PickDate? pickDate;

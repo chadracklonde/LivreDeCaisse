@@ -46,6 +46,7 @@ Future<void> main() async {
     webPersistentTabManager: kIsWeb ? WebPersistentMultipleTabManager() : null,
   );
 
+  final cash = CashServices.fromFirestore(db);
   runApp(
     LivreDeCaisseApp(
       home: AppRoot(
@@ -56,10 +57,10 @@ Future<void> main() async {
           wipe: FirestoreLocalWipe(db),
           organizations: OrganizationRepository(db),
           team: TeamRepository(db),
-          cash: CashServices.fromFirestore(db),
+          cash: cash,
           link: linkStateStream,
-          // Aucune saisie comptable avant le plan 2 : rien en attente à compter.
-          pendingWrites: () => Stream<int>.value(0),
+          pendingWrites: () => cash.pendingWrites.count,
+          waitForPendingWrites: db.waitForPendingWrites,
         ),
       ),
     ),

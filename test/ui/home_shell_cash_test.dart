@@ -49,7 +49,7 @@ class _FakeWipe implements LocalWipe {
 
 /// Compte les abonnements demandés.
 class _Books extends BookRepository {
-  _Books(super.db, super.audit);
+  _Books(super.db, super.audit, {super.pending});
   int watches = 0;
 
   @override
@@ -60,7 +60,7 @@ class _Books extends BookRepository {
 }
 
 class _Rates extends RateRepository {
-  _Rates(super.db, super.audit);
+  _Rates(super.db, super.audit, {super.pending});
   int watches = 0;
 
   @override
@@ -85,13 +85,14 @@ void main() {
     auth = FakeAuthService();
     wipe = _FakeWipe();
     final real = CashServices.fromFirestore(db);
-    books = _Books(db, real.audit);
-    rates = _Rates(db, real.audit);
+    books = _Books(db, real.audit, pending: real.pendingWrites);
+    rates = _Rates(db, real.audit, pending: real.pendingWrites);
     cash = CashServices(
       books: books,
       operations: real.operations,
       rates: rates,
       audit: real.audit,
+      pendingWrites: real.pendingWrites,
     );
     ws = await WorkspaceRepository(db)
         .createWorkspace(director: _dir, name: 'Radio', displayName: 'Awa');
@@ -123,7 +124,8 @@ void main() {
             team: TeamRepository(db),
             cash: cash,
             link: () => Stream.value(link),
-            pendingWrites: () => Stream.value(0),
+            pendingWrites: () => cash.pendingWrites.count,
+            waitForPendingWrites: () async {},
           ),
         ),
       ),

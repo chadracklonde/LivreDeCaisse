@@ -126,6 +126,7 @@ void main() {
             cash: CashServices.fromFirestore(db),
             link: () => Stream.value(link),
             pendingWrites: () => Stream.value(0),
+            waitForPendingWrites: () async {},
           ),
         ),
       ),

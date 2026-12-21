@@ -7,6 +7,7 @@ import '../domain/book.dart';
 import '../domain/member.dart';
 import '../domain/role.dart';
 import 'audit_log.dart';
+import 'pending_writes.dart';
 import 'team_repository.dart';
 
 /// Livres de caisse (`workspaces/{ws}/books`) et accès par livre.
@@ -14,10 +15,12 @@ import 'team_repository.dart';
 /// Chaque écriture part dans un lot avec son entrée d'audit, et ne contient
 /// que les champs que les règles de sécurité acceptent.
 class BookRepository {
-  BookRepository(this._db, this._audit);
+  BookRepository(this._db, this._audit, {PendingWrites? pending})
+    : _pending = pending ?? PendingWrites();
 
   final FirebaseFirestore _db;
   final AuditLog _audit;
+  final PendingWrites _pending;
 
   CollectionReference<Map<String, dynamic>> _books(String ws) =>
       _db.collection('workspaces').doc(ws).collection('books');
@@ -128,7 +131,7 @@ class BookRepository {
         detail: 'Livre créé : $name',
       ),
     );
-    await batch.commit();
+    await _pending.track(batch.commit());
     return ref.id;
   }
 
@@ -169,7 +172,7 @@ class BookRepository {
             : 'Livre modifié : ${changes.join(', ')}',
       ),
     );
-    await batch.commit();
+    await _pending.track(batch.commit());
   }
 
   /// Remplace la liste des livres ouverts à `uid` et trace
@@ -204,6 +207,6 @@ class BookRepository {
             : 'Livres ouverts : ${bookIds.join(', ')}',
       ),
     );
-    await batch.commit();
+    await _pending.track(batch.commit());
   }
 }

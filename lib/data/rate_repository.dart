@@ -5,14 +5,17 @@ import '../domain/exchange_rate.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import 'audit_log.dart';
+import 'pending_writes.dart';
 
 /// Taux de change (`workspaces/{ws}/rates`) : on ajoute, on ne corrige ni
 /// n'efface. Le taux courant est le plus récent.
 class RateRepository {
-  RateRepository(this._db, this._audit);
+  RateRepository(this._db, this._audit, {PendingWrites? pending})
+    : _pending = pending ?? PendingWrites();
 
   final FirebaseFirestore _db;
   final AuditLog _audit;
+  final PendingWrites _pending;
 
   CollectionReference<Map<String, dynamic>> _rates(String ws) =>
       _db.collection('workspaces').doc(ws).collection('rates');
@@ -72,6 +75,6 @@ class RateRepository {
         detail: 'Taux : $rateX100 (×100)',
       ),
     );
-    await batch.commit();
+    await _pending.track(batch.commit());
   }
 }

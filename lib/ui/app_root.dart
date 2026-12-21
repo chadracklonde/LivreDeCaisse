@@ -265,6 +265,7 @@ class _SignedInState extends State<_SignedIn> {
               workspaces: s.workspaces,
               link: s.link,
               pendingWrites: s.pendingWrites,
+              waitForPendingWrites: s.waitForPendingWrites,
               pickImage: s.pickImage,
               pickDate: s.pickDate,
             ),
