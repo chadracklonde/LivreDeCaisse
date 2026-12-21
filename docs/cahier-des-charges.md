@@ -213,7 +213,7 @@ Modèles fournis : **facture** (`assets/source/modele_facture.pdf`, facture n° 
 - L'utilisateur peut **modifier** le numéro proposé ; les suivants s'appuient alors sur ce nouveau numéro.
 - **Première utilisation** : l'utilisateur saisit une fois le dernier numéro déjà émis (ou le premier voulu) pour chaque type.
 - Un numéro déjà utilisé pour le même type est **refusé**. Un document annulé garde son numéro.
-- **Changement d'année** **[PROPOSITION]** : si l'année du nouveau document n'est plus celle du numéro précédent, l'année du suffixe est mise à jour et le compteur repart à 1, modifiable.
+- **Changement d'année — [DÉCIDÉ]** : **le compteur repart à 1 au 1er janvier**. Si l'année du nouveau document n'est plus celle du numéro précédent, l'année du suffixe est mise à jour et le numéro devient 1 (même nombre de chiffres que la série : `0001/DR/RTC-MALI/2027`). Le numéro reste modifiable, et chaque série (factures, pro forma, devis, reçus) repart à 1 séparément.
 - **Risque à connaître** : deux personnes qui émettent un document au même moment, l'une hors ligne, peuvent obtenir le même numéro. À la synchronisation, l'application **signale le doublon** (comme MPS Invoices) et le Directeur ou le Chargé des finances le corrige ; un reçu n'est jamais supprimé, il est renuméroté ou annulé avec trace.
 
 ## 7. Interconnexion des deux moitiés
