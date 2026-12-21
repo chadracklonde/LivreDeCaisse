@@ -19,6 +19,7 @@ class SessionGuard extends StatefulWidget {
     required this.workspaceId,
     required this.user,
     required this.child,
+    this.retryDelay = const Duration(seconds: 5),
     super.key,
   });
 
@@ -29,12 +30,16 @@ class SessionGuard extends StatefulWidget {
   final AuthUser user;
   final Widget Function(Member) child;
 
+  /// Délai avant de se réabonner après une erreur de lecture.
+  final Duration retryDelay;
+
   @override
   State<SessionGuard> createState() => _SessionGuardState();
 }
 
 class _SessionGuardState extends State<SessionGuard> {
   StreamSubscription<Member?>? _sub;
+  Timer? _retry;
   _Phase _phase = _Phase.waiting;
   Member? _member;
   bool _endStarted = false;
@@ -52,6 +57,7 @@ class _SessionGuardState extends State<SessionGuard> {
         old.workspaceId != widget.workspaceId ||
         old.user.uid != widget.user.uid) {
       _sub?.cancel();
+      _retry?.cancel();
       _phase = _Phase.waiting;
       _member = null;
       _endStarted = false;
@@ -67,7 +73,15 @@ class _SessionGuardState extends State<SessionGuard> {
 
   void _onError(Object error) {
     // Erreur de lecture : on reste neutre, sans rien effacer.
+    // (y compris un refus de lecture : jamais traité comme une révocation).
     if (!mounted || _phase == _Phase.ending) return;
+    _sub?.cancel();
+    _sub = null;
+    _retry?.cancel();
+    _retry = Timer(widget.retryDelay, () {
+      _retry = null;
+      if (mounted && _phase != _Phase.ending) _subscribe();
+    });
     setState(() {
       _phase = _Phase.waiting;
       _member = null;
@@ -116,6 +130,7 @@ class _SessionGuardState extends State<SessionGuard> {
   @override
   void dispose() {
     _sub?.cancel();
+    _retry?.cancel();
     super.dispose();
   }
 

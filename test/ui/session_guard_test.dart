@@ -86,6 +86,7 @@ void main() {
           wipe: wipe,
           workspaceId: 'w1',
           user: u,
+          retryDelay: const Duration(seconds: 1),
           child: (m) {
             childBuilt++;
             if (m.status != MemberStatus.active) childBuiltForNonActive++;
@@ -213,5 +214,92 @@ void main() {
     expect(session.listeners, 1);
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     expect(session.listeners, 0);
+  });
+
+  testWidgets('erreur puis événement actif après la reprise : affiche child', (
+    tester,
+  ) async {
+    await start(tester);
+    session.controller.addError(StateError('réseau'));
+    await tester.pump();
+    expect(session.listeners, 0);
+    await tester.pump(const Duration(seconds: 1));
+    expect(session.listeners, 1);
+    session.controller.add(_member(MemberStatus.active));
+    await tester.pump();
+    expect(find.text('contenu Awa'), findsOneWidget);
+    expect(wipe.calls, 0);
+    expect(auth.signOutCalls, 0);
+  });
+
+  testWidgets('erreurs répétées : un seul abonnement après la reprise', (
+    tester,
+  ) async {
+    await start(tester);
+    session.controller.addError(StateError('1'));
+    await tester.pump();
+    session.controller.addError(StateError('2'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(session.listeners, 1);
+    await tester.pump(const Duration(seconds: 5));
+    expect(session.listeners, 1);
+  });
+
+  testWidgets('la destruction annule la reprise en attente', (tester) async {
+    await start(tester);
+    session.controller.addError(StateError('réseau'));
+    await tester.pump();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(seconds: 5));
+    expect(session.listeners, 0);
+  });
+
+  testWidgets('sans fiche puis actif : reprise normale', (tester) async {
+    await start(tester);
+    session.controller.add(null);
+    await tester.pump();
+    expect(find.text('Se déconnecter'), findsOneWidget);
+    session.controller.add(_member(MemberStatus.active));
+    await tester.pump();
+    expect(find.text('contenu Awa'), findsOneWidget);
+    expect(find.text('Se déconnecter'), findsNothing);
+  });
+
+  testWidgets('autre espace : réabonnement et séquence de nouveau permise', (
+    tester,
+  ) async {
+    var workspace = 'w1';
+    late StateSetter set;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            set = setState;
+            return SessionGuard(
+              session: session,
+              auth: auth,
+              wipe: wipe,
+              workspaceId: workspace,
+              user: user,
+              child: (m) => const Text('contenu'),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    session.controller.add(_member(MemberStatus.revoked));
+    await tester.pump();
+    await tester.pump();
+    expect(wipe.calls, 1);
+
+    set(() => workspace = 'w2');
+    await tester.pump();
+    expect(session.listeners, 1);
+    session.controller.add(_member(MemberStatus.revoked));
+    await tester.pump();
+    await tester.pump();
+    expect(wipe.calls, 2);
+    expect(auth.signOutCalls, 2);
   });
 }

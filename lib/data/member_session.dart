@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 
@@ -27,13 +29,46 @@ class FirestoreMemberSession implements MemberSession {
         .doc(workspaceId)
         .collection('members')
         .doc(uid)
-        .snapshots(includeMetadataChanges: false)
-        .map((snap) {
-          final data = snap.data();
-          if (!snap.exists || data == null) return null;
-          return Member.fromMap(uid, Map<String, Object?>.from(data));
-        });
+        .snapshots(includeMetadataChanges: true)
+        .map(
+          (snap) => decideMemberEvent(
+            uid: uid,
+            exists: snap.exists,
+            isFromCache: snap.metadata.isFromCache,
+            data: snap.data() == null
+                ? null
+                : Map<String, Object?>.from(snap.data()!),
+          ),
+        )
+        .where((d) => d != null)
+        .map((d) => d!.member)
+        .distinct(_sameMember);
   }
+}
+
+/// Résultat à émettre : `member` peut être null (absence confirmée).
+class MemberEvent {
+  const MemberEvent(this.member);
+  final Member? member;
+}
+
+/// Décide quoi émettre pour un instantané. Renvoie null (rien à émettre) pour
+/// une absence vue seulement dans le cache : elle n'est pas confirmée.
+MemberEvent? decideMemberEvent({
+  required String uid,
+  required bool exists,
+  required bool isFromCache,
+  required Map<String, Object?>? data,
+}) {
+  if (!exists || data == null) {
+    return isFromCache ? null : const MemberEvent(null);
+  }
+  return MemberEvent(Member.fromMap(uid, data));
+}
+
+bool _sameMember(Member? a, Member? b) {
+  if (a == null || b == null) return a == b;
+  return jsonEncode(a.toMap()) == jsonEncode(b.toMap());
 }
 
 /// Arrête la base locale puis efface son cache. Sur le web, l'effacement peut
