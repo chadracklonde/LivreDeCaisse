@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:livre_de_caisse/app.dart';
+import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/team_repository.dart';
 import 'package:livre_de_caisse/data/workspace_repository.dart';
 import 'package:livre_de_caisse/domain/member.dart';
@@ -81,6 +82,7 @@ void main() {
             team: team,
             workspaces: workspaces,
             workspaceId: _ws,
+            books: CashServices.fromFirestore(db).books,
             pickDate: (context, {required initial, required help}) async =>
                 nextDates.isEmpty ? null : nextDates.removeAt(0),
           ),

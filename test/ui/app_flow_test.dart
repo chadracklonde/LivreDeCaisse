@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/auth_service.dart';
+import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/member_session.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/team_repository.dart';
@@ -122,6 +123,7 @@ void main() {
             wipe: wipe,
             organizations: OrganizationRepository(db),
             team: TeamRepository(db),
+            cash: CashServices.fromFirestore(db),
             link: () => Stream.value(link),
             pendingWrites: () => Stream.value(0),
           ),

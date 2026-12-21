@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'data/auth_service.dart';
+import 'data/cash_services.dart';
 import 'data/member_session.dart';
 import 'data/organization_repository.dart';
 import 'data/team_repository.dart';
@@ -37,6 +38,7 @@ class AppServices {
     required this.wipe,
     required this.organizations,
     required this.team,
+    required this.cash,
     required this.link,
     required this.pendingWrites,
     this.pickImage,
@@ -49,6 +51,7 @@ class AppServices {
   final LocalWipe wipe;
   final OrganizationRepository organizations;
   final TeamRepository team;
+  final CashServices cash;
 
   /// Fabriques : chaque bandeau s'abonne à son propre flux.
   final Stream<LinkState> Function() link;

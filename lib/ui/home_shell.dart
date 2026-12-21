@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../data/cash_services.dart';
 import '../data/organization_repository.dart';
 import '../data/team_repository.dart';
 import '../data/workspace_repository.dart';
@@ -34,6 +35,7 @@ class HomeShell extends StatefulWidget {
     required this.onSignOut,
     required this.organizations,
     required this.team,
+    required this.cash,
     required this.workspaces,
     required this.link,
     required this.pendingWrites,
@@ -50,6 +52,7 @@ class HomeShell extends StatefulWidget {
   final VoidCallback onSignOut;
   final OrganizationRepository organizations;
   final TeamRepository team;
+  final CashServices cash;
   final WorkspaceRepository workspaces;
   final Stream<LinkState> Function() link;
   final Stream<int> Function() pendingWrites;
@@ -85,6 +88,7 @@ class _HomeShellState extends State<HomeShell> {
           team: widget.team,
           workspaces: widget.workspaces,
           workspaceId: widget.workspaceId,
+          books: widget.cash.books,
           pickDate: widget.pickDate,
         );
       case _Dest.organization:

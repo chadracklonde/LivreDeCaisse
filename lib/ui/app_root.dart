@@ -261,6 +261,7 @@ class _SignedInState extends State<_SignedIn> {
               onSignOut: widget.onSignOut,
               organizations: s.organizations,
               team: s.team,
+              cash: s.cash,
               workspaces: s.workspaces,
               link: s.link,
               pendingWrites: s.pendingWrites,

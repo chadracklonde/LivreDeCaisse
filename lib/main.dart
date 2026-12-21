@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import 'app.dart';
 import 'data/auth_service.dart';
+import 'data/cash_services.dart';
 import 'data/member_session.dart';
 import 'data/organization_repository.dart';
 import 'data/team_repository.dart';
@@ -55,6 +56,7 @@ Future<void> main() async {
           wipe: FirestoreLocalWipe(db),
           organizations: OrganizationRepository(db),
           team: TeamRepository(db),
+          cash: CashServices.fromFirestore(db),
           link: linkStateStream,
           // Aucune saisie comptable avant le plan 2 : rien en attente à compter.
           pendingWrites: () => Stream<int>.value(0),

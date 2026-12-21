@@ -3,11 +3,14 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/book_repository.dart';
 import '../data/team_repository.dart';
 import '../data/workspace_repository.dart';
 import '../domain/invite.dart';
 import '../domain/member.dart';
+import '../domain/permission.dart';
 import '../domain/role.dart';
+import 'team_books_sheet.dart';
 
 const _msgGeneric = 'Une erreur est survenue. Réessayez.';
 const _msgDirector = 'Le Directeur ne peut pas être modifié.';
@@ -73,6 +76,7 @@ class TeamPage extends StatefulWidget {
     required this.team,
     required this.workspaces,
     required this.workspaceId,
+    required this.books,
     this.pickDate,
     super.key,
   });
@@ -81,6 +85,7 @@ class TeamPage extends StatefulWidget {
   final TeamRepository team;
   final WorkspaceRepository workspaces;
   final String workspaceId;
+  final BookRepository books;
   final PickDate? pickDate;
 
   @override
@@ -101,6 +106,9 @@ class _TeamPageState extends State<TeamPage> {
 
   /// Membres dont une action est en cours (boutons désactivés).
   final Set<String> _busy = {};
+
+  /// Une seule feuille d'accès aux livres à la fois (pas de double appui).
+  bool _booksSheetOpen = false;
 
   void _subscribe() {
     _members = widget.team.watchMembers(widget.workspaceId);
@@ -336,7 +344,30 @@ class _TeamPageState extends State<TeamPage> {
     _snack('Code copié.');
   }
 
-  Widget _memberTile(Member m) {
+  /// L'accès par livre se règle par le Directeur seulement : les règles de
+  /// sécurité refusent `setAccess` à tout autre rôle.
+  bool get _canEditBooks =>
+      widget.me.role == Role.directeur &&
+      widget.me.can(Permission.manageTeam, DateTime.now());
+
+  Future<void> _editBooks(Member m, List<Member> all) async {
+    if (_booksSheetOpen) return;
+    _booksSheetOpen = true;
+    try {
+      await showBookAccessSheet(
+        context,
+        books: widget.books,
+        workspaceId: widget.workspaceId,
+        me: widget.me,
+        member: m,
+        others: copySources(all, m),
+      );
+    } finally {
+      _booksSheetOpen = false;
+    }
+  }
+
+  Widget _memberTile(Member m, List<Member> all) {
     final isDirector = m.role == Role.directeur;
     final revoked = m.status == MemberStatus.revoked;
     final busy = _busy.contains(m.uid);
@@ -356,6 +387,13 @@ class _TeamPageState extends State<TeamPage> {
             Text(m.displayName, style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 4),
             Text(details),
+            if (!isDirector && !revoked) ...[
+              const SizedBox(height: 4),
+              Text(
+                bookCountLabel(m.bookIds.toSet().length),
+                key: Key('books-count-${m.uid}'),
+              ),
+            ],
             if (!isDirector) ...[
               const SizedBox(height: 8),
               Wrap(
@@ -364,18 +402,37 @@ class _TeamPageState extends State<TeamPage> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (!revoked)
-                    DropdownButton<Role>(
-                      key: Key('role-${m.uid}'),
-                      value: m.role,
-                      items: [
-                        for (final r in _grantable)
-                          DropdownMenuItem(value: r, child: Text(r.labelFr)),
-                      ],
-                      onChanged: busy
-                          ? null
-                          : (r) {
-                              if (r != null) _changeRole(m, r);
-                            },
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 280),
+                      child: DropdownButton<Role>(
+                        isExpanded: true,
+                        key: Key('role-${m.uid}'),
+                        value: m.role,
+                        items: [
+                          for (final r in _grantable)
+                            DropdownMenuItem(
+                              value: r,
+                              child: Text(
+                                r.labelFr,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: busy
+                            ? null
+                            : (r) {
+                                if (r != null) _changeRole(m, r);
+                              },
+                      ),
+                    ),
+                  if (!revoked && _canEditBooks)
+                    OutlinedButton(
+                      key: Key('books-${m.uid}'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                      ),
+                      onPressed: busy ? null : () => _editBooks(m, all),
+                      child: const Text('Livres'),
                     ),
                   if (!revoked && m.role == Role.caissierInterim)
                     OutlinedButton(
@@ -508,12 +565,16 @@ class _TeamPageState extends State<TeamPage> {
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<Role>(
+              isExpanded: true,
               key: const Key('invite-role'),
               initialValue: _inviteRole,
               decoration: const InputDecoration(labelText: 'Rôle'),
               items: [
                 for (final r in _grantable)
-                  DropdownMenuItem(value: r, child: Text(r.labelFr)),
+                  DropdownMenuItem(
+                    value: r,
+                    child: Text(r.labelFr, overflow: TextOverflow.ellipsis),
+                  ),
               ],
               onChanged: (r) {
                 if (r != null) setState(() => _inviteRole = r);
@@ -606,7 +667,7 @@ class _TeamPageState extends State<TeamPage> {
         } else {
           list = Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [for (final m in snap.data!) _memberTile(m)],
+            children: [for (final m in snap.data!) _memberTile(m, snap.data!)],
           );
         }
         return SingleChildScrollView(
