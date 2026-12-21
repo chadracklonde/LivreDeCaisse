@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-enum LinkState { online, offline }
+import '../domain/link_state.dart';
 
 /// Bandeau d'état du réseau et des saisies en attente de synchronisation.
 /// Invisible en ligne sans opération en attente.
@@ -32,8 +32,9 @@ class ConnectionBanner extends StatelessWidget {
             final String message;
             final Color color;
             if (state == LinkState.offline) {
-              message =
-                  'Hors ligne — vos saisies seront synchronisées dès le retour du réseau. ${_pending(pending)}';
+              const offline =
+                  'Hors ligne — vos saisies seront synchronisées dès le retour du réseau.';
+              message = pending > 0 ? '$offline ${_pending(pending)}' : offline;
               color = Colors.orange.shade100;
             } else if (pending > 0) {
               message = 'Synchronisation en cours… ${_pending(pending)}';

@@ -4,7 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 
 import '../domain/member.dart';
-import '../ui/connection_banner.dart' show LinkState;
+import '../domain/link_state.dart';
 
 /// Suit la fiche du membre connecté dans l'espace de travail.
 abstract class MemberSession {

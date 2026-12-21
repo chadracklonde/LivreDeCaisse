@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/team_repository.dart';
 import '../data/workspace_repository.dart';
+import '../domain/invite.dart';
 import '../domain/member.dart';
 import '../domain/role.dart';
 
@@ -96,17 +97,29 @@ class _TeamPageState extends State<TeamPage> {
   String? _inviteError;
   String? _code;
 
+  late Stream<List<Invite>> _invites;
+
+  /// Membres dont une action est en cours (boutons désactivés).
+  final Set<String> _busy = {};
+
+  void _subscribe() {
+    _members = widget.team.watchMembers(widget.workspaceId);
+    _invites = widget.workspaces.watchPendingInvites(widget.workspaceId);
+  }
+
   @override
   void initState() {
     super.initState();
-    _members = widget.team.watchMembers(widget.workspaceId);
+    _subscribe();
   }
 
   @override
   void didUpdateWidget(TeamPage old) {
     super.didUpdateWidget(old);
-    if (old.team != widget.team || old.workspaceId != widget.workspaceId) {
-      _members = widget.team.watchMembers(widget.workspaceId);
+    if (old.team != widget.team ||
+        old.workspaces != widget.workspaces ||
+        old.workspaceId != widget.workspaceId) {
+      _subscribe();
     }
   }
 
@@ -124,11 +137,71 @@ class _TeamPageState extends State<TeamPage> {
         ?.showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  /// Exécute une action sur un membre ; ses boutons restent désactivés tant
+  /// qu'elle dure (pas de double appui).
+  Future<void> _run(String uid, Future<void> Function() action) async {
+    if (_busy.contains(uid)) return;
+    setState(() => _busy.add(uid));
     try {
       await action();
     } on CannotModifyDirector {
       _snack(_msgDirector);
+    } catch (_) {
+      _snack(_msgGeneric);
+    } finally {
+      if (mounted) setState(() => _busy.remove(uid));
+    }
+  }
+
+  /// Boîte de confirmation ; vrai si l'utilisateur confirme.
+  Future<bool> _confirm({
+    required String title,
+    required String body,
+    required String cancel,
+    required String confirm,
+  }) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(confirm),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  Future<void> _revoke(Member m) async {
+    if (_busy.contains(m.uid)) return;
+    final ok = await _confirm(
+      title: "Retirer l'accès de ${m.displayName} ?",
+      body: 'Son appareil sera déconnecté et ses données locales effacées.',
+      cancel: 'Annuler',
+      confirm: 'Retirer',
+    );
+    if (!ok || !mounted) return;
+    await _run(m.uid, () => widget.team.revoke(widget.workspaceId, m.uid));
+  }
+
+  Future<void> _cancelInvite(Invite invite) async {
+    final ok = await _confirm(
+      title: "Annuler l'invitation de ${invite.email} ?",
+      body: 'Le code ne pourra plus servir.',
+      cancel: 'Non',
+      confirm: "Annuler l'invitation",
+    );
+    if (!ok || !mounted) return;
+    try {
+      await widget.workspaces.cancelInvite(widget.workspaceId, invite.code);
     } catch (_) {
       _snack(_msgGeneric);
     }
@@ -164,6 +237,7 @@ class _TeamPageState extends State<TeamPage> {
       final period = await _askPeriod(null, null);
       if (period == null) return;
       await _run(
+        m.uid,
         () => widget.team.setInterim(
           widget.workspaceId,
           m.uid,
@@ -172,7 +246,10 @@ class _TeamPageState extends State<TeamPage> {
         ),
       );
     } else {
-      await _run(() => widget.team.setRole(widget.workspaceId, m.uid, role));
+      await _run(
+        m.uid,
+        () => widget.team.setRole(widget.workspaceId, m.uid, role),
+      );
     }
   }
 
@@ -180,6 +257,7 @@ class _TeamPageState extends State<TeamPage> {
     final period = await _askPeriod(m.interimFrom, m.interimUntil);
     if (period == null) return;
     await _run(
+      m.uid,
       () => widget.team.setInterimWindow(
         widget.workspaceId,
         m.uid,
@@ -261,6 +339,7 @@ class _TeamPageState extends State<TeamPage> {
   Widget _memberTile(Member m) {
     final isDirector = m.role == Role.directeur;
     final revoked = m.status == MemberStatus.revoked;
+    final busy = _busy.contains(m.uid);
     final details = [
       m.email,
       if (isDirector || revoked) m.role.labelFr,
@@ -292,30 +371,36 @@ class _TeamPageState extends State<TeamPage> {
                         for (final r in _grantable)
                           DropdownMenuItem(value: r, child: Text(r.labelFr)),
                       ],
-                      onChanged: (r) {
-                        if (r != null) _changeRole(m, r);
-                      },
+                      onChanged: busy
+                          ? null
+                          : (r) {
+                              if (r != null) _changeRole(m, r);
+                            },
                     ),
                   if (!revoked && m.role == Role.caissierInterim)
                     OutlinedButton(
                       key: Key('interim-${m.uid}'),
-                      onPressed: () => _editPeriod(m),
+                      onPressed: busy ? null : () => _editPeriod(m),
                       child: const Text('Modifier la période'),
                     ),
                   if (revoked)
                     OutlinedButton(
                       key: Key('restore-${m.uid}'),
-                      onPressed: () => _run(
-                        () => widget.team.restore(widget.workspaceId, m.uid),
-                      ),
+                      onPressed: busy
+                          ? null
+                          : () => _run(
+                              m.uid,
+                              () => widget.team.restore(
+                                widget.workspaceId,
+                                m.uid,
+                              ),
+                            ),
                       child: const Text('Rétablir'),
                     )
                   else
                     OutlinedButton(
                       key: Key('revoke-${m.uid}'),
-                      onPressed: () => _run(
-                        () => widget.team.revoke(widget.workspaceId, m.uid),
-                      ),
+                      onPressed: busy ? null : () => _revoke(m),
                       child: const Text('Révoquer'),
                     ),
                 ],
@@ -324,6 +409,80 @@ class _TeamPageState extends State<TeamPage> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _pendingInvites() {
+    return StreamBuilder<List<Invite>>(
+      stream: _invites,
+      builder: (context, snap) {
+        final Widget body;
+        if (snap.hasError) {
+          body = const Text('Invitations indisponibles pour le moment.');
+        } else if (!snap.hasData) {
+          body = const Center(child: CircularProgressIndicator());
+        } else if (snap.data!.isEmpty) {
+          body = const Text('Aucune invitation en attente.');
+        } else {
+          body = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final i in snap.data!)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          i.email,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          [
+                            i.role.labelFr,
+                            if (i.role == Role.caissierInterim)
+                              _period(i.interimFrom, i.interimUntil),
+                            'Code : ${i.code}',
+                          ].join(' · '),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 12,
+                          children: [
+                            TextButton.icon(
+                              key: Key('copy-invite-${i.code}'),
+                              onPressed: () => _copy(i.code),
+                              icon: const Icon(Icons.copy),
+                              label: const Text('Copier'),
+                            ),
+                            OutlinedButton(
+                              key: Key('cancel-invite-${i.code}'),
+                              onPressed: () => _cancelInvite(i),
+                              child: const Text('Annuler'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Invitations en attente',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            body,
+          ],
+        );
+      },
     );
   }
 
@@ -414,6 +573,7 @@ class _TeamPageState extends State<TeamPage> {
                     ),
                   ),
                   TextButton.icon(
+                    key: const Key('copy-code'),
                     onPressed: () => _copy(code),
                     icon: const Icon(Icons.copy),
                     label: const Text('Copier'),
@@ -463,6 +623,8 @@ class _TeamPageState extends State<TeamPage> {
                   ),
                   const SizedBox(height: 8),
                   list,
+                  const SizedBox(height: 24),
+                  _pendingInvites(),
                   const SizedBox(height: 24),
                   _inviteForm(),
                 ],

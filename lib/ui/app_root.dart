@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../app.dart';
 import '../data/auth_service.dart';
 import '../data/member_session.dart';
+import 'account_flow.dart';
 import 'auth_gate.dart';
+import 'claim_invite_page.dart';
 import 'home_shell.dart';
 import 'join_page.dart';
 import 'session_guard.dart';
@@ -12,7 +14,8 @@ import 'sign_in_page.dart';
 
 const _msgRevoked =
     "Votre accès a été retiré. Fermez puis rouvrez l'application.";
-const _msgNotConfigured = "Cette installation n'est pas encore configurée.";
+const _msgSignedOut =
+    "Vous êtes déconnecté. Fermez puis rouvrez l'application pour vous reconnecter.";
 const _msgUnreachable =
     'Impossible de joindre le service pour le moment. Vérifiez votre connexion.';
 
@@ -51,14 +54,54 @@ class _AppRootState extends State<AppRoot> {
   /// Navigator).
   bool _flowOpen = false;
 
-  /// Après effacement du cache local, la base locale est arrêtée jusqu'au
-  /// redémarrage : on n'affiche plus qu'un avis neutre, sans aucun accès aux
-  /// données, et l'écran de connexion reste inaccessible.
-  bool _revoked = false;
+  /// Après effacement du cache local (révocation ou déconnexion volontaire),
+  /// la base locale est arrêtée jusqu'au redémarrage : on n'affiche plus
+  /// qu'un avis neutre, sans aucun accès aux données, et l'écran de
+  /// connexion reste inaccessible.
+  String? _endMessage;
+
+  /// Vrai si l'effacement en cours vient de « Se déconnecter ».
+  bool _voluntary = false;
 
   late final LocalWipe _wipe = _NotifyingWipe(widget.services.wipe, () {
-    if (mounted) setState(() => _revoked = true);
+    if (mounted) {
+      setState(() => _endMessage = _voluntary ? _msgSignedOut : _msgRevoked);
+    }
   });
+
+  /// Déconnexion volontaire : efface les données locales, puis déconnecte.
+  Future<void> _signOut() async {
+    if (_voluntary) return;
+    _voluntary = true;
+    final auth = widget.services.auth;
+    try {
+      await _wipe.wipe();
+    } catch (_) {
+      // L'échec de l'effacement ne doit pas empêcher la déconnexion.
+    }
+    try {
+      await auth.signOut();
+    } catch (_) {}
+  }
+
+  /// Adhésion par code du compte déjà connecté, sans fiche de membre.
+  void _openClaim(AuthUser user, String workspaceId) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (routeContext) => Scaffold(
+          appBar: AppBar(title: const Text("Rejoindre l'équipe")),
+          body: SafeArea(
+            child: ClaimInvitePage(
+              user: user,
+              repo: widget.services.workspaces,
+              workspaceId: workspaceId,
+              onDone: () => Navigator.of(routeContext).pop(),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Future<void> _openFlow(
     String title,
@@ -97,12 +140,13 @@ class _AppRootState extends State<AppRoot> {
 
   @override
   Widget build(BuildContext context) {
-    if (_revoked) {
-      return const Scaffold(
+    final end = _endMessage;
+    if (end != null) {
+      return Scaffold(
         body: Center(
           child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Text(_msgRevoked, textAlign: TextAlign.center),
+            padding: const EdgeInsets.all(24),
+            child: Text(end, textAlign: TextAlign.center),
           ),
         ),
       );
@@ -126,6 +170,8 @@ class _AppRootState extends State<AppRoot> {
               user: user,
               services: s,
               wipe: _wipe,
+              onSignOut: _signOut,
+              onClaim: _openClaim,
             ),
     );
   }
@@ -137,12 +183,16 @@ class _SignedIn extends StatefulWidget {
     required this.user,
     required this.services,
     required this.wipe,
+    required this.onSignOut,
+    required this.onClaim,
     super.key,
   });
 
   final AuthUser user;
   final AppServices services;
   final LocalWipe wipe;
+  final VoidCallback onSignOut;
+  final void Function(AuthUser user, String workspaceId) onClaim;
 
   @override
   State<_SignedIn> createState() => _SignedInState();
@@ -195,7 +245,7 @@ class _SignedInState extends State<_SignedIn> {
           );
         }
         final ws = snap.data;
-        if (ws == null) return _message(_msgNotConfigured);
+        if (ws == null) return _message(msgNotConfigured);
         // Scaffold : fond et styles pour les états d'attente de la garde.
         return Scaffold(
           body: SessionGuard(
@@ -204,10 +254,11 @@ class _SignedInState extends State<_SignedIn> {
             wipe: widget.wipe,
             workspaceId: ws,
             user: widget.user,
+            onClaimInvite: () => widget.onClaim(widget.user, ws),
             child: (me) => HomeShell(
               me: me,
               workspaceId: ws,
-              auth: s.auth,
+              onSignOut: widget.onSignOut,
               organizations: s.organizations,
               team: s.team,
               workspaces: s.workspaces,

@@ -127,6 +127,29 @@ class WorkspaceRepository {
     return invite;
   }
 
+  /// Invitations pas encore utilisées (lecture réservée au Directeur).
+  Stream<List<Invite>> watchPendingInvites(String workspaceId) => _db
+      .collection('workspaces')
+      .doc(workspaceId)
+      .collection('invites')
+      .where('status', isEqualTo: InviteStatus.pending.name)
+      .snapshots()
+      .map((snap) {
+        final list = [
+          for (final d in snap.docs)
+            Invite.fromMap(d.id, Map<String, Object?>.from(d.data())),
+        ]..sort((a, b) => a.email.compareTo(b.email));
+        return list;
+      });
+
+  /// Annule une invitation : le code ne pourra plus servir.
+  Future<void> cancelInvite(String workspaceId, String code) => _db
+      .collection('workspaces')
+      .doc(workspaceId)
+      .collection('invites')
+      .doc(code)
+      .delete();
+
   Future<Member> claimInvite({
     required String workspaceId,
     required AuthUser user,

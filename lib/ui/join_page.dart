@@ -3,15 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/auth_service.dart';
 import '../data/workspace_repository.dart';
-
-const _msgInviteInvalid = "Code d'invitation invalide ou déjà utilisé.";
-const _msgInviteOtherEmail =
-    'Cette invitation est réservée à une autre adresse e-mail.';
-const _msgNotConfigured = "Cette installation n'est pas encore configurée.";
-const _msgFieldsRequired = 'Renseignez tous les champs.';
-const _msgGeneric = 'Une erreur est survenue. Réessayez.';
-const _msgKeepAccount =
-    'Une erreur est survenue. Vérifiez votre connexion, puis connectez-vous avec cet e-mail pour continuer.';
+import 'account_flow.dart';
 
 /// Adhésion par code d'invitation : crée le compte, puis réclame l'invitation.
 /// Si l'invitation est refusée, le compte qui vient d'être créé est supprimé
@@ -49,18 +41,9 @@ class _JoinPageState extends State<JoinPage> {
     super.dispose();
   }
 
-  /// Supprime le compte qui vient d'être créé. Si la suppression échoue,
-  /// déconnecte au mieux pour ne pas laisser une session sans adhésion.
-  Future<void> _rollback(String message) async {
-    try {
-      await widget.auth.deleteCurrentUser();
-    } catch (_) {
-      try {
-        await widget.auth.signOut();
-      } catch (_) {
-        // Rien de plus à tenter ; le message de la cause reste affiché.
-      }
-    }
+  /// Annule le parcours (voir [undoFlowAccount]) puis affiche `message`.
+  Future<void> _rollback(String message, {required bool created}) async {
+    await undoFlowAccount(widget.auth, created: created);
     if (mounted) setState(() => _error = message);
   }
 
@@ -73,7 +56,7 @@ class _JoinPageState extends State<JoinPage> {
         email.isEmpty ||
         _password.text.isEmpty ||
         code.isEmpty) {
-      setState(() => _error = _msgFieldsRequired);
+      setState(() => _error = msgFieldsRequired);
       return;
     }
     setState(() {
@@ -82,8 +65,13 @@ class _JoinPageState extends State<JoinPage> {
     });
     try {
       final AuthUser user;
+      final bool created;
       try {
-        user = await widget.auth.createAccountWithEmail(email, _password.text);
+        (:user, :created) = await createOrResumeAccount(
+          widget.auth,
+          email,
+          _password.text,
+        );
       } on AuthFailure catch (e) {
         if (mounted) setState(() => _error = e.messageFr);
         return;
@@ -93,11 +81,11 @@ class _JoinPageState extends State<JoinPage> {
       try {
         workspaceId = await widget.repo.currentWorkspaceId();
       } on FirebaseException {
-        await _rollback(_msgGeneric);
+        await _rollback(msgGeneric, created: created);
         return;
       }
       if (workspaceId == null) {
-        await _rollback(_msgNotConfigured);
+        await _rollback(msgNotConfigured, created: created);
         return;
       }
       try {
@@ -110,22 +98,23 @@ class _JoinPageState extends State<JoinPage> {
       } on InviteInvalid catch (e) {
         await _rollback(
           e.problem == InviteProblem.wrongEmail
-              ? _msgInviteOtherEmail
-              : _msgInviteInvalid,
+              ? msgInviteOtherEmail
+              : msgInviteInvalid,
+          created: created,
         );
         return;
       } on FirebaseException catch (e) {
         if (e.code == 'permission-denied') {
-          await _rollback(_msgInviteInvalid);
+          await _rollback(msgInviteInvalid, created: created);
         } else if (mounted) {
           // Issue inconnue : l'écriture a pu aboutir, on garde le compte.
-          setState(() => _error = _msgKeepAccount);
+          setState(() => _error = msgKeepAccount);
         }
         return;
       }
       if (mounted) widget.onDone?.call();
     } catch (_) {
-      if (mounted) setState(() => _error = _msgKeepAccount);
+      if (mounted) setState(() => _error = msgKeepAccount);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

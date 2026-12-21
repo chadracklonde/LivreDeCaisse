@@ -8,11 +8,16 @@ class AuthUser {
   final String email;
 }
 
-/// Échec de connexion, avec un message déjà prêt pour l'écran.
+/// Échec de connexion, avec un message déjà prêt pour l'écran et, s'il est
+/// connu, le code d'origine.
 class AuthFailure implements Exception {
-  const AuthFailure(this.messageFr);
+  const AuthFailure(this.messageFr, {this.code});
 
   final String messageFr;
+  final String? code;
+
+  /// Un compte existe déjà pour cette adresse.
+  bool get emailAlreadyInUse => code == 'email-already-in-use';
 
   @override
   String toString() => messageFr;
@@ -27,15 +32,30 @@ AuthFailure fromFirebaseCode(String code) {
     case 'invalid-credential':
     case 'wrong-password':
     case 'user-not-found':
-      return const AuthFailure('E-mail ou mot de passe incorrect.');
+      return AuthFailure('E-mail ou mot de passe incorrect.', code: code);
     case 'network-request-failed':
-      return const AuthFailure(
+      return AuthFailure(
         'Pas de connexion : la première connexion sur un appareil demande le réseau.',
+        code: code,
       );
     case 'email-already-in-use':
-      return const AuthFailure('Cette adresse e-mail est déjà utilisée.');
+      return AuthFailure('Cette adresse e-mail est déjà utilisée.', code: code);
+    case 'invalid-email':
+      return AuthFailure('Adresse e-mail invalide.', code: code);
+    case 'too-many-requests':
+      return AuthFailure(
+        'Trop de tentatives. Réessayez dans quelques minutes.',
+        code: code,
+      );
+    case 'user-disabled':
+      return AuthFailure('Ce compte est désactivé.', code: code);
+    case 'weak-password':
+      return AuthFailure(
+        'Mot de passe trop faible : au moins 8 caractères, mêlant lettres et chiffres.',
+        code: code,
+      );
     default:
-      return const AuthFailure('Une erreur est survenue. Réessayez.');
+      return AuthFailure('Une erreur est survenue. Réessayez.', code: code);
   }
 }
 

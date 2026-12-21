@@ -11,34 +11,7 @@ import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/setup_page.dart';
 
 import '../helpers/fake_auth_service.dart';
-
-/// Dépôt aux échecs programmables.
-class _FlakyRepo extends WorkspaceRepository {
-  _FlakyRepo(super.db, {this.readFails = false, this.createThrows});
-
-  final bool readFails;
-  final Object? createThrows;
-
-  @override
-  Future<String?> currentWorkspaceId() => readFails
-      ? throw FirebaseException(plugin: 'x', code: 'unavailable')
-      : super.currentWorkspaceId();
-
-  @override
-  Future<String> createWorkspace({
-    required AuthUser director,
-    required String name,
-    required String displayName,
-  }) async {
-    final e = createThrows;
-    if (e != null) throw e;
-    return super.createWorkspace(
-      director: director,
-      name: name,
-      displayName: displayName,
-    );
-  }
-}
+import '../helpers/flaky_workspace_repository.dart';
 
 void main() {
   late FakeFirebaseFirestore db;
@@ -104,6 +77,63 @@ void main() {
     expect(done, 1);
   });
 
+  group('compte déjà existant (essai précédent interrompu)', () {
+    setUp(() {
+      auth.createAccountFailure = fromFirebaseCode('email-already-in-use');
+    });
+
+    testWidgets("connexion puis création de l'espace s'il n'existe pas", (
+      tester,
+    ) async {
+      var done = 0;
+      await pumpPage(tester, onDone: () => done++);
+      await fillAndSubmit(tester);
+
+      expect(auth.signInWithEmailCalls, 1);
+      expect(auth.deleteCurrentUserCalls, 0);
+      final id = await repo.currentWorkspaceId();
+      expect(id, isNotNull);
+      final ws = (await db.doc('workspaces/$id').get()).data()!;
+      expect(ws['ownerId'], 'uid-directeur@radio.cd');
+      expect(done, 1);
+    });
+
+    testWidgets('espace déjà créé : message et déconnexion, sans suppression', (
+      tester,
+    ) async {
+      final existing = await repo.createWorkspace(
+        director: const AuthUser(uid: 'dir0', email: 'ancien@radio.cd'),
+        name: 'Radio existante',
+        displayName: 'Ancien',
+      );
+      await pumpPage(tester);
+      await fillAndSubmit(tester);
+
+      expect(
+        find.text('Cette installation est déjà configurée.'),
+        findsOneWidget,
+      );
+      expect(auth.deleteCurrentUserCalls, 0);
+      expect(auth.signOutCalls, 1);
+      expect(await repo.currentWorkspaceId(), existing);
+    });
+
+    testWidgets("mauvais mot de passe : message habituel, rien d'autre", (
+      tester,
+    ) async {
+      auth.signInFailure = fromFirebaseCode('invalid-credential');
+      var done = 0;
+      await pumpPage(tester, onDone: () => done++);
+      await fillAndSubmit(tester);
+
+      expect(find.text('E-mail ou mot de passe incorrect.'), findsOneWidget);
+      expect(auth.deleteCurrentUserCalls, 0);
+      expect(auth.signOutCalls, 0);
+      expect(await repo.currentWorkspaceId(), isNull);
+      expect(done, 0);
+    });
+  });
+
   testWidgets('déjà configuré : message, compte supprimé, espace intact', (
     tester,
   ) async {
@@ -162,7 +192,10 @@ void main() {
     (tester) async {
       await pumpPage(
         tester,
-        withRepo: _FlakyRepo(db, createThrows: const WorkspaceAlreadyExists()),
+        withRepo: FlakyWorkspaceRepository(
+          db,
+          createThrows: const WorkspaceAlreadyExists(),
+        ),
       );
       await fillAndSubmit(tester);
 
@@ -179,7 +212,7 @@ void main() {
   ) async {
     await pumpPage(
       tester,
-      withRepo: _FlakyRepo(
+      withRepo: FlakyWorkspaceRepository(
         db,
         createThrows: FirebaseException(plugin: 'x', code: 'unavailable'),
       ),
@@ -196,7 +229,7 @@ void main() {
   ) async {
     await pumpPage(
       tester,
-      withRepo: _FlakyRepo(db, createThrows: StateError('x')),
+      withRepo: FlakyWorkspaceRepository(db, createThrows: StateError('x')),
     );
     await fillAndSubmit(tester);
 
@@ -211,7 +244,10 @@ void main() {
   testWidgets('échec de lecture de l\'espace : compte supprimé une fois', (
     tester,
   ) async {
-    await pumpPage(tester, withRepo: _FlakyRepo(db, readFails: true));
+    await pumpPage(
+      tester,
+      withRepo: FlakyWorkspaceRepository(db, readFails: true),
+    );
     await fillAndSubmit(tester);
 
     expect(find.text('Une erreur est survenue. Réessayez.'), findsOneWidget);

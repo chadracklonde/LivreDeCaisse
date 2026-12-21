@@ -13,7 +13,8 @@ import 'package:livre_de_caisse/data/workspace_repository.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/app_root.dart';
-import 'package:livre_de_caisse/ui/connection_banner.dart';
+import 'package:livre_de_caisse/ui/claim_invite_page.dart';
+import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/join_page.dart';
 import 'package:livre_de_caisse/ui/setup_page.dart';
@@ -24,10 +25,26 @@ import '../helpers/fake_auth_service.dart';
 const _director = AuthUser(uid: 'dir', email: 'directeur@radio.cd');
 
 class _FakeWipe implements LocalWipe {
+  _FakeWipe(this.log);
+  final List<String> log;
   int calls = 0;
 
   @override
-  Future<void> wipe() async => calls++;
+  Future<void> wipe() async {
+    calls++;
+    log.add('wipe');
+  }
+}
+
+class _LoggingAuth extends FakeAuthService {
+  _LoggingAuth(this.log);
+  final List<String> log;
+
+  @override
+  Future<void> signOut() {
+    log.add('signOut');
+    return super.signOut();
+  }
 }
 
 /// Dépôt dont l'adhésion attend un signal du test.
@@ -77,12 +94,14 @@ void main() {
   late FakeAuthService auth;
   late WorkspaceRepository workspaces;
   late _FakeWipe wipe;
+  late List<String> log;
 
   setUp(() {
+    log = [];
     db = FakeFirebaseFirestore();
-    auth = FakeAuthService();
+    auth = _LoggingAuth(log);
     workspaces = WorkspaceRepository(db);
-    wipe = _FakeWipe();
+    wipe = _FakeWipe(log);
   });
 
   Future<void> pumpApp(
@@ -278,6 +297,76 @@ void main() {
     auth.signedInUser = null;
     await tester.pumpAndSettle();
     expect(find.byType(SignInPage), findsNothing);
+  });
+
+  testWidgets('« Se déconnecter » efface puis déconnecte, puis avis neutre', (
+    tester,
+  ) async {
+    await makeWorkspace();
+    auth.signedInUser = _director;
+    await pumpApp(tester);
+    expect(find.byType(HomeShell), findsOneWidget);
+
+    await tester.tap(find.text('Se déconnecter'));
+    await tester.pumpAndSettle();
+
+    expect(log, ['wipe', 'signOut']);
+    expect(find.byType(HomeShell), findsNothing);
+    expect(find.byType(SignInPage), findsNothing);
+    expect(
+      find.text(
+        "Vous êtes déconnecté. Fermez puis rouvrez l'application pour vous "
+        'reconnecter.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('connecté sans fiche : code d\'invitation puis accueil', (
+    tester,
+  ) async {
+    final ws = await makeWorkspace();
+    final invite = await workspaces.createInvite(
+      workspaceId: ws,
+      createdByUid: _director.uid,
+      email: 'awa@radio.cd',
+      role: Role.caissier,
+    );
+    auth.signedInUser = const AuthUser(uid: 'awa', email: 'awa@radio.cd');
+    await pumpApp(tester);
+    expect(
+      find.text("Votre accès n'a pas encore été accordé."),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text("J'ai un code d'invitation"));
+    await tester.pumpAndSettle();
+    expect(find.byType(ClaimInvitePage), findsOneWidget);
+    final fields = find.descendant(
+      of: find.byType(ClaimInvitePage),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.at(0), 'Awa');
+    await tester.enterText(fields.at(1), 'ZZZZZZZZZZ');
+    await tester.tap(find.text('Rejoindre'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text("Code d'invitation invalide ou déjà utilisé."),
+      findsOneWidget,
+    );
+    expect(auth.signOutCalls, 0);
+
+    await tester.enterText(fields.at(1), invite.code.toLowerCase());
+    await tester.tap(find.text('Rejoindre'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ClaimInvitePage), findsNothing);
+    expect(find.byType(HomeShell), findsOneWidget);
+    expect(
+      (await db.doc('workspaces/$ws/members/awa').get()).data()!['role'],
+      'caissier',
+    );
+    expect(auth.createAccountWithEmailCalls, 0);
   });
 
   testWidgets("installation non configurée : message et déconnexion", (

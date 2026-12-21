@@ -15,6 +15,11 @@ class FakeAuthService implements AuthService {
   int createAccountWithEmailCalls = 0;
   final List<String> passwordResets = [];
 
+  int signInWithEmailCalls = 0;
+
+  /// Si renseigné, la connexion échoue avec cette erreur.
+  AuthFailure? signInFailure;
+
   /// Si renseigné, la création de compte échoue avec cette erreur.
   AuthFailure? createAccountFailure;
 
@@ -39,6 +44,9 @@ class FakeAuthService implements AuthService {
 
   @override
   Future<AuthUser> signInWithEmail(String email, String password) async {
+    signInWithEmailCalls++;
+    final failure = signInFailure;
+    if (failure != null) throw failure;
     final user = AuthUser(uid: 'uid-$email', email: email);
     signedInUser = user;
     return user;

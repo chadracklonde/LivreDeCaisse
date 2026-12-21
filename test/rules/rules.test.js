@@ -1370,3 +1370,97 @@ describe('Isolation et refus par défaut', () => {
     await assertFails(as('dir').doc(`${ws()}/inconnu/doc`).set({ a: 1 }));
   });
 });
+
+// --- 11. Écritures de TeamRepository (filet de non-régression) -------------
+//
+// Mêmes mises à jour que lib/data/team_repository.dart, et la requête
+// d'invitations en attente de WorkspaceRepository.watchPendingInvites.
+
+describe('11. Équipe : écritures du dépôt et invitations en attente', () => {
+  beforeEach(seed);
+
+  it('setRole : rôle changé et période effacée (intérim -> caissier)', async () => {
+    await assertSucceeds(
+      as('dir').doc(memberPath('intIn')).update({
+        role: 'caissier',
+        interimFrom: null,
+        interimUntil: null,
+      }),
+    );
+  });
+
+  it('setInterim : rôle et période en une seule écriture', async () => {
+    const now = Date.now();
+    await assertSucceeds(
+      as('dir').doc(memberPath('cai')).update({
+        role: 'caissierInterim',
+        interimFrom: now,
+        interimUntil: now + 7 * 24 * HOUR,
+      }),
+    );
+  });
+
+  it('setInterimWindow : période seule', async () => {
+    const now = Date.now();
+    await assertSucceeds(
+      as('dir').doc(memberPath('intPast')).update({
+        interimFrom: now,
+        interimUntil: now + HOUR,
+      }),
+    );
+  });
+
+  it('revoke puis restore', async () => {
+    await assertSucceeds(
+      as('dir').doc(memberPath('cai')).update({ status: 'revoked' }),
+    );
+    await assertSucceeds(
+      as('dir').doc(memberPath('rev')).update({ status: 'active' }),
+    );
+  });
+
+  it('le Directeur ne se révoque pas lui-même', async () => {
+    await assertFails(
+      as('dir').doc(memberPath('dir')).update({ status: 'revoked' }),
+    );
+  });
+
+  it('le Directeur ne nomme pas de Directeur', async () => {
+    await assertFails(
+      as('dir').doc(memberPath('cai')).update({ role: 'directeur' }),
+    );
+  });
+
+  it('un Caissier ne révoque personne', async () => {
+    await assertFails(
+      as('cai').doc(memberPath('fin')).update({ status: 'revoked' }),
+    );
+  });
+
+  it('le Directeur liste les invitations en attente', async () => {
+    const snap = await assertSucceeds(
+      as('dir')
+        .collection(`${ws()}/invites`)
+        .where('status', '==', 'pending')
+        .get(),
+    );
+    if (snap.size < 1) throw new Error('aucune invitation en attente lue');
+  });
+
+  it('un Chargé des finances ne liste pas les invitations', async () => {
+    await assertFails(
+      as('fin')
+        .collection(`${ws()}/invites`)
+        .where('status', '==', 'pending')
+        .get(),
+    );
+  });
+
+  it('le Directeur annule (supprime) une invitation', async () => {
+    await assertSucceeds(as('dir').doc(invitePath('CODECAISSE')).delete());
+  });
+
+  it('un Caissier n\'annule pas une invitation', async () => {
+    await assertFails(as('cai').doc(invitePath('CODECAISSE')).delete());
+  });
+});

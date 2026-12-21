@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../data/auth_service.dart';
 import '../data/organization_repository.dart';
 import '../data/team_repository.dart';
 import '../data/workspace_repository.dart';
+import '../domain/link_state.dart';
 import '../domain/member.dart';
 import '../domain/permission.dart';
 import '../domain/role.dart';
@@ -31,7 +31,7 @@ class HomeShell extends StatefulWidget {
   const HomeShell({
     required this.me,
     required this.workspaceId,
-    required this.auth,
+    required this.onSignOut,
     required this.organizations,
     required this.team,
     required this.workspaces,
@@ -45,7 +45,9 @@ class HomeShell extends StatefulWidget {
 
   final Member me;
   final String workspaceId;
-  final AuthService auth;
+
+  /// Déconnexion volontaire (efface aussi les données locales).
+  final VoidCallback onSignOut;
   final OrganizationRepository organizations;
   final TeamRepository team;
   final WorkspaceRepository workspaces;
@@ -117,7 +119,7 @@ class _HomeShellState extends State<HomeShell> {
             title: Text(selected.label),
             actions: [
               TextButton.icon(
-                onPressed: widget.auth.signOut,
+                onPressed: widget.onSignOut,
                 icon: const Icon(Icons.logout),
                 label: const Text('Se déconnecter'),
               ),

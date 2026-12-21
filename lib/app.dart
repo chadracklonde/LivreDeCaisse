@@ -5,7 +5,7 @@ import 'data/member_session.dart';
 import 'data/organization_repository.dart';
 import 'data/team_repository.dart';
 import 'data/workspace_repository.dart';
-import 'ui/connection_banner.dart';
+import 'domain/link_state.dart';
 import 'ui/organization_page.dart' show PickImage;
 import 'ui/team_page.dart' show PickDate;
 

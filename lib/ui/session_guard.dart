@@ -20,6 +20,7 @@ class SessionGuard extends StatefulWidget {
     required this.user,
     required this.child,
     this.retryDelay = const Duration(seconds: 5),
+    this.onClaimInvite,
     super.key,
   });
 
@@ -32,6 +33,10 @@ class SessionGuard extends StatefulWidget {
 
   /// Délai avant de se réabonner après une erreur de lecture.
   final Duration retryDelay;
+
+  /// Si fourni, l'écran « accès pas encore accordé » propose de saisir un
+  /// code d'invitation (adhésion du compte déjà connecté).
+  final VoidCallback? onClaimInvite;
 
   @override
   State<SessionGuard> createState() => _SessionGuardState();
@@ -161,6 +166,13 @@ class _SessionGuardState extends State<SessionGuard> {
               children: [
                 const Text('Votre accès n\'a pas encore été accordé.'),
                 const SizedBox(height: 16),
+                if (widget.onClaimInvite != null) ...[
+                  FilledButton(
+                    onPressed: widget.onClaimInvite,
+                    child: const Text("J'ai un code d'invitation"),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 FilledButton(
                   onPressed: widget.auth.signOut,
                   child: const Text('Se déconnecter'),

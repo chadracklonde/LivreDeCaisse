@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,6 +32,21 @@ Member _m(
 );
 
 final _director = _m('dir', 'Le Directeur', Role.directeur);
+
+/// Dépôt dont le rétablissement attend un signal du test.
+class _GatedTeam extends TeamRepository {
+  _GatedTeam(super.db);
+
+  final Completer<void> gate = Completer<void>();
+  int restoreCalls = 0;
+
+  @override
+  Future<void> restore(String ws, String uid) async {
+    restoreCalls++;
+    await gate.future;
+    return super.restore(ws, uid);
+  }
+}
 
 void main() {
   late FakeFirebaseFirestore db;
@@ -115,12 +132,50 @@ void main() {
     await pumpPage(tester);
     await tester.tap(find.byKey(const Key('revoke-cai')));
     await tester.pumpAndSettle();
+    expect(find.text("Retirer l'accès de Awa ?"), findsOneWidget);
+    expect(
+      find.text(
+        'Son appareil sera déconnecté et ses données locales effacées.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Retirer'));
+    await tester.pumpAndSettle();
     expect((await raw('cai'))['status'], 'revoked');
     expect(find.byKey(const Key('restore-cai')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('restore-rev')));
     await tester.pumpAndSettle();
     expect((await raw('rev'))['status'], 'active');
+  });
+
+  testWidgets('Révoquer puis « Annuler » ne change rien', (tester) async {
+    await pumpPage(tester);
+    await tester.tap(find.byKey(const Key('revoke-cai')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Annuler'));
+    await tester.pumpAndSettle();
+    expect((await raw('cai'))['status'], 'active');
+    expect(find.byKey(const Key('revoke-cai')), findsOneWidget);
+  });
+
+  testWidgets('action en cours : boutons du membre désactivés', (tester) async {
+    final gated = _GatedTeam(db);
+    team = gated;
+    await pumpPage(tester);
+    await tester.tap(find.byKey(const Key('restore-rev')));
+    await tester.pump();
+    final button = tester.widget<OutlinedButton>(
+      find.byKey(const Key('restore-rev')),
+    );
+    expect(button.onPressed, isNull);
+    await tester.tap(find.byKey(const Key('restore-rev')));
+    await tester.pump();
+    expect(gated.restoreCalls, 1);
+    gated.gate.complete();
+    await tester.pumpAndSettle();
+    expect((await raw('rev'))['status'], 'active');
+    expect(gated.restoreCalls, 1);
   });
 
   testWidgets('le sélecteur de rôle change le rôle, sans Directeur', (
@@ -231,9 +286,96 @@ void main() {
 
     expect(find.text(code), findsOneWidget);
     expect(find.textContaining('Transmettez ce code'), findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, 'Copier'));
+    await tester.tap(find.byKey(const Key('copy-code')));
     await tester.pumpAndSettle();
     expect(copied, code);
+  });
+
+  group('invitations en attente', () {
+    late String pending;
+
+    setUp(() async {
+      final i = await workspaces.createInvite(
+        workspaceId: _ws,
+        createdByUid: 'dir',
+        email: 'attente@radio.cd',
+        role: Role.caissier,
+      );
+      pending = i.code;
+      await workspaces
+          .createInvite(
+            workspaceId: _ws,
+            createdByUid: 'dir',
+            email: 'utilisee@radio.cd',
+            role: Role.caissier,
+          )
+          .then(
+            (u) => db.doc('workspaces/$_ws/invites/${u.code}').update({
+              'status': 'used',
+              'claimedByUid': 'x',
+            }),
+          );
+    });
+
+    testWidgets('liste les invitations en attente seulement', (tester) async {
+      await pumpPage(tester);
+      expect(find.text('Invitations en attente'), findsOneWidget);
+      expect(find.text('attente@radio.cd'), findsOneWidget);
+      expect(find.textContaining('Code : $pending'), findsOneWidget);
+      expect(find.text('utilisee@radio.cd'), findsNothing);
+    });
+
+    testWidgets('« Copier » copie le code de l\'invitation', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await pumpPage(tester);
+      await tester.tap(find.byKey(Key('copy-invite-$pending')));
+      await tester.pumpAndSettle();
+      expect(copied, pending);
+    });
+
+    testWidgets('« Annuler » demande confirmation puis supprime', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      await tester.tap(find.byKey(Key('cancel-invite-$pending')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text("Annuler l'invitation de attente@radio.cd ?"),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Non'));
+      await tester.pumpAndSettle();
+      expect(
+        (await db.doc('workspaces/$_ws/invites/$pending').get()).exists,
+        isTrue,
+      );
+
+      await tester.tap(find.byKey(Key('cancel-invite-$pending')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text("Annuler l'invitation"));
+      await tester.pumpAndSettle();
+      expect(
+        (await db.doc('workspaces/$_ws/invites/$pending').get()).exists,
+        isFalse,
+      );
+      expect(find.text('attente@radio.cd'), findsNothing);
+      expect(find.text('Aucune invitation en attente.'), findsOneWidget);
+    });
   });
 
   testWidgets("l'intérim exige les deux dates, la fin après le début", (

@@ -3,12 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/auth_service.dart';
 import '../data/workspace_repository.dart';
-
-const _msgAlreadyConfigured = 'Cette installation est déjà configurée.';
-const _msgFieldsRequired = 'Renseignez tous les champs.';
-const _msgGeneric = 'Une erreur est survenue. Réessayez.';
-const _msgKeepAccount =
-    'Une erreur est survenue. Vérifiez votre connexion, puis connectez-vous avec cet e-mail pour continuer.';
+import 'account_flow.dart';
 
 /// Première installation : crée le compte du Directeur puis l'espace de la
 /// radio. Si l'espace existe déjà, le compte créé est supprimé.
@@ -45,18 +40,9 @@ class _SetupPageState extends State<SetupPage> {
     super.dispose();
   }
 
-  /// Supprime le compte qui vient d'être créé. Si la suppression échoue,
-  /// déconnecte au mieux pour ne pas laisser une session sans adhésion.
-  Future<void> _rollback(String message) async {
-    try {
-      await widget.auth.deleteCurrentUser();
-    } catch (_) {
-      try {
-        await widget.auth.signOut();
-      } catch (_) {
-        // Rien de plus à tenter ; le message de la cause reste affiché.
-      }
-    }
+  /// Annule le parcours (voir [undoFlowAccount]) puis affiche `message`.
+  Future<void> _rollback(String message, {required bool created}) async {
+    await undoFlowAccount(widget.auth, created: created);
     if (mounted) setState(() => _error = message);
   }
 
@@ -69,7 +55,7 @@ class _SetupPageState extends State<SetupPage> {
         name.isEmpty ||
         email.isEmpty ||
         _password.text.isEmpty) {
-      setState(() => _error = _msgFieldsRequired);
+      setState(() => _error = msgFieldsRequired);
       return;
     }
     setState(() {
@@ -78,8 +64,13 @@ class _SetupPageState extends State<SetupPage> {
     });
     try {
       final AuthUser user;
+      final bool created;
       try {
-        user = await widget.auth.createAccountWithEmail(email, _password.text);
+        (:user, :created) = await createOrResumeAccount(
+          widget.auth,
+          email,
+          _password.text,
+        );
       } on AuthFailure catch (e) {
         if (mounted) setState(() => _error = e.messageFr);
         return;
@@ -89,11 +80,11 @@ class _SetupPageState extends State<SetupPage> {
       try {
         existing = await widget.repo.currentWorkspaceId();
       } on FirebaseException {
-        await _rollback(_msgGeneric);
+        await _rollback(msgGeneric, created: created);
         return;
       }
       if (existing != null) {
-        await _rollback(_msgAlreadyConfigured);
+        await _rollback(msgAlreadyConfigured, created: created);
         return;
       }
       try {
@@ -103,20 +94,20 @@ class _SetupPageState extends State<SetupPage> {
           displayName: name,
         );
       } on WorkspaceAlreadyExists {
-        await _rollback(_msgAlreadyConfigured);
+        await _rollback(msgAlreadyConfigured, created: created);
         return;
       } on FirebaseException catch (e) {
         if (e.code == 'permission-denied') {
-          await _rollback(_msgAlreadyConfigured);
+          await _rollback(msgAlreadyConfigured, created: created);
         } else if (mounted) {
           // Issue inconnue : l'écriture a pu aboutir, on garde le compte.
-          setState(() => _error = _msgKeepAccount);
+          setState(() => _error = msgKeepAccount);
         }
         return;
       }
       if (mounted) widget.onDone?.call();
     } catch (_) {
-      if (mounted) setState(() => _error = _msgKeepAccount);
+      if (mounted) setState(() => _error = msgKeepAccount);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

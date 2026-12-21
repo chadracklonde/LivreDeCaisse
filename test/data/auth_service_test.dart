@@ -59,6 +59,41 @@ void main() {
       );
     });
 
+    test('adresse invalide', () {
+      expect(
+        fromFirebaseCode('invalid-email').messageFr,
+        'Adresse e-mail invalide.',
+      );
+    });
+
+    test('trop de tentatives', () {
+      expect(
+        fromFirebaseCode('too-many-requests').messageFr,
+        'Trop de tentatives. Réessayez dans quelques minutes.',
+      );
+    });
+
+    test('compte désactivé', () {
+      expect(
+        fromFirebaseCode('user-disabled').messageFr,
+        'Ce compte est désactivé.',
+      );
+    });
+
+    test('mot de passe trop faible', () {
+      expect(
+        fromFirebaseCode('weak-password').messageFr,
+        'Mot de passe trop faible : au moins 8 caractères, mêlant lettres et chiffres.',
+      );
+    });
+
+    test('le code est conservé (adresse déjà utilisée reconnaissable)', () {
+      final f = fromFirebaseCode('email-already-in-use');
+      expect(f.code, 'email-already-in-use');
+      expect(f.emailAlreadyInUse, isTrue);
+      expect(fromFirebaseCode('invalid-credential').emailAlreadyInUse, isFalse);
+    });
+
     test('code inconnu : phrase générique', () {
       expect(
         fromFirebaseCode('quelque-chose').messageFr,

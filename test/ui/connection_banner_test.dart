@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/ui/connection_banner.dart';
 
 void main() {
@@ -44,6 +45,17 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('hors ligne sans attente : pas de compteur', (tester) async {
+    await show(tester, link: LinkState.offline, pending: 0);
+    expect(
+      find.text(
+        'Hors ligne — vos saisies seront synchronisées dès le retour du réseau.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('en attente'), findsNothing);
   });
 
   testWidgets('en ligne sans attente : rien', (tester) async {

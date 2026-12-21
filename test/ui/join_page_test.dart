@@ -12,6 +12,7 @@ import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/join_page.dart';
 
 import '../helpers/fake_auth_service.dart';
+import '../helpers/flaky_workspace_repository.dart';
 
 const _director = AuthUser(uid: 'dir1', email: 'directeur@radio.cd');
 
@@ -29,27 +30,6 @@ class _RacyRepo extends WorkspaceRepository {
     plugin: 'cloud_firestore',
     code: 'permission-denied',
   );
-}
-
-/// Dépôt aux échecs programmables.
-class _FlakyRepo extends WorkspaceRepository {
-  _FlakyRepo(super.db, {this.readFails = false, this.claimThrows});
-
-  final bool readFails;
-  final Object? claimThrows;
-
-  @override
-  Future<String?> currentWorkspaceId() => readFails
-      ? throw FirebaseException(plugin: 'x', code: 'unavailable')
-      : super.currentWorkspaceId();
-
-  @override
-  Future<Member> claimInvite({
-    required String workspaceId,
-    required AuthUser user,
-    required String code,
-    required String displayName,
-  }) => throw claimThrows!;
 }
 
 void main() {
@@ -140,6 +120,68 @@ void main() {
     expect(inv['status'], 'used');
     expect(inv['claimedByUid'], 'uid-alice@radio.cd');
     expect(done, 1);
+  });
+
+  group('compte déjà existant (essai précédent interrompu)', () {
+    setUp(() {
+      auth.createAccountFailure = fromFirebaseCode('email-already-in-use');
+    });
+
+    testWidgets('connexion avec le mot de passe saisi puis adhésion', (
+      tester,
+    ) async {
+      final ws = await makeWorkspace();
+      await invite(ws);
+      var done = 0;
+      await pumpPage(tester, onDone: () => done++);
+      await fillAndSubmit(tester);
+
+      expect(auth.signInWithEmailCalls, 1);
+      expect(auth.deleteCurrentUserCalls, 0);
+      final member = await db
+          .doc('workspaces/$ws/members/uid-alice@radio.cd')
+          .get();
+      expect(member.exists, isTrue);
+      expect(done, 1);
+      expect(
+        find.text('Cette adresse e-mail est déjà utilisée.'),
+        findsNothing,
+      );
+    });
+
+    testWidgets('mauvais mot de passe : message habituel, rien d\'autre', (
+      tester,
+    ) async {
+      final ws = await makeWorkspace();
+      await invite(ws);
+      auth.signInFailure = fromFirebaseCode('invalid-credential');
+      var done = 0;
+      await pumpPage(tester, onDone: () => done++);
+      await fillAndSubmit(tester);
+
+      expect(find.text('E-mail ou mot de passe incorrect.'), findsOneWidget);
+      expect(auth.deleteCurrentUserCalls, 0);
+      expect(auth.signOutCalls, 0);
+      expect(done, 0);
+      final inv = (await db.doc('workspaces/$ws/invites/ABCD234567').get())
+          .data()!;
+      expect(inv['status'], 'pending');
+    });
+
+    testWidgets('code refusé : déconnexion, le compte existant est gardé', (
+      tester,
+    ) async {
+      await makeWorkspace();
+      await pumpPage(tester);
+      await fillAndSubmit(tester, code: 'ZZZZZZZZZZ');
+
+      expect(
+        find.text("Code d'invitation invalide ou déjà utilisé."),
+        findsOneWidget,
+      );
+      expect(auth.deleteCurrentUserCalls, 0);
+      expect(auth.signOutCalls, 1);
+    });
   });
 
   testWidgets(
@@ -269,7 +311,7 @@ void main() {
     await makeWorkspace();
     await pumpPage(
       tester,
-      withRepo: _FlakyRepo(
+      withRepo: FlakyWorkspaceRepository(
         db,
         claimThrows: FirebaseException(plugin: 'x', code: 'deadline-exceeded'),
       ),
@@ -287,7 +329,7 @@ void main() {
     await makeWorkspace();
     await pumpPage(
       tester,
-      withRepo: _FlakyRepo(db, claimThrows: StateError('x')),
+      withRepo: FlakyWorkspaceRepository(db, claimThrows: StateError('x')),
     );
     await fillAndSubmit(tester);
 
@@ -303,7 +345,10 @@ void main() {
     tester,
   ) async {
     await makeWorkspace();
-    await pumpPage(tester, withRepo: _FlakyRepo(db, readFails: true));
+    await pumpPage(
+      tester,
+      withRepo: FlakyWorkspaceRepository(db, readFails: true),
+    );
     await fillAndSubmit(tester);
 
     expect(find.text('Une erreur est survenue. Réessayez.'), findsOneWidget);

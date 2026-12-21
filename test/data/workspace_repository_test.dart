@@ -289,4 +289,49 @@ void main() {
       },
     );
   });
+
+  group('invitations en attente', () {
+    test(
+      'watchPendingInvites ne garde que les invitations en attente',
+      () async {
+        final id = await makeWorkspace();
+        final a = await repo.createInvite(
+          workspaceId: id,
+          createdByUid: 'dir1',
+          email: 'a@radio.cd',
+          role: Role.caissier,
+        );
+        final b = await repo.createInvite(
+          workspaceId: id,
+          createdByUid: 'dir1',
+          email: 'b@radio.cd',
+          role: Role.chargeFinances,
+        );
+        await db.doc('workspaces/$id/invites/${b.code}').update({
+          'status': 'used',
+          'claimedByUid': 'x',
+        });
+        final pending = await repo.watchPendingInvites(id).first;
+        expect(pending.map((i) => i.code), [a.code]);
+        expect(pending.single.email, 'a@radio.cd');
+        expect(pending.single.role, Role.caissier);
+      },
+    );
+
+    test('cancelInvite supprime l\'invitation', () async {
+      final id = await makeWorkspace();
+      final a = await repo.createInvite(
+        workspaceId: id,
+        createdByUid: 'dir1',
+        email: 'a@radio.cd',
+        role: Role.caissier,
+      );
+      await repo.cancelInvite(id, a.code);
+      expect(
+        (await db.doc('workspaces/$id/invites/${a.code}').get()).exists,
+        isFalse,
+      );
+      expect(await repo.watchPendingInvites(id).first, isEmpty);
+    });
+  });
 }
