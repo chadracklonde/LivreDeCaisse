@@ -1,0 +1,286 @@
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:livre_de_caisse/data/auth_service.dart';
+import 'package:livre_de_caisse/data/workspace_repository.dart';
+import 'package:livre_de_caisse/domain/invite.dart';
+import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/role.dart';
+
+const _director = AuthUser(uid: 'dir1', email: 'directeur@radio.cd');
+const _alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+void main() {
+  late FakeFirebaseFirestore db;
+  late WorkspaceRepository repo;
+
+  setUp(() {
+    db = FakeFirebaseFirestore();
+    repo = WorkspaceRepository(db);
+  });
+
+  Future<String> makeWorkspace() => repo.createWorkspace(
+    director: _director,
+    name: 'Radio',
+    displayName: 'Le Directeur',
+  );
+
+  group('createWorkspace', () {
+    test('crée config/app, l\'espace et le membre directeur actif', () async {
+      expect(await repo.currentWorkspaceId(), isNull);
+      final id = await makeWorkspace();
+
+      expect((await db.doc('config/app').get()).data(), {'workspaceId': id});
+      expect(await repo.currentWorkspaceId(), id);
+      final ws = (await db.doc('workspaces/$id').get()).data()!;
+      expect(ws['name'], 'Radio');
+      expect(ws['ownerId'], 'dir1');
+      final m = Member.fromMap(
+        'dir1',
+        (await db.doc('workspaces/$id/members/dir1').get()).data()!,
+      );
+      expect(m.role, Role.directeur);
+      expect(m.status, MemberStatus.active);
+      expect(m.displayName, 'Le Directeur');
+      expect(m.email, 'directeur@radio.cd');
+    });
+
+    test(
+      'un second appel lève WorkspaceAlreadyExists et ne modifie rien',
+      () async {
+        final id = await makeWorkspace();
+        await expectLater(
+          repo.createWorkspace(
+            director: const AuthUser(uid: 'autre', email: 'x@y.cd'),
+            name: 'Autre',
+            displayName: 'Autre',
+          ),
+          throwsA(isA<WorkspaceAlreadyExists>()),
+        );
+        expect(await repo.currentWorkspaceId(), id);
+        expect((await db.doc('workspaces/$id').get()).data()!['name'], 'Radio');
+        expect((await db.collection('workspaces').get()).docs, hasLength(1));
+        expect(
+          (await db.doc('workspaces/$id/members/autre').get()).exists,
+          isFalse,
+        );
+      },
+    );
+  });
+
+  group('createInvite', () {
+    test(
+      'code de 10 caractères de l\'alphabet, adresse nettoyée, stocké',
+      () async {
+        final id = await makeWorkspace();
+        final inv = await repo.createInvite(
+          workspaceId: id,
+          createdByUid: 'dir1',
+          email: '  Jean.Dupont@Radio.CD ',
+          role: Role.caissier,
+          bookIds: ['b1'],
+        );
+        expect(inv.code, hasLength(10));
+        expect(inv.code.split('').every(_alphabet.contains), isTrue);
+        expect(inv.email, 'jean.dupont@radio.cd');
+        expect(inv.status, InviteStatus.pending);
+        final stored = Invite.fromMap(
+          inv.code,
+          (await db.doc('workspaces/$id/invites/${inv.code}').get()).data()!,
+        );
+        expect(stored.email, 'jean.dupont@radio.cd');
+        expect(stored.bookIds, ['b1']);
+        expect(stored.role, Role.caissier);
+        expect(stored.interimFrom, isNull);
+      },
+    );
+
+    test('refuse Role.directeur', () async {
+      final id = await makeWorkspace();
+      await expectLater(
+        repo.createInvite(
+          workspaceId: id,
+          createdByUid: 'dir1',
+          email: 'a@b.cd',
+          role: Role.directeur,
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('intérim : dates obligatoires et fin > début', () async {
+      final id = await makeWorkspace();
+      final from = DateTime.utc(2026, 1, 1);
+      Future<Invite> go({DateTime? f, DateTime? u}) => repo.createInvite(
+        workspaceId: id,
+        createdByUid: 'dir1',
+        email: 'a@b.cd',
+        role: Role.caissierInterim,
+        interimFrom: f,
+        interimUntil: u,
+      );
+      await expectLater(go(), throwsArgumentError);
+      await expectLater(go(f: from), throwsArgumentError);
+      await expectLater(go(u: from), throwsArgumentError);
+      await expectLater(go(f: from, u: from), throwsArgumentError);
+      await expectLater(
+        go(f: from, u: from.subtract(const Duration(days: 1))),
+        throwsArgumentError,
+      );
+      final ok = await go(f: from, u: from.add(const Duration(days: 7)));
+      expect(ok.interimFrom, from);
+      expect(ok.interimUntil, from.add(const Duration(days: 7)));
+    });
+
+    test('hors intérim, les dates sont ignorées', () async {
+      final id = await makeWorkspace();
+      final inv = await repo.createInvite(
+        workspaceId: id,
+        createdByUid: 'dir1',
+        email: 'a@b.cd',
+        role: Role.chargeFinances,
+        interimFrom: DateTime.utc(2026, 1, 1),
+        interimUntil: DateTime.utc(2026, 2, 1),
+      );
+      expect(inv.interimFrom, isNull);
+      expect(inv.interimUntil, isNull);
+    });
+  });
+
+  group('claimInvite', () {
+    test(
+      'crée le membre (rôle, livres, période) et marque l\'invitation',
+      () async {
+        final id = await makeWorkspace();
+        final from = DateTime.utc(2026, 1, 1), until = DateTime.utc(2026, 1, 8);
+        final inv = await repo.createInvite(
+          workspaceId: id,
+          createdByUid: 'dir1',
+          email: 'Marie@Radio.cd',
+          role: Role.caissierInterim,
+          bookIds: ['b1', 'b2'],
+          interimFrom: from,
+          interimUntil: until,
+        );
+        final member = await repo.claimInvite(
+          workspaceId: id,
+          user: const AuthUser(uid: 'u2', email: ' MARIE@radio.CD '),
+          code: inv.code,
+          displayName: 'Marie',
+        );
+        expect(member.uid, 'u2');
+        expect(member.role, Role.caissierInterim);
+        expect(member.status, MemberStatus.active);
+        expect(member.bookIds, ['b1', 'b2']);
+        expect(member.interimFrom, from);
+        expect(member.interimUntil, until);
+        final stored = Member.fromMap(
+          'u2',
+          (await db.doc('workspaces/$id/members/u2').get()).data()!,
+        );
+        expect(stored.displayName, 'Marie');
+        expect(stored.role, Role.caissierInterim);
+        final i = Invite.fromMap(
+          inv.code,
+          (await db.doc('workspaces/$id/invites/${inv.code}').get()).data()!,
+        );
+        expect(i.status, InviteStatus.used);
+        expect(i.claimedByUid, 'u2');
+      },
+    );
+
+    Future<Map<String, Object?>> inviteData(String id, String code) async =>
+        (await db.doc('workspaces/$id/invites/$code').get()).data()!;
+
+    Future<void> expectNoMember(String id, String uid) async => expect(
+      (await db.doc('workspaces/$id/members/$uid').get()).exists,
+      isFalse,
+    );
+
+    test('code inconnu → notFound, aucun membre', () async {
+      final id = await makeWorkspace();
+      await expectLater(
+        repo.claimInvite(
+          workspaceId: id,
+          user: const AuthUser(uid: 'u2', email: 'a@b.cd'),
+          code: 'ZZZZZZZZZZ',
+          displayName: 'X',
+        ),
+        throwsA(
+          isA<InviteInvalid>().having(
+            (e) => e.problem,
+            'problem',
+            InviteProblem.notFound,
+          ),
+        ),
+      );
+      await expectNoMember(id, 'u2');
+    });
+
+    test('second usage → alreadyUsed, aucun second membre', () async {
+      final id = await makeWorkspace();
+      final inv = await repo.createInvite(
+        workspaceId: id,
+        createdByUid: 'dir1',
+        email: 'a@b.cd',
+        role: Role.caissier,
+      );
+      await repo.claimInvite(
+        workspaceId: id,
+        user: const AuthUser(uid: 'u2', email: 'a@b.cd'),
+        code: inv.code,
+        displayName: 'A',
+      );
+      final before = await inviteData(id, inv.code);
+      await expectLater(
+        repo.claimInvite(
+          workspaceId: id,
+          user: const AuthUser(uid: 'u3', email: 'a@b.cd'),
+          code: inv.code,
+          displayName: 'B',
+        ),
+        throwsA(
+          isA<InviteInvalid>().having(
+            (e) => e.problem,
+            'problem',
+            InviteProblem.alreadyUsed,
+          ),
+        ),
+      );
+      await expectNoMember(id, 'u3');
+      expect(await inviteData(id, inv.code), before);
+    });
+
+    test(
+      'autre adresse → wrongEmail, aucun membre, invitation intacte',
+      () async {
+        final id = await makeWorkspace();
+        final inv = await repo.createInvite(
+          workspaceId: id,
+          createdByUid: 'dir1',
+          email: 'a@b.cd',
+          role: Role.caissier,
+        );
+        final before = await inviteData(id, inv.code);
+        await expectLater(
+          repo.claimInvite(
+            workspaceId: id,
+            user: const AuthUser(uid: 'u2', email: 'autre@b.cd'),
+            code: inv.code,
+            displayName: 'X',
+          ),
+          throwsA(
+            isA<InviteInvalid>().having(
+              (e) => e.problem,
+              'problem',
+              InviteProblem.wrongEmail,
+            ),
+          ),
+        );
+        await expectNoMember(id, 'u2');
+        expect(await inviteData(id, inv.code), before);
+        expect(before['status'], 'pending');
+      },
+    );
+  });
+}
