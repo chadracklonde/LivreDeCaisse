@@ -349,14 +349,67 @@ void main() {
     expect(ops.records, isEmpty);
   });
 
+  group('retour après « Enregistrer »', () {
+    testWidgets('date d\'un autre mois : le message la nomme', (tester) async {
+      await openForm(tester);
+      await fill(tester);
+      nextDates = [DateTime(2026, 11, 30)];
+      await tapKey(tester, 'op-date');
+      await tapKey(tester, 'op-save');
+      // Le serveur n'a pas répondu : le message ne parle que du livre.
+      expect(
+        find.text('Entrée du 30/11/2026 ajoutée au livre.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('sortie de demain', (tester) async {
+      await openForm(tester, kind: OpKind.sortie);
+      await fill(tester);
+      nextDates = [DateTime(2026, 12, 22)];
+      await tapKey(tester, 'op-date');
+      await tapKey(tester, 'op-save');
+      expect(
+        find.text('Sortie du 22/12/2026 ajoutée au livre.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('modification déplacée dans un autre mois', (tester) async {
+      nextDates = [DateTime(2026, 11, 30)];
+      await openForm(tester, existing: _op());
+      await tapKey(tester, 'op-date');
+      await tapKey(tester, 'op-save');
+      expect(
+        find.text('Sortie modifiée, datée du 30/11/2026.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('modification sans changement : aucun message', (tester) async {
+      await openForm(tester, existing: _op());
+      await tapKey(tester, 'op-save');
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('annulation : aucun message', (tester) async {
+      await openForm(tester);
+      await tapKey(tester, 'op-cancel');
+      expect(find.byType(SnackBar), findsNothing);
+    });
+  });
+
   group('échec tardif', () {
+    const added = 'Entrée du 21/12/2026 ajoutée au livre.';
+    const label = 'Entrée « Vente de spots » de 10,00 \$ : ';
+
     Future<void> failWith(WidgetTester tester, Object error) async {
       final answer = Completer<void>();
       ops.result = () => answer.future;
       await openForm(tester);
       await fill(tester);
       await tapKey(tester, 'op-save');
-      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text(added), findsOneWidget);
       answer.completeError(error);
       await tester.pumpAndSettle();
     }
@@ -366,13 +419,21 @@ void main() {
 
     testWidgets('OperationException : son message', (tester) async {
       await failWith(tester, const OperationException('Motif précis.'));
-      expect(find.text('Motif précis.'), findsOneWidget);
+      expect(
+        find.text("${label}motif précis. L'opération n'a pas été enregistrée."),
+        findsOneWidget,
+      );
+      // L'échec a remplacé la confirmation.
+      expect(find.text(added), findsNothing);
     });
 
     testWidgets('droit refusé', (tester) async {
       await failWith(tester, fb('permission-denied'));
       expect(
-        find.text('Action refusée. Vérifiez vos droits sur ce livre.'),
+        find.text(
+          '${label}action refusée. Vérifiez vos droits sur ce livre. '
+          "L'opération n'a pas été enregistrée.",
+        ),
         findsOneWidget,
       );
     });
@@ -381,7 +442,7 @@ void main() {
       await failWith(tester, fb('unavailable'));
       expect(
         find.text(
-          "Connexion indisponible : l'opération n'a pas été enregistrée. "
+          "${label}connexion indisponible : l'opération n'a pas été enregistrée. "
           'Réessayez au retour du réseau.',
         ),
         findsOneWidget,
@@ -391,7 +452,51 @@ void main() {
     testWidgets('autre erreur : message général', (tester) async {
       await failWith(tester, StateError('boom'));
       expect(
-        find.text("L'opération n'a pas été enregistrée. Réessayez."),
+        find.text("${label}l'opération n'a pas été enregistrée. Réessayez."),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('deux échecs ensemble : chacun est montré', (tester) async {
+      final answers = [Completer<void>(), Completer<void>()];
+      final pending = [...answers];
+      ops.result = () => pending.removeAt(0).future;
+      await openForm(tester);
+      await fill(tester);
+      await tapKey(tester, 'op-save');
+      await tester.tap(find.text('ouvrir'));
+      await tester.pumpAndSettle();
+      await fill(tester, amount: '20');
+      await tapKey(tester, 'op-save');
+      // Les confirmations sont passées, le réseau revient plus tard.
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+      }
+      expect(find.byType(SnackBar), findsNothing);
+      for (final a in answers) {
+        a.completeError(fb('permission-denied'));
+      }
+      await tester.pumpAndSettle();
+      expect(find.textContaining('de 10,00 \$ : action'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('de 20,00 \$ : action'), findsOneWidget);
+    });
+
+    testWidgets('modification : nomme l\'opération d\'avant', (tester) async {
+      ops.result = () async => throw const OperationException(
+        'Cette opération a été modifiée entre-temps. Rouvrez-la et '
+        'recommencez.',
+      );
+      await openForm(tester, existing: _op());
+      await tester.enterText(k('op-title'), 'Autre');
+      await tapKey(tester, 'op-save');
+      expect(
+        find.text(
+          'Sortie « Carburant » de 1\u202f250,50 FC : cette opération a été '
+          'modifiée entre-temps. Rouvrez-la et recommencez.',
+        ),
         findsOneWidget,
       );
     });
@@ -430,6 +535,75 @@ void main() {
       expect(received, raw);
       await tapKey(tester, 'op-save');
       expect(ops.records.single.photo, small);
+    });
+
+    testWidgets('choix en cours : Enregistrer et photo inactifs', (
+      tester,
+    ) async {
+      const wait = 'Réduction de la photo…';
+      var pick = Completer<Uint8List?>();
+      await openForm(
+        tester,
+        pickImage: () => pick.future,
+        compress: (_) async => small,
+      );
+      await fill(tester);
+
+      void expectBusy(bool busy) {
+        expect(find.text(wait), busy ? findsOneWidget : findsNothing);
+        for (final onPressed in [
+          tester.widget<FilledButton>(k('op-save')).onPressed,
+          tester.widget<OutlinedButton>(k('op-photo')).onPressed,
+        ]) {
+          expect(onPressed, busy ? isNull : isNotNull);
+        }
+        expect(tester.widget<TextButton>(k('op-cancel')).onPressed, isNotNull);
+      }
+
+      Future<void> start() async {
+        pick = Completer<Uint8List?>();
+        await tester.ensureVisible(k('op-photo'));
+        await tester.pump();
+        await tester.tap(k('op-photo'));
+        await tester.pump();
+        expectBusy(true);
+        await tester.tap(k('op-save'), warnIfMissed: false);
+        await tester.pump();
+        expect(ops.records, isEmpty);
+      }
+
+      await start();
+      pick.complete(null); // annulé
+      await tester.pumpAndSettle();
+      expectBusy(false);
+
+      await start();
+      pick.completeError(StateError('boom'));
+      await tester.pumpAndSettle();
+      expectBusy(false);
+      expect(find.text("Impossible d'ouvrir cette image."), findsOneWidget);
+
+      await start();
+      pick.complete(raw);
+      await tester.pumpAndSettle();
+      expectBusy(false);
+      await tapKey(tester, 'op-save');
+      expect(ops.records.single.photo, small);
+    });
+
+    testWidgets('Annuler reste possible pendant le choix', (tester) async {
+      final pick = Completer<Uint8List?>();
+      await openForm(tester, pickImage: () => pick.future);
+      await tester.ensureVisible(k('op-photo'));
+      await tester.tap(k('op-photo'));
+      await tester.pump();
+      await tester.tap(k('op-cancel'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      pick.complete(raw);
+      await tester.pumpAndSettle();
+      expect(k('op-save'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('illisible : message, formulaire ouvert, rien d\'écrit', (

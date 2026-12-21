@@ -273,6 +273,7 @@ class _BookPageState extends State<BookPage> {
         reportOperationFailure(
           repository.delete(workspaceId, me, op),
           messenger,
+          label: operationLabel(op.kind, op.title, op.amountCents, op.currency),
           done: 'supprimée',
         );
       });

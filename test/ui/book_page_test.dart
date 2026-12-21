@@ -560,14 +560,16 @@ void main() {
       for (final (error, message) in [
         (
           const OperationException('Cette opération est déjà supprimée.'),
-          'Cette opération est déjà supprimée.',
+          'Entrée « Titre a » de 10,00 \$ : cette opération est déjà '
+              'supprimée.',
         ),
         (
           FirebaseException(
             plugin: 'cloud_firestore',
             code: 'permission-denied',
           ),
-          'Action refusée. Vérifiez vos droits sur ce livre.',
+          'Entrée « Titre a » de 10,00 \$ : action refusée. Vérifiez vos '
+              "droits sur ce livre. L'opération n'a pas été supprimée.",
         ),
       ]) {
         ops.result = () async => throw error;

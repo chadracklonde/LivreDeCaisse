@@ -66,24 +66,49 @@ String formatDay(DateTime d) {
 /// Une écriture en attente de réseau ne passe pas par ici : son futur reste
 /// simplement en suspens. Une erreur signifie toujours que rien n'est envoyé.
 String operationErrorMessage(Object error, {required String done}) {
-  if (error is OperationException) return error.messageFr;
+  final notDone = "L'opération n'a pas été $done.";
+  if (error is OperationException) {
+    // À la modification et à la suppression, le motif suffit : « déjà
+    // supprimée… n'a pas été supprimée » se contredirait.
+    return done == 'enregistrée'
+        ? '${error.messageFr} $notDone'
+        : error.messageFr;
+  }
   if (error is FirebaseException) {
     switch (error.code) {
       case 'permission-denied':
-        return 'Action refusée. Vérifiez vos droits sur ce livre.';
+        return 'Action refusée. Vérifiez vos droits sur ce livre. $notDone';
       case 'unavailable':
         return "Connexion indisponible : l'opération n'a pas été $done. "
             'Réessayez au retour du réseau.';
     }
   }
-  return "L'opération n'a pas été $done. Réessayez.";
+  return '$notDone Réessayez.';
 }
 
+String _kindLabel(OpKind kind) => switch (kind) {
+  OpKind.entree => 'Entrée',
+  OpKind.sortie => 'Sortie',
+};
+
+/// Nomme une opération dans un message : `Entrée « Loyer » de 120,00 $`.
+String operationLabel(
+  OpKind kind,
+  String title,
+  int amountCents,
+  Currency currency,
+) => '${_kindLabel(kind)} « $title » de ${formatMoney(amountCents, currency)}';
+
+/// Nombre d'échecs affichés ou en file, par messager.
+final _failures = Expando<int>();
+
 /// Laisse partir une écriture sans l'attendre (hors ligne, elle ne répond
-/// qu'au retour du réseau) et signale un échec tardif par [messenger].
+/// qu'au retour du réseau) et signale un échec tardif par [messenger], en
+/// nommant l'opération ([label]).
 void reportOperationFailure(
   Future<void> pending,
   ScaffoldMessengerState? messenger, {
+  required String label,
   required String done,
 }) {
   unawaited(
@@ -91,16 +116,37 @@ void reportOperationFailure(
       (_) {},
       onError: (Object error) {
         if (messenger == null || !messenger.mounted) return;
-        messenger.showSnackBar(
+        final before = _failures[messenger] ?? 0;
+        // Remplace une confirmation, jamais un autre échec : au retour du
+        // réseau, plusieurs refus arrivent ensemble et chacun doit être lu.
+        if (before == 0) messenger.hideCurrentSnackBar();
+        _failures[messenger] = before + 1;
+        final reason = operationErrorMessage(error, done: done);
+        final shown = messenger.showSnackBar(
           SnackBar(
-            content: Text(operationErrorMessage(error, done: done)),
+            content: Text(
+              '$label : ${reason[0].toLowerCase()}${reason.substring(1)}',
+            ),
             // De l'argent n'a pas été enregistré : on laisse le temps de lire.
             duration: const Duration(seconds: 10),
             showCloseIcon: true,
           ),
         );
+        shown.closed.then((_) {
+          _failures[messenger] = _failures[messenger]! - 1;
+        });
       },
     ),
+  );
+}
+
+/// Confirme ce qui vient d'être ajouté au livre de cet appareil. La date est
+/// nommée : l'opération peut tomber hors du mois affiché, et une saisie qui
+/// semble perdue serait refaite.
+void _confirm(ScaffoldMessengerState? messenger, String text) {
+  if (messenger == null || !messenger.mounted) return;
+  messenger.showSnackBar(
+    SnackBar(content: Text(text), duration: const Duration(seconds: 3)),
   );
 }
 
@@ -166,34 +212,61 @@ Future<void> showOperationForm(
   if (draft == null) return;
 
   if (existing == null) {
-    reportOperationFailure(
-      operations.record(
-        workspaceId,
-        me,
-        bookId: book.id,
-        kind: kind,
-        title: draft.title,
-        currency: draft.currency,
-        amountCents: draft.amountCents,
-        rateX100: rateX100,
-        date: draft.date,
-        categoryId: draft.categoryId,
-        note: draft.note,
-        photo: draft.photo,
-      ),
+    final pending = operations.record(
+      workspaceId,
+      me,
+      bookId: book.id,
+      kind: kind,
+      title: draft.title,
+      currency: draft.currency,
+      amountCents: draft.amountCents,
+      rateX100: rateX100,
+      date: draft.date,
+      categoryId: draft.categoryId,
+      note: draft.note,
+      photo: draft.photo,
+    );
+    _confirm(
       messenger,
+      '${_kindLabel(kind)} du ${formatDay(draft.date)} ajoutée au livre.',
+    );
+    reportOperationFailure(
+      pending,
+      messenger,
+      label: operationLabel(
+        kind,
+        draft.title,
+        draft.amountCents,
+        draft.currency,
+      ),
       done: 'enregistrée',
     );
   } else {
+    final after = _edited(existing, draft);
+    final pending = operations.edit(
+      workspaceId,
+      me,
+      before: existing,
+      after: after,
+      newPhoto: draft.photo,
+    );
+    // Sans changement, le dépôt n'écrit rien : rien à confirmer.
+    if (draft.photo != null || !mapEquals(existing.toMap(), after.toMap())) {
+      _confirm(
+        messenger,
+        '${_kindLabel(existing.kind)} modifiée, datée du '
+        '${formatDay(draft.date)}.',
+      );
+    }
     reportOperationFailure(
-      operations.edit(
-        workspaceId,
-        me,
-        before: existing,
-        after: _edited(existing, draft),
-        newPhoto: draft.photo,
-      ),
+      pending,
       messenger,
+      label: operationLabel(
+        existing.kind,
+        existing.title,
+        existing.amountCents,
+        existing.currency,
+      ),
       done: 'modifiée',
     );
   }
@@ -275,7 +348,10 @@ class _OperationFormState extends State<_OperationForm> {
 
   Uint8List? _photo;
   String? _photoError;
-  bool _reducing = false;
+
+  /// Du choix de la photo à la fin de sa réduction : enregistrer entre-temps
+  /// la perdrait.
+  bool _photoBusy = false;
 
   /// Fermeture demandée : un second appui ne ferme ni n'enregistre plus rien.
   bool _closing = false;
@@ -325,19 +401,25 @@ class _OperationFormState extends State<_OperationForm> {
   }
 
   Future<void> _choosePhoto() async {
-    if (_reducing) return;
+    if (_photoBusy) return;
+    setState(() => _photoBusy = true);
     Uint8List? bytes;
     try {
       bytes = await widget.pickImage();
     } catch (_) {
-      if (mounted) setState(() => _photoError = _msgPickFailed);
+      if (!mounted) return;
+      setState(() {
+        _photoBusy = false;
+        _photoError = _msgPickFailed;
+      });
       return;
     }
-    if (bytes == null || !mounted || _reducing) return;
-    setState(() {
-      _reducing = true;
-      _photoError = null;
-    });
+    if (!mounted) return;
+    if (bytes == null) {
+      setState(() => _photoBusy = false);
+      return;
+    }
+    setState(() => _photoError = null);
     // L'attente doit être à l'écran avant la réduction : sur le web, celle-ci
     // bloque l'interface.
     await WidgetsBinding.instance.endOfFrame;
@@ -353,7 +435,7 @@ class _OperationFormState extends State<_OperationForm> {
     }
     if (!mounted) return;
     setState(() {
-      _reducing = false;
+      _photoBusy = false;
       _photoError = error;
       if (reduced != null) _photo = reduced;
     });
@@ -366,7 +448,7 @@ class _OperationFormState extends State<_OperationForm> {
   }
 
   void _submit() {
-    if (_closing || _reducing) return;
+    if (_closing || _photoBusy) return;
     final invalid = _formKey.currentState!.validateGranularly();
     final target = invalid.isNotEmpty
         ? invalid.first.context
@@ -443,7 +525,7 @@ class _OperationFormState extends State<_OperationForm> {
                     FilledButton(
                       key: const Key('op-save'),
                       style: minButton,
-                      onPressed: _reducing ? null : _submit,
+                      onPressed: _photoBusy ? null : _submit,
                       child: const Text('Enregistrer'),
                     ),
                   ],
@@ -586,7 +668,7 @@ class _OperationFormState extends State<_OperationForm> {
             style: const ButtonStyle(
               minimumSize: WidgetStatePropertyAll(Size(64, 48)),
             ),
-            onPressed: _reducing ? null : _choosePhoto,
+            onPressed: _photoBusy ? null : _choosePhoto,
             icon: const Icon(Icons.attach_file),
             label: Text(attached ? 'Remplacer la photo' : 'Joindre une photo'),
           ),
@@ -602,12 +684,14 @@ class _OperationFormState extends State<_OperationForm> {
               tooltip: 'Retirer la photo choisie',
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               icon: const Icon(Icons.close),
-              onPressed: _reducing ? null : () => setState(() => _photo = null),
+              onPressed: _photoBusy
+                  ? null
+                  : () => setState(() => _photo = null),
             ),
           ],
         ],
       ),
-      if (_reducing)
+      if (_photoBusy)
         Padding(
           padding: const EdgeInsets.only(top: 8),
           child: Semantics(
