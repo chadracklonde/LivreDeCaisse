@@ -1,0 +1,376 @@
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../data/book_repository.dart';
+import '../data/rate_repository.dart';
+import '../domain/book.dart';
+import '../domain/exchange_rate.dart';
+import '../domain/member.dart';
+import '../domain/money.dart';
+import '../domain/permission.dart';
+import '../domain/role.dart';
+import 'book_form.dart';
+
+/// Clé de `shared_preferences` pour la devise d'affichage du consolidé.
+const String displayCurrencyKey = 'displayCurrency';
+
+const _msgNoBook =
+    'Aucun livre ne vous est ouvert. Demandez au Directeur de vous en ouvrir un.';
+const _msgNoBookDirector =
+    'Aucun livre pour le moment. Créez le premier avec « Nouveau livre ».';
+const _msgNoRate = 'Taux du jour non fixé';
+const _msgLoadError = 'Impossible de charger les livres. Réessayez.';
+
+/// Accueil : livres visibles du membre et solde consolidé.
+class BooksPage extends StatefulWidget {
+  const BooksPage({
+    required this.me,
+    required this.workspaceId,
+    required this.books,
+    required this.rates,
+    required this.onOpenBook,
+    this.now = DateTime.now,
+    super.key,
+  });
+
+  final Member me;
+  final String workspaceId;
+  final BookRepository books;
+  final RateRepository rates;
+  final void Function(Book) onOpenBook;
+  final DateTime Function() now;
+
+  @override
+  State<BooksPage> createState() => _BooksPageState();
+}
+
+class _BooksPageState extends State<BooksPage> {
+  late Stream<List<Book>> _books;
+  late Stream<ExchangeRate?> _rate;
+  Currency _display = Currency.usd;
+  bool _showArchived = false;
+
+  bool get _isDirector => widget.me.role == Role.directeur;
+
+  void _subscribeBooks() {
+    _books = widget.books.watchBooks(widget.workspaceId, widget.me);
+  }
+
+  void _subscribeRate() {
+    _rate = widget.rates.watchCurrent(widget.workspaceId);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _subscribeBooks();
+    _subscribeRate();
+    _loadCurrency();
+  }
+
+  Future<void> _loadCurrency() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final code = prefs.getString(displayCurrencyKey);
+      if (code == null || !mounted) return;
+      final c = Currency.values.where((c) => c.code == code);
+      if (c.isNotEmpty && c.first != _display) {
+        setState(() => _display = c.first);
+      }
+    } catch (_) {
+      // Préférence illisible : on garde les dollars.
+    }
+  }
+
+  Future<void> _setCurrency(Currency c) async {
+    setState(() => _display = c);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(displayCurrencyKey, c.code);
+    } catch (_) {
+      // Mémorisation impossible : le choix reste valable pour cet écran.
+    }
+  }
+
+  @override
+  void didUpdateWidget(BooksPage old) {
+    super.didUpdateWidget(old);
+    // `watchBooks` prend un instantané du membre : on se réabonne dès que
+    // son rôle ou ses livres changent.
+    if (old.books != widget.books ||
+        old.workspaceId != widget.workspaceId ||
+        old.me.uid != widget.me.uid ||
+        old.me.role != widget.me.role ||
+        !listEquals(old.me.bookIds, widget.me.bookIds)) {
+      _subscribeBooks();
+    }
+    if (old.rates != widget.rates || old.workspaceId != widget.workspaceId) {
+      _subscribeRate();
+    }
+  }
+
+  bool get _canManage => widget.me.can(Permission.manageBooks, widget.now());
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: StreamBuilder<List<Book>>(
+          stream: _books,
+          builder: (context, snap) {
+            if (snap.hasError) {
+              return const _Message(_msgLoadError);
+            }
+            final all = snap.data;
+            if (all == null) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final shown = [
+              for (final b in all)
+                if (!b.archived || (_isDirector && _showArchived)) b,
+            ];
+            return _content(context, shown);
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _content(BuildContext context, List<Book> shown) {
+    final canManage = _canManage;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _Consolidated(
+          rate: _rate,
+          books: shown,
+          display: _display,
+          onCurrency: _setCurrency,
+        ),
+        const SizedBox(height: 8),
+        if (_isDirector)
+          SwitchListTile(
+            key: const Key('show-archived'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Afficher les archivés'),
+            value: _showArchived,
+            onChanged: (v) => setState(() => _showArchived = v),
+          ),
+        if (canManage)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.icon(
+              key: const Key('new-book'),
+              style: const ButtonStyle(
+                minimumSize: WidgetStatePropertyAll(Size(48, 48)),
+              ),
+              onPressed: () => showBookForm(
+                context,
+                books: widget.books,
+                workspaceId: widget.workspaceId,
+                me: widget.me,
+              ),
+              icon: const Icon(Icons.add),
+              label: const Text('Nouveau livre'),
+            ),
+          ),
+        const SizedBox(height: 8),
+        if (shown.isEmpty)
+          _Message(_isDirector ? _msgNoBookDirector : _msgNoBook)
+        else
+          for (final b in shown)
+            _BookTile(
+              book: b,
+              onTap: () => widget.onOpenBook(b),
+              onEdit: canManage
+                  ? () => showBookForm(
+                      context,
+                      existing: b,
+                      books: widget.books,
+                      workspaceId: widget.workspaceId,
+                      me: widget.me,
+                    )
+                  : null,
+            ),
+      ],
+    );
+  }
+}
+
+class _Message extends StatelessWidget {
+  const _Message(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(24),
+    child: Center(
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.bodyLarge,
+      ),
+    ),
+  );
+}
+
+/// Carte du solde consolidé des seuls livres affichés.
+class _Consolidated extends StatelessWidget {
+  const _Consolidated({
+    required this.rate,
+    required this.books,
+    required this.display,
+    required this.onCurrency,
+  });
+
+  final Stream<ExchangeRate?> rate;
+  final List<Book> books;
+  final Currency display;
+  final ValueChanged<Currency> onCurrency;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    var usd = 0, cdf = 0;
+    for (final b in books) {
+      usd += b.balanceUsdCents;
+      cdf += b.balanceCdfCents;
+    }
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: StreamBuilder<ExchangeRate?>(
+          stream: rate,
+          builder: (context, snap) {
+            final waiting =
+                snap.connectionState == ConnectionState.waiting &&
+                !snap.hasData &&
+                !snap.hasError;
+            final r = snap.data;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Solde consolidé', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 8),
+                if (waiting)
+                  const SizedBox(height: 40)
+                else if (r != null)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      formatMoney(
+                        consolidateCents(
+                          usdCents: usd,
+                          cdfCents: cdf,
+                          into: display,
+                          rateX100: r.rateX100,
+                        ),
+                        display,
+                      ),
+                      key: const Key('consolidated-total'),
+                      style: theme.textTheme.headlineMedium,
+                    ),
+                  )
+                else ...[
+                  Text(
+                    formatMoney(usd, Currency.usd),
+                    key: const Key('consolidated-usd'),
+                    style: theme.textTheme.headlineSmall,
+                  ),
+                  Text(
+                    formatMoney(cdf, Currency.cdf),
+                    key: const Key('consolidated-cdf'),
+                    style: theme.textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _msgNoRate,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('Afficher en', style: theme.textTheme.bodyMedium),
+                    for (final c in Currency.values)
+                      SizedBox(
+                        key: Key('currency-${c.name}'),
+                        height: 48,
+                        child: Center(
+                          child: ChoiceChip(
+                            label: Text(c.code),
+                            selected: display == c,
+                            onSelected: (_) => onCurrency(c),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _BookTile extends StatelessWidget {
+  const _BookTile({required this.book, required this.onTap, this.onEdit});
+
+  final Book book;
+  final VoidCallback onTap;
+  final VoidCallback? onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = Color(book.color);
+    final onColor =
+        ThemeData.estimateBrightnessForColor(color) == Brightness.dark
+        ? const Color(0xFFFFFFFF)
+        : const Color(0xFF000000);
+    final usd = formatMoney(book.balanceUsdCents, Currency.usd);
+    final cdf = formatMoney(book.balanceCdfCents, Currency.cdf);
+    return Card(
+      child: ListTile(
+        key: Key('book-${book.id}'),
+        minVerticalPadding: 8,
+        onTap: onTap,
+        leading: CircleAvatar(
+          backgroundColor: color,
+          child: Icon(Icons.menu_book, color: onColor),
+        ),
+        title: Text(book.name),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              book.archived
+                  ? '${book.type.labelFr} · archivé'
+                  : book.type.labelFr,
+              style: theme.textTheme.bodySmall,
+            ),
+            Text(usd),
+            Text(cdf),
+          ],
+        ),
+        trailing: onEdit == null
+            ? null
+            : IconButton(
+                key: Key('edit-${book.id}'),
+                tooltip: 'Modifier le livre ${book.name}',
+                icon: const Icon(Icons.edit),
+                onPressed: onEdit,
+              ),
+      ),
+    );
+  }
+}
