@@ -4,15 +4,18 @@ import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/permission.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 
-Member interim({MemberStatus status = MemberStatus.active, Role role = Role.caissierInterim}) => Member(
-      uid: 'u1',
-      displayName: 'Awa',
-      email: 'awa@example.com',
-      role: role,
-      status: status,
-      interimFrom: DateTime.utc(2026, 12, 21),
-      interimUntil: DateTime.utc(2026, 12, 28),
-    );
+Member interim({
+  MemberStatus status = MemberStatus.active,
+  Role role = Role.caissierInterim,
+}) => Member(
+  uid: 'u1',
+  displayName: 'Awa',
+  email: 'awa@example.com',
+  role: role,
+  status: status,
+  interimFrom: DateTime.utc(2026, 12, 21),
+  interimUntil: DateTime.utc(2026, 12, 28),
+);
 
 void main() {
   final from = DateTime.utc(2026, 12, 21);
@@ -28,7 +31,11 @@ void main() {
   });
 
   test('autre rôle : intérim toujours vrai', () {
-    expect(interim(role: Role.caissier).interimActiveAt(until.add(const Duration(days: 99))), isTrue);
+    expect(
+      interim(role: Role.caissier)
+          .interimActiveAt(until.add(const Duration(days: 99))),
+      isTrue,
+    );
   });
 
   test('membre révoqué : aucun droit', () {
@@ -42,15 +49,25 @@ void main() {
     final m = interim();
     final now = until;
     for (final p in Permission.values) {
-      expect(m.can(p, now), p == Permission.viewBooks || p == Permission.useWeb, reason: p.name);
+      expect(
+        m.can(p, now),
+        p == Permission.viewBooks || p == Permission.useWeb,
+        reason: p.name,
+      );
     }
     expect(m.can(Permission.recordCash, from), isTrue);
   });
 
   test('aller-retour Member', () {
     final m = Member(
-      uid: 'u1', displayName: 'Awa', email: 'a@b.cd', role: Role.caissierInterim,
-      status: MemberStatus.active, interimFrom: from, interimUntil: until, bookIds: const ['b1', 'b2'],
+      uid: 'u1',
+      displayName: 'Awa',
+      email: 'a@b.cd',
+      role: Role.caissierInterim,
+      status: MemberStatus.active,
+      interimFrom: from,
+      interimUntil: until,
+      bookIds: const ['b1', 'b2'],
     );
     final back = Member.fromMap('u1', m.toMap());
     expect(back.toMap(), m.toMap());
@@ -58,8 +75,14 @@ void main() {
     expect(back.interimFrom!.isUtc, isTrue);
     expect(back.phone, isNull);
     expect(back.bookIds, ['b1', 'b2']);
-    final p = Member(uid: 'u2', displayName: 'B', email: 'b@b.cd', phone: '+243812345678',
-        role: Role.caissier, status: MemberStatus.revoked);
+    final p = Member(
+      uid: 'u2',
+      displayName: 'B',
+      email: 'b@b.cd',
+      phone: '+243812345678',
+      role: Role.caissier,
+      status: MemberStatus.revoked,
+    );
     final pb = Member.fromMap('u2', p.toMap());
     expect(pb.phone, '+243812345678');
     expect(pb.status, MemberStatus.revoked);
@@ -68,8 +91,14 @@ void main() {
 
   test('aller-retour Invite', () {
     final i = Invite(
-      code: 'C1', email: 'a@b.cd', createdByUid: 'dir', role: Role.caissierInterim,
-      status: InviteStatus.used, bookIds: const ['b1'], interimFrom: from, interimUntil: until,
+      code: 'C1',
+      email: 'a@b.cd',
+      createdByUid: 'dir',
+      role: Role.caissierInterim,
+      status: InviteStatus.used,
+      bookIds: const ['b1'],
+      interimFrom: from,
+      interimUntil: until,
       claimedByUid: 'u9',
     );
     final back = Invite.fromMap('C1', i.toMap());
@@ -79,7 +108,15 @@ void main() {
     expect(back.status, InviteStatus.used);
     expect(back.interimUntil, until);
     expect(back.claimedByUid, 'u9');
-    final pend = Invite.fromMap('C2', Invite(code: 'C2', email: 'x@y.z', createdByUid: 'd', role: Role.caissier).toMap());
+    final pend = Invite.fromMap(
+      'C2',
+      Invite(
+        code: 'C2',
+        email: 'x@y.z',
+        createdByUid: 'd',
+        role: Role.caissier,
+      ).toMap(),
+    );
     expect(pend.status, InviteStatus.pending);
     expect(pend.claimedByUid, isNull);
     expect(pend.interimFrom, isNull);
