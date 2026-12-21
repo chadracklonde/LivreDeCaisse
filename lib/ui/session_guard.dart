@@ -1,0 +1,159 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../data/auth_service.dart';
+import '../data/member_session.dart';
+import '../domain/member.dart';
+
+enum _Phase { waiting, active, ending, noMember }
+
+/// Ne montre `child` que pour un membre actif. Un membre révoqué voit son
+/// cache local effacé puis est déconnecté (une seule fois).
+/// Limite hors ligne : la révocation n'est vue qu'à la prochaine synchronisation.
+class SessionGuard extends StatefulWidget {
+  const SessionGuard({
+    required this.session,
+    required this.auth,
+    required this.wipe,
+    required this.workspaceId,
+    required this.user,
+    required this.child,
+    super.key,
+  });
+
+  final MemberSession session;
+  final AuthService auth;
+  final LocalWipe wipe;
+  final String workspaceId;
+  final AuthUser user;
+  final Widget Function(Member) child;
+
+  @override
+  State<SessionGuard> createState() => _SessionGuardState();
+}
+
+class _SessionGuardState extends State<SessionGuard> {
+  StreamSubscription<Member?>? _sub;
+  _Phase _phase = _Phase.waiting;
+  Member? _member;
+  bool _endStarted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _subscribe();
+  }
+
+  @override
+  void didUpdateWidget(SessionGuard old) {
+    super.didUpdateWidget(old);
+    if (old.session != widget.session ||
+        old.workspaceId != widget.workspaceId ||
+        old.user.uid != widget.user.uid) {
+      _sub?.cancel();
+      _phase = _Phase.waiting;
+      _member = null;
+      _endStarted = false;
+      _subscribe();
+    }
+  }
+
+  void _subscribe() {
+    _sub = widget.session
+        .watchMember(widget.workspaceId, widget.user.uid)
+        .listen(_onMember, onError: _onError);
+  }
+
+  void _onError(Object error) {
+    // Erreur de lecture : on reste neutre, sans rien effacer.
+    if (!mounted || _phase == _Phase.ending) return;
+    setState(() {
+      _phase = _Phase.waiting;
+      _member = null;
+    });
+  }
+
+  void _onMember(Member? member) {
+    if (!mounted) return;
+    if (member == null) {
+      if (_phase == _Phase.ending) return;
+      setState(() {
+        _phase = _Phase.noMember;
+        _member = null;
+      });
+    } else if (member.status == MemberStatus.active) {
+      if (_phase == _Phase.ending) return;
+      setState(() {
+        _phase = _Phase.active;
+        _member = member;
+      });
+    } else {
+      setState(() {
+        _phase = _Phase.ending;
+        _member = null;
+      });
+      if (!_endStarted) {
+        _endStarted = true;
+        _endSession();
+      }
+    }
+  }
+
+  Future<void> _endSession() async {
+    final wipe = widget.wipe;
+    final auth = widget.auth;
+    try {
+      await wipe.wipe();
+    } catch (_) {
+      // L'échec de l'effacement ne doit pas empêcher la déconnexion.
+    }
+    try {
+      await auth.signOut();
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    switch (_phase) {
+      case _Phase.waiting:
+        return const Center(child: CircularProgressIndicator());
+      case _Phase.active:
+        return widget.child(_member!);
+      case _Phase.ending:
+        return const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 16),
+              Text('Fin de session…'),
+            ],
+          ),
+        );
+      case _Phase.noMember:
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Votre accès n\'a pas encore été accordé.'),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: widget.auth.signOut,
+                  child: const Text('Se déconnecter'),
+                ),
+              ],
+            ),
+          ),
+        );
+    }
+  }
+}
