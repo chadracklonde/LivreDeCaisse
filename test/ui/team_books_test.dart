@@ -8,11 +8,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/book_repository.dart';
+import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/team_repository.dart';
 import 'package:livre_de_caisse/data/workspace_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/ui/offline_notice.dart';
 import 'package:livre_de_caisse/ui/team_page.dart';
 
 const _ws = 'w1';
@@ -44,10 +46,12 @@ class _Books extends BookRepository {
   Completer<void>? gate;
   Object? failure;
   Stream<List<Book>>? booksStream;
+  bool fromCache = false;
 
   @override
-  Stream<List<Book>> watchBooks(String ws, Member me) =>
-      booksStream ?? super.watchBooks(ws, me);
+  Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) =>
+      booksStream?.map((l) => Loaded(l, fromCache: fromCache)) ??
+      super.watchBooksLoaded(ws, me);
 
   @override
   Future<void> setAccess(
@@ -408,6 +412,18 @@ void main() {
           .onPressed,
       isNull,
     );
+  });
+
+  testWidgets('liste vide du cache : ne dit pas « aucun livre créé »', (
+    tester,
+  ) async {
+    books
+      ..booksStream = Stream.value(const <Book>[])
+      ..fromCache = true;
+    await pumpPage(tester);
+    await openSheet(tester, 'awa');
+    expect(find.textContaining("Aucun livre n'a encore"), findsNothing);
+    expect(find.text(msgNotReceived), findsOneWidget);
   });
 
   testWidgets('chargement puis erreur de la liste des livres', (tester) async {

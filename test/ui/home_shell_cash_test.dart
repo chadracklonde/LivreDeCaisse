@@ -10,6 +10,7 @@ import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/auth_service.dart';
 import 'package:livre_de_caisse/data/book_repository.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
+import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/member_session.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
@@ -52,21 +53,27 @@ class _Books extends BookRepository {
   _Books(super.db, super.audit, {super.pending});
   int watches = 0;
 
+  /// Réponse imposée, au lieu de la base.
+  Stream<Loaded<List<Book>>> Function()? answer;
+
   @override
-  Stream<List<Book>> watchBooks(String ws, Member me) {
+  Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) {
     watches++;
-    return super.watchBooks(ws, me);
+    return answer?.call() ?? super.watchBooksLoaded(ws, me);
   }
 }
 
 class _Rates extends RateRepository {
   _Rates(super.db, super.audit, {super.pending});
   int watches = 0;
+  bool fromCache = false;
 
   @override
-  Stream<ExchangeRate?> watchCurrent(String ws) {
+  Stream<Loaded<ExchangeRate?>> watchCurrentLoaded(String ws) {
     watches++;
-    return super.watchCurrent(ws);
+    return super
+        .watchCurrentLoaded(ws)
+        .map((l) => Loaded(l.value, fromCache: fromCache));
   }
 }
 
@@ -449,6 +456,28 @@ void main() {
       );
     });
 
+    testWidgets('livre absent du cache : la page attend le serveur', (
+      tester,
+    ) async {
+      final answers = <StreamController<Loaded<List<Book>>>>[];
+      await pumpApp(tester, user: _cai);
+      books.answer = () {
+        final c = StreamController<Loaded<List<Book>>>();
+        answers.add(c);
+        return c.stream;
+      };
+      await openBook(tester, 'b1');
+      answers.last.add(const Loaded([], fromCache: true, incomplete: true));
+      await tester.pumpAndSettle();
+      expect(find.byType(BookPage), findsOneWidget);
+      answers.last.add(const Loaded([]));
+      await tester.pumpAndSettle();
+      expect(find.byType(BookPage), findsNothing);
+      for (final c in answers) {
+        unawaited(c.close());
+      }
+    });
+
     testWidgets('membre révoqué pendant une saisie : écran du plan 1', (
       tester,
     ) async {
@@ -537,6 +566,25 @@ void main() {
           expect(tester.takeException(), isNull);
         });
       }
+    }
+  });
+
+  testWidgets('données du cache, petits écrans : aucun débordement', (
+    tester,
+  ) async {
+    await putBook('b1', 'Caisse principale de la radio');
+    await putRate();
+    rates.fromCache = true;
+    for (final size in [_phone, const Size(740, 320)]) {
+      await pumpApp(
+        tester,
+        size: size,
+        textScale: 1.5,
+        link: LinkState.offline,
+      );
+      expect(find.textContaining('données de cet appareil'), findsOneWidget);
+      await openBook(tester, 'b1');
+      expect(tester.takeException(), isNull);
     }
   });
 

@@ -7,6 +7,7 @@ import '../domain/book.dart';
 import '../domain/member.dart';
 import '../domain/role.dart';
 import 'audit_log.dart';
+import 'loaded.dart';
 import 'pending_writes.dart';
 import 'team_repository.dart';
 
@@ -34,49 +35,66 @@ class BookRepository {
   /// Livres visibles de `me`. Le Directeur lit la collection ; les autres
   /// lisent chaque livre de leur liste par son identifiant (une règle de
   /// liste ne peut pas filtrer). Un livre absent ou refusé est ignoré.
-  Stream<List<Book>> watchBooks(String ws, Member me) {
+  Stream<List<Book>> watchBooks(String ws, Member me) =>
+      watchBooksLoaded(ws, me).map((l) => l.value);
+
+  /// Comme [watchBooks], en disant si la liste vient du cache. Un livre de la
+  /// liste du membre absent du cache est inconnu, pas inexistant : le résultat
+  /// est alors `incomplete`.
+  Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) {
     if (me.role == Role.directeur) {
-      return _books(ws).snapshots().map((snap) {
+      return _books(ws).snapshots(includeMetadataChanges: true).map((snap) {
         final list = [for (final d in snap.docs) _book(d.id, d.data())];
         _sortByName(list);
-        return list;
+        return Loaded(list, fromCache: snap.metadata.isFromCache);
       });
     }
     final ids = me.bookIds.toSet().toList();
-    late StreamController<List<Book>> controller;
+    late StreamController<Loaded<List<Book>>> controller;
     final subs = <StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>>[];
     final current = <String, Book?>{};
     final seen = <String>{};
+    final cached = <String>{}; // réponses du cache, pas encore confirmées
 
     void emit() {
       if (seen.length < ids.length) return;
       final list = [for (final b in current.values) ?b];
       _sortByName(list);
-      controller.add(list);
+      controller.add(
+        Loaded(
+          list,
+          fromCache: cached.isNotEmpty,
+          incomplete: cached.any((id) => current[id] == null),
+        ),
+      );
     }
 
-    controller = StreamController<List<Book>>(
+    controller = StreamController<Loaded<List<Book>>>(
       onListen: () {
         if (ids.isEmpty) {
-          controller.add(const []);
+          controller.add(const Loaded([]));
           return;
         }
         for (final id in ids) {
           subs.add(
             _books(ws)
                 .doc(id)
-                .snapshots()
+                .snapshots(includeMetadataChanges: true)
                 .listen(
                   (snap) {
                     final data = snap.data();
                     current[id] = snap.exists && data != null
                         ? _book(id, data)
                         : null;
+                    snap.metadata.isFromCache
+                        ? cached.add(id)
+                        : cached.remove(id);
                     seen.add(id);
                     emit();
                   },
                   onError: (Object _) {
                     current[id] = null;
+                    cached.remove(id);
                     seen.add(id);
                     emit();
                   },

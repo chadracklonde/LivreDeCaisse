@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/loaded.dart';
 import '../data/rate_repository.dart';
 import '../domain/exchange_rate.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/permission.dart';
+import 'offline_notice.dart';
 
 /// Longueur maximale de la note d'un taux.
 const int maxRateNoteLength = 200;
@@ -69,19 +71,25 @@ class RateBadge extends StatelessWidget {
     super.key,
   });
 
-  final Stream<ExchangeRate?> current;
+  final Stream<Loaded<ExchangeRate?>> current;
   final bool canEdit;
   final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<ExchangeRate?>(
+    return StreamBuilder<Loaded<ExchangeRate?>>(
       stream: current,
       builder: (context, snap) {
+        final loaded = snap.data;
+        final fromCache = loaded?.fromCache ?? false;
         final label = snap.hasError
             ? 'Taux du jour indisponible'
-            : rateLabel(snap.data);
-        return Row(
+            : loaded == null
+            ? 'Chargement du taux…'
+            : fromCache && loaded.value == null
+            ? msgRateNotReceived
+            : rateLabel(loaded.value);
+        final badge = Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Flexible(
@@ -104,6 +112,14 @@ class RateBadge extends StatelessWidget {
                 onPressed: onEdit,
               ),
           ],
+        );
+        if (!fromCache) return badge;
+        // Côte à côte si possible : couché, un téléphone a peu de hauteur.
+        return Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          children: [badge, const OfflineNotice(maxLines: 1)],
         );
       },
     );
@@ -134,8 +150,10 @@ Future<void> showRateSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (_) =>
-        _RateSheet(history: rates.watchHistory(workspaceId), canEdit: canEdit),
+    builder: (_) => _RateSheet(
+      history: rates.watchHistoryLoaded(workspaceId),
+      canEdit: canEdit,
+    ),
   );
   if (draft == null) return;
 
@@ -163,7 +181,7 @@ void _report(ScaffoldMessengerState? messenger, Object error) {
 class _RateSheet extends StatefulWidget {
   const _RateSheet({required this.history, required this.canEdit});
 
-  final Stream<List<ExchangeRate>> history;
+  final Stream<Loaded<List<ExchangeRate>>> history;
   final bool canEdit;
 
   @override
@@ -270,7 +288,7 @@ class _RateSheetState extends State<_RateSheet> {
               ],
               Text('Historique', style: theme.textTheme.titleMedium),
               const SizedBox(height: 8),
-              StreamBuilder<List<ExchangeRate>>(
+              StreamBuilder<Loaded<List<ExchangeRate>>>(
                 stream: widget.history,
                 builder: (context, snap) {
                   if (snap.hasError) {
@@ -278,15 +296,23 @@ class _RateSheetState extends State<_RateSheet> {
                       "L'historique des taux est indisponible. Réessayez plus tard.",
                     );
                   }
-                  final items = snap.data;
-                  if (items == null) {
+                  final loaded = snap.data;
+                  if (loaded == null) {
                     return const Center(child: CircularProgressIndicator());
+                  }
+                  final items = loaded.value;
+                  if (loaded.fromCache && items.isEmpty) {
+                    return const Text(msgNotReceived);
                   }
                   if (items.isEmpty) {
                     return const Text("Aucun taux n'a encore été fixé.");
                   }
                   return Column(
-                    children: [for (final r in items) _HistoryTile(rate: r)],
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (loaded.fromCache) const OfflineNotice(),
+                      for (final r in items) _HistoryTile(rate: r),
+                    ],
                   );
                 },
               ),

@@ -7,10 +7,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
+import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
 import 'package:livre_de_caisse/domain/exchange_rate.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/ui/offline_notice.dart';
 import 'package:livre_de_caisse/ui/rate_sheet.dart';
 
 const _ws = 'w1';
@@ -38,6 +40,7 @@ class _RecordingRates extends RateRepository {
   final calls = <_SetCall>[];
   Future<void> Function() result = () => Completer<void>().future;
   Stream<List<ExchangeRate>>? historyOverride;
+  bool historyFromCache = false;
 
   @override
   Future<void> setRate(
@@ -51,8 +54,12 @@ class _RecordingRates extends RateRepository {
   }
 
   @override
-  Stream<List<ExchangeRate>> watchHistory(String ws, {int limit = 50}) =>
-      historyOverride ?? super.watchHistory(ws, limit: limit);
+  Stream<Loaded<List<ExchangeRate>>> watchHistoryLoaded(
+    String ws, {
+    int limit = 50,
+  }) =>
+      historyOverride?.map((l) => Loaded(l, fromCache: historyFromCache)) ??
+      super.watchHistoryLoaded(ws, limit: limit);
 }
 
 void main() {
@@ -165,13 +172,18 @@ void main() {
       WidgetTester tester,
       Stream<ExchangeRate?> s, {
       bool canEdit = false,
+      bool fromCache = false,
       VoidCallback? onEdit,
       Size? size,
       double? scale,
     }) => pump(
       tester,
       Center(
-        child: RateBadge(current: s, canEdit: canEdit, onEdit: onEdit ?? () {}),
+        child: RateBadge(
+          current: s.map((r) => Loaded(r, fromCache: fromCache)),
+          canEdit: canEdit,
+          onEdit: onEdit ?? () {},
+        ),
       ),
       size: size,
       scale: scale,
@@ -193,6 +205,34 @@ void main() {
     testWidgets('sans taux : « Taux du jour non fixé »', (tester) async {
       await pumpBadge(tester, Stream.value(null));
       expect(find.text('Taux du jour non fixé'), findsOneWidget);
+    });
+
+    testWidgets('en attente ou vide du cache : jamais « non fixé »', (
+      tester,
+    ) async {
+      final never = StreamController<ExchangeRate?>();
+      addTearDown(never.close);
+      await pumpBadge(tester, never.stream);
+      expect(find.text('Taux du jour non fixé'), findsNothing);
+      expect(find.text(msgOfflineData), findsNothing);
+      await pumpBadge(tester, Stream.value(null), fromCache: true);
+      expect(find.text('Taux du jour non fixé'), findsNothing);
+      expect(find.text(msgRateNotReceived), findsOneWidget);
+      expect(find.text(msgOfflineData), findsOneWidget);
+    });
+
+    testWidgets('taux du cache : affiché et signalé', (tester) async {
+      await pumpBadge(
+        tester,
+        Stream.value(rate(284550)),
+        fromCache: true,
+        canEdit: true,
+        size: const Size(360, 640),
+        scale: 1.5,
+      );
+      expect(find.text('1 USD = 2\u202f845,50 FC'), findsOneWidget);
+      expect(find.text(msgOfflineData), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('bouton de modification seulement si canEdit', (tester) async {
@@ -258,6 +298,15 @@ void main() {
     testWidgets('historique vide', (tester) async {
       await openSheet(tester, _dir);
       expect(find.text("Aucun taux n'a encore été fixé."), findsOneWidget);
+    });
+
+    testWidgets('historique vide du cache : inconnu', (tester) async {
+      rates
+        ..historyOverride = Stream.value(const [])
+        ..historyFromCache = true;
+      await openSheet(tester, _dir);
+      expect(find.text("Aucun taux n'a encore été fixé."), findsNothing);
+      expect(find.text(msgNotReceived), findsOneWidget);
     });
 
     testWidgets('erreur du flux : message français, pas de plantage', (

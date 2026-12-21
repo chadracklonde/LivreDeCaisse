@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/cash_services.dart';
+import '../data/loaded.dart';
 import '../data/organization_repository.dart';
 import '../data/rate_repository.dart';
 import '../data/team_repository.dart';
@@ -396,9 +397,10 @@ class _RateHeader extends StatefulWidget {
 }
 
 class _RateHeaderState extends State<_RateHeader> {
-  late Stream<ExchangeRate?> _current;
+  late Stream<Loaded<ExchangeRate?>> _current;
 
-  void _subscribe() => _current = widget.rates.watchCurrent(widget.workspaceId);
+  void _subscribe() =>
+      _current = widget.rates.watchCurrentLoaded(widget.workspaceId);
 
   @override
   void initState() {
@@ -471,7 +473,7 @@ class _BookScreenState extends State<_BookScreen> {
   late final Stream<int> _pending = widget.pendingWrites();
   late Book _book = widget.initial;
   late Member _me = widget.member.value;
-  StreamSubscription<List<Book>>? _sub;
+  StreamSubscription<Loaded<List<Book>>>? _sub;
 
   @override
   void initState() {
@@ -490,7 +492,7 @@ class _BookScreenState extends State<_BookScreen> {
   void _subscribe() {
     unawaited(_sub?.cancel());
     _sub = widget.cash.books
-        .watchBooks(widget.workspaceId, _me)
+        .watchBooksLoaded(widget.workspaceId, _me)
         .listen(_onBooks, onError: (Object _) => _close());
   }
 
@@ -505,14 +507,18 @@ class _BookScreenState extends State<_BookScreen> {
     }
   }
 
-  void _onBooks(List<Book> books) {
+  void _onBooks(Loaded<List<Book>> books) {
     if (!mounted) return;
-    for (final b in books) {
+    for (final b in books.value) {
       if (b.id == _book.id) {
         setState(() => _book = b);
         return;
       }
     }
+    // Absent du cache n'est pas « retiré » : on attend la réponse du serveur.
+    final granted =
+        _me.role == Role.directeur || _me.bookIds.contains(_book.id);
+    if (books.fromCache && granted) return;
     _close();
   }
 

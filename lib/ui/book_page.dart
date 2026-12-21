@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../data/loaded.dart';
 import '../data/operation_repository.dart';
 import '../data/rate_repository.dart';
 import '../domain/book.dart';
@@ -11,6 +12,7 @@ import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart';
 import '../domain/permission.dart';
+import 'offline_notice.dart';
 import 'operation_form.dart';
 import 'organization_page.dart' show PickImage;
 import 'team_page.dart' show PickDate;
@@ -148,8 +150,8 @@ class _BookPageState extends State<BookPage> {
 
   /// Premier jour du mois affiché.
   late DateTime _month = _currentMonth;
-  late Stream<List<Operation>> _operations;
-  late Stream<ExchangeRate?> _rate;
+  late Stream<Loaded<List<Operation>>> _operations;
+  late Stream<Loaded<ExchangeRate?>> _rate;
 
   /// Un formulaire ou une boîte de dialogue est ouvert : un double appui n'en
   /// ouvre pas un second.
@@ -161,7 +163,7 @@ class _BookPageState extends State<BookPage> {
   }
 
   void _subscribeOperations() {
-    _operations = widget.operations.watchMonth(
+    _operations = widget.operations.watchMonthLoaded(
       widget.workspaceId,
       widget.book.id,
       _month.year,
@@ -170,7 +172,7 @@ class _BookPageState extends State<BookPage> {
   }
 
   void _subscribeRate() {
-    _rate = widget.rates.watchCurrent(widget.workspaceId);
+    _rate = widget.rates.watchCurrentLoaded(widget.workspaceId);
   }
 
   @override
@@ -298,7 +300,7 @@ class _BookPageState extends State<BookPage> {
         child: Column(
           children: [
             Expanded(
-              child: StreamBuilder<List<Operation>>(
+              child: StreamBuilder<Loaded<List<Operation>>>(
                 stream: _operations,
                 builder: _list,
               ),
@@ -315,15 +317,21 @@ class _BookPageState extends State<BookPage> {
   Widget _actions() {
     if (widget.book.archived) return const _BottomNote(_msgArchived);
     if (!_may(Permission.recordCash)) return const SizedBox.shrink();
-    return StreamBuilder<ExchangeRate?>(
+    return StreamBuilder<Loaded<ExchangeRate?>>(
       stream: _rate,
       builder: (context, snap) {
         if (snap.connectionState == ConnectionState.waiting) {
           return const SizedBox.shrink();
         }
         if (snap.hasError) return const _BottomNote(_msgRateError);
-        final rateX100 = snap.data?.rateX100 ?? 0;
-        if (rateX100 <= 0) return const _BottomNote(_msgNoRate);
+        final rateX100 = snap.data?.value?.rateX100 ?? 0;
+        if (rateX100 <= 0) {
+          return _BottomNote(
+            snap.data?.fromCache ?? false
+                ? '$msgRateNotReceived. En attente du réseau…'
+                : _msgNoRate,
+          );
+        }
         const style = ButtonStyle(
           minimumSize: WidgetStatePropertyAll(Size(48, 48)),
         );
@@ -359,17 +367,26 @@ class _BookPageState extends State<BookPage> {
 
   // ------------------------------------------------------------------ Liste
 
-  Widget _list(BuildContext context, AsyncSnapshot<List<Operation>> snap) {
+  Widget _list(
+    BuildContext context,
+    AsyncSnapshot<Loaded<List<Operation>>> snap,
+  ) {
     // Au changement de mois, `snap` porte encore les données du mois quitté :
     // l'attente passe avant tout le reste.
     final waiting = snap.connectionState == ConnectionState.waiting;
     final failed = !waiting && snap.hasError;
-    final all = waiting || failed ? null : snap.data;
+    final loaded = waiting || failed ? null : snap.data;
+    final fromCache = loaded?.fromCache ?? false;
+    // Rien dans le cache ne veut pas dire « aucune opération ».
+    final unknown = fromCache && loaded!.value.isEmpty;
+    final all = unknown ? null : loaded?.value;
 
     final Widget? message;
     final entries = <Object>[]; // DateTime (jour) ou Operation
     if (failed) {
       message = _LoadError(onRetry: () => setState(_subscribeOperations));
+    } else if (unknown) {
+      message = const _Message(msgNotReceived);
     } else if (all == null) {
       message = const Padding(
         padding: EdgeInsets.all(24),
@@ -394,7 +411,7 @@ class _BookPageState extends State<BookPage> {
       padding: const EdgeInsets.all(16),
       itemCount: 1 + (message != null ? 1 : entries.length),
       itemBuilder: (context, i) {
-        if (i == 0) return _header(context, all);
+        if (i == 0) return _header(context, all, fromCache: fromCache);
         if (message != null) return message;
         final entry = entries[i - 1];
         if (entry is DateTime) return _DayHeader(entry);
@@ -416,7 +433,11 @@ class _BookPageState extends State<BookPage> {
       foldForSearch(op.note).contains(query) ||
       foldForSearch(_categoryLabel(op.categoryId)).contains(query);
 
-  Widget _header(BuildContext context, List<Operation>? all) {
+  Widget _header(
+    BuildContext context,
+    List<Operation>? all, {
+    required bool fromCache,
+  }) {
     final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -453,6 +474,7 @@ class _BookPageState extends State<BookPage> {
             ),
           ],
         ),
+        if (fromCache) const OfflineNotice(),
         if (all != null) _MonthTotal(operations: all),
         const SizedBox(height: 8),
         TextField(

@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
+import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
@@ -18,6 +19,7 @@ import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/book_page.dart';
+import 'package:livre_de_caisse/ui/offline_notice.dart';
 
 const _ws = 'w1';
 
@@ -99,17 +101,20 @@ class _RecordingOps extends OperationRepository {
   int records = 0;
   Future<void> Function() result = () => Completer<void>().future;
   Stream<List<Operation>> Function()? streamOverride;
+  Stream<Loaded<List<Operation>>> Function()? loadedOverride;
   Future<Uint8List?> Function()? photo;
 
   @override
-  Stream<List<Operation>> watchMonth(
+  Stream<Loaded<List<Operation>>> watchMonthLoaded(
     String ws,
     String bookId,
     int year,
     int month,
   ) {
     months.add('$ws/$bookId/$year-$month');
-    return streamOverride?.call() ?? super.watchMonth(ws, bookId, year, month);
+    return loadedOverride?.call() ??
+        streamOverride?.call().map(Loaded.new) ??
+        super.watchMonthLoaded(ws, bookId, year, month);
   }
 
   @override
@@ -146,12 +151,14 @@ class _Rates extends RateRepository {
   _Rates(super.db, super.audit);
 
   Stream<ExchangeRate?> Function()? answer;
+  bool fromCache = false;
   int subscriptions = 0;
 
   @override
-  Stream<ExchangeRate?> watchCurrent(String ws) {
+  Stream<Loaded<ExchangeRate?>> watchCurrentLoaded(String ws) {
     subscriptions++;
-    return answer?.call() ?? super.watchCurrent(ws);
+    return answer?.call().map((r) => Loaded(r, fromCache: fromCache)) ??
+        super.watchCurrentLoaded(ws);
   }
 }
 
@@ -383,6 +390,35 @@ void main() {
       expect(text(tester, 'total-cdf'), '0 FC');
     });
 
+    testWidgets('cache vide : ni « aucune opération », ni total nul', (
+      tester,
+    ) async {
+      final c = StreamController<Loaded<List<Operation>>>();
+      addTearDown(c.close);
+      ops.loadedOverride = () => c.stream;
+      c.add(const Loaded([], fromCache: true));
+      await pumpPage(tester);
+      expect(find.text(msgOfflineData), findsOneWidget);
+      expect(find.text(msgNotReceived), findsOneWidget);
+      expect(find.text('Aucune opération ce mois-ci.'), findsNothing);
+      expect(find.text('Total du mois'), findsNothing);
+      expect(k('total-usd'), findsNothing);
+      expect(k('add-in'), findsOneWidget); // la saisie reste possible
+
+      // Une saisie faite ici : montrée, toujours signalée.
+      c.add(Loaded([_op('a')], fromCache: true));
+      await tester.pumpAndSettle();
+      expect(find.text('Titre a'), findsOneWidget);
+      expect(find.text(msgOfflineData), findsOneWidget);
+
+      // Le serveur confirme : vide veut dire « aucune ».
+      c.add(const Loaded([]));
+      await tester.pumpAndSettle();
+      expect(find.text(msgOfflineData), findsNothing);
+      expect(find.text('Aucune opération ce mois-ci.'), findsOneWidget);
+      expect(text(tester, 'total-usd'), '0,00 \$');
+    });
+
     testWidgets('document malformé : erreur en français, puis reprise', (
       tester,
     ) async {
@@ -509,6 +545,18 @@ void main() {
       expect(find.text("Fixez d'abord le taux du jour"), findsOneWidget);
       expect(k('add-in'), findsNothing);
       expect(k('add-out'), findsNothing);
+    });
+
+    testWidgets('taux absent du cache : inconnu, pas « à fixer »', (
+      tester,
+    ) async {
+      rates
+        ..answer = (() => Stream.value(null))
+        ..fromCache = true;
+      await pumpPage(tester);
+      expect(find.textContaining('Fixez'), findsNothing);
+      expect(find.textContaining(msgRateNotReceived), findsOneWidget);
+      expect(k('add-in'), findsNothing);
     });
 
     testWidgets('taux en erreur : dit indisponible, pas de saisie', (

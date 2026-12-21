@@ -1,0 +1,137 @@
+// ignore_for_file: subtype_of_sealed_class, must_be_immutable
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+typedef JsonMap = Map<String, dynamic>;
+
+/// Base dont le test dicte les instantanés, provenance (`fromCache`)
+/// comprise. Les filtres et les tris sont ignorés ; un abonnement sans
+/// `includeMetadataChanges` échoue, car il ne verrait pas la confirmation du
+/// serveur.
+class ScriptedFirestore implements FirebaseFirestore {
+  final _streams = <String, StreamController<Object>>{};
+
+  StreamController<Object> _at(String path) =>
+      _streams.putIfAbsent(path, StreamController<Object>.new);
+
+  void emitQuery(
+    String path,
+    Map<String, JsonMap> docs, {
+    bool cache = false,
+  }) => _at(path).add(
+    _QuerySnap([
+      for (final e in docs.entries) _QueryDoc(e.key, e.value, cache),
+    ], _Meta(cache)),
+  );
+
+  void emitDoc(String path, JsonMap? data, {bool cache = false}) =>
+      _at(path).add(_DocSnap(path.split('/').last, data, cache));
+
+  void emitDocError(String path, Object error) => _at(path).addError(error);
+
+  @override
+  CollectionReference<JsonMap> collection(String collectionPath) =>
+      _Col(this, collectionPath);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Col implements CollectionReference<JsonMap> {
+  _Col(this._db, this._path);
+
+  final ScriptedFirestore _db;
+  final String _path;
+
+  @override
+  DocumentReference<JsonMap> doc([String? path]) => _Doc(_db, '$_path/$path');
+
+  @override
+  Stream<QuerySnapshot<JsonMap>> snapshots({
+    bool includeMetadataChanges = false,
+    ListenSource? source,
+  }) {
+    if (!includeMetadataChanges) throw StateError('includeMetadataChanges');
+    return _db._at(_path).stream.cast<QuerySnapshot<JsonMap>>();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      const {#where, #orderBy, #limit}.contains(invocation.memberName)
+      ? this
+      : super.noSuchMethod(invocation);
+}
+
+class _Doc implements DocumentReference<JsonMap> {
+  _Doc(this._db, this._path);
+
+  final ScriptedFirestore _db;
+  final String _path;
+
+  @override
+  CollectionReference<JsonMap> collection(String collectionPath) =>
+      _Col(_db, '$_path/$collectionPath');
+
+  @override
+  Stream<DocumentSnapshot<JsonMap>> snapshots({
+    bool includeMetadataChanges = false,
+    ListenSource? source,
+  }) {
+    if (!includeMetadataChanges) throw StateError('includeMetadataChanges');
+    return _db._at(_path).stream.cast<DocumentSnapshot<JsonMap>>();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Meta implements SnapshotMetadata {
+  _Meta(this.isFromCache);
+
+  @override
+  final bool isFromCache;
+
+  @override
+  bool get hasPendingWrites => false;
+}
+
+class _QuerySnap implements QuerySnapshot<JsonMap> {
+  _QuerySnap(this.docs, this.metadata);
+
+  @override
+  final List<QueryDocumentSnapshot<JsonMap>> docs;
+
+  @override
+  final SnapshotMetadata metadata;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _DocSnap implements DocumentSnapshot<JsonMap> {
+  _DocSnap(this.id, this._data, bool cache) : metadata = _Meta(cache);
+
+  @override
+  final String id;
+  final JsonMap? _data;
+
+  @override
+  final SnapshotMetadata metadata;
+
+  @override
+  bool get exists => _data != null;
+
+  @override
+  JsonMap? data() => _data;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _QueryDoc extends _DocSnap implements QueryDocumentSnapshot<JsonMap> {
+  _QueryDoc(super.id, super.data, super.cache);
+
+  @override
+  JsonMap data() => super.data()!;
+}

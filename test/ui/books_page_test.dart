@@ -9,13 +9,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/book_repository.dart';
+import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
+import 'package:livre_de_caisse/domain/exchange_rate.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/book_form.dart';
 import 'package:livre_de_caisse/ui/books_page.dart';
+import 'package:livre_de_caisse/ui/offline_notice.dart';
 
 const _ws = 'w1';
 
@@ -61,6 +64,11 @@ class _RecordingBooks extends BookRepository {
 
   final calls = <_Call>[];
   Future<void> Function() result = () => Completer<void>().future;
+  Stream<Loaded<List<Book>>>? loaded;
+
+  @override
+  Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) =>
+      loaded ?? super.watchBooksLoaded(ws, me);
 
   @override
   Future<String> createBook(
@@ -106,10 +114,20 @@ class _RecordingBooks extends BookRepository {
   }
 }
 
+class _Rates extends RateRepository {
+  _Rates(super.db, super.audit);
+
+  Stream<Loaded<ExchangeRate?>>? loaded;
+
+  @override
+  Stream<Loaded<ExchangeRate?>> watchCurrentLoaded(String ws) =>
+      loaded ?? super.watchCurrentLoaded(ws);
+}
+
 void main() {
   late FakeFirebaseFirestore db;
   late _RecordingBooks books;
-  late RateRepository rates;
+  late _Rates rates;
   late List<Book> opened;
 
   Future<void> seed(Book b) => db
@@ -121,7 +139,7 @@ void main() {
     db = FakeFirebaseFirestore();
     final audit = AuditLog(db);
     books = _RecordingBooks(db, audit);
-    rates = RateRepository(db, audit);
+    rates = _Rates(db, audit);
     opened = [];
     await seed(_book('b1', 'Caisse principale', usd: 10000, cdf: 280000));
     await seed(_book('b2', 'Réserve secrète', usd: 7777, cdf: 0));
@@ -284,6 +302,74 @@ void main() {
       total(tester, 'consolidated-cdf'),
       formatMoney(280000, Currency.cdf),
     );
+  });
+
+  group('hors ligne', () {
+    const noBook = [
+      'Aucun livre ne vous est ouvert. Demandez au Directeur de vous en ouvrir un.',
+      'Aucun livre pour le moment. Créez le premier avec « Nouveau livre ».',
+    ];
+
+    testWidgets('cache vide : ni « aucun livre », ni solde nul', (
+      tester,
+    ) async {
+      await setRate();
+      for (final me in [
+        _dir,
+        _m('cai', Role.caissier, bookIds: ['b1']),
+      ]) {
+        final c = StreamController<Loaded<List<Book>>>();
+        books.loaded = c.stream;
+        c.add(const Loaded([], fromCache: true, incomplete: true));
+        await tester.pumpWidget(const SizedBox());
+        await pumpPage(tester, me);
+        for (final m in noBook) {
+          expect(find.text(m), findsNothing);
+        }
+        expect(find.text(msgOfflineData), findsOneWidget);
+        expect(find.text(msgNotReceived), findsOneWidget);
+        expect(find.byKey(const Key('consolidated-total')), findsNothing);
+
+        c.add(const Loaded([])); // le serveur confirme
+        await tester.pumpAndSettle();
+        expect(find.text(msgOfflineData), findsNothing);
+        expect(find.text(noBook[me == _dir ? 1 : 0]), findsOneWidget);
+        unawaited(c.close());
+      }
+    });
+
+    testWidgets('livre pas encore reçu : « total partiel »', (tester) async {
+      await setRate();
+      final b1 = _book('b1', 'Caisse principale', usd: 10000);
+      final c = StreamController<Loaded<List<Book>>>();
+      addTearDown(c.close);
+      books.loaded = c.stream;
+      c.add(Loaded([b1], fromCache: true, incomplete: true));
+      await pumpPage(tester, _m('cai', Role.caissier, bookIds: ['b1', 'b2']));
+      expect(find.text('Caisse principale'), findsOneWidget);
+      expect(find.textContaining('total partiel'), findsOneWidget);
+      expect(find.text(msgOfflineData), findsOneWidget);
+      c.add(Loaded([b1]));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('total partiel'), findsNothing);
+      expect(find.text(msgOfflineData), findsNothing);
+    });
+
+    testWidgets('taux vide du cache ou en erreur : pas « non fixé »', (
+      tester,
+    ) async {
+      rates.loaded = Stream.value(const Loaded(null, fromCache: true));
+      await pumpPage(tester, _dir);
+      expect(find.text('Taux du jour non fixé'), findsNothing);
+      expect(find.text(msgRateNotReceived), findsOneWidget);
+
+      rates.loaded = Stream.error(StateError('boom'));
+      await tester.pumpWidget(const SizedBox());
+      await pumpPage(tester, _dir);
+      expect(find.text('Taux du jour non fixé'), findsNothing);
+      expect(find.text('Taux indisponible'), findsOneWidget);
+      expect(total(tester, 'consolidated-usd'), isNotEmpty);
+    });
   });
 
   testWidgets('archivés masqués ; interrupteur réservé au Directeur', (

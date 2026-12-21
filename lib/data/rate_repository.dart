@@ -5,6 +5,7 @@ import '../domain/exchange_rate.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import 'audit_log.dart';
+import 'loaded.dart';
 import 'pending_writes.dart';
 
 /// Taux de change (`workspaces/{ws}/rates`) : on ajoute, on ne corrige ni
@@ -25,19 +26,40 @@ class RateRepository {
 
   /// Taux en vigueur, ou `null` tant qu'aucun n'est fixé.
   Stream<ExchangeRate?> watchCurrent(String ws) =>
+      watchCurrentLoaded(ws).map((l) => l.value);
+
+  /// Comme [watchCurrent], en disant si la réponse vient du cache : `null` y
+  /// veut alors dire « inconnu ».
+  Stream<Loaded<ExchangeRate?>> watchCurrentLoaded(String ws) =>
       _rates(ws)
           .orderBy('at', descending: true)
           .limit(1)
-          .snapshots()
-          .map((snap) => snap.docs.isEmpty ? null : _rate(snap.docs.first));
+          .snapshots(includeMetadataChanges: true)
+          .map(
+            (snap) => Loaded(
+              snap.docs.isEmpty ? null : _rate(snap.docs.first),
+              fromCache: snap.metadata.isFromCache,
+            ),
+          );
 
   /// Historique, du plus récent au plus ancien.
   Stream<List<ExchangeRate>> watchHistory(String ws, {int limit = 50}) =>
+      watchHistoryLoaded(ws, limit: limit).map((l) => l.value);
+
+  /// Comme [watchHistory], en disant si la liste vient du cache.
+  Stream<Loaded<List<ExchangeRate>>> watchHistoryLoaded(
+    String ws, {
+    int limit = 50,
+  }) =>
       _rates(ws)
           .orderBy('at', descending: true)
           .limit(limit)
-          .snapshots()
-          .map((snap) => [for (final doc in snap.docs) _rate(doc)]);
+          .snapshots(includeMetadataChanges: true)
+          .map(
+            (snap) => Loaded([
+              for (final doc in snap.docs) _rate(doc),
+            ], fromCache: snap.metadata.isFromCache),
+          );
 
   /// Fixe un taux (FC pour 1 USD, ×100) et trace `rateSet`, dans un lot.
   Future<void> setRate(

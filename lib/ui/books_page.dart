@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/book_repository.dart';
+import '../data/loaded.dart';
 import '../data/rate_repository.dart';
 import '../domain/book.dart';
 import '../domain/exchange_rate.dart';
@@ -11,6 +12,7 @@ import '../domain/money.dart';
 import '../domain/permission.dart';
 import '../domain/role.dart';
 import 'book_form.dart';
+import 'offline_notice.dart';
 
 /// Clé de `shared_preferences` pour la devise d'affichage du consolidé.
 const String displayCurrencyKey = 'displayCurrency';
@@ -20,6 +22,7 @@ const _msgNoBook =
 const _msgNoBookDirector =
     'Aucun livre pour le moment. Créez le premier avec « Nouveau livre ».';
 const _msgNoRate = 'Taux du jour non fixé';
+const _msgRateError = 'Taux indisponible';
 const _msgLoadError = 'Impossible de charger les livres. Réessayez.';
 
 /// Accueil : livres visibles du membre et solde consolidé.
@@ -46,19 +49,19 @@ class BooksPage extends StatefulWidget {
 }
 
 class _BooksPageState extends State<BooksPage> {
-  late Stream<List<Book>> _books;
-  late Stream<ExchangeRate?> _rate;
+  late Stream<Loaded<List<Book>>> _books;
+  late Stream<Loaded<ExchangeRate?>> _rate;
   Currency _display = Currency.usd;
   bool _showArchived = false;
 
   bool get _isDirector => widget.me.role == Role.directeur;
 
   void _subscribeBooks() {
-    _books = widget.books.watchBooks(widget.workspaceId, widget.me);
+    _books = widget.books.watchBooksLoaded(widget.workspaceId, widget.me);
   }
 
   void _subscribeRate() {
-    _rate = widget.rates.watchCurrent(widget.workspaceId);
+    _rate = widget.rates.watchCurrentLoaded(widget.workspaceId);
   }
 
   @override
@@ -117,38 +120,47 @@ class _BooksPageState extends State<BooksPage> {
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),
-        child: StreamBuilder<List<Book>>(
+        child: StreamBuilder<Loaded<List<Book>>>(
           stream: _books,
           builder: (context, snap) {
             if (snap.hasError) {
               return const _Message(_msgLoadError);
             }
-            final all = snap.data;
-            if (all == null) {
+            final loaded = snap.data;
+            if (loaded == null) {
               return const Center(child: CircularProgressIndicator());
             }
             final shown = [
-              for (final b in all)
+              for (final b in loaded.value)
                 if (!b.archived || (_isDirector && _showArchived)) b,
             ];
-            return _content(context, shown);
+            return _content(context, shown, loaded);
           },
         ),
       ),
     );
   }
 
-  Widget _content(BuildContext context, List<Book> shown) {
+  Widget _content(
+    BuildContext context,
+    List<Book> shown,
+    Loaded<List<Book>> loaded,
+  ) {
     final canManage = _canManage;
+    // Rien dans le cache ne veut pas dire « aucun livre », ni un solde nul.
+    final unknown = loaded.fromCache && shown.isEmpty;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        _Consolidated(
-          rate: _rate,
-          books: shown,
-          display: _display,
-          onCurrency: _setCurrency,
-        ),
+        if (loaded.fromCache) const OfflineNotice(),
+        if (!unknown)
+          _Consolidated(
+            rate: _rate,
+            books: shown,
+            partial: loaded.incomplete,
+            display: _display,
+            onCurrency: _setCurrency,
+          ),
         const SizedBox(height: 8),
         if (_isDirector)
           SwitchListTile(
@@ -177,7 +189,9 @@ class _BooksPageState extends State<BooksPage> {
             ),
           ),
         const SizedBox(height: 8),
-        if (shown.isEmpty)
+        if (unknown)
+          const _Message(msgNotReceived)
+        else if (shown.isEmpty)
           _Message(_isDirector ? _msgNoBookDirector : _msgNoBook)
         else
           for (final b in shown)
@@ -222,12 +236,16 @@ class _Consolidated extends StatelessWidget {
   const _Consolidated({
     required this.rate,
     required this.books,
+    required this.partial,
     required this.display,
     required this.onCurrency,
   });
 
-  final Stream<ExchangeRate?> rate;
+  final Stream<Loaded<ExchangeRate?>> rate;
   final List<Book> books;
+
+  /// Un livre au moins n'a pas encore été reçu.
+  final bool partial;
   final Currency display;
   final ValueChanged<Currency> onCurrency;
 
@@ -242,18 +260,23 @@ class _Consolidated extends StatelessWidget {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: StreamBuilder<ExchangeRate?>(
+        child: StreamBuilder<Loaded<ExchangeRate?>>(
           stream: rate,
           builder: (context, snap) {
             final waiting =
                 snap.connectionState == ConnectionState.waiting &&
                 !snap.hasData &&
                 !snap.hasError;
-            final r = snap.data;
+            final r = snap.data?.value;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Solde consolidé', style: theme.textTheme.titleMedium),
+                Text(
+                  partial
+                      ? 'Solde consolidé (total partiel)'
+                      : 'Solde consolidé',
+                  style: theme.textTheme.titleMedium,
+                ),
                 const SizedBox(height: 8),
                 if (waiting)
                   const SizedBox(height: 40)
@@ -287,7 +310,11 @@ class _Consolidated extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    _msgNoRate,
+                    snap.hasError
+                        ? _msgRateError
+                        : snap.data?.fromCache ?? false
+                        ? msgRateNotReceived
+                        : _msgNoRate,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.error,
                     ),

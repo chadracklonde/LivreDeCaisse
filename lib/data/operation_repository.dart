@@ -10,6 +10,7 @@ import '../domain/operation.dart';
 import '../domain/permission.dart';
 import '../domain/role.dart';
 import 'audit_log.dart';
+import 'loaded.dart';
 import 'pending_writes.dart';
 
 /// Taille maximale d'une photo acceptée par les règles, en octets.
@@ -65,13 +66,21 @@ class OperationRepository {
     String bookId,
     int year,
     int month,
+  ) => watchMonthLoaded(ws, bookId, year, month).map((l) => l.value);
+
+  /// Comme [watchMonth], en disant si la liste vient du cache.
+  Stream<Loaded<List<Operation>>> watchMonthLoaded(
+    String ws,
+    String bookId,
+    int year,
+    int month,
   ) {
     final range = monthRange(year, month);
     return _operations(ws, bookId)
         .where('date', isGreaterThanOrEqualTo: dateToMs(range.from))
         .where('date', isLessThan: dateToMs(range.to))
         .orderBy('date', descending: true)
-        .snapshots()
+        .snapshots(includeMetadataChanges: true)
         .map((snap) {
           final list = [
             for (final d in snap.docs) _operation(bookId, d.id, d.data()),
@@ -80,7 +89,7 @@ class OperationRepository {
             final byDate = b.date.compareTo(a.date);
             return byDate != 0 ? byDate : b.createdAt.compareTo(a.createdAt);
           });
-          return list;
+          return Loaded(list, fromCache: snap.metadata.isFromCache);
         });
   }
 

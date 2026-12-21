@@ -4,10 +4,12 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/book_repository.dart';
+import '../data/loaded.dart';
 import '../data/team_repository.dart';
 import '../domain/book.dart';
 import '../domain/member.dart';
 import '../domain/role.dart';
+import 'offline_notice.dart';
 
 const _msgNoBooks =
     "Aucun livre n'a encore été créé. Créez-en un depuis l'accueil.";
@@ -59,7 +61,7 @@ Future<void> showBookAccessSheet(
     builder: (_) => _BookAccessSheet(
       member: member,
       others: others,
-      books: books.watchBooks(workspaceId, me),
+      books: books.watchBooksLoaded(workspaceId, me),
     ),
   );
   if (ids == null) return;
@@ -87,7 +89,7 @@ class _BookAccessSheet extends StatefulWidget {
 
   final Member member;
   final List<Member> others;
-  final Stream<List<Book>> books;
+  final Stream<Loaded<List<Book>>> books;
 
   @override
   State<_BookAccessSheet> createState() => _BookAccessSheetState();
@@ -127,21 +129,25 @@ class _BookAccessSheetState extends State<_BookAccessSheet> {
     Navigator.of(context).pop(ids);
   }
 
-  Widget _body(BuildContext context, AsyncSnapshot<List<Book>> snap) {
+  Widget _body(BuildContext context, AsyncSnapshot<Loaded<List<Book>>> snap) {
     if (snap.hasError) return const Text(_msgBooksUnavailable);
-    final books = snap.data;
-    if (books == null) {
+    final loaded = snap.data;
+    if (loaded == null) {
       return const Center(
         child: CircularProgressIndicator(key: Key('books-loading')),
       );
     }
-    if (books.isEmpty) return const Text(_msgNoBooks);
+    final books = loaded.value, fromCache = loaded.fromCache;
+    if (books.isEmpty) {
+      return Text(fromCache ? msgNotReceived : _msgNoBooks);
+    }
     final known = {for (final b in books) b.id};
     final unknown = _selected.where((id) => !known.contains(id)).length;
     final grey = Theme.of(context).disabledColor;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (fromCache) const OfflineNotice(),
         for (final b in books)
           if (!b.archived || _archivedShown.contains(b.id))
             CheckboxListTile(
@@ -163,7 +169,8 @@ class _BookAccessSheetState extends State<_BookAccessSheet> {
                   ? Text('Archivé', style: TextStyle(color: grey))
                   : null,
             ),
-        if (unknown > 0)
+        // Du cache, un livre manquant peut exister encore.
+        if (unknown > 0 && !fromCache)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(
@@ -180,10 +187,10 @@ class _BookAccessSheetState extends State<_BookAccessSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<List<Book>>(
+    return StreamBuilder<Loaded<List<Book>>>(
       stream: widget.books,
       builder: (context, snap) {
-        final books = snap.data;
+        final books = snap.data?.value;
         final canSave = books != null && books.isNotEmpty && !_saved;
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
