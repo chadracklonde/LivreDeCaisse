@@ -104,6 +104,7 @@ Entrées et conditions que les spécifications supposent mais qu'aucun test des 
 - [ ] **Step 1: Écrire les tests.** Après une déconnexion, aucune barre de message n'est affichée (`clearSnackBars`). La mention « Hors ligne » n'apparaît qu'après 1,5 s de perte de réseau continue. La photo compressée vise environ 100 Ko (borne dure inchangée à 256 000 octets) et reste lisible (dimensions minimales). `firebase.json` : `Cache-Control: no-cache` pour `/main.dart.js`.
 - [ ] **Step 2: Lancer** ; attendu : échec.
 - [ ] **Step 3: Implémenter.** Un message d'échec de saisie ne bloque plus les confirmations suivantes (elles s'affichent au-dessus, la file garde au plus une barre d'échec visible).
+  Reste de la relecture du logo et de la devise par défaut (mineurs) : corriger le commentaire périmé « Aucune devise par défaut » dans `operation_form.dart` ; retirer la branche `currency == null` devenue morte de `amountError` (après vérification des tests) ; ne déclarer dans `pubspec.yaml` que `assets/brand/logo.png` au lieu de tout le dossier ; ajouter un test « on tape 50 000, on change de puce, le montant est enregistré dans la nouvelle devise » ; effacer le message d'erreur du montant quand on change de devise.
 - [ ] **Step 4: Lancer** toute la suite ; attendu : tout passe.
 - [ ] **Step 5: Commit** `Durcit la déconnexion, la mention hors ligne, la taille des photos et le cache web`.
 
