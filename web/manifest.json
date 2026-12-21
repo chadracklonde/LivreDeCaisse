@@ -3,9 +3,9 @@
     "short_name": "Livre de Caisse",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "Livre de caisse, factures et équipe de la Radio Maniema Libertés.",
+    "background_color": "#FFFFFF",
+    "theme_color": "#00A806",
+    "description": "Radio Maniema Libertés",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
