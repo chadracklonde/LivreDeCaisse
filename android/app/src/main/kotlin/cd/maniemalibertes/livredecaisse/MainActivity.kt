@@ -1,4 +1,4 @@
-package cd.maniemalibertes.livre_de_caisse
+package cd.maniemalibertes.livredecaisse
 
 import io.flutter.embedding.android.FlutterActivity
 

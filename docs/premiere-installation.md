@@ -7,7 +7,20 @@ Ces étapes se font une seule fois, avec le compte Google de la radio, avant de 
 1. Créer un projet Firebase dédié (nom suggéré : `livre-de-caisse-rml`) sur l'offre gratuite **Spark**. **Ne lier aucun compte de facturation.**
 2. *Authentication* : activer **E-mail/Mot de passe**, et rien d'autre.
 3. *Firestore Database* : créer la base en **mode production** et choisir un emplacement européen proche. L'emplacement ne peut plus être changé ensuite.
-4. Déployer les règles de sécurité depuis le dossier du projet :
+4. Enregistrer les applications dans le projet, avec exactement ces identifiants :
+   - Android : `cd.maniemalibertes.livredecaisse`
+   - macOS (Apple) : `cd.maniemalibertes.livredecaisse`
+   - Web : une application Web (aucun identifiant à saisir)
+   - Windows : utilise la configuration de l'application Web.
+5. Relier le dossier du projet au projet Firebase (outils `firebase` et `flutterfire` installés) :
+
+   ```
+   firebase login
+   flutterfire configure --project=livre-de-caisse-rml --platforms=android,macos,web,windows
+   ```
+
+   `flutterfire configure` génère `lib/firebase_options.dart`, qui remplace le fichier provisoire. Tant que ce fichier n'est pas généré, l'application affiche seulement « Application non configurée ».
+6. Déployer les règles de sécurité depuis le dossier du projet :
 
    ```
    firebase deploy --only firestore:rules
@@ -15,7 +28,7 @@ Ces étapes se font une seule fois, avec le compte Google de la radio, avant de 
 
 ## 2. Créer l'espace de la radio, tout de suite
 
-1. **Immédiatement après le déploiement des règles**, et avant de distribuer une seule version de l'application, ouvrir l'application et choisir « Première installation de la radio ». Le compte utilisé devient celui du Directeur.
+1. **Immédiatement après le déploiement des règles** (étape 1.6), et avant de distribuer une seule version de l'application, ouvrir l'application et choisir « Première installation de la radio ». Le compte utilisé devient celui du Directeur.
 2. Dans la console Firebase (*Firestore Database*), vérifier :
    - que `config/app` désigne bien l'espace créé ;
    - que, dans cet espace, `members` contient **une seule fiche** : celle du Directeur, dont l'identifiant est celui de son compte (*Authentication*, colonne « UID de l'utilisateur »), avec le rôle `directeur`.

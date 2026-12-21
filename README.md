@@ -9,3 +9,4 @@ Elle reprend l'ensemble des fonctions de **LivrePME** (livre de caisse et budget
 Plateformes : Android, Windows, macOS et web ; interface en français.
 
 - [Cahier des charges](docs/cahier-des-charges.md)
+- [Première installation](docs/premiere-installation.md) : projet, identifiants des applications, configuration et création de l'espace de la radio

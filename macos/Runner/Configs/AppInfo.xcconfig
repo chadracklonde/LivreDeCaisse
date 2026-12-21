@@ -8,7 +8,7 @@
 PRODUCT_NAME = livre_de_caisse
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = cd.maniemalibertes.livreDeCaisse
+PRODUCT_BUNDLE_IDENTIFIER = cd.maniemalibertes.livredecaisse
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 cd.maniemalibertes. All rights reserved.

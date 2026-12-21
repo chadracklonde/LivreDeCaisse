@@ -13,6 +13,7 @@ jobs:
           flutter-version: 3.50.3
           cache: true
       - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze
       - run: flutter test
 
@@ -39,6 +40,6 @@ jobs:
           distribution: temurin
           java-version: 21
       - if: steps.check.outputs.present == 'true'
-        run: npm install --prefix test/rules
+        run: npm ci --prefix test/rules
       - if: steps.check.outputs.present == 'true'
         run: npx --prefix test/rules firebase emulators:exec --only firestore --project demo-livre-de-caisse "npm test --prefix test/rules"
