@@ -4,6 +4,10 @@ enum Permission {
   viewBooks,
   manageTeam,
   manageBooks,
+
+  /// Profil de la radio (cahier §3) : Directeur, et Chargé des finances en
+  /// lecture. Ni Caissier, ni Caissier par intérim.
+  viewOrganization,
   editOrganization,
   setExchangeRate,
   recordCash,

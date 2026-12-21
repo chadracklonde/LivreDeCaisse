@@ -23,18 +23,30 @@ typedef PickDate = Future<DateTime?> Function(
   required String help,
 });
 
+/// Bornes du sélecteur : d'un an avant à trois ans après aujourd'hui,
+/// élargies pour toujours contenir `initial` (une période ancienne reste
+/// modifiable sans erreur du sélecteur).
+(DateTime, DateTime) datePickerBounds(DateTime initial, DateTime today) {
+  final day = DateTime(initial.year, initial.month, initial.day);
+  var first = DateTime(today.year - 1);
+  var last = DateTime(today.year + 3);
+  if (day.isBefore(first)) first = day;
+  if (day.isAfter(last)) last = day;
+  return (first, last);
+}
+
 /// Sélecteur de date du système (jour seul, minuit heure locale).
 Future<DateTime?> pickDateWithDialog(
   BuildContext context, {
   required DateTime initial,
   required String help,
 }) {
-  final today = DateTime.now();
+  final (first, last) = datePickerBounds(initial, DateTime.now());
   return showDatePicker(
     context: context,
-    initialDate: initial,
-    firstDate: DateTime(today.year - 1),
-    lastDate: DateTime(today.year + 3),
+    initialDate: DateTime(initial.year, initial.month, initial.day),
+    firstDate: first,
+    lastDate: last,
     helpText: help,
   );
 }
@@ -151,15 +163,14 @@ class _TeamPageState extends State<TeamPage> {
     if (role == Role.caissierInterim) {
       final period = await _askPeriod(null, null);
       if (period == null) return;
-      await _run(() async {
-        await widget.team.setRole(widget.workspaceId, m.uid, role);
-        await widget.team.setInterimWindow(
+      await _run(
+        () => widget.team.setInterim(
           widget.workspaceId,
           m.uid,
           period.$1,
           period.$2,
-        );
-      });
+        ),
+      );
     } else {
       await _run(() => widget.team.setRole(widget.workspaceId, m.uid, role));
     }

@@ -64,11 +64,14 @@ class _HomeShellState extends State<HomeShell> {
   late final Stream<int> _pending = widget.pendingWrites();
   _Dest _selected = _Dest.home;
 
-  List<_Dest> _destinations() => [
-    _Dest.home,
-    if (widget.me.can(Permission.manageTeam, widget.now())) _Dest.team,
-    _Dest.organization,
-  ];
+  List<_Dest> _destinations() {
+    final now = widget.now();
+    return [
+      _Dest.home,
+      if (widget.me.can(Permission.manageTeam, now)) _Dest.team,
+      if (widget.me.can(Permission.viewOrganization, now)) _Dest.organization,
+    ];
+  }
 
   Widget _page(_Dest dest) {
     switch (dest) {
@@ -102,7 +105,9 @@ class _HomeShellState extends State<HomeShell> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= _wideLayout;
+        // Une seule entrée : pas de barre de navigation.
+        final hasNav = destinations.length > 1;
+        final wide = hasNav && constraints.maxWidth >= _wideLayout;
         final page = KeyedSubtree(
           key: ValueKey(selected),
           child: _page(selected),
@@ -146,7 +151,7 @@ class _HomeShellState extends State<HomeShell> {
               ),
             ],
           ),
-          bottomNavigationBar: wide
+          bottomNavigationBar: wide || !hasNav
               ? null
               : NavigationBar(
                   selectedIndex: index,

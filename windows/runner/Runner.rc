@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "cd.maniemalibertes" "\0"
-            VALUE "FileDescription", "livre_de_caisse" "\0"
+            VALUE "FileDescription", "Livre de Caisse" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "livre_de_caisse" "\0"
+            VALUE "InternalName", "Livre de Caisse" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 cd.maniemalibertes. All rights reserved." "\0"
             VALUE "OriginalFilename", "livre_de_caisse.exe" "\0"
-            VALUE "ProductName", "livre_de_caisse" "\0"
+            VALUE "ProductName", "Livre de Caisse" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

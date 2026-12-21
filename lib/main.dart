@@ -11,11 +11,22 @@ import 'data/organization_repository.dart';
 import 'data/team_repository.dart';
 import 'data/workspace_repository.dart';
 import 'firebase_options.dart';
+import 'startup.dart';
 import 'ui/app_root.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  final options = DefaultFirebaseOptions.currentPlatform;
+  if (isPlaceholderOptions(options)) {
+    runApp(const StartupProblemApp(message: msgNotLinked));
+    return;
+  }
+  try {
+    await Firebase.initializeApp(options: options);
+  } catch (_) {
+    runApp(const StartupProblemApp(message: msgStartFailed));
+    return;
+  }
 
   if (kIsWeb) {
     // Session durable sur le web : elle survit à la fermeture de l'onglet.

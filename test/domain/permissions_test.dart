@@ -28,8 +28,11 @@ void main() {
   test('matrice des droits du cahier', () {
     for (final role in Role.values) {
       for (final p in Permission.values) {
-        expect(roleCan(role, p), attendu[role]!.contains(p),
-            reason: '$role / $p');
+        expect(
+          roleCan(role, p),
+          attendu[role]!.contains(p),
+          reason: '$role / $p',
+        );
       }
     }
   });
@@ -44,9 +47,26 @@ void main() {
     }
   });
 
+  test('profil de la radio : Directeur et Chargé des finances seulement', () {
+    expect(roleCan(Role.directeur, Permission.viewOrganization), isTrue);
+    expect(roleCan(Role.chargeFinances, Permission.viewOrganization), isTrue);
+    expect(roleCan(Role.caissier, Permission.viewOrganization), isFalse);
+    expect(roleCan(Role.caissierInterim, Permission.viewOrganization), isFalse);
+    expect(
+      roleCan(
+        Role.caissierInterim,
+        Permission.viewOrganization,
+        interimActive: false,
+      ),
+      isFalse,
+    );
+    expect(roleCan(Role.chargeFinances, Permission.editOrganization), isFalse);
+  });
+
   test('les autres rôles ignorent interimActive', () {
     expect(
-        roleCan(Role.caissier, Permission.recordCash, interimActive: false),
-        isTrue);
+      roleCan(Role.caissier, Permission.recordCash, interimActive: false),
+      isTrue,
+    );
   });
 }

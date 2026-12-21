@@ -119,7 +119,13 @@ void main() {
     displayName: 'Le Directeur',
   );
 
-  Future<void> addMember(String ws, AuthUser user, Role role) => db
+  Future<void> addMember(
+    String ws,
+    AuthUser user,
+    Role role, {
+    DateTime? from,
+    DateTime? until,
+  }) => db
       .doc('workspaces/$ws/members/${user.uid}')
       .set(
         Member(
@@ -127,8 +133,26 @@ void main() {
           displayName: 'Membre ${user.uid}',
           email: user.email,
           role: role,
+          interimFrom: from,
+          interimUntil: until,
         ).toMap(),
       );
+
+  /// Connecte un membre du rôle donné et renvoie les entrées visibles.
+  Future<void> signInAs(
+    WidgetTester tester,
+    Role role, {
+    DateTime? from,
+    DateTime? until,
+    Size size = const Size(1000, 900),
+  }) async {
+    final ws = await makeWorkspace();
+    final user = AuthUser(uid: role.name, email: '${role.name}@radio.cd');
+    await addMember(ws, user, role, from: from, until: until);
+    auth.signedInUser = user;
+    await pumpApp(tester, size: size);
+    expect(find.byType(HomeShell), findsOneWidget);
+  }
 
   testWidgets("non connecté : seulement l'écran de connexion", (tester) async {
     await makeWorkspace();
@@ -161,6 +185,57 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Inviter une personne'), findsOneWidget);
     expect(find.text('Le Directeur'), findsOneWidget);
+  });
+
+  group('navigation selon le rôle (cahier §3)', () {
+    final now = DateTime.now();
+    final cases = <String, Future<void> Function(WidgetTester)>{
+      'Caissier': (t) => signInAs(t, Role.caissier),
+      'Caissier par intérim dans sa période': (t) => signInAs(
+        t,
+        Role.caissierInterim,
+        from: now.subtract(const Duration(days: 1)),
+        until: now.add(const Duration(days: 1)),
+      ),
+      'Caissier par intérim hors période': (t) => signInAs(
+        t,
+        Role.caissierInterim,
+        from: now.subtract(const Duration(days: 10)),
+        until: now.subtract(const Duration(days: 1)),
+      ),
+    };
+    for (final entry in cases.entries) {
+      testWidgets('${entry.key} : « Accueil » seulement', (tester) async {
+        await entry.value(tester);
+        expect(find.text('Accueil'), findsWidgets);
+        expect(find.text('Équipe'), findsNothing);
+        expect(find.text('Profil de la radio'), findsNothing);
+        expect(find.byType(NavigationRail), findsNothing);
+        expect(find.byType(NavigationBar), findsNothing);
+      });
+    }
+
+    testWidgets('Chargé des finances : accueil et profil en lecture seule', (
+      tester,
+    ) async {
+      await signInAs(tester, Role.chargeFinances);
+      expect(find.text('Équipe'), findsNothing);
+      await tester.tap(find.text('Profil de la radio'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enregistrer'), findsNothing);
+      final fields = tester.widgetList<TextField>(find.byType(TextField));
+      expect(fields, isNotEmpty);
+      expect(fields.every((f) => f.enabled == false), isTrue);
+    });
+
+    testWidgets('Directeur : les trois entrées', (tester) async {
+      await makeWorkspace();
+      auth.signedInUser = _director;
+      await pumpApp(tester);
+      expect(find.text('Accueil'), findsWidgets);
+      expect(find.text('Équipe'), findsOneWidget);
+      expect(find.text('Profil de la radio'), findsOneWidget);
+    });
   });
 
   testWidgets("le Chargé des finances n'a pas l'entrée « Équipe »", (

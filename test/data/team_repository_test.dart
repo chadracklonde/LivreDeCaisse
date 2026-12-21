@@ -161,6 +161,37 @@ void main() {
     );
   });
 
+  group('setInterim (passage en intérim, une seule écriture)', () {
+    test('écrit le rôle et la période ensemble', () async {
+      final from = DateTime.utc(2027, 3, 1);
+      final until = DateTime.utc(2027, 3, 8);
+      await repo.setInterim(_ws, 'cai', from, until);
+      final m = Member.fromMap('cai', await raw('cai'));
+      expect(m.role, Role.caissierInterim);
+      expect(m.interimFrom, from);
+      expect(m.interimUntil, until);
+    });
+
+    test('until <= from lève ArgumentError sans rien écrire', () async {
+      final d = DateTime.utc(2027, 3, 1);
+      await expectLater(repo.setInterim(_ws, 'cai', d, d), throwsArgumentError);
+      expect((await raw('cai'))['role'], 'caissier');
+    });
+
+    test('refusé pour le Directeur', () async {
+      await expectLater(
+        repo.setInterim(
+          _ws,
+          'dir',
+          DateTime.utc(2027, 3, 1),
+          DateTime.utc(2027, 3, 8),
+        ),
+        throwsA(isA<CannotModifyDirector>()),
+      );
+      expect((await raw('dir'))['role'], 'directeur');
+    });
+  });
+
   test('ne modifie que des champs permis par les règles', () async {
     final before = await raw('int');
     await repo.setRole(_ws, 'int', Role.caissier);

@@ -135,6 +135,55 @@ void main() {
     expect((await raw('cai'))['role'], 'chargeFinances');
   });
 
+  testWidgets('passer un membre en intérim demande la période', (tester) async {
+    await pumpPage(tester);
+    nextDates = [DateTime(2027, 5, 2), DateTime(2027, 5, 9)];
+    await tester.tap(find.byKey(const Key('role-cai')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Caissier par intérim').last);
+    await tester.pumpAndSettle();
+    final data = await raw('cai');
+    expect(data['role'], 'caissierInterim');
+    expect(data['interimFrom'], dateToMs(DateTime(2027, 5, 2)));
+    expect(data['interimUntil'], dateToMs(DateTime(2027, 5, 9)));
+  });
+
+  testWidgets('annuler le choix des dates ne change pas le rôle', (
+    tester,
+  ) async {
+    await pumpPage(tester);
+    await tester.tap(find.byKey(const Key('role-cai')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Caissier par intérim').last);
+    await tester.pumpAndSettle();
+    expect((await raw('cai'))['role'], 'caissier');
+  });
+
+  group('bornes du sélecteur de date', () {
+    final today = DateTime(2026, 12, 21);
+
+    test('par défaut : un an avant, trois ans après', () {
+      final (first, last) = datePickerBounds(DateTime(2026, 12, 25), today);
+      expect(first, DateTime(2025));
+      expect(last, DateTime(2029));
+    });
+
+    test('une date ancienne reste choisissable', () {
+      final old = DateTime(2020, 3, 4, 15, 30);
+      final (first, last) = datePickerBounds(old, today);
+      expect(first, DateTime(2020, 3, 4));
+      expect(first.isAfter(old), isFalse);
+      expect(last, DateTime(2029));
+    });
+
+    test('une date lointaine reste choisissable', () {
+      final far = DateTime(2035, 6, 1);
+      final (first, last) = datePickerBounds(far, today);
+      expect(first, DateTime(2025));
+      expect(last.isBefore(far), isFalse);
+    });
+  });
+
   testWidgets("modifie la période d'un intérimaire", (tester) async {
     await pumpPage(tester);
     nextDates = [DateTime(2027, 1, 4), DateTime(2027, 1, 9)];

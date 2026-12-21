@@ -54,7 +54,7 @@ class TeamRepository {
   }
 
   /// Change le rôle (jamais vers Directeur). Quitter l'intérim efface la
-  /// période ; passer en intérim la laisse à définir par [setInterimWindow].
+  /// période ; pour passer en intérim avec sa période, voir [setInterim].
   Future<void> setRole(String ws, String uid, Role role) async {
     if (role == Role.directeur) {
       throw ArgumentError.value(role, 'role', 'On ne nomme pas de Directeur');
@@ -89,6 +89,25 @@ class TeamRepository {
       );
     }
     await _members(ws).doc(uid).update({
+      'interimFrom': dateToMs(from),
+      'interimUntil': dateToMs(until),
+    });
+  }
+
+  /// Passe un membre en « Caissier par intérim » avec sa période, en une
+  /// seule écriture (rôle et bornes ensemble).
+  Future<void> setInterim(
+    String ws,
+    String uid,
+    DateTime from,
+    DateTime until,
+  ) async {
+    if (!until.isAfter(from)) {
+      throw ArgumentError.value(until, 'until', 'La fin doit suivre le début');
+    }
+    await _editable(ws, uid);
+    await _members(ws).doc(uid).update({
+      'role': Role.caissierInterim.name,
       'interimFrom': dateToMs(from),
       'interimUntil': dateToMs(until),
     });
