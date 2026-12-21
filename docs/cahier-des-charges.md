@@ -63,7 +63,8 @@ Structure de la radio : **Directeur · Chargé des finances · Caissier · Caiss
 - Politique de confidentialité intégrée et **suppression du compte** (exigence Google Play).
 
 ### 4.2 Identité de la radio
-- Nom légal, slogan, adresse, téléphone, e-mail, RCCM, numéro d'impôt, ID NAT, mention de bas de page, logo.
+- Nom légal (« Radio Télé Communautaire Maniema Libertés — RTC-MALI asbl »), pays, province, ville, **fréquence** (105.1 MHz), slogan, adresse du siège, **plusieurs téléphones**, **plusieurs adresses e-mail**, site web, RCCM, numéro d'impôt, ID NAT, mention de bas de page, logo.
+- **Signataires** : jusqu'à deux signataires, chacun avec nom et fonction (dans les modèles : l'Assistant Financier et le Directeur de la Radio), avec signature ; cachet de la radio.
 - Seuils d'alerte de solde bas, en USD et en CDF.
 
 ### 4.3 Taux de change
@@ -172,16 +173,48 @@ Structure de la radio : **Directeur · Chargé des finances · Caissier · Caiss
 ## 6. Fonctions nouvelles
 
 ### 6.1 Reçus de la radio
-- Un **reçu** est un document numéroté, sur le **modèle fourni par la radio** (mise en page, mentions, logo, cachet, signature).
-- Il peut être émis depuis : un paiement sur une facture, une entrée de caisse, un paiement de créance.
-- Contenu minimal **[PROPOSITION]** : numéro, date, nom du payeur, montant en chiffres et en lettres, devise, motif, mode de paiement, caisse, nom de la personne qui encaisse, signature et cachet, référence de la facture si elle existe.
-- Numérotation propre aux reçus et **sans trou** : un reçu émis ne se supprime jamais, il s'annule (avec motif) et reste visible.
-- PDF partageable, imprimable, avec **QR de vérification** comme les factures. **[PROPOSITION]**
-- **[À DÉCIDER]** : format de numérotation (exemple : `N/RC/RML/2026`), un ou plusieurs modèles de reçu, reçu pour les sorties de caisse (« bon de sortie »).
+Modèle fourni : `assets/source/modele_recu.pdf` (reçu n° 0150/DR/RTC-MALI/2026). Mise en page à reproduire :
+- En-tête (logo vert, République Démocratique du Congo, Province du Maniema, Kindu/Maniema, nom de la radio, fréquence), trait double.
+- **Montant dans un encadré**, en grand, en haut à droite (ex. « 180 USD »).
+- Titre souligné « RECU N°… ».
+- Lignes à compléter : **« Reçu de : »**, **« La somme de : (en toutes lettres) »**, **« Pour : »** (motif, sur deux lignes).
+- Date (« Kindu, le jj / mm / aaaa »), puis **signature et cachet** dans un cadre.
+- Pied de page : siège, contact, téléphones, e-mail, site web.
+
+Règles :
+- Un reçu est émis depuis : un paiement sur une facture, une entrée de caisse, un paiement de créance.
+- Le **montant en lettres est généré automatiquement** (« Cent Quatre Vingt Dollars Américains. ») dans la devise du paiement (USD ou CDF), et reste modifiable.
+- Données conservées en plus, **non imprimées** si le modèle ne les montre pas **[PROPOSITION]** : mode de paiement, livre de caisse, personne qui a encaissé (avec la mention « intérim » s'il y a lieu), facture liée.
+- **Sans trou** : un reçu émis ne se supprime jamais, il s'annule (avec motif) et reste visible, marqué « ANNULÉ ».
+- PDF partageable, imprimable, avec **QR de vérification** comme les factures **[PROPOSITION]**.
+- **[À DÉCIDER]** : reçu pour les sorties de caisse (« bon de sortie »).
 
 ### 6.2 Modèles de documents
-- Modèles fournis par la radio : factures, reçus, et autres (devis, bon de sortie, etc.). Chaque modèle devient un modèle PDF paramétrable : en-tête, mentions, polices, positions.
-- L'identité (nom, logo, cachet, mentions légales) vient du **profil de la radio**, plus du code. Les deux applications d'origine ont l'identité de leur entreprise écrite en dur.
+Modèles fournis : **facture** (`assets/source/modele_facture.pdf`, facture n° 145/DR-RTCMALI/2026) et **reçu** (voir 6.1). Éléments de la facture à reproduire :
+- Même en-tête que le reçu ; « Kindu, le jj/mm/aaaa » en haut à droite ; titre « Facture » suivi du numéro.
+- Ligne **« Organisation, Monsieur, Madame : »** + nom du client.
+- Tableau **Qté / Désignation / P.U / P.T**, une ligne **Total**, montants avec la devise (« 180 USD »).
+- Bloc de signature : « POUR LA RADIO MALI », **deux signataires** (nom et fonction), cachet.
+- Pied de page : siège, contacts, e-mails, site web.
+- **Trait de clôture** : sur le modèle, un trait tracé à la main barre les lignes vides du tableau pour empêcher tout ajout. **[PROPOSITION]** : l'application le trace automatiquement sur les lignes inutilisées ; cette option se désactive.
+- Pro forma et devis : à dériver de la facture (titre et statuts différents), comme dans MPS Invoices ; **[À DÉCIDER]** : fournir des modèles pour ces deux types.
+- Le modèle de facture est dans le **profil de la radio**, pas dans le code : logo, cachet, signatures, coordonnées, mentions.
+
+**Points relevés dans les deux modèles, à trancher** :
+1. **Coordonnées différentes d'un modèle à l'autre** : siège « MALI ONGDH, N° 7, Av. Okenge » sur la facture, « RTC-MALI, N° 8, Av. Okenge » sur le reçu ; téléphones, site web (maniemalibertes.org / radiomali.unblog.fr) et e-mails ne sont pas les mêmes. L'application aura **un seul jeu de coordonnées**, modifiable dans le profil. **Lesquelles retenir ?**
+2. **Fonction du signataire** : « Assistant Financier » sur la facture, « Chargé des finances » dans la structure donnée pour les rôles. Le titre imprimé est un champ libre du signataire, **indépendant du rôle** dans l'application.
+3. **Nom du client** : « WCS/PNKB » sur la facture, « WCS / PKB » sur le reçu : le répertoire de clients évite ces écarts (un seul nom, proposé à la frappe).
+4. **Mois du reçu** : le reçu daté du 04/12/2026 parle de « octobre 2026 » ; le lien reçu ↔ facture est donc **explicite** dans l'application, avec les deux références.
+
+### 6.3 Numérotation — [DÉCIDÉ]
+- **Numéro automatique, modifiable**, appuyé sur **la série du document précédent du même type**.
+- **Séries séparées** : factures, pro forma, devis, reçus (sur les modèles, la facture est au n° 145 et le reçu au n° 0150 : ce sont bien deux séries).
+- Le numéro proposé est celui du **dernier document du même type, augmenté de 1, en gardant son format** : préfixe, séparateurs, suffixe de l'année et **nombre de chiffres**. Exemples : `145/DR-RTCMALI/2026` → `146/DR-RTCMALI/2026` ; `0150/DR/RTC-MALI/2026` → `0151/DR/RTC-MALI/2026`.
+- L'utilisateur peut **modifier** le numéro proposé ; les suivants s'appuient alors sur ce nouveau numéro.
+- **Première utilisation** : l'utilisateur saisit une fois le dernier numéro déjà émis (ou le premier voulu) pour chaque type.
+- Un numéro déjà utilisé pour le même type est **refusé**. Un document annulé garde son numéro.
+- **Changement d'année** **[PROPOSITION]** : si l'année du nouveau document n'est plus celle du numéro précédent, l'année du suffixe est mise à jour et le compteur repart à 1, modifiable.
+- **Risque à connaître** : deux personnes qui émettent un document au même moment, l'une hors ligne, peuvent obtenir le même numéro. À la synchronisation, l'application **signale le doublon** (comme MPS Invoices) et le Directeur ou le Chargé des finances le corrige ; un reçu n'est jamais supprimé, il est renuméroté ou annulé avec trace.
 
 ## 7. Interconnexion des deux moitiés
 
@@ -238,11 +271,12 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 ## 11. Points à décider avant la construction
 
 1. ~~Nom de l'application~~ : **décidé, « Livre de Caisse »**. Reste la création du dépôt dédié `livre-de-caisse` par vous. Le nom est très générique : prévoir un **sous-titre ou un logo distinctif** (« Radio Maniema Libertés ») dans les boutiques d'applications et sur les écrans, pour ne pas être confondu avec d'autres applications du même nom.
-2. **Modèles** : facture, reçu, autres (vous les fournirez).
+2. **Modèles** : facture et reçu **reçus** (annexe : `assets/source/`). Restent à fournir ou à dériver : pro forma, devis, bon de sortie.
 3. Matrice des **droits par rôle** (section 3), dont les règles du **caissier par intérim**.
-4. Format de **numérotation** des factures, pro forma, devis et reçus.
+4. ~~Numérotation~~ : **décidé**, automatique, modifiable, appuyée sur la série du document précédent (section 6.3).
 5. **Catégories** d'opérations propres à la radio (section 4.5).
-6. **Reprise des données existantes** : faut-il importer ce qui est déjà dans LivrePME et MPS Invoices ?
+6. **Reprise des données existantes** — **recommandation** (en attente de votre accord) : ne pas importer l'historique ; démarrer avec les **soldes d'ouverture** de chaque livre, les **clients**, les **dernières numérotations** et les **créances en cours** ; garder les anciennes applications comme archive. Les données de MPS Invoices concernent Multimedia Prod Solution, une autre entité : elles ne sont **pas** importées dans les livres de la radio.
+12. **Coordonnées de la radio** à imprimer (siège, téléphones, e-mails, site) : voir 6.2.
 7. **Adresse web** de l'application.
 8. ~~Mot de passe oublié~~ : **décidé**, e-mail de secours obligatoire (section 9).
 9. **Projet Firebase** : nouveau projet gratuit dédié à la radio (recommandé), pour ne pas mélanger les données ; à confirmer.
