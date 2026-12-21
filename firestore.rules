@@ -420,10 +420,11 @@ service cloud.firestore {
     //   - le livre exige que l'opération nommée par lastOpId ait avancé d'une
     //     révision dans ce lot, donc qu'elle ait passé ses propres règles.
     //
-    // Lectures de documents (limites : 10 par écriture, 20 par lot). Au pire
-    // (Directeur, modification avec audit et photo, sans compter de cache entre
-    // les écritures) : opération 7, livre 5, audit 3, photo 5, soit 20. Ne pas
-    // en ajouter sans en retirer.
+    // Lectures de documents (limites : 10 par écriture, 20 par lot). Compte
+    // au pire, un même chemin étant relu à chaque écriture du lot et exists,
+    // get et getAfter comptant chacun : Directeur, modification avec audit et
+    // photo = opération 7, livre 5, audit 3, photo 5, soit 20, le plafond même.
+    // Ne rien ajouter ici sans retirer une lecture ailleurs.
 
     function bookPath(ws, b) {
       return /databases/$(database)/documents/workspaces/$(ws)/books/$(b);
@@ -436,6 +437,11 @@ service cloud.firestore {
     // Membre actif (intérimaire dans sa période) à qui ce livre est ouvert.
     function canRecordIn(ws, b) {
       return isActiveMember(ws) && hasBook(ws, b);
+    }
+
+    // Millisecondes UTC, de 1970 à 2099 : toujours lisible par dateFromMs.
+    function isDateMs(v) {
+      return v is int && v > 0 && v < 4102444800000;
     }
 
     function opKeys() {
@@ -463,7 +469,7 @@ service cloud.firestore {
         && d.rateX100 is int
         && d.rateX100 >= 1
         && d.rateX100 <= 10000000
-        && d.date is int
+        && isDateMs(d.date)
         && d.categoryId in ['loyerLocaux', 'stockAchats', 'transportLogistique',
                             'restaurationMission', 'santeSocial',
                             'equipementDivers', 'fournitures', 'facturesTaxes',
@@ -473,7 +479,7 @@ service cloud.firestore {
         && d.note.size() <= 500
         && d.status in ['active', 'deleted']
         && isDisplayName(d.createdByName)
-        && d.createdAt is int
+        && isDateMs(d.createdAt)
         && d.hasAttachment is bool
         && d.rev is int;
     }
@@ -512,7 +518,8 @@ service cloud.firestore {
 
     // Modification ou suppression logique, toujours tracée. L'audit doit viser
     // ce livre aussi : un identifiant d'opération n'est unique que dans son
-    // livre. Une opération supprimée ne change plus.
+    // livre. Une suppression ne réécrit rien d'autre sur la ligne ; une
+    // opération supprimée ne change plus.
     function isOperationEdit(ws, b, op) {
       let d = request.resource.data;
       let old = resource.data;
@@ -522,8 +529,11 @@ service cloud.firestore {
         && isOperationShape(d)
         && !d.diff(old).affectedKeys().hasAny(
              ['createdByUid', 'createdByName', 'createdAt', 'createdAsInterim'])
+        && (d.status != 'deleted'
+            || d.diff(old).affectedKeys()
+                 .hasOnly(['status', 'updatedAt', 'lastAuditId', 'rev']))
         && d.rev == old.rev + 1
-        && d.updatedAt is int
+        && isDateMs(d.updatedAt)
         && auditCreatedWith(ws, d.lastAuditId, op)
         && auditActionIs(ws, d.lastAuditId,
              d.status == 'deleted' ? 'operationDeleted' : 'operationEdited')
@@ -637,7 +647,10 @@ service cloud.firestore {
         allow get: if canReadBook(ws, b);
         allow list: if isDirector(ws);
         allow create: if isBookCreate(ws, b);
-        allow update: if isBookEdit(ws, b) || isBalanceMove(ws, b);
+        // Dans cet ordre : une mise à jour sans changement (lastOpId déjà bon,
+        // solde inchangé) passerait hasOnly dans isBookEdit et y coûterait une
+        // lecture d'audit de plus.
+        allow update: if isBalanceMove(ws, b) || isBookEdit(ws, b);
         allow delete: if false;
 
         // Jamais de suppression physique : status passe à 'deleted'.

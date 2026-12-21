@@ -2487,6 +2487,8 @@ describe('13. Opérations', () => {
         { amountCents: 1 }, { amountCents: 100000000000 },
         { rateX100: 1 }, { rateX100: 10000000 },
         { title: 'a' }, { title: 'a'.repeat(120) }, { note: 'a'.repeat(500) },
+        { date: 1 }, { date: 4102444799999 },
+        { createdAt: 1 }, { createdAt: 4102444799999 },
       ];
       for (const [i, over] of limits.entries()) {
         await assertSucceeds(
@@ -2512,8 +2514,8 @@ describe('13. Opérations', () => {
       categoryId: ['inconnue', '', null],
       title: ['', 'a'.repeat(121), null, ['a']],
       note: ['a'.repeat(501), null, ['a']],
-      date: ['hier', null, 1.5],
-      createdAt: ['hier', null],
+      date: ['hier', null, 1.5, 0, -1, 4102444800000],
+      createdAt: ['hier', null, 0, -1, 4102444800000],
       createdByName: ['', 'a'.repeat(101), null],
       hasAttachment: ['oui', null],
     };
@@ -2655,10 +2657,13 @@ describe('13. Opérations', () => {
       }
     });
 
-    it('refusé si updatedAt n\'est pas un entier', async () => {
-      for (const updatedAt of [null, 'hier']) {
+    it('updatedAt : entier entre 1970 et 2100, sinon refusé', async () => {
+      for (const updatedAt of [null, 'hier', 1.5, 0, -1, 4102444800000]) {
         await assertFails(change('fin', { amountCents: 800, updatedAt }));
       }
+      await assertSucceeds(
+        change('fin', { amountCents: 800, updatedAt: 4102444799999 }),
+      );
     });
 
     it('l\'auteur et la date de saisie ne changent jamais', async () => {
@@ -2685,6 +2690,7 @@ describe('13. Opérations', () => {
         { amountCents: 0 }, { amountCents: -1 }, { amountCents: 100000000001 },
         { rateX100: 0 }, { currency: 'EUR' }, { categoryId: 'inconnue' },
         { title: '' }, { note: 'a'.repeat(501) }, { status: 'autre' },
+        { date: 0 }, { date: 4102444800000 },
         { extra: 1 }, { note: FieldValue.delete() },
       ]) {
         await assertFails(change('fin', over));
@@ -2733,6 +2739,17 @@ describe('13. Opérations', () => {
         change('fin', { status: 'active' }, { from, auditId: 'aNew2' }),
       );
       assert.deepEqual(await balances(), [500, 0]);
+    });
+
+    it('une suppression ne réécrit rien d\'autre sur la ligne', async () => {
+      for (const over of [
+        { title: 'Autre' }, { amountCents: 800 }, { kind: 'out' },
+        { currency: 'CDF' }, { rateX100: 300000 }, { date: 1700000500000 },
+        { categoryId: 'autre' }, { note: 'n' }, { hasAttachment: true },
+      ]) {
+        await assertFails(change('fin', { status: 'deleted', ...over }));
+      }
+      await assertSucceeds(change('fin', { status: 'deleted' }));
     });
 
     it('supprimer sans restituer le solde est refusé', async () => {
@@ -2934,7 +2951,20 @@ describe('13. Opérations', () => {
     });
   });
 
-  it('le lot le plus lourd tient dans le plafond de lectures', async () => {
+  // L'émulateur ne recompte pas un chemin déjà lu par une autre écriture du
+  // lot : ces deux tests montrent que les lots passent ici, pas le compte
+  // au pire (20) expliqué dans firestore.rules.
+  it('Directeur, photo seule, lastOpId déjà sur cette opération', async () => {
+    await testEnv.withSecurityRulesDisabled((ctx) =>
+      ctx.firestore().doc(bookPath('b3')).update({ lastOpId: 'opPhoto' }),
+    );
+    await assertSucceeds(
+      change('dir', {}, { b: 'b3', id: 'opPhoto', picture: photo(256000) }),
+    );
+    assert.deepEqual(await balances('b3'), [1000, 0]);
+  });
+
+  it('changement de devise, audit et photo remplacée dans un même lot', async () => {
     for (const [uid, b] of [['fin', 'b1'], ['dir', 'b3']]) {
       await assertSucceeds(
         change(uid, { currency: 'CDF', amountCents: 900 }, {
