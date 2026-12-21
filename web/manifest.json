@@ -1,11 +1,11 @@
 {
-    "name": "livre_de_caisse",
-    "short_name": "livre_de_caisse",
+    "name": "Livre de Caisse",
+    "short_name": "Livre de Caisse",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Livre de caisse, factures et équipe de la Radio Maniema Libertés.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

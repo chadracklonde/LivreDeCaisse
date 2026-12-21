@@ -1,5 +1,4 @@
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 
 /// Utilisateur connecté, réduit à ce dont l'application a besoin.
 class AuthUser {
@@ -50,13 +49,10 @@ abstract class AuthService {
 }
 
 class FirebaseAuthService implements AuthService {
+  // La persistance de session sur le web est réglée dans main.dart, avant
+  // runApp.
   FirebaseAuthService({FirebaseAuth? auth})
-    : _auth = auth ?? FirebaseAuth.instance {
-    if (kIsWeb) {
-      // Session durable sur le web : elle survit à la fermeture de l'onglet.
-      _auth.setPersistence(Persistence.LOCAL);
-    }
-  }
+    : _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseAuth _auth;
 

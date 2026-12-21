@@ -1,0 +1,180 @@
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:livre_de_caisse/data/team_repository.dart';
+import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/role.dart';
+
+const _ws = 'w1';
+
+Member _m(String uid, Role role, {MemberStatus status = MemberStatus.active}) =>
+    Member(
+      uid: uid,
+      displayName: 'Nom $uid',
+      email: '$uid@radio.cd',
+      role: role,
+      status: status,
+      interimFrom: role == Role.caissierInterim
+          ? DateTime.utc(2026, 12, 1)
+          : null,
+      interimUntil: role == Role.caissierInterim
+          ? DateTime.utc(2026, 12, 15)
+          : null,
+    );
+
+void main() {
+  late FakeFirebaseFirestore db;
+  late TeamRepository repo;
+
+  Future<void> put(Member m) =>
+      db.doc('workspaces/$_ws/members/${m.uid}').set(m.toMap());
+
+  Future<Map<String, dynamic>> raw(String uid) async =>
+      (await db.doc('workspaces/$_ws/members/$uid').get()).data()!;
+
+  setUp(() async {
+    db = FakeFirebaseFirestore();
+    repo = TeamRepository(db);
+    await put(_m('dir', Role.directeur));
+    await put(_m('fin', Role.chargeFinances));
+    await put(_m('cai', Role.caissier));
+    await put(_m('int', Role.caissierInterim));
+  });
+
+  test('watchMembers émet tous les membres, le Directeur en premier', () async {
+    final members = await repo.watchMembers(_ws).first;
+    expect(members.map((m) => m.uid).toSet(), {'dir', 'fin', 'cai', 'int'});
+    expect(members.first.role, Role.directeur);
+  });
+
+  test('revoke met status: revoked, restore le remet à active', () async {
+    await repo.revoke(_ws, 'cai');
+    expect((await raw('cai'))['status'], 'revoked');
+    await repo.restore(_ws, 'cai');
+    expect((await raw('cai'))['status'], 'active');
+  });
+
+  test('setRole change le rôle et efface la période hors intérim', () async {
+    await repo.setRole(_ws, 'int', Role.caissier);
+    final data = await raw('int');
+    expect(data['role'], 'caissier');
+    expect(data['interimFrom'], isNull);
+    expect(data['interimUntil'], isNull);
+    await repo.setRole(_ws, 'cai', Role.chargeFinances);
+    expect((await raw('cai'))['role'], 'chargeFinances');
+  });
+
+  test('setRole(..., Role.directeur) lève ArgumentError', () async {
+    await expectLater(
+      repo.setRole(_ws, 'cai', Role.directeur),
+      throwsArgumentError,
+    );
+    expect((await raw('cai'))['role'], 'caissier');
+  });
+
+  group('le Directeur ne peut pas être modifié', () {
+    test('revoke', () async {
+      await expectLater(
+        repo.revoke(_ws, 'dir'),
+        throwsA(isA<CannotModifyDirector>()),
+      );
+      expect((await raw('dir'))['status'], 'active');
+    });
+
+    test('setRole', () async {
+      await expectLater(
+        repo.setRole(_ws, 'dir', Role.caissier),
+        throwsA(isA<CannotModifyDirector>()),
+      );
+      expect((await raw('dir'))['role'], 'directeur');
+    });
+
+    test('restore', () async {
+      await expectLater(
+        repo.restore(_ws, 'dir'),
+        throwsA(isA<CannotModifyDirector>()),
+      );
+    });
+
+    test('setInterimWindow', () async {
+      await expectLater(
+        repo.setInterimWindow(
+          _ws,
+          'dir',
+          DateTime.utc(2026, 1, 1),
+          DateTime.utc(2026, 2, 1),
+        ),
+        throwsA(isA<CannotModifyDirector>()),
+      );
+      expect((await raw('dir'))['interimFrom'], isNull);
+    });
+  });
+
+  group('setInterimWindow', () {
+    test('enregistre les bornes en millisecondes UTC', () async {
+      final from = DateTime.utc(2027, 1, 1, 8);
+      final until = DateTime.utc(2027, 1, 10);
+      await repo.setInterimWindow(_ws, 'int', from, until);
+      final data = await raw('int');
+      expect(data['interimFrom'], from.millisecondsSinceEpoch);
+      expect(data['interimUntil'], until.millisecondsSinceEpoch);
+      final m = Member.fromMap('int', data);
+      expect(m.interimFrom, from);
+      expect(m.interimUntil, until);
+    });
+
+    test('until <= from lève ArgumentError', () async {
+      final d = DateTime.utc(2027, 1, 1);
+      await expectLater(
+        repo.setInterimWindow(_ws, 'int', d, d),
+        throwsArgumentError,
+      );
+      await expectLater(
+        repo.setInterimWindow(
+          _ws,
+          'int',
+          d,
+          d.subtract(const Duration(milliseconds: 1)),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        (await raw('int'))['interimFrom'],
+        DateTime.utc(2026, 12, 1).millisecondsSinceEpoch,
+      );
+    });
+
+    test(
+      'lève ArgumentError pour un membre qui n\'est pas intérimaire',
+      () async {
+        await expectLater(
+          repo.setInterimWindow(
+            _ws,
+            'cai',
+            DateTime.utc(2027, 1, 1),
+            DateTime.utc(2027, 1, 2),
+          ),
+          throwsArgumentError,
+        );
+        expect((await raw('cai'))['interimFrom'], isNull);
+      },
+    );
+  });
+
+  test('ne modifie que des champs permis par les règles', () async {
+    final before = await raw('int');
+    await repo.setRole(_ws, 'int', Role.caissier);
+    await repo.revoke(_ws, 'int');
+    final after = await raw('int');
+    const allowed = {
+      'role',
+      'status',
+      'bookIds',
+      'interimFrom',
+      'interimUntil',
+    };
+    for (final key in {...before.keys, ...after.keys}) {
+      if (!allowed.contains(key)) expect(after[key], before[key], reason: key);
+    }
+  });
+}

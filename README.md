@@ -4,6 +4,8 @@ Application de gestion financière de la **Radio Maniema Libertés** : livres de
 
 Elle reprend l'ensemble des fonctions de **LivrePME** (livre de caisse et budget) et de **MPS Invoices** (factures), et les relie en un seul outil.
 
-État : cahier des charges rédigé, construction à venir.
+État : fondations en place (plan 1) — connexion obligatoire et session durable, première installation par le Directeur, invitations par code, équipe et rôles (révocation, rétablissement, période d'intérim), profil de la radio, fonctionnement hors ligne avec bandeau d'état. Les livres de caisse arrivent au plan 2.
+
+Plateformes : Android, Windows, macOS et web ; interface en français.
 
 - [Cahier des charges](docs/cahier-des-charges.md)
