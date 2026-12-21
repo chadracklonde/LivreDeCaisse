@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +11,34 @@ import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/setup_page.dart';
 
 import '../helpers/fake_auth_service.dart';
+
+/// Dépôt aux échecs programmables.
+class _FlakyRepo extends WorkspaceRepository {
+  _FlakyRepo(super.db, {this.readFails = false, this.createThrows});
+
+  final bool readFails;
+  final Object? createThrows;
+
+  @override
+  Future<String?> currentWorkspaceId() => readFails
+      ? throw FirebaseException(plugin: 'x', code: 'unavailable')
+      : super.currentWorkspaceId();
+
+  @override
+  Future<String> createWorkspace({
+    required AuthUser director,
+    required String name,
+    required String displayName,
+  }) async {
+    final e = createThrows;
+    if (e != null) throw e;
+    return super.createWorkspace(
+      director: director,
+      name: name,
+      displayName: displayName,
+    );
+  }
+}
 
 void main() {
   late FakeFirebaseFirestore db;
@@ -20,14 +51,17 @@ void main() {
     auth = FakeAuthService();
   });
 
-  Future<void> pumpPage(WidgetTester tester, {VoidCallback? onDone}) =>
-      tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SetupPage(auth: auth, repo: repo, onDone: onDone),
-          ),
-        ),
-      );
+  Future<void> pumpPage(
+    WidgetTester tester, {
+    VoidCallback? onDone,
+    WorkspaceRepository? withRepo,
+  }) => tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: SetupPage(auth: auth, repo: withRepo ?? repo, onDone: onDone),
+      ),
+    ),
+  );
 
   Future<void> fillAndSubmit(WidgetTester tester) async {
     await tester.enterText(
@@ -118,5 +152,117 @@ void main() {
 
     expect(find.text('Renseignez tous les champs.'), findsOneWidget);
     expect(auth.createAccountWithEmailCalls, 0);
+  });
+
+  const keep =
+      'Une erreur est survenue. Vérifiez votre connexion, puis connectez-vous avec cet e-mail pour continuer.';
+
+  testWidgets(
+    'course perdue (WorkspaceAlreadyExists) : message, compte supprimé',
+    (tester) async {
+      await pumpPage(
+        tester,
+        withRepo: _FlakyRepo(db, createThrows: const WorkspaceAlreadyExists()),
+      );
+      await fillAndSubmit(tester);
+
+      expect(
+        find.text('Cette installation est déjà configurée.'),
+        findsOneWidget,
+      );
+      expect(auth.deleteCurrentUserCalls, 1);
+    },
+  );
+
+  testWidgets('erreur inconnue à la création : compte conservé, message', (
+    tester,
+  ) async {
+    await pumpPage(
+      tester,
+      withRepo: _FlakyRepo(
+        db,
+        createThrows: FirebaseException(plugin: 'x', code: 'unavailable'),
+      ),
+    );
+    await fillAndSubmit(tester);
+
+    expect(find.text(keep), findsOneWidget);
+    expect(auth.deleteCurrentUserCalls, 0);
+    expect(auth.signOutCalls, 0);
+  });
+
+  testWidgets('exception inattendue : compte conservé, bouton réactivé', (
+    tester,
+  ) async {
+    await pumpPage(
+      tester,
+      withRepo: _FlakyRepo(db, createThrows: StateError('x')),
+    );
+    await fillAndSubmit(tester);
+
+    expect(find.text(keep), findsOneWidget);
+    expect(auth.deleteCurrentUserCalls, 0);
+    expect(
+      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      isNotNull,
+    );
+  });
+
+  testWidgets('échec de lecture de l\'espace : compte supprimé une fois', (
+    tester,
+  ) async {
+    await pumpPage(tester, withRepo: _FlakyRepo(db, readFails: true));
+    await fillAndSubmit(tester);
+
+    expect(find.text('Une erreur est survenue. Réessayez.'), findsOneWidget);
+    expect(auth.deleteCurrentUserCalls, 1);
+  });
+
+  testWidgets('suppression impossible : déconnexion, message de la cause', (
+    tester,
+  ) async {
+    await repo.createWorkspace(
+      director: const AuthUser(uid: 'dir0', email: 'ancien@radio.cd'),
+      name: 'Radio existante',
+      displayName: 'Ancien',
+    );
+    auth.deleteCurrentUserFails = true;
+    await pumpPage(tester);
+    await fillAndSubmit(tester);
+
+    expect(
+      find.text('Cette installation est déjà configurée.'),
+      findsOneWidget,
+    );
+    expect(auth.deleteCurrentUserCalls, 1);
+    expect(auth.signOutCalls, 1);
+  });
+
+  testWidgets('double envoi : un seul compte créé', (tester) async {
+    final gate = Completer<void>();
+    auth.createAccountGate = gate;
+    await pumpPage(tester);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Nom de la radio'),
+      'R',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Nom du Directeur'),
+      'D',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Adresse e-mail'),
+      'd@r.cd',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Mot de passe'),
+      'motdepasse1',
+    );
+    await tester.tap(find.byType(FilledButton));
+    await tester.tap(find.byType(FilledButton), warnIfMissed: false);
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(auth.createAccountWithEmailCalls, 1);
   });
 }

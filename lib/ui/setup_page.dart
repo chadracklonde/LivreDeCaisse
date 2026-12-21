@@ -7,6 +7,8 @@ import '../data/workspace_repository.dart';
 const _msgAlreadyConfigured = 'Cette installation est déjà configurée.';
 const _msgFieldsRequired = 'Renseignez tous les champs.';
 const _msgGeneric = 'Une erreur est survenue. Réessayez.';
+const _msgKeepAccount =
+    'Une erreur est survenue. Vérifiez votre connexion, puis connectez-vous avec cet e-mail pour continuer.';
 
 /// Première installation : crée le compte du Directeur puis l'espace de la
 /// radio. Si l'espace existe déjà, le compte créé est supprimé.
@@ -43,11 +45,17 @@ class _SetupPageState extends State<SetupPage> {
     super.dispose();
   }
 
+  /// Supprime le compte qui vient d'être créé. Si la suppression échoue,
+  /// déconnecte au mieux pour ne pas laisser une session sans adhésion.
   Future<void> _rollback(String message) async {
     try {
       await widget.auth.deleteCurrentUser();
-    } on AuthFailure {
-      // Le message affiché reste celui de la cause première.
+    } catch (_) {
+      try {
+        await widget.auth.signOut();
+      } catch (_) {
+        // Rien de plus à tenter ; le message de la cause reste affiché.
+      }
     }
     if (mounted) setState(() => _error = message);
   }
@@ -76,11 +84,19 @@ class _SetupPageState extends State<SetupPage> {
         if (mounted) setState(() => _error = e.messageFr);
         return;
       }
+      // Lecture : aucune écriture n'a eu lieu, la suppression est sans risque.
+      final String? existing;
       try {
-        if (await widget.repo.currentWorkspaceId() != null) {
-          await _rollback(_msgAlreadyConfigured);
-          return;
-        }
+        existing = await widget.repo.currentWorkspaceId();
+      } on FirebaseException {
+        await _rollback(_msgGeneric);
+        return;
+      }
+      if (existing != null) {
+        await _rollback(_msgAlreadyConfigured);
+        return;
+      }
+      try {
         await widget.repo.createWorkspace(
           director: user,
           name: radio,
@@ -89,11 +105,18 @@ class _SetupPageState extends State<SetupPage> {
       } on WorkspaceAlreadyExists {
         await _rollback(_msgAlreadyConfigured);
         return;
-      } on FirebaseException {
-        await _rollback(_msgGeneric);
+      } on FirebaseException catch (e) {
+        if (e.code == 'permission-denied') {
+          await _rollback(_msgAlreadyConfigured);
+        } else if (mounted) {
+          // Issue inconnue : l'écriture a pu aboutir, on garde le compte.
+          setState(() => _error = _msgKeepAccount);
+        }
         return;
       }
       if (mounted) widget.onDone?.call();
+    } catch (_) {
+      if (mounted) setState(() => _error = _msgKeepAccount);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

@@ -18,6 +18,12 @@ class FakeAuthService implements AuthService {
   /// Si renseigné, la création de compte échoue avec cette erreur.
   AuthFailure? createAccountFailure;
 
+  /// Si vrai, la suppression du compte échoue (le compte reste connecté).
+  bool deleteCurrentUserFails = false;
+
+  /// Si renseigné, la création de compte attend ce signal.
+  Completer<void>? createAccountGate;
+
   /// Définit l'utilisateur connecté (null = déconnecté) et le diffuse.
   set signedInUser(AuthUser? user) {
     _user = user;
@@ -43,6 +49,7 @@ class FakeAuthService implements AuthService {
     createAccountWithEmailCalls++;
     final failure = createAccountFailure;
     if (failure != null) throw failure;
+    await createAccountGate?.future;
     final user = AuthUser(uid: 'uid-$email', email: email);
     signedInUser = user;
     return user;
@@ -56,6 +63,9 @@ class FakeAuthService implements AuthService {
   @override
   Future<void> deleteCurrentUser() async {
     deleteCurrentUserCalls++;
+    if (deleteCurrentUserFails) {
+      throw const AuthFailure('Suppression impossible.');
+    }
     if (_user != null) signedInUser = null;
   }
 

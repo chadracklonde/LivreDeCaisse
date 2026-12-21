@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +29,27 @@ class _RacyRepo extends WorkspaceRepository {
     plugin: 'cloud_firestore',
     code: 'permission-denied',
   );
+}
+
+/// Dépôt aux échecs programmables.
+class _FlakyRepo extends WorkspaceRepository {
+  _FlakyRepo(super.db, {this.readFails = false, this.claimThrows});
+
+  final bool readFails;
+  final Object? claimThrows;
+
+  @override
+  Future<String?> currentWorkspaceId() => readFails
+      ? throw FirebaseException(plugin: 'x', code: 'unavailable')
+      : super.currentWorkspaceId();
+
+  @override
+  Future<Member> claimInvite({
+    required String workspaceId,
+    required AuthUser user,
+    required String code,
+    required String displayName,
+  }) => throw claimThrows!;
 }
 
 void main() {
@@ -235,5 +258,101 @@ void main() {
     expect(find.text('Renseignez tous les champs.'), findsOneWidget);
     expect(auth.createAccountWithEmailCalls, 0);
     expect(auth.deleteCurrentUserCalls, 0);
+  });
+
+  const keep =
+      'Une erreur est survenue. Vérifiez votre connexion, puis connectez-vous avec cet e-mail pour continuer.';
+
+  testWidgets('erreur inconnue à l\'adhésion : compte conservé, message', (
+    tester,
+  ) async {
+    await makeWorkspace();
+    await pumpPage(
+      tester,
+      withRepo: _FlakyRepo(
+        db,
+        claimThrows: FirebaseException(plugin: 'x', code: 'deadline-exceeded'),
+      ),
+    );
+    await fillAndSubmit(tester);
+
+    expect(find.text(keep), findsOneWidget);
+    expect(auth.deleteCurrentUserCalls, 0);
+    expect(auth.signOutCalls, 0);
+  });
+
+  testWidgets('exception inattendue : compte conservé, bouton réactivé', (
+    tester,
+  ) async {
+    await makeWorkspace();
+    await pumpPage(
+      tester,
+      withRepo: _FlakyRepo(db, claimThrows: StateError('x')),
+    );
+    await fillAndSubmit(tester);
+
+    expect(find.text(keep), findsOneWidget);
+    expect(auth.deleteCurrentUserCalls, 0);
+    expect(
+      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      isNotNull,
+    );
+  });
+
+  testWidgets('échec de lecture de l\'espace : compte supprimé une fois', (
+    tester,
+  ) async {
+    await makeWorkspace();
+    await pumpPage(tester, withRepo: _FlakyRepo(db, readFails: true));
+    await fillAndSubmit(tester);
+
+    expect(find.text('Une erreur est survenue. Réessayez.'), findsOneWidget);
+    expect(auth.deleteCurrentUserCalls, 1);
+  });
+
+  testWidgets('suppression impossible : déconnexion, message de la cause', (
+    tester,
+  ) async {
+    await makeWorkspace();
+    auth.deleteCurrentUserFails = true;
+    await pumpPage(tester);
+    await fillAndSubmit(tester, code: 'ZZZZZZZZZZ');
+
+    expect(
+      find.text("Code d'invitation invalide ou déjà utilisé."),
+      findsOneWidget,
+    );
+    expect(auth.deleteCurrentUserCalls, 1);
+    expect(auth.signOutCalls, 1);
+  });
+
+  testWidgets('double envoi : un seul compte créé', (tester) async {
+    final ws = await makeWorkspace();
+    await invite(ws);
+    final gate = Completer<void>();
+    auth.createAccountGate = gate;
+    await pumpPage(tester);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Votre nom'),
+      'Alice',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Adresse e-mail'),
+      'alice@radio.cd',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Mot de passe'),
+      'motdepasse1',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, "Code d'invitation"),
+      'ABCD234567',
+    );
+    await tester.tap(find.byType(FilledButton));
+    await tester.tap(find.byType(FilledButton), warnIfMissed: false);
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(auth.createAccountWithEmailCalls, 1);
   });
 }

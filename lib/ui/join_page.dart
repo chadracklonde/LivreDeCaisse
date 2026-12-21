@@ -10,6 +10,8 @@ const _msgInviteOtherEmail =
 const _msgNotConfigured = "Cette installation n'est pas encore configurée.";
 const _msgFieldsRequired = 'Renseignez tous les champs.';
 const _msgGeneric = 'Une erreur est survenue. Réessayez.';
+const _msgKeepAccount =
+    'Une erreur est survenue. Vérifiez votre connexion, puis connectez-vous avec cet e-mail pour continuer.';
 
 /// Adhésion par code d'invitation : crée le compte, puis réclame l'invitation.
 /// Si l'invitation est refusée, le compte qui vient d'être créé est supprimé
@@ -47,11 +49,17 @@ class _JoinPageState extends State<JoinPage> {
     super.dispose();
   }
 
+  /// Supprime le compte qui vient d'être créé. Si la suppression échoue,
+  /// déconnecte au mieux pour ne pas laisser une session sans adhésion.
   Future<void> _rollback(String message) async {
     try {
       await widget.auth.deleteCurrentUser();
-    } on AuthFailure {
-      // Le message affiché reste celui de la cause première.
+    } catch (_) {
+      try {
+        await widget.auth.signOut();
+      } catch (_) {
+        // Rien de plus à tenter ; le message de la cause reste affiché.
+      }
     }
     if (mounted) setState(() => _error = message);
   }
@@ -80,8 +88,18 @@ class _JoinPageState extends State<JoinPage> {
         if (mounted) setState(() => _error = e.messageFr);
         return;
       }
-      final workspaceId = await _workspaceIdOrRollback();
-      if (workspaceId == null) return;
+      // Lecture : aucune écriture n'a eu lieu, la suppression est sans risque.
+      final String? workspaceId;
+      try {
+        workspaceId = await widget.repo.currentWorkspaceId();
+      } on FirebaseException {
+        await _rollback(_msgGeneric);
+        return;
+      }
+      if (workspaceId == null) {
+        await _rollback(_msgNotConfigured);
+        return;
+      }
       try {
         await widget.repo.claimInvite(
           workspaceId: workspaceId,
@@ -97,26 +115,19 @@ class _JoinPageState extends State<JoinPage> {
         );
         return;
       } on FirebaseException catch (e) {
-        await _rollback(
-          e.code == 'permission-denied' ? _msgInviteInvalid : _msgGeneric,
-        );
+        if (e.code == 'permission-denied') {
+          await _rollback(_msgInviteInvalid);
+        } else if (mounted) {
+          // Issue inconnue : l'écriture a pu aboutir, on garde le compte.
+          setState(() => _error = _msgKeepAccount);
+        }
         return;
       }
       if (mounted) widget.onDone?.call();
+    } catch (_) {
+      if (mounted) setState(() => _error = _msgKeepAccount);
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  /// Identifiant de l'espace, ou null (compte supprimé, message affiché).
-  Future<String?> _workspaceIdOrRollback() async {
-    try {
-      final id = await widget.repo.currentWorkspaceId();
-      if (id == null) await _rollback(_msgNotConfigured);
-      return id;
-    } on FirebaseException {
-      await _rollback(_msgGeneric);
-      return null;
     }
   }
 
