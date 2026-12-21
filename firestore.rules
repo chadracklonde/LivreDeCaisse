@@ -3,8 +3,9 @@ rules_version = '2';
 // Règles de sécurité de Livre de Caisse.
 //
 // Toute l'autorisation est ici : pas de code serveur (offre Spark). Ce qui
-// n'est pas explicitement permis est refusé. Les écritures acceptées sont
-// exactement celles de lib/data/workspace_repository.dart :
+// n'est pas explicitement permis est refusé. L'installation, les invitations
+// et l'adhésion viennent de lib/data/workspace_repository.dart ; les livres,
+// les taux et l'audit viennent de leurs propres dépôts (lib/data/) :
 //   - première installation : lot {workspaces/{ws}, members/{uid}, config/app}
 //   - invitation : workspaces/{ws}/invites/{code} (Directeur)
 //   - adhésion : lot {members/{uid} (avec inviteCode), invites/{code} -> used}
@@ -386,9 +387,11 @@ service cloud.firestore {
               'action', 'bookId', 'targetId', 'detail'];
     }
 
+    // Toute action tracée revient au Directeur ou au Chargé des finances ;
+    // celles des livres au Directeur seul.
     function isAuditCreate(ws) {
       let d = request.resource.data;
-      return isActiveMember(ws)
+      return isFinanceManager(ws)
         && d.keys().hasAll(auditKeys())
         && d.keys().hasOnly(auditKeys())
         && d.at == request.time
@@ -396,8 +399,9 @@ service cloud.firestore {
         && isDisplayName(d.name)
         && d.role == memberRole(ws)
         && d.asInterim == (memberRole(ws) == 'caissierInterim')
-        && d.action in ['bookCreated', 'bookUpdated', 'bookAccessChanged',
-                        'rateSet', 'operationEdited', 'operationDeleted']
+        && (d.action in ['rateSet', 'operationEdited', 'operationDeleted']
+            || (d.action in ['bookCreated', 'bookUpdated', 'bookAccessChanged']
+                && isDirector(ws)))
         && (d.bookId == null || d.bookId is string)
         && (d.targetId == null || d.targetId is string)
         && d.detail is string

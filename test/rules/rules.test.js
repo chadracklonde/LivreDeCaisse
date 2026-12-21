@@ -1565,7 +1565,8 @@ describe('12. Livres, taux, audit', () => {
     return batch.commit();
   }
 
-  const addAudit = (uid, data = audit(uid)) =>
+  // Taux : action permise au Directeur comme au Chargé.
+  const addAudit = (uid, data = rateAudit(uid)) =>
     as(uid).doc(auditPath('aNew')).set(data);
 
   beforeEach(async () => {
@@ -1967,19 +1968,53 @@ describe('12. Livres, taux, audit', () => {
       await assertFails(as('fin').doc(auditPath('aOld')).get());
     });
 
-    it('un membre actif crée une entrée à son nom', async () => {
+    const BOOK_ACTIONS = ['bookCreated', 'bookUpdated', 'bookAccessChanged'];
+    const MANAGER_ACTIONS = ['rateSet', 'operationEdited', 'operationDeleted'];
+
+    it('le Directeur et le Chargé créent une entrée rateSet à leur nom', async () => {
       await assertSucceeds(addAudit('fin'));
+      await assertSucceeds(
+        as('dir').doc(auditPath('aDir')).set(rateAudit('dir')),
+      );
     });
 
-    it('un intérimaire dans sa période crée une entrée asInterim', async () => {
-      await assertSucceeds(addAudit('intIn'));
+    it('le Chargé trace aussi la modification et la suppression d\'opération', async () => {
+      for (const action of MANAGER_ACTIONS) {
+        await assertSucceeds(
+          as('fin')
+            .doc(auditPath(`a-${action}`))
+            .set(rateAudit('fin', { action })),
+        );
+      }
     });
 
-    it('chacune des six actions est acceptée ; bookId et targetId nuls aussi', async () => {
-      for (const action of [
-        'bookCreated', 'bookUpdated', 'bookAccessChanged',
-        'rateSet', 'operationEdited', 'operationDeleted',
-      ]) {
+    it('les actions de livre sont refusées au Chargé', async () => {
+      for (const action of BOOK_ACTIONS) {
+        await assertFails(addAudit('fin', rateAudit('fin', { action })));
+      }
+    });
+
+    it('un Caissier ne crée aucune entrée', async () => {
+      for (const action of [...BOOK_ACTIONS, ...MANAGER_ACTIONS]) {
+        await assertFails(addAudit('cai', rateAudit('cai', { action })));
+      }
+    });
+
+    it('un intérimaire dans sa période ne crée aucune entrée', async () => {
+      for (const action of [...BOOK_ACTIONS, ...MANAGER_ACTIONS]) {
+        await assertFails(addAudit('intIn', rateAudit('intIn', { action })));
+      }
+    });
+
+    it('un Chargé révoqué ne crée plus d\'entrée', async () => {
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(memberPath('fin')).update({ status: 'revoked' }),
+      );
+      await assertFails(addAudit('fin'));
+    });
+
+    it('le Directeur : six actions acceptées, bookId et targetId nuls aussi', async () => {
+      for (const action of [...BOOK_ACTIONS, ...MANAGER_ACTIONS]) {
         await assertSucceeds(
           as('dir')
             .doc(auditPath(`a-${action}`))
@@ -1992,54 +2027,54 @@ describe('12. Livres, taux, audit', () => {
       await assertFails(addAudit('rev'));
       await assertFails(addAudit('intPast'));
       await assertFails(
-        addAudit('stranger', audit('stranger', { role: 'caissier' })),
+        addAudit('stranger', rateAudit('stranger', { role: 'chargeFinances' })),
       );
-      await assertFails(anon().doc(auditPath('aNew')).set(audit('dir')));
+      await assertFails(anon().doc(auditPath('aNew')).set(rateAudit('dir')));
     });
 
     it('refusé si uid n\'est pas l\'appelant', async () => {
-      await assertFails(addAudit('fin', audit('fin', { uid: 'dir' })));
+      await assertFails(addAudit('fin', rateAudit('fin', { uid: 'dir' })));
     });
 
     it('refusé si at n\'est pas l\'heure du serveur', async () => {
       const past = firebase.firestore.Timestamp.fromMillis(Date.now() - HOUR);
-      await assertFails(addAudit('fin', audit('fin', { at: past })));
+      await assertFails(addAudit('fin', rateAudit('fin', { at: past })));
     });
 
-    it('refusé si asInterim ne correspond pas au rôle', async () => {
-      await assertFails(addAudit('intIn', audit('intIn', { asInterim: false })));
-      await assertFails(addAudit('fin', audit('fin', { asInterim: true })));
+    it('refusé si asInterim est vrai pour le Directeur ou le Chargé', async () => {
+      await assertFails(addAudit('dir', rateAudit('dir', { asInterim: true })));
+      await assertFails(addAudit('fin', rateAudit('fin', { asInterim: true })));
     });
 
     it('refusé si role n\'est pas celui de l\'appelant', async () => {
-      await assertFails(addAudit('fin', audit('fin', { role: 'directeur' })));
+      await assertFails(addAudit('fin', rateAudit('fin', { role: 'directeur' })));
     });
 
     it('refusé avec une action inconnue', async () => {
-      await assertFails(addAudit('fin', audit('fin', { action: 'autre' })));
+      await assertFails(addAudit('fin', rateAudit('fin', { action: 'autre' })));
     });
 
     it('detail : 300 caractères acceptés, 301 ou non textuel refusés', async () => {
       await assertFails(
-        addAudit('fin', audit('fin', { detail: 'a'.repeat(301) })),
+        addAudit('fin', rateAudit('fin', { detail: 'a'.repeat(301) })),
       );
-      await assertFails(addAudit('fin', audit('fin', { detail: null })));
-      await assertFails(addAudit('fin', audit('fin', { detail: ['x'] })));
+      await assertFails(addAudit('fin', rateAudit('fin', { detail: null })));
+      await assertFails(addAudit('fin', rateAudit('fin', { detail: ['x'] })));
       await assertSucceeds(
-        addAudit('fin', audit('fin', { detail: 'a'.repeat(300) })),
+        addAudit('fin', rateAudit('fin', { detail: 'a'.repeat(300) })),
       );
     });
 
     it('refusé si name, bookId ou targetId est invalide', async () => {
-      await assertFails(addAudit('fin', audit('fin', { name: '' })));
-      await assertFails(addAudit('fin', audit('fin', { bookId: 5 })));
-      await assertFails(addAudit('fin', audit('fin', { targetId: 5 })));
+      await assertFails(addAudit('fin', rateAudit('fin', { name: '' })));
+      await assertFails(addAudit('fin', rateAudit('fin', { bookId: 5 })));
+      await assertFails(addAudit('fin', rateAudit('fin', { targetId: 5 })));
     });
 
     it('refusé avec une clé en trop ou une clé manquante', async () => {
-      await assertFails(addAudit('fin', audit('fin', { extra: 1 })));
-      for (const key of Object.keys(audit('fin'))) {
-        await assertFails(addAudit('fin', without(audit('fin'), key)));
+      await assertFails(addAudit('fin', rateAudit('fin', { extra: 1 })));
+      for (const key of Object.keys(rateAudit('fin'))) {
+        await assertFails(addAudit('fin', without(rateAudit('fin'), key)));
       }
     });
 
@@ -2048,7 +2083,7 @@ describe('12. Livres, taux, audit', () => {
         await assertFails(
           as(uid).doc(auditPath('aOld')).update({ detail: 'réécrit' }),
         );
-        await assertFails(as(uid).doc(auditPath('aOld')).set(audit(uid)));
+        await assertFails(as(uid).doc(auditPath('aOld')).set(rateAudit(uid)));
         await assertFails(as(uid).doc(auditPath('aOld')).delete());
       }
     });
