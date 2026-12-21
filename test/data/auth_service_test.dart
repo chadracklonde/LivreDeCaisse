@@ -17,6 +17,19 @@ class _FailingAuth extends MockFirebaseAuth {
   }) => Future.error(error);
 }
 
+/// Utilisateur factice qui note les suppressions demandées.
+// ignore: must_be_immutable
+class _RecordingUser extends MockUser {
+  _RecordingUser({super.email});
+
+  int deleteCalls = 0;
+
+  @override
+  Future<void> delete() async {
+    deleteCalls++;
+  }
+}
+
 void main() {
   group('fromFirebaseCode', () {
     test('identifiants invalides', () {
@@ -116,17 +129,21 @@ void main() {
       );
     });
 
-    test(
-      'deleteCurrentUser supprime l\'utilisateur connecté, sans effet sinon',
-      () async {
-        final auth = MockFirebaseAuth();
-        final service = FirebaseAuthService(auth: auth);
-        await service.deleteCurrentUser(); // aucun utilisateur : ne plante pas
-        await service.signInWithEmail('a@b.cd', 'motdepasse1');
-        await service.deleteCurrentUser();
-        // Le simulateur ne retire pas l'utilisateur : on vérifie l'absence d'erreur.
-      },
-    );
+    test('deleteCurrentUser supprime l\'utilisateur connecté', () async {
+      final user = _RecordingUser(email: 'a@b.cd');
+      final service = FirebaseAuthService(auth: MockFirebaseAuth(mockUser: user));
+      await service.signInWithEmail('a@b.cd', 'motdepasse1');
+      await service.deleteCurrentUser();
+      expect(user.deleteCalls, 1);
+    });
+
+    test('deleteCurrentUser sans utilisateur : aucun appel, aucune erreur',
+        () async {
+      final user = _RecordingUser(email: 'a@b.cd');
+      final service = FirebaseAuthService(auth: MockFirebaseAuth(mockUser: user));
+      await service.deleteCurrentUser();
+      expect(user.deleteCalls, 0);
+    });
 
     test('sendPasswordReset ne plante pas', () async {
       final service = FirebaseAuthService(auth: MockFirebaseAuth());
