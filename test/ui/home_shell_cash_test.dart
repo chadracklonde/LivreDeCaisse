@@ -26,6 +26,7 @@ import 'package:livre_de_caisse/ui/audit_page.dart';
 import 'package:livre_de_caisse/ui/book_page.dart';
 import 'package:livre_de_caisse/ui/books_page.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
+import 'package:livre_de_caisse/ui/organization_page.dart';
 
 import '../helpers/fake_auth_service.dart';
 
@@ -266,11 +267,7 @@ void main() {
         await putMember(Role.chargeFinances);
         await pumpApp(tester, user: _cai, size: size);
         expect(find.byType(nav), findsOneWidget);
-        expect(destinations(tester), [
-          'Accueil',
-          'Profil de la radio',
-          'Journal',
-        ]);
+        expect(destinations(tester), ['Accueil', 'Profil de la radio']);
         expect(find.byKey(const Key('new-book')), findsNothing);
         expect(find.byKey(const Key('rate-edit')), findsOneWidget);
       });
@@ -315,13 +312,14 @@ void main() {
       expect(find.textContaining('a créé un livre'), findsOneWidget);
     });
 
-    testWidgets('droit au journal perdu : retour à l\'accueil', (tester) async {
+    testWidgets('droit à une page perdu : retour à l\'accueil', (tester) async {
       await putMember(Role.chargeFinances);
       await pumpApp(tester, user: _cai);
-      await go(tester, 'Journal');
+      await go(tester, 'Profil de la radio');
+      expect(find.byType(OrganizationPage), findsOneWidget);
       await putMember(Role.caissier);
       await tester.pumpAndSettle();
-      expect(find.byType(AuditPage), findsNothing);
+      expect(find.byType(OrganizationPage), findsNothing);
       expect(find.byType(BooksPage), findsOneWidget);
       expect(destinations(tester), isEmpty);
     });

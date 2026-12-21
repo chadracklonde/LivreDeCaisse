@@ -11,8 +11,7 @@ const int _pageSize = 100;
 
 const _msgPending = 'En attente de synchronisation';
 const _msgEmpty = "Aucune action tracée pour l'instant";
-const _msgDenied =
-    'Le journal est réservé au Directeur et au Chargé des finances.';
+const _msgDenied = 'Le journal est réservé au Directeur.';
 const _msgMoreError = 'Impossible de charger la suite.';
 const _msgLoadError = 'Impossible de charger le journal. Réessayez.';
 
@@ -28,7 +27,7 @@ String auditActionSentence(AuditAction action) => switch (action) {
 
 /// Journal d'audit : du plus récent au plus ancien, 100 entrées à la fois.
 ///
-/// Réservé (par les règles) au Directeur et au Chargé des finances.
+/// Réservé (par les règles) au Directeur.
 class AuditPage extends StatefulWidget {
   const AuditPage({required this.workspaceId, required this.audit, super.key});
 

@@ -236,12 +236,7 @@ void main() {
         FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied'),
       );
     await _pump(tester, audit);
-    expect(
-      find.text(
-        'Le journal est réservé au Directeur et au Chargé des finances.',
-      ),
-      findsOneWidget,
-    );
+    expect(find.text('Le journal est réservé au Directeur.'), findsOneWidget);
   });
 
   testWidgets('autre erreur : message générique', (tester) async {

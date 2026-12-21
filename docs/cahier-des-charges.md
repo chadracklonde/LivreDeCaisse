@@ -1,6 +1,6 @@
 # Cahier des charges — **Livre de Caisse**, application de gestion financière de la Radio Maniema Libertés
 
-> Version 1.1 — nom de l'application : **Livre de Caisse** (décidé) ; nom technique du dépôt et de l'adresse web : `livre-de-caisse` · rédigé à partir de l'inventaire des deux dépôts existants : **LivrePME** (livre de caisse et budget) et **MPS Invoices / Factures MPS** (factures, pro forma, devis).
+> Version 1.2 — nom de l'application : **Livre de Caisse** (décidé) ; nom technique du dépôt et de l'adresse web : `livre-de-caisse` · rédigé à partir de l'inventaire des deux dépôts existants : **LivrePME** (livre de caisse et budget) et **MPS Invoices / Factures MPS** (factures, pro forma, devis).
 > Les points marqués **[PROPOSITION]** sont des choix de ma part, à confirmer ou corriger. Les points marqués **[À DÉCIDER]** attendent votre réponse.
 
 ---
@@ -47,9 +47,11 @@ Structure de la radio : **Directeur · Chargé des finances · Caissier · Caiss
 | Budgets, objectifs, opérations récurrentes | Oui | Oui | Non | Non |
 | Créances et dettes (saisie et paiements) | Oui | Oui | Paiements seulement | Paiements seulement (pendant l'intérim) |
 | Exports (PDF, Excel, Google Sheets) | Oui | Oui | Non | Non |
-| Journal d'audit | Oui | Oui | Non | Non |
+| Journal d'audit | Oui | Non | Non | Non |
 | Assistant IA | Oui | Oui | Non | Non |
 | Accès web par lien | Oui | Oui | Oui | Oui |
+
+Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : il contient les titres, montants et noms de tous les livres, ce que le Chargé des finances ne doit pas voir sans accès (§4.4).
 
 **[PROPOSITION]** : ce tableau est ma lecture de ce que fait chaque fonction. **[À DÉCIDER]** : la validation des clôtures par le Chargé des finances, l'accès du caissier aux factures, la durée maximale d'un intérim, et la possibilité d'avoir plusieurs caissiers (chacun avec sa caisse).
 

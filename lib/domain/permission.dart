@@ -22,6 +22,9 @@ enum Permission {
   manageDebts,
   payDebts,
   exportReports,
+
+  /// Directeur seul : le journal cite les opérations de tous les livres, même
+  /// ceux qui ne sont pas ouverts au Chargé des finances (cahier §4.4).
   viewAudit,
   useAi,
   useWeb,
@@ -50,6 +53,7 @@ final Map<Role, Set<Permission>> _droits = {
       Permission.manageBooks,
       Permission.editOrganization,
       Permission.cancelPayment,
+      Permission.viewAudit,
     }),
   Role.caissier: _caissier,
   Role.caissierInterim: _caissier,

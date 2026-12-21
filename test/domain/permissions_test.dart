@@ -12,6 +12,8 @@ void main() {
         Permission.manageBooks,
         Permission.editOrganization,
         Permission.cancelPayment,
+        // Réservé au Directeur tant qu'il n'est pas filtré par livre.
+        Permission.viewAudit,
       }),
     Role.caissier: {
       Permission.viewBooks,

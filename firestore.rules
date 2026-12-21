@@ -679,9 +679,11 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
-      // Journal d'audit : ajout seul, inaltérable même par le Directeur.
+      // Journal d'audit : ajout seul, inaltérable même par le Directeur. Lui
+      // seul le lit : les détails nomment les opérations de tous les livres,
+      // que le Chargé des finances ne doit pas voir sans accès.
       match /audit/{id} {
-        allow read: if isFinanceManager(ws);
+        allow read: if isDirector(ws);
         allow create: if isAuditCreate(ws);
         allow update, delete: if false;
       }

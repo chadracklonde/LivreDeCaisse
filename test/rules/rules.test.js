@@ -1943,32 +1943,36 @@ describe('12. Livres, taux, audit', () => {
   });
 
   describe('audit', () => {
-    it('le Directeur et le Chargé lisent et listent', async () => {
-      for (const uid of ['dir', 'fin']) {
-        await assertSucceeds(as(uid).doc(auditPath('aOld')).get());
-        await assertSucceeds(
-          as(uid)
-            .collection(`${ws()}/audit`)
-            .orderBy('at', 'desc')
-            .limit(100)
-            .get(),
-        );
-      }
+    const listAudit = (db) =>
+      db.collection(`${ws()}/audit`).orderBy('at', 'desc').limit(100).get();
+
+    it('le Directeur lit et liste', async () => {
+      await assertSucceeds(as('dir').doc(auditPath('aOld')).get());
+      await assertSucceeds(listAudit(as('dir')));
     });
 
     it('personne d\'autre ne lit ni ne liste', async () => {
-      const others = ['cai', 'cai2', 'rev', 'intIn', 'intPast', 'stranger'];
+      const others = [
+        'fin', 'cai', 'cai2', 'rev', 'intIn', 'intPast', 'stranger',
+      ];
       for (const db of [...others.map((u) => as(u)), anon()]) {
         await assertFails(db.doc(auditPath('aOld')).get());
+        await assertFails(listAudit(db));
         await assertFails(db.collection(`${ws()}/audit`).get());
       }
     });
 
-    it('un Chargé révoqué ne lit plus le journal', async () => {
-      await testEnv.withSecurityRulesDisabled((ctx) =>
-        ctx.firestore().doc(memberPath('fin')).update({ status: 'revoked' }),
+    it('le Chargé ne lit pas l\'entrée que son propre lot a créée', async () => {
+      const db = as('fin');
+      await assertSucceeds(
+        db
+          .batch()
+          .set(db.doc(ratePath('rNew')), rate('fin'))
+          .set(db.doc(auditPath('aNew')), rateAudit('fin'))
+          .commit(),
       );
-      await assertFails(as('fin').doc(auditPath('aOld')).get());
+      await assertFails(db.doc(auditPath('aNew')).get());
+      await assertSucceeds(as('dir').doc(auditPath('aNew')).get());
     });
 
     const BOOK_ACTIONS = ['bookCreated', 'bookUpdated', 'bookAccessChanged'];
