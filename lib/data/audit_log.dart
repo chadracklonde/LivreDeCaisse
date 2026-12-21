@@ -52,15 +52,36 @@ class AuditLog {
     Map<String, Object?> entry,
   ) => batch.set(_col(ws).doc(id), entry);
 
-  /// Dernières entrées, de la plus récente à la plus ancienne.
-  Stream<List<AuditEntry>> watchRecent(String ws, {int limit = 100}) => _col(ws)
+  /// Dernières entrées lisibles, de la plus récente à la plus ancienne.
+  Stream<List<AuditEntry>> watchRecent(String ws, {int limit = 100}) =>
+      watchRecentPage(ws, limit: limit).map((page) => page.entries);
+
+  /// Comme [watchRecent], avec le nombre de documents lus. Un document
+  /// illisible (action ou rôle inconnu, champ manquant) est ignoré sans
+  /// faire échouer l'instantané ; il compte quand même dans `fetched`.
+  Stream<RecentAudit> watchRecentPage(String ws, {int limit = 100}) => _col(ws)
       .orderBy('at', descending: true)
       .limit(limit)
       .snapshots()
-      .map(
-        (snap) => [
-          for (final doc in snap.docs)
-            AuditEntry.fromMap(doc.id, Map<String, Object?>.from(doc.data())),
-        ],
-      );
+      .map((snap) {
+        final entries = <AuditEntry>[];
+        for (final doc in snap.docs) {
+          try {
+            entries.add(
+              AuditEntry.fromMap(doc.id, Map<String, Object?>.from(doc.data())),
+            );
+          } catch (_) {
+            // Entrée illisible (version future, donnée corrompue) : ignorée.
+          }
+        }
+        return RecentAudit(entries, snap.docs.length);
+      });
+}
+
+/// Entrées lisibles d'un instantané et nombre de documents réellement lus.
+class RecentAudit {
+  const RecentAudit(this.entries, this.fetched);
+
+  final List<AuditEntry> entries;
+  final int fetched;
 }

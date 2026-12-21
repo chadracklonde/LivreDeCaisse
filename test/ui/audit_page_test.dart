@@ -41,14 +41,26 @@ class _FakeAudit extends AuditLog {
   final List<AuditEntry> all;
   final limits = <int>[];
   int cancelled = 0;
-  Stream<List<AuditEntry>>? forced;
+  Stream<RecentAudit>? forced;
+
+  /// Pour chaque appel : (entrées lisibles, documents lus) ou une erreur.
+  RecentAudit Function(int limit)? serve;
+  Object? Function(int limit)? failOn;
 
   @override
-  Stream<List<AuditEntry>> watchRecent(String ws, {int limit = 100}) {
+  Stream<RecentAudit> watchRecentPage(String ws, {int limit = 100}) {
     limits.add(limit);
     if (forced != null) return forced!;
-    final c = StreamController<List<AuditEntry>>(onCancel: () => cancelled++);
-    c.add(all.take(limit).toList());
+    final c = StreamController<RecentAudit>(onCancel: () => cancelled++);
+    final err = failOn?.call(limit);
+    if (err != null) {
+      c.addError(err);
+    } else if (serve != null) {
+      c.add(serve!(limit));
+    } else {
+      final t = all.take(limit).toList();
+      c.add(RecentAudit(t, t.length));
+    }
     return c.stream;
   }
 }
@@ -90,7 +102,7 @@ void main() {
 
   testWidgets('chargement : pastille de progression', (tester) async {
     final audit = _FakeAudit([])
-      ..forced = StreamController<List<AuditEntry>>().stream;
+      ..forced = StreamController<RecentAudit>().stream;
     await _pump(tester, audit);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
   });
@@ -267,4 +279,69 @@ void main() {
       },
     );
   }
+
+  testWidgets('entrées illisibles ignorées : bonnes entrées en ordre, '
+      '« Voir plus » selon les documents lus', (tester) async {
+    final audit = _FakeAudit([])
+      ..serve = (limit) => RecentAudit([
+        for (var i = 0; i < 97; i++) _e('$i', name: 'N$i', at: _t1),
+      ], 100);
+    await _pump(tester, audit);
+    expect(
+      find.text('Impossible de charger le journal. Réessayez.'),
+      findsNothing,
+    );
+    expect(find.text('N0'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Voir plus'), 500);
+    expect(find.text('Voir plus'), findsOneWidget);
+  });
+
+  testWidgets('« Voir plus » : le pied reste, avec la liste, pendant le '
+      'chargement', (tester) async {
+    final c = StreamController<RecentAudit>();
+    final audit = _FakeAudit([]);
+    audit.serve = (limit) => RecentAudit([
+      for (var i = 0; i < 100; i++) _e('$i', name: 'N$i', at: _t1),
+    ], 100);
+    await _pump(tester, audit);
+    await tester.scrollUntilVisible(find.text('Voir plus'), 500);
+    audit.forced = c.stream;
+    await tester.tap(find.text('Voir plus'));
+    await tester.pump();
+    expect(
+      find.byType(CircularProgressIndicator, skipOffstage: false),
+      findsOneWidget,
+    );
+    expect(find.text('Voir plus'), findsNothing);
+    expect(find.text('N99', skipOffstage: false), findsOneWidget);
+    await c.close();
+  });
+
+  testWidgets('échec de la suite : liste gardée, message, bouton, limite '
+      'restaurée', (tester) async {
+    final audit = _FakeAudit([
+      for (var i = 0; i < 150; i++) _e('$i', name: 'N$i', at: _t1),
+    ])..failOn = (limit) => limit == 200 ? StateError('x') : null;
+    await _pump(tester, audit);
+    await tester.scrollUntilVisible(find.text('Voir plus'), 500);
+    await tester.tap(find.text('Voir plus'));
+    await tester.pump();
+    await tester.pump();
+    expect(audit.limits, [100, 200, 100]);
+    expect(
+      find.text('Impossible de charger le journal. Réessayez.'),
+      findsNothing,
+    );
+    expect(find.text('N99', skipOffstage: false), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Voir plus'), 500);
+    expect(find.text('Impossible de charger la suite.'), findsOneWidget);
+    expect(find.text('Voir plus'), findsOneWidget);
+    // Nouvel essai : la limite repart de 100 → 200.
+    audit.failOn = null;
+    await tester.tap(find.text('Voir plus'));
+    await tester.pump();
+    await tester.pump();
+    expect(audit.limits.last, 200);
+    expect(find.text('Impossible de charger la suite.'), findsNothing);
+  });
 }

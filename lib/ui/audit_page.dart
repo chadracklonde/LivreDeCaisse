@@ -13,6 +13,7 @@ const _msgPending = 'En attente de synchronisation';
 const _msgEmpty = "Aucune action tracée pour l'instant";
 const _msgDenied =
     'Le journal est réservé au Directeur et au Chargé des finances.';
+const _msgMoreError = 'Impossible de charger la suite.';
 const _msgLoadError = 'Impossible de charger le journal. Réessayez.';
 
 /// Phrase française de chaque action tracée.
@@ -39,11 +40,14 @@ class AuditPage extends StatefulWidget {
 }
 
 class _AuditPageState extends State<AuditPage> {
-  StreamSubscription<List<AuditEntry>>? _sub;
+  StreamSubscription<RecentAudit>? _sub;
   int _limit = _pageSize;
+  int _okLimit = _pageSize;
   List<AuditEntry>? _entries;
+  int _fetched = 0;
   Object? _error;
   bool _loadingMore = false;
+  bool _moreFailed = false;
 
   @override
   void initState() {
@@ -56,7 +60,10 @@ class _AuditPageState extends State<AuditPage> {
     super.didUpdateWidget(old);
     if (old.workspaceId != widget.workspaceId || old.audit != widget.audit) {
       _limit = _pageSize;
+      _okLimit = _pageSize;
       _entries = null;
+      _fetched = 0;
+      _moreFailed = false;
       _error = null;
       _loadingMore = false;
       _subscribe();
@@ -66,22 +73,32 @@ class _AuditPageState extends State<AuditPage> {
   void _subscribe() {
     unawaited(_sub?.cancel());
     _sub = widget.audit
-        .watchRecent(widget.workspaceId, limit: _limit)
+        .watchRecentPage(widget.workspaceId, limit: _limit)
         .listen(
-          (list) {
+          (page) {
             if (!mounted) return;
             setState(() {
-              _entries = list;
+              _entries = page.entries;
+              _fetched = page.fetched;
+              _okLimit = _limit;
               _error = null;
               _loadingMore = false;
             });
           },
           onError: (Object e) {
             if (!mounted) return;
+            // Garde la liste ; revient à la dernière limite qui marchait.
+            final retry = _entries != null && _limit != _okLimit;
             setState(() {
-              _error = e;
+              if (_entries == null) {
+                _error = e;
+              } else {
+                _moreFailed = true;
+                _limit = _okLimit;
+              }
               _loadingMore = false;
             });
+            if (retry) _subscribe();
           },
         );
   }
@@ -90,6 +107,7 @@ class _AuditPageState extends State<AuditPage> {
     setState(() {
       _limit += _pageSize;
       _loadingMore = true;
+      _moreFailed = false;
     });
     _subscribe();
   }
@@ -113,22 +131,31 @@ class _AuditPageState extends State<AuditPage> {
     } else if (entries.isEmpty) {
       body = const _Message(_msgEmpty);
     } else {
-      // Autant d'entrées que la limite : il peut en rester.
-      final more = entries.length >= _limit;
+      // Autant de documents lus que la limite : il peut en rester.
+      final more = _fetched >= _okLimit;
+      final footer = more || _loadingMore || _moreFailed;
       body = ListView.builder(
         padding: const EdgeInsets.all(8),
-        itemCount: entries.length + (more ? 1 : 0),
+        itemCount: entries.length + (footer ? 1 : 0),
         itemBuilder: (context, i) {
           if (i == entries.length) {
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Center(
-                child: _loadingMore
-                    ? const CircularProgressIndicator()
-                    : OutlinedButton(
-                        onPressed: _loadMore,
-                        child: const Text('Voir plus'),
-                      ),
+              child: Column(
+                children: [
+                  if (_moreFailed)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Text(_msgMoreError),
+                    ),
+                  if (_loadingMore)
+                    const CircularProgressIndicator()
+                  else
+                    OutlinedButton(
+                      onPressed: _loadMore,
+                      child: const Text('Voir plus'),
+                    ),
+                ],
               ),
             );
           }

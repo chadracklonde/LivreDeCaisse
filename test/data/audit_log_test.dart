@@ -96,4 +96,38 @@ void main() {
       expect(two.length, 2);
     },
   );
+
+  test(
+    'watchRecentPage ignore les entrées illisibles mais les compte',
+    () async {
+      final col = db.collection('workspaces').doc('w1').collection('audit');
+      Map<String, Object?> doc(
+        int ms, {
+        String action = 'rateSet',
+        String role = 'directeur',
+      }) => {
+        'at': Timestamp.fromMillisecondsSinceEpoch(ms),
+        'uid': 'u',
+        'name': 'N$ms',
+        'role': role,
+        'asInterim': false,
+        'action': action,
+        'bookId': null,
+        'targetId': 't$ms',
+        'detail': '',
+      };
+      await col.doc('a').set(doc(4000));
+      await col.doc('b').set(doc(3000, action: 'futureAction'));
+      await col.doc('c').set(doc(2000, role: 'inconnu'));
+      await col.doc('d').set(doc(1000));
+      final page = await audit.watchRecentPage('w1').first;
+      expect(page.entries.map((e) => e.targetId), ['t4000', 't1000']);
+      expect(page.fetched, 4);
+      final list = await audit.watchRecent('w1').first;
+      expect(list.map((e) => e.targetId), ['t4000', 't1000']);
+      final lim = await audit.watchRecentPage('w1', limit: 3).first;
+      expect(lim.fetched, 3);
+      expect(lim.entries.map((e) => e.targetId), ['t4000']);
+    },
+  );
 }
