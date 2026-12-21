@@ -1,0 +1,260 @@
+# Cahier des charges — **Livre de Caisse**, application de gestion financière de la Radio Maniema Libertés
+
+> Version 0.9 — nom de l'application : **Livre de Caisse** (décidé) ; nom technique du dépôt et de l'adresse web : `livre-de-caisse` · rédigé à partir de l'inventaire des deux dépôts existants : **LivrePME** (livre de caisse et budget) et **MPS Invoices / Factures MPS** (factures, pro forma, devis).
+> Les points marqués **[PROPOSITION]** sont des choix de ma part, à confirmer ou corriger. Les points marqués **[À DÉCIDER]** attendent votre réponse.
+
+---
+
+## 1. Contexte et but
+
+La Radio Maniema Libertés gère aujourd'hui ses finances avec deux outils séparés : un livre de caisse avec budgets (LivrePME) et un générateur de factures (MPS Invoices). Le but est **un seul outil**, où :
+
+- tout ce que font les deux applications est conservé intégralement ;
+- la radio peut en plus **émettre ses reçus** sur ses propres modèles ;
+- facturation, encaissements, caisse et reçus sont **reliés** : une information n'est saisie qu'une fois.
+
+**Utilisateurs :** plusieurs personnes avec des rôles, suivant la structure de la radio : **Directeur, Chargé des finances, Caissier, Caissier par intérim**.
+**Devises :** franc congolais (CDF) et dollar américain (USD), avec taux du jour.
+**Langue :** français.
+
+## 2. Non-objectifs
+
+- Pas de comptabilité en partie double ni de plan comptable OHADA complet. **[À DÉCIDER]** si le Chargé des finances en a besoin plus tard.
+- Pas de TVA (absente des deux applications). **[À DÉCIDER]** si la radio y est assujettie.
+- Pas d'iOS (absent des deux dépôts).
+- Pas de paie ni de gestion de stocks.
+
+## 3. Rôles et droits
+
+Structure de la radio : **Directeur · Chargé des finances · Caissier · Caissier par intérim**. Ces quatre rôles remplacent les trois de LivrePME (Administrateur, Opérateur, Lecteur).
+
+**Caissier par intérim** : il remplace le caissier pendant son absence. **[PROPOSITION]** Il a les droits du caissier, mais uniquement **pendant une période fixée par le Directeur** (date de début et de fin) : à la fin, son accès repasse automatiquement en lecture limitée, sans intervention. Ses opérations sont marquées « intérim » dans le journal d'audit et sur les reçus.
+
+| Droit | Directeur | Chargé des finances | Caissier | Caissier par intérim |
+|---|---|---|---|---|
+| Gérer l'équipe (inviter, changer le rôle, fixer la période d'intérim, retirer) | Oui | Non | Non | Non |
+| Créer, archiver un livre de caisse et **décider qui y accède** | Oui | Non | Non | Non |
+| Profil de la radio (nom légal, logo, cachet, signature, mentions) | Oui | Lecture | Non | Non |
+| Fixer le taux du jour CDF/USD | Oui | Oui | Non | Non |
+| Enregistrer une entrée ou une sortie de caisse (dans les livres auxquels on a accès) | Oui | Oui | Oui | Oui (pendant l'intérim) |
+| Modifier ou supprimer une opération | Oui | Oui (tracé dans l'audit) | Non | Non |
+| Transferts entre livres et changes | Oui | Oui | Oui | Oui (pendant l'intérim) |
+| Clôture de caisse : soumettre | Oui | Oui | Oui | Oui (pendant l'intérim) |
+| Clôture de caisse : valider | Oui | Oui | Non | Non |
+| Créer et modifier factures, pro forma, devis | Oui | Oui | Non | Non |
+| Encaisser un paiement et émettre un reçu | Oui | Oui | Oui | Oui (pendant l'intérim) |
+| Annuler un paiement ou un reçu | Oui | Non | Non | Non |
+| Budgets, objectifs, opérations récurrentes | Oui | Oui | Non | Non |
+| Créances et dettes (saisie et paiements) | Oui | Oui | Paiements seulement | Paiements seulement (pendant l'intérim) |
+| Exports (PDF, Excel, Google Sheets) | Oui | Oui | Non | Non |
+| Journal d'audit | Oui | Oui | Non | Non |
+| Assistant IA | Oui | Oui | Non | Non |
+| Accès web par lien | Oui | Oui | Oui | Oui |
+
+**[PROPOSITION]** : ce tableau est ma lecture de ce que fait chaque fonction. **[À DÉCIDER]** : la validation des clôtures par le Chargé des finances, l'accès du caissier aux factures, la durée maximale d'un intérim, et la possibilité d'avoir plusieurs caissiers (chacun avec sa caisse).
+
+## 4. Fonctions reprises de LivrePME (toutes conservées)
+
+### 4.1 Compte et équipe
+- Connexion par **e-mail et mot de passe**, ou par **numéro de téléphone et mot de passe** (sans SMS : voir section 9), et Google là où il est disponible ; **connexion unique et permanente**, révocable par le Directeur.
+- Espace de travail partagé : création, **rejoindre par code**, invitation par e-mail ou par numéro de téléphone avec rôle, annulation d'invitation, acceptation d'invitation.
+- Changement de rôle, retrait d'un membre, changement d'espace actif. Maximum 50 membres.
+- Profil utilisateur : nom, devise d'affichage (CDF ou USD).
+- Politique de confidentialité intégrée et **suppression du compte** (exigence Google Play).
+
+### 4.2 Identité de la radio
+- Nom légal, slogan, adresse, téléphone, e-mail, RCCM, numéro d'impôt, ID NAT, mention de bas de page, logo.
+- Seuils d'alerte de solde bas, en USD et en CDF.
+
+### 4.3 Taux de change
+- Taux du jour CDF/USD, avec **historique** (qui, quand, note).
+- Le taux utilisé est **figé sur chaque opération** ; les soldes se consolident dans la devise d'affichage.
+
+### 4.4 Livres de caisse (plusieurs)
+- **Plusieurs livres de caisse** dans la même radio, comme Cashbook : par exemple « Caisse principale », « Studio », « Publicité », « Projet X ». Chaque livre a **ses propres opérations**, son solde en USD et en CDF, sa couleur ; création, modification, archivage.
+- Les **quatre types** de LivrePME (Caisse/Banque, Réserve/Épargne, Caisse espèces, Capital/Projets) restent disponibles comme **type de livre**. **[PROPOSITION]** : le « compte » de LivrePME **devient** un livre de caisse ; les deux notions n'en font qu'une.
+- **Accès par livre — [DÉCIDÉ]** : **le Directeur choisit qui peut accéder à quel livre**, pour chaque membre, y compris le Chargé des finances. Le Directeur a toujours accès à tous les livres. Un membre ne voit **que** les livres qu'on lui a ouverts : les autres n'apparaissent pas, ni leurs soldes, ni leurs opérations, ni leurs documents liés. Les **droits d'un rôle restent les mêmes dans chaque livre** (section 3) ; l'accès décide *où* ils s'appliquent. **[PROPOSITION]** Le **caissier par intérim** reçoit l'accès au livre du caissier absent pendant la période d'intérim fixée, et le perd ensuite. La règle est appliquée **côté serveur** (règles Firestore), pas seulement masquée dans l'écran.
+- **Tableau de bord** : solde de chaque livre et **solde consolidé** de tous les livres auxquels l'utilisateur a accès.
+- **Opérations entre livres** : déplacer ou copier une opération d'un livre à un autre ; transfert d'argent d'un livre à l'autre (voir 4.6).
+- **Rapports** par livre ou consolidés (voir 4.13). Clôture, budgets et récurrences se font **par livre**.
+
+### 4.5 Opérations
+- Entrée ou sortie, titre, montant dans la devise d'origine, date, note.
+- **12 catégories** : Loyer & Locaux, Stock & Achats, Transport & Logistique, Restauration & Mission, Santé & Social, Équipement & Divers, Fournitures, Factures & Taxes, Ventes & Recettes, Prestations, Apport/Financement, Autre. Ces catégories sont à adapter à la radio. **[À DÉCIDER]**
+- **Photo de pièce justificative** jointe, avec visionneuse.
+- Modification et suppression, avec contrôle des droits.
+- Liste avec recherche et navigation par mois.
+
+### 4.6 Transferts et changes
+- Transfert **entre livres de caisse** ; **change USD ↔ CDF** au taux utilisé, avec les deux montants.
+
+### 4.7 Clôture de caisse
+- Montant attendu et montant compté, en USD et en CDF ; **écart** calculé ; détail des billets ; note.
+- Statut « soumis » puis **validation** par un responsable ; suppression ; trace dans l'audit.
+
+### 4.8 Créances et dettes
+- **À encaisser** (client) et **à payer** (fournisseur) : tiers, téléphone, devise, montant, échéance, description.
+- **Paiements partiels** ; reste à payer calculé ; statut ouvert/soldé.
+- **Reçu de paiement PDF** partageable (déjà dans LivrePME, pour les paiements de créances et dettes).
+
+### 4.9 Opérations récurrentes
+- Hebdomadaire, mensuelle, trimestrielle ; activer/suspendre ; **valider l'occurrence échue** pour créer l'opération ; suppression.
+
+### 4.10 Budgets et objectifs
+- Budget par catégorie et par devise, avec jauge de consommation.
+- Objectifs d'épargne : cible, montant mis de côté, apports.
+
+### 4.11 Tableau de bord
+- Solde consolidé, indicateurs, répartition des dépenses, **comparaison mensuelle** (graphique), **alertes intelligentes** (trésorerie basse, échéances, récurrences à valider).
+
+### 4.12 Journal d'audit
+- Toute action sensible est tracée : qui, quand, quoi (clôtures, paiements de dettes, récurrences, profil de l'organisation, etc.).
+
+### 4.13 Rapports et exports
+- Périodes : jour, mois, année, personnalisée.
+- Formats : **PDF** (avec en-tête de la radio), **Excel (.xlsx)**, **Google Sheets** (CSV et création en ligne).
+- Partage par les moyens du téléphone.
+
+### 4.14 Assistant financier (IA)
+- Analyse des finances du tableau de bord par Gemini, réponse en flux, avec modèle de secours en cas d'échec ou de lenteur.
+
+### 4.15 Sécurité et fonctionnement
+- **Verrouillage par code PIN** (haché avec sel) et **empreinte** ; écran de verrouillage.
+- **Rappels** en notification : créances et dettes à échéance, récurrences à valider, seuil bas.
+- **Hors ligne** : les écritures sont conservées localement puis synchronisées ; bandeau d'état de connexion.
+- Règles de sécurité serveur par espace de travail et par rôle (règles Firestore, test fourni).
+
+## 5. Fonctions reprises de MPS Invoices (toutes conservées)
+
+### 5.1 Documents
+- Trois types : **Facture**, **Facture pro forma**, **Devis / État de besoin**.
+- Champs : client, date au choix, numéro proposé automatiquement et modifiable, lignes **Qté / Désignation / Prix unitaire**, P.T de chaque ligne et total calculés en direct.
+- Quantité avec unité (`150 kg`, `2,5 m`) ; devise USD ou CDF par document ; **remise** et **acompte** facultatifs (Sous-total / Remise / Total / Acompte versé / Reste à payer) ; **montant en lettres** facultatif ; mention libre sous le tableau.
+- Devis : titre libre (par défaut « ÉTAT DE BESOIN »), objet, phrase d'introduction, client facultatif, **rubriques A, B…** avec sous-totaux et « TOTAL GÉNÉRAL », date de validité (« Expiré » signalé).
+- Numérotation **séparée par type**, numéro déjà utilisé refusé, détection des numéros en double entre appareils.
+- Les montants sont stockés en entiers (centimes) : jamais d'erreur d'arrondi.
+
+### 5.2 PDF
+- PDF A4 **fidèle aux modèles** de la radio : en-tête (logo, encadré légal), tableau, total, mention « POUR … », signature et cachet, nom et fonction du signataire.
+- Plusieurs pages : logo et encadré légal sur la première page seulement, titres de colonnes répétés, pagination.
+- **Aperçu brouillon** filigrané « BROUILLON », sans cachet ni signature, non enregistré.
+- Aperçu en direct à côté du formulaire sur grand écran.
+- Partager, imprimer, enregistrer.
+
+### 5.3 Cycle de vie
+- Statuts : facture En attente ⇄ Payée ; pro forma et devis Envoyé ⇄ Accepté.
+- **Transformations** : devis → pro forma ou facture ; pro forma → facture (client et lignes repris, nouveau numéro).
+- **Dupliquer** et **dupliquer pour le mois suivant** (date +1 mois, libellés « mois année » avancés, nouveau numéro).
+- Les pro forma et devis ne comptent pas dans les totaux.
+
+### 5.4 Accueil et mémoire
+- Tableau de bord : encaissé, à encaisser, chiffre d'affaires du mois, par devise.
+- Recherche sans accents, filtres (type, statut, mois).
+- **Clients** et **articles** mémorisés (proposés à la frappe, prix et unité préremplis) ; ajout, renommage, suppression.
+
+### 5.5 Vérification par QR code
+- Chaque document peut porter un **QR code** qui mène à une page publique de vérification (type, numéro, date, montant, client ; pas les lignes ni les coordonnées). Le document peut être retiré de la vérification.
+
+### 5.6 Assistant de saisie (IA)
+- Un texte, ou une photo, est converti en brouillon de document (client, lignes, rubriques de devis).
+
+### 5.7 Réglages
+- Signataire, fonction, mention légale de l'en-tête, logo et cachet/signature personnalisés (fond blanc rendu transparent), montant en lettres par défaut.
+- **Sauvegarde et restauration** (fichier JSON), **export Excel (CSV)**.
+- Verrouillage par empreinte ou code du téléphone, Windows Hello sur Windows, Touch ID sur Mac, reverrouillage après 1 minute.
+
+### 5.8 Plateformes et diffusion
+- **Android, Windows, Mac** et **version web sécurisée** (connexion obligatoire ; cachet et signature jamais embarqués dans la version web ; rien ne reste dans le navigateur après déconnexion ; en-têtes de sécurité).
+- Disposition adaptée au grand écran : barre latérale, tableau, raccourcis `Ctrl N` / `⌘N`.
+- Avis de **mise à jour** dans l'application ; rapport de plantages (Crashlytics).
+- Compte en ligne et **synchronisation** entre appareils (hors ligne d'abord).
+
+## 6. Fonctions nouvelles
+
+### 6.1 Reçus de la radio
+- Un **reçu** est un document numéroté, sur le **modèle fourni par la radio** (mise en page, mentions, logo, cachet, signature).
+- Il peut être émis depuis : un paiement sur une facture, une entrée de caisse, un paiement de créance.
+- Contenu minimal **[PROPOSITION]** : numéro, date, nom du payeur, montant en chiffres et en lettres, devise, motif, mode de paiement, caisse, nom de la personne qui encaisse, signature et cachet, référence de la facture si elle existe.
+- Numérotation propre aux reçus et **sans trou** : un reçu émis ne se supprime jamais, il s'annule (avec motif) et reste visible.
+- PDF partageable, imprimable, avec **QR de vérification** comme les factures. **[PROPOSITION]**
+- **[À DÉCIDER]** : format de numérotation (exemple : `N/RC/RML/2026`), un ou plusieurs modèles de reçu, reçu pour les sorties de caisse (« bon de sortie »).
+
+### 6.2 Modèles de documents
+- Modèles fournis par la radio : factures, reçus, et autres (devis, bon de sortie, etc.). Chaque modèle devient un modèle PDF paramétrable : en-tête, mentions, polices, positions.
+- L'identité (nom, logo, cachet, mentions légales) vient du **profil de la radio**, plus du code. Les deux applications d'origine ont l'identité de leur entreprise écrite en dur.
+
+## 7. Interconnexion des deux moitiés
+
+Une seule base de données, un seul tableau de bord.
+
+| # | Règle |
+|---|---|
+| I1 | **Facture payée → écriture de caisse.** Un paiement sur une facture propose le **livre de caisse** destinataire et crée une **entrée liée** à la facture, au bon taux, dans la bonne devise. |
+| I2 | **Paiements partiels.** L'acompte d'une facture devient une liste de paiements ; le reste à payer se calcule ; le statut passe de « En attente » à « Payée » quand tout est réglé. |
+| I3 | **Facture = créance.** Une facture émise et non payée apparaît dans « À encaisser » sans double saisie. Les créances libres (sans facture) restent possibles. |
+| I4 | **Chaque paiement = un reçu** proposé automatiquement, lié au paiement et à la facture. |
+| I5 | **Chaîne commerciale** : devis → pro forma → facture → paiement(s) → reçu(s), chaque étape gardant sa référence à la précédente. |
+| I6 | **Tableau de bord unique** : soldes des caisses, encaissé et à encaisser des factures, budgets, alertes (factures impayées, devis expirés). |
+| I7 | **Rapports et exports** incluant factures et reçus. |
+| I8 | **Journal d'audit unique** : création, modification, annulation de documents et de reçus tracées au même titre que la caisse. |
+| I9 | **Annulation** : annuler un paiement annule le reçu (conservé, marqué annulé) et passe une **contre-écriture** en caisse ; rien ne disparaît. |
+| I10 | **Clients et tiers unifiés** : les clients mémorisés des factures et les tiers des créances forment un seul répertoire. |
+| I11 | **Assistant IA** : analyse financière et aide à la saisie des documents dans la même interface. |
+
+## 8. Données (vue d'ensemble)
+
+Espace de travail (radio) · Membres et rôles · Profil utilisateur · Taux de change (historique) · **Livres de caisse** (et accès par livre) · Opérations · Transferts et changes · Clôtures · Créances/dettes et paiements · Récurrences · Budgets · Objectifs · Journal d'audit · **Clients/tiers** · **Articles** · **Documents** (facture, pro forma, devis) et leurs lignes · **Paiements** · **Reçus** · **Modèles** · Réglages d'organisation (signataire, mentions, logo, cachet) · Vérifications publiques.
+
+Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque opération ; chaque donnée appartient à **l'espace de travail de la radio**, avec droits par rôle, plus à un utilisateur isolé.
+
+## 9. Exigences non fonctionnelles
+
+- **Hors ligne possible** : une fois connecté, toute la saisie fonctionne sans réseau et se synchronise **instantanément** au retour de la connexion. Un bandeau indique l'état (connecté, hors ligne, synchronisation en cours, opérations en attente).
+- **Plateformes** : Android, Windows, Mac, et **accès web par lien**, comme MPS Invoices aujourd'hui : on ouvre une adresse dans le navigateur, sans installation.
+- **Livraison** : à chaque version, APK, installateur Windows et .dmg Mac **ensemble, au même numéro de version**.
+- **Connexion obligatoire partout** (Android, Windows, Mac, web) : sans utilisateur connecté, seul l'écran de connexion s'affiche et **aucune donnée n'est accessible**. Les **droits sont identiques sur toutes les plateformes** : le rôle suit la personne, pas l'appareil.
+- **Connexion unique, session permanente** (comme l'application Cashbook) : l'utilisateur se connecte **une seule fois** par appareil, puis l'application reste ouverte **pour toujours**, sans nouvelle saisie de mot de passe ni de code. La session ne se termine que si **le Directeur révoque son accès**, ou si l'utilisateur se déconnecte lui-même.
+- **Hors ligne après connexion** : l'utilisateur connecté travaille sans réseau ; ses écritures sont conservées sur l'appareil. **Dès que la connexion revient, la synchronisation est immédiate et automatique**, dans les deux sens. Seule la **première connexion** sur un appareil demande le réseau.
+- **Révocation** : le Directeur retire l'accès d'un membre (ou le suspend) ; l'effet est **immédiat dès que l'appareil du membre est en ligne** : sa session est fermée et les données locales de l'appareil sont effacées. Un appareil resté hors ligne garde l'accès jusqu'à sa prochaine synchronisation (limite inévitable d'un fonctionnement hors ligne). Le verrouillage par PIN ou biométrie de l'appareil reste conseillé pour ce cas.
+- **Modes de connexion, sans aucun frais** : **adresse e-mail + mot de passe**, ou **numéro de téléphone + mot de passe**. Le numéro sert d'identifiant ; **aucun SMS n'est envoyé** (les SMS de Firebase sont payants). Google reste possible là où il fonctionne. **[PROPOSITION]**
+- **Mot de passe oublié** : **une adresse e-mail de secours est obligatoire** pour chaque utilisateur, y compris celui qui se connecte avec son numéro de téléphone. Elle est demandée à la première connexion (et vérifiée) ; le mot de passe se réinitialise ensuite par un lien envoyé à cette adresse, sans frais et sans intervention du Directeur. **[DÉCIDÉ]**
+- **Accès web par lien**, ouvert à **tous les utilisateurs, quel que soit leur rôle** : on ouvre l'adresse dans le navigateur, sans installation ; pas de création de compte depuis la page publique, seul le Directeur invite ; cachet et signature **jamais embarqués** dans la version web, téléchargés après connexion ; **rien ne reste dans le navigateur** après déconnexion ; en-têtes de sécurité ; droits par rôle identiques aux autres plateformes.
+- **Sécurité** : verrouillage PIN et biométrie ; droits par rôle appliqués aussi **côté serveur** ; cachet et signature jamais exposés sur le web public ; journal d'audit inaltérable pour les utilisateurs ; sauvegarde et restauration.
+- **Performance** : saisie fluide sur téléphone d'entrée de gamme ; PDF généré en moins de quelques secondes.
+- **Conformité** : politique de confidentialité, suppression de compte, notifications avec consentement.
+- **Qualité** : tests automatiques des calculs d'argent (arrondis, change, soldes), des PDF et des règles de sécurité.
+
+## 10. Choix techniques — **[PROPOSITION]**, pas encore décidés
+
+- **Une seule application Flutter** pour Android, Windows, Mac et web, sur la base de MPS Invoices : c'est la seule des deux à couvrir les trois plateformes, et elle contient déjà les PDF fidèles aux modèles. Les fonctions de LivrePME (environ 7 400 lignes de Kotlin) sont **réécrites en Dart**.
+- **Firebase** (authentification, Firestore, hébergement web du lien d'accès), comme les deux applications aujourd'hui. **[À DÉCIDER]** : nouveau projet Firebase dédié à la radio (recommandé, pour ne pas mélanger les données) ou réutilisation d'un projet existant.
+- **Base locale SQLite** avec synchronisation Firestore par espace de travail ; règles de sécurité Firestore **réécrites** (MPS Invoices est cloisonné par utilisateur, LivrePME par espace de travail : c'est la partie la plus délicate).
+- PDF avec le paquet `pdf` (comme MPS Invoices) ; QR et page publique de vérification comme aujourd'hui.
+
+- **Coût zéro — contrainte absolue** : le projet reste sur l'offre gratuite **Spark** de Firebase, **sans carte bancaire ni compte de facturation lié** (lier un compte de facturation fait passer le projet en offre payante). Conséquences vérifiées : **pas de connexion par SMS** (réservée à l'offre payante Blaze) ; **pas de Cloud Functions** (code serveur), donc **toute la logique de sécurité passe par les règles Firestore** (droits par rôle, révocation, période d'intérim) ; les images (pièces justificatives, logo) restent compressées dans la base, comme dans LivrePME, sans stockage de fichiers payant ; l'hébergement web, Firestore et Crashlytics restent dans les quotas gratuits. Les quotas gratuits (environ 50 000 lectures et 20 000 écritures par jour pour Firestore) sont **largement suffisants pour une radio**, mais une **jauge de consommation** sera suivie.
+- **Assistant IA** : il reste gratuit tant qu'il utilise l'offre gratuite de Gemini (comme aujourd'hui) ; si ce quota change ou devient payant, la fonction est **désactivée plutôt que facturée**.
+- **Session permanente** : l'application garde la session de l'utilisateur et la renouvelle d'elle-même en arrière-plan ; la révocation par le Directeur coupe l'accès par les règles Firestore.
+
+## 11. Points à décider avant la construction
+
+1. ~~Nom de l'application~~ : **décidé, « Livre de Caisse »**. Reste la création du dépôt dédié `livre-de-caisse` par vous. Le nom est très générique : prévoir un **sous-titre ou un logo distinctif** (« Radio Maniema Libertés ») dans les boutiques d'applications et sur les écrans, pour ne pas être confondu avec d'autres applications du même nom.
+2. **Modèles** : facture, reçu, autres (vous les fournirez).
+3. Matrice des **droits par rôle** (section 3), dont les règles du **caissier par intérim**.
+4. Format de **numérotation** des factures, pro forma, devis et reçus.
+5. **Catégories** d'opérations propres à la radio (section 4.5).
+6. **Reprise des données existantes** : faut-il importer ce qui est déjà dans LivrePME et MPS Invoices ?
+7. **Adresse web** de l'application.
+8. ~~Mot de passe oublié~~ : **décidé**, e-mail de secours obligatoire (section 9).
+9. **Projet Firebase** : nouveau projet gratuit dédié à la radio (recommandé), pour ne pas mélanger les données ; à confirmer.
+10. TVA et besoins du Chargé des finances (exports particuliers).
+11. **Livres de caisse** : lesquels créer au départ (l'accès par membre est décidé : c'est le Directeur qui le règle).
+
+## 12. Découpage proposé pour la construction — **[PROPOSITION]**
+
+1. **Fondations** : nouveau projet, espace de travail, **connexion obligatoire**, rôles, profil de la radio, règles de sécurité.
+2. **Caisse** : comptes, opérations, taux, transferts et changes, clôtures, audit.
+3. **Documents** : factures, pro forma, devis, PDF aux modèles de la radio, clients et articles.
+4. **Liens** : paiements, créances automatiques, écritures de caisse liées, tableau de bord unique.
+5. **Reçus** : modèles, numérotation, annulation, QR.
+6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde.
+7. **Diffusion** : installateurs Android, Windows, Mac, mises à jour, accès web par lien.
