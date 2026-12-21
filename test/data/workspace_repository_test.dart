@@ -180,6 +180,12 @@ void main() {
         );
         expect(stored.displayName, 'Marie');
         expect(stored.role, Role.caissierInterim);
+        // Les règles retrouvent l'invitation par ce code (firestore.rules).
+        expect(
+          (await db.doc('workspaces/$id/members/u2').get())
+              .data()!['inviteCode'],
+          inv.code,
+        );
         final i = Invite.fromMap(
           inv.code,
           (await db.doc('workspaces/$id/invites/${inv.code}').get()).data()!,

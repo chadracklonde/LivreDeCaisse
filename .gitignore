@@ -49,3 +49,8 @@ app.*.map.json
 
 # Node (tests des règles)
 node_modules/
+
+# Journaux des émulateurs Firebase
+firebase-debug.log
+firestore-debug.log
+ui-debug.log

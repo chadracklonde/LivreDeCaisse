@@ -156,8 +156,13 @@ class WorkspaceRepository {
       interimFrom: invite.interimFrom,
       interimUntil: invite.interimUntil,
     );
+    // `inviteCode` permet aux règles de sécurité de retrouver l'invitation et
+    // de vérifier que la fiche lui est identique (firestore.rules).
     final batch = _db.batch()
-      ..set(ws.collection('members').doc(user.uid), member.toMap())
+      ..set(ws.collection('members').doc(user.uid), {
+        ...member.toMap(),
+        'inviteCode': code,
+      })
       ..update(inviteRef, {
         'status': InviteStatus.used.name,
         'claimedByUid': user.uid,

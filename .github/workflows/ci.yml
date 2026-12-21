@@ -10,6 +10,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: 3.50.3
           cache: true
       - run: flutter pub get
       - run: flutter analyze
@@ -38,6 +39,6 @@ jobs:
           distribution: temurin
           java-version: 21
       - if: steps.check.outputs.present == 'true'
-        run: npm ci --prefix test/rules
+        run: npm install --prefix test/rules
       - if: steps.check.outputs.present == 'true'
-        run: npx firebase-tools emulators:exec --only firestore "npm test --prefix test/rules"
+        run: npx --prefix test/rules firebase emulators:exec --only firestore --project demo-livre-de-caisse "npm test --prefix test/rules"

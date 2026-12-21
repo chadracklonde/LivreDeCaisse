@@ -1,0 +1,333 @@
+rules_version = '2';
+
+// Règles de sécurité de Livre de Caisse.
+//
+// Toute l'autorisation est ici : pas de code serveur (offre Spark). Ce qui
+// n'est pas explicitement permis est refusé. Les écritures acceptées sont
+// exactement celles de lib/data/workspace_repository.dart :
+//   - première installation : lot {workspaces/{ws}, members/{uid}, config/app}
+//   - invitation : workspaces/{ws}/invites/{code} (Directeur)
+//   - adhésion : lot {members/{uid} (avec inviteCode), invites/{code} -> used}
+//
+// Données : rôles 'directeur' | 'chargeFinances' | 'caissier' |
+// 'caissierInterim' ; statuts 'active' | 'revoked' ; interimFrom et
+// interimUntil en millisecondes UTC (entiers) ; adresses en minuscules.
+//
+// Tests : test/rules/rules.test.js (émulateur Firestore).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------- Aides
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function configPath() {
+      return /databases/$(database)/documents/config/app;
+    }
+
+    function wsPath(ws) {
+      return /databases/$(database)/documents/workspaces/$(ws);
+    }
+
+    function memberPath(ws, uid) {
+      return /databases/$(database)/documents/workspaces/$(ws)/members/$(uid);
+    }
+
+    function invitePath(ws, code) {
+      return /databases/$(database)/documents/workspaces/$(ws)/invites/$(code);
+    }
+
+    // Fiche de l'appelant (à n'appeler qu'après isMember).
+    function myMember(ws) {
+      return get(memberPath(ws, request.auth.uid)).data;
+    }
+
+    function isMember(ws) {
+      return signedIn() && exists(memberPath(ws, request.auth.uid));
+    }
+
+    // Membre non révoqué, que sa période d'intérim soit en cours ou non.
+    function isNotRevokedMember(ws) {
+      return isMember(ws) && myMember(ws).status == 'active';
+    }
+
+    // Période d'intérim : début inclus, fin exclue, comparées en
+    // millisecondes à l'heure du serveur. Toujours vraie hors intérim ;
+    // fausse pour un intérim sans période.
+    function inInterim(m) {
+      return m.role != 'caissierInterim'
+        || (m.get('interimFrom', null) is int
+            && m.get('interimUntil', null) is int
+            && request.time.toMillis() >= m.interimFrom
+            && request.time.toMillis() < m.interimUntil);
+    }
+
+    // Membre actif : non révoqué et, s'il est intérimaire, dans sa période.
+    function isActiveMember(ws) {
+      return isNotRevokedMember(ws) && inInterim(myMember(ws));
+    }
+
+    // Rôle de l'appelant (à n'appeler qu'après isMember).
+    function memberRole(ws) {
+      return myMember(ws).role;
+    }
+
+    function isDirector(ws) {
+      return isActiveMember(ws)
+        && memberRole(ws) == 'directeur'
+        && get(wsPath(ws)).data.ownerId == request.auth.uid;
+    }
+
+    // Rôles attribuables par le Directeur ou par une invitation.
+    function isGrantableRole(r) {
+      return r in ['chargeFinances', 'caissier', 'caissierInterim'];
+    }
+
+    function isStatus(s) {
+      return s in ['active', 'revoked'];
+    }
+
+    function isOptInt(v) {
+      return v == null || v is int;
+    }
+
+    function memberKeys() {
+      return ['displayName', 'email', 'phone', 'role', 'status',
+              'interimFrom', 'interimUntil', 'bookIds'];
+    }
+
+    // Forme d'une fiche membre (Member.toMap, plus inviteCode à l'adhésion).
+    function isMemberShape(d) {
+      return d.keys().hasAll(memberKeys())
+        && d.keys().hasOnly(memberKeys().concat(['inviteCode']))
+        && d.displayName is string
+        && d.email is string
+        && (d.phone == null || d.phone is string)
+        && d.bookIds is list
+        && isOptInt(d.interimFrom)
+        && isOptInt(d.interimUntil);
+    }
+
+    function inviteKeys() {
+      return ['email', 'createdByUid', 'role', 'status', 'bookIds',
+              'interimFrom', 'interimUntil', 'claimedByUid'];
+    }
+
+    // Forme d'une invitation (Invite.toMap). Jamais de rôle Directeur.
+    function isInviteShape(d) {
+      return d.keys().hasAll(inviteKeys())
+        && d.keys().hasOnly(inviteKeys())
+        && d.email is string
+        && d.email.size() > 0
+        && d.email == d.email.lower()
+        && d.createdByUid is string
+        && isGrantableRole(d.role)
+        && d.status in ['pending', 'used']
+        && d.bookIds is list
+        && isOptInt(d.interimFrom)
+        && isOptInt(d.interimUntil)
+        && (d.role != 'caissierInterim'
+            || (d.interimFrom is int && d.interimUntil is int
+                && d.interimUntil > d.interimFrom))
+        && (d.claimedByUid == null || d.claimedByUid is string);
+    }
+
+    // -------------------------------------------------- Première installation
+    //
+    // Un seul lot crée config/app, l'espace et la fiche du Directeur. Chaque
+    // document vérifie les deux autres avec getAfter ; exists() lit l'état
+    // d'avant le lot, donc un second lot est refusé (config/app existe).
+
+    function isBootstrapConfig() {
+      let wsId = request.resource.data.workspaceId;
+      return signedIn()
+        && !exists(configPath())
+        && request.resource.data.keys().hasOnly(['workspaceId'])
+        && wsId is string
+        && !exists(wsPath(wsId))
+        && getAfter(wsPath(wsId)).data.ownerId == request.auth.uid
+        && getAfter(memberPath(wsId, request.auth.uid)).data.role == 'directeur'
+        && getAfter(memberPath(wsId, request.auth.uid)).data.status == 'active';
+    }
+
+    function isBootstrapWorkspace(ws) {
+      let d = request.resource.data;
+      return signedIn()
+        && !exists(configPath())
+        && getAfter(configPath()).data.workspaceId == ws
+        && d.keys().hasOnly(['name', 'ownerId'])
+        && d.name is string
+        && d.ownerId == request.auth.uid
+        && getAfter(memberPath(ws, request.auth.uid)).data.role == 'directeur'
+        && getAfter(memberPath(ws, request.auth.uid)).data.status == 'active';
+    }
+
+    function isBootstrapDirector(ws, uid) {
+      let d = request.resource.data;
+      return signedIn()
+        && uid == request.auth.uid
+        && !exists(configPath())
+        && getAfter(configPath()).data.workspaceId == ws
+        && !exists(wsPath(ws))
+        && getAfter(wsPath(ws)).data.ownerId == request.auth.uid
+        && isMemberShape(d)
+        && !d.keys().hasAny(['inviteCode'])
+        && d.role == 'directeur'
+        && d.status == 'active'
+        && d.interimFrom == null
+        && d.interimUntil == null;
+    }
+
+    // ---------------------------------------------------------- Adhésion
+    //
+    // La fiche porte le code de l'invitation (inviteCode). get() lit
+    // l'invitation d'avant le lot (doit être 'pending'), getAfter celle
+    // d'après (doit être 'used' par l'appelant). Une fiche existante n'est
+    // jamais remplacée : la création n'a lieu que si elle n'existe pas, et un
+    // `set` sur une fiche existante est une mise à jour, refusée ici.
+
+    function isClaimMember(ws, uid) {
+      let d = request.resource.data;
+      let code = d.get('inviteCode', null);
+      return signedIn()
+        && uid == request.auth.uid
+        && !exists(memberPath(ws, uid))
+        && code is string
+        && exists(invitePath(ws, code))
+        && claimMatchesInvite(d, get(invitePath(ws, code)).data,
+                              getAfter(invitePath(ws, code)).data);
+    }
+
+    function claimMatchesInvite(d, before, after) {
+      return before.status == 'pending'
+        && after.status == 'used'
+        && after.claimedByUid == request.auth.uid
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == before.email
+        && isMemberShape(d)
+        && isGrantableRole(d.role)
+        && d.role == before.role
+        && d.email == before.email
+        && d.status == 'active'
+        && d.bookIds == before.bookIds
+        && d.interimFrom == before.interimFrom
+        && d.interimUntil == before.interimUntil;
+    }
+
+    // Côté invitation : seul passage pending -> used, par la personne
+    // invitée, dans le même lot que la création de sa fiche.
+    function isClaimInviteUpdate(ws, code) {
+      return signedIn()
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'claimedByUid'])
+        && request.resource.data.status == 'used'
+        && request.resource.data.claimedByUid == request.auth.uid
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == resource.data.email
+        && !exists(memberPath(ws, request.auth.uid))
+        && getAfter(memberPath(ws, request.auth.uid)).data
+             .get('inviteCode', null) == code;
+    }
+
+    // ------------------------------------------------ Gestion des membres
+
+    // Le Directeur change rôle, statut, livres et intérim d'un AUTRE membre,
+    // jamais d'un Directeur, et ne nomme jamais de Directeur.
+    function isDirectorEditingOther(ws, uid) {
+      let d = request.resource.data;
+      return isDirector(ws)
+        && uid != request.auth.uid
+        && resource.data.role != 'directeur'
+        && d.diff(resource.data).affectedKeys()
+             .hasOnly(['role', 'status', 'bookIds', 'interimFrom', 'interimUntil'])
+        && isGrantableRole(d.role)
+        && isStatus(d.status)
+        && d.bookIds is list
+        && isOptInt(d.get('interimFrom', null))
+        && isOptInt(d.get('interimUntil', null));
+    }
+
+    // Un membre actif ne change de sa fiche que son nom affiché.
+    function isSelfRename(ws, uid) {
+      let d = request.resource.data;
+      return signedIn()
+        && uid == request.auth.uid
+        && isActiveMember(ws)
+        && d.diff(resource.data).affectedKeys().hasOnly(['displayName'])
+        && d.displayName is string
+        && d.displayName.size() > 0
+        && d.displayName.size() <= 100;
+    }
+
+    // -------------------------------------------------------------- Chemins
+
+    // Lisible par tout utilisateur connecté (identifiant de l'espace) ;
+    // créé une seule fois, jamais modifié ni supprimé.
+    match /config/app {
+      allow get: if signedIn();
+      allow create: if isBootstrapConfig();
+      allow list, update, delete: if false;
+    }
+
+    match /workspaces/{ws} {
+      allow get: if isActiveMember(ws);
+      allow list: if false;
+      allow create: if isBootstrapWorkspace(ws);
+      allow update: if isDirector(ws)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+        && request.resource.data.name is string;
+      allow delete: if false;
+
+      match /members/{uid} {
+        // Sa propre fiche reste lisible même révoquée : la révocation
+        // arrive ainsi à l'appareil, qui efface ses données et se déconnecte.
+        allow get: if (signedIn() && request.auth.uid == uid)
+          || isActiveMember(ws);
+        allow list: if isActiveMember(ws);
+        allow create: if isBootstrapDirector(ws, uid) || isClaimMember(ws, uid);
+        allow update: if isDirectorEditingOther(ws, uid) || isSelfRename(ws, uid);
+        allow delete: if isDirector(ws)
+          && uid != request.auth.uid
+          && resource.data.role != 'directeur';
+      }
+
+      match /invites/{code} {
+        // Le code est le secret : on obtient une invitation par son code,
+        // on ne liste jamais (sauf le Directeur).
+        allow get: if signedIn();
+        allow list: if isDirector(ws);
+        allow create: if isDirector(ws)
+          && isInviteShape(request.resource.data)
+          && request.resource.data.status == 'pending'
+          && request.resource.data.claimedByUid == null
+          && request.resource.data.createdByUid == request.auth.uid;
+        allow update: if isClaimInviteUpdate(ws, code)
+          || (isDirector(ws) && isInviteShape(request.resource.data));
+        allow delete: if isDirector(ws);
+      }
+
+      // Profil de la radio : lisible aussi par un intérimaire hors période.
+      match /organization/{doc} {
+        allow read: if isNotRevokedMember(ws);
+        allow write: if isDirector(ws);
+      }
+
+      // Cachet et signatures : membres actifs seulement.
+      match /branding/{doc} {
+        allow read: if isActiveMember(ws);
+        allow write: if isDirector(ws);
+      }
+    }
+
+    // ------------------------------------------------------ REFUS PAR DÉFAUT
+    // Tout chemin non décrit ci-dessus est fermé. Ne jamais ouvrir ici :
+    // ajouter un bloc `match` explicite au-dessus.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
