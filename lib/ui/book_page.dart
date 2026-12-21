@@ -1,0 +1,848 @@
+import 'dart:typed_data';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../data/operation_repository.dart';
+import '../data/rate_repository.dart';
+import '../domain/book.dart';
+import '../domain/categories.dart';
+import '../domain/exchange_rate.dart';
+import '../domain/member.dart';
+import '../domain/money.dart';
+import '../domain/operation.dart';
+import '../domain/permission.dart';
+import 'operation_form.dart';
+import 'organization_page.dart' show PickImage;
+import 'team_page.dart' show PickDate;
+
+const _msgEmpty = 'Aucune opération ce mois-ci.';
+const _msgNoMatch = 'Aucune opération ne correspond à la recherche.';
+const _msgLoadError = 'Impossible de charger les opérations.';
+const _msgNoRate = "Fixez d'abord le taux du jour";
+const _msgRateError = 'Taux du jour indisponible.';
+const _msgArchived = 'Livre archivé : lecture seule.';
+
+const _months = [
+  'janvier',
+  'février',
+  'mars',
+  'avril',
+  'mai',
+  'juin',
+  'juillet',
+  'août',
+  'septembre',
+  'octobre',
+  'novembre',
+  'décembre',
+];
+
+const _weekdays = [
+  'Lundi',
+  'Mardi',
+  'Mercredi',
+  'Jeudi',
+  'Vendredi',
+  'Samedi',
+  'Dimanche',
+];
+
+String _monthLabel(DateTime m) {
+  final name = _months[m.month - 1];
+  return '${name[0].toUpperCase()}${name.substring(1)} ${m.year}';
+}
+
+String _dayLabel(DateTime d) =>
+    '${_weekdays[d.weekday - 1]} ${d.day} ${_months[d.month - 1]}';
+
+/// Montant signé (`+ 1 250,50 $`, `− 250,25 $`) ; zéro reste sans signe.
+String signedMoney(int cents, Currency currency) {
+  final text = formatMoney(cents.abs(), currency);
+  if (cents == 0) return text;
+  return '${cents > 0 ? '+' : '−'}\u00a0$text';
+}
+
+const _folds = {
+  'à': 'a',
+  'á': 'a',
+  'â': 'a',
+  'ã': 'a',
+  'ä': 'a',
+  'å': 'a',
+  'ç': 'c',
+  'è': 'e',
+  'é': 'e',
+  'ê': 'e',
+  'ë': 'e',
+  'ì': 'i',
+  'í': 'i',
+  'î': 'i',
+  'ï': 'i',
+  'ñ': 'n',
+  'ò': 'o',
+  'ó': 'o',
+  'ô': 'o',
+  'õ': 'o',
+  'ö': 'o',
+  'ù': 'u',
+  'ú': 'u',
+  'û': 'u',
+  'ü': 'u',
+  'ý': 'y',
+  'ÿ': 'y',
+  'œ': 'oe',
+  'æ': 'ae',
+  '’': "'",
+};
+
+/// Texte ramené à une forme comparable : sans casse, accents ni espaces
+/// superflus.
+String foldForSearch(String text) {
+  final out = StringBuffer();
+  for (final c in text.toLowerCase().split('')) {
+    out.write(_folds[c] ?? c);
+  }
+  return out
+      .toString()
+      .replaceAll(RegExp('[\u0300-\u036f]'), '') // accents décomposés
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+}
+
+String _categoryLabel(String id) {
+  for (final c in categories) {
+    if (c.id == id) return c.labelFr;
+  }
+  return 'Catégorie inconnue';
+}
+
+/// Opérations d'un livre, mois par mois. À placer dans un `Scaffold`.
+class BookPage extends StatefulWidget {
+  const BookPage({
+    required this.book,
+    required this.me,
+    required this.workspaceId,
+    required this.operations,
+    required this.rates,
+    this.pickImage,
+    this.pickDate,
+    this.now = DateTime.now,
+    super.key,
+  });
+
+  final Book book;
+  final Member me;
+  final String workspaceId;
+  final OperationRepository operations;
+  final RateRepository rates;
+  final PickImage? pickImage;
+  final PickDate? pickDate;
+  final DateTime Function() now;
+
+  @override
+  State<BookPage> createState() => _BookPageState();
+}
+
+class _BookPageState extends State<BookPage> {
+  final _search = TextEditingController();
+
+  /// Premier jour du mois affiché.
+  late DateTime _month = _currentMonth;
+  late Stream<List<Operation>> _operations;
+  late Stream<ExchangeRate?> _rate;
+
+  /// Un formulaire ou une boîte de dialogue est ouvert : un double appui n'en
+  /// ouvre pas un second.
+  bool _busy = false;
+
+  DateTime get _currentMonth {
+    final n = widget.now().toLocal();
+    return DateTime(n.year, n.month);
+  }
+
+  void _subscribeOperations() {
+    _operations = widget.operations.watchMonth(
+      widget.workspaceId,
+      widget.book.id,
+      _month.year,
+      _month.month,
+    );
+  }
+
+  void _subscribeRate() {
+    _rate = widget.rates.watchCurrent(widget.workspaceId);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _subscribeOperations();
+    _subscribeRate();
+  }
+
+  @override
+  void didUpdateWidget(BookPage old) {
+    super.didUpdateWidget(old);
+    final otherWorkspace = old.workspaceId != widget.workspaceId;
+    if (otherWorkspace ||
+        old.book.id != widget.book.id ||
+        old.operations != widget.operations) {
+      _subscribeOperations();
+    }
+    if (otherWorkspace || old.rates != widget.rates) _subscribeRate();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  bool _may(Permission p) =>
+      !widget.book.archived && widget.me.can(p, widget.now());
+
+  void _moveMonth(int by) {
+    final target = DateTime(_month.year, _month.month + by);
+    if (target.isAfter(_currentMonth)) return;
+    setState(() {
+      _month = target;
+      _subscribeOperations();
+    });
+  }
+
+  /// Ouvre [show] si rien d'autre n'est ouvert et si le droit [p] tient
+  /// toujours (une période d'intérim peut finir pendant l'affichage).
+  Future<void> _open(Permission? p, Future<void> Function() show) async {
+    if (_busy) return;
+    if (p != null && !_may(p)) {
+      setState(() {});
+      return;
+    }
+    _busy = true;
+    try {
+      await show();
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _record(OpKind kind, int rateX100) => _open(
+    Permission.recordCash,
+    () => showOperationForm(
+      context,
+      kind: kind,
+      book: widget.book,
+      me: widget.me,
+      workspaceId: widget.workspaceId,
+      operations: widget.operations,
+      rateX100: rateX100,
+      pickImage: widget.pickImage,
+      pickDate: widget.pickDate,
+      now: widget.now,
+    ),
+  );
+
+  Future<void> _edit(Operation op) => _open(
+    Permission.editOrDeleteCash,
+    () => showOperationForm(
+      context,
+      kind: op.kind,
+      existing: op,
+      book: widget.book,
+      me: widget.me,
+      workspaceId: widget.workspaceId,
+      operations: widget.operations,
+      rateX100: op.rateX100,
+      pickImage: widget.pickImage,
+      pickDate: widget.pickDate,
+      now: widget.now,
+    ),
+  );
+
+  Future<void> _delete(Operation op) =>
+      _open(Permission.editOrDeleteCash, () async {
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final repository = widget.operations;
+        final workspaceId = widget.workspaceId;
+        final me = widget.me;
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (_) => _DeleteDialog(op: op),
+        );
+        if (confirmed != true) return;
+        reportOperationFailure(
+          repository.delete(workspaceId, me, op),
+          messenger,
+          done: 'supprimée',
+        );
+      });
+
+  Future<void> _showPhoto(Operation op) => _open(null, () {
+    final repository = widget.operations;
+    final workspaceId = widget.workspaceId;
+    return showDialog<void>(
+      context: context,
+      builder: (_) => _PhotoViewer(
+        title: op.title,
+        load: () => repository.loadPhoto(workspaceId, op.bookId, op.id),
+      ),
+    );
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: Column(
+          children: [
+            Expanded(
+              child: StreamBuilder<List<Operation>>(
+                stream: _operations,
+                builder: _list,
+              ),
+            ),
+            SafeArea(top: false, child: _actions()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ----------------------------------------------------------------- Saisie
+
+  Widget _actions() {
+    if (widget.book.archived) return const _BottomNote(_msgArchived);
+    if (!_may(Permission.recordCash)) return const SizedBox.shrink();
+    return StreamBuilder<ExchangeRate?>(
+      stream: _rate,
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const SizedBox.shrink();
+        }
+        if (snap.hasError) return const _BottomNote(_msgRateError);
+        final rateX100 = snap.data?.rateX100 ?? 0;
+        if (rateX100 <= 0) return const _BottomNote(_msgNoRate);
+        const style = ButtonStyle(
+          minimumSize: WidgetStatePropertyAll(Size(48, 48)),
+        );
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  key: const Key('add-in'),
+                  style: style,
+                  onPressed: () => _record(OpKind.entree, rateX100),
+                  icon: const Icon(Icons.arrow_downward),
+                  label: const Text('Entrée'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  key: const Key('add-out'),
+                  style: style,
+                  onPressed: () => _record(OpKind.sortie, rateX100),
+                  icon: const Icon(Icons.arrow_upward),
+                  label: const Text('Sortie'),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // ------------------------------------------------------------------ Liste
+
+  Widget _list(BuildContext context, AsyncSnapshot<List<Operation>> snap) {
+    // Au changement de mois, `snap` porte encore les données du mois quitté :
+    // l'attente passe avant tout le reste.
+    final waiting = snap.connectionState == ConnectionState.waiting;
+    final failed = !waiting && snap.hasError;
+    final all = waiting || failed ? null : snap.data;
+
+    final Widget? message;
+    final entries = <Object>[]; // DateTime (jour) ou Operation
+    if (failed) {
+      message = _LoadError(onRetry: () => setState(_subscribeOperations));
+    } else if (all == null) {
+      message = const Padding(
+        padding: EdgeInsets.all(24),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    } else {
+      final query = foldForSearch(_search.text);
+      DateTime? day;
+      for (final op in all) {
+        if (!_matches(op, query)) continue;
+        final d = dayStart(op.date.toLocal());
+        if (d != day) entries.add(day = d);
+        entries.add(op);
+      }
+      message = entries.isNotEmpty
+          ? null
+          : _Message(all.isEmpty ? _msgEmpty : _msgNoMatch);
+    }
+
+    final canChange = _may(Permission.editOrDeleteCash);
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: 1 + (message != null ? 1 : entries.length),
+      itemBuilder: (context, i) {
+        if (i == 0) return _header(context, all);
+        if (message != null) return message;
+        final entry = entries[i - 1];
+        if (entry is DateTime) return _DayHeader(entry);
+        final op = entry as Operation;
+        final active = op.status == OpStatus.active;
+        return _OperationTile(
+          op: op,
+          onPhoto: op.hasAttachment ? () => _showPhoto(op) : null,
+          onEdit: canChange && active ? () => _edit(op) : null,
+          onDelete: canChange && active ? () => _delete(op) : null,
+        );
+      },
+    );
+  }
+
+  static bool _matches(Operation op, String query) =>
+      query.isEmpty ||
+      foldForSearch(op.title).contains(query) ||
+      foldForSearch(op.note).contains(query) ||
+      foldForSearch(_categoryLabel(op.categoryId)).contains(query);
+
+  Widget _header(BuildContext context, List<Operation>? all) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(widget.book.name, style: theme.textTheme.titleLarge),
+        Row(
+          children: [
+            IconButton(
+              key: const Key('month-prev'),
+              tooltip: 'Mois précédent',
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              icon: const Icon(Icons.chevron_left),
+              onPressed: () => _moveMonth(-1),
+            ),
+            Expanded(
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  _monthLabel(_month),
+                  key: const Key('month-label'),
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+            ),
+            IconButton(
+              key: const Key('month-next'),
+              tooltip: 'Mois suivant',
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              icon: const Icon(Icons.chevron_right),
+              onPressed: _month.isBefore(_currentMonth)
+                  ? () => _moveMonth(1)
+                  : null,
+            ),
+          ],
+        ),
+        if (all != null) _MonthTotal(operations: all),
+        const SizedBox(height: 8),
+        TextField(
+          key: const Key('op-search'),
+          controller: _search,
+          decoration: const InputDecoration(
+            labelText: 'Rechercher',
+            hintText: 'Titre, note ou catégorie',
+            prefixIcon: Icon(Icons.search),
+          ),
+          textInputAction: TextInputAction.search,
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+}
+
+/// Total du mois entier (la recherche ne le change pas), par devise.
+class _MonthTotal extends StatelessWidget {
+  const _MonthTotal({required this.operations});
+
+  final List<Operation> operations;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SizedBox(
+      width: double.infinity,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Total du mois', style: theme.textTheme.titleSmall),
+              for (final c in Currency.values)
+                Text(
+                  signedMoney(
+                    operations.fold(0, (sum, op) => sum + op.effectCents(c)),
+                    c,
+                  ),
+                  key: Key('total-${c.name}'),
+                  style: theme.textTheme.titleLarge,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DayHeader extends StatelessWidget {
+  const _DayHeader(this.day);
+
+  final DateTime day;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 12, bottom: 4),
+    child: Semantics(
+      header: true,
+      child: Text(
+        _dayLabel(day),
+        style: Theme.of(context).textTheme.labelLarge,
+      ),
+    ),
+  );
+}
+
+class _OperationTile extends StatelessWidget {
+  _OperationTile({
+    required this.op,
+    required this.onPhoto,
+    required this.onEdit,
+    required this.onDelete,
+  }) : super(key: Key('op-${op.id}'));
+
+  final Operation op;
+  final VoidCallback? onPhoto, onEdit, onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final deleted = op.status == OpStatus.deleted;
+    final isIn = op.kind == OpKind.entree;
+    final color = deleted
+        ? scheme.onSurfaceVariant
+        : isIn
+        ? (theme.brightness == Brightness.dark
+              ? const Color(0xFF81C784)
+              : const Color(0xFF1B5E20))
+        : scheme.error;
+    final strike = deleted ? TextDecoration.lineThrough : null;
+    final edit = onEdit, delete = onDelete;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+        child: Row(
+          children: [
+            Icon(
+              isIn ? Icons.arrow_downward : Icons.arrow_upward,
+              color: color,
+              semanticLabel: isIn ? 'Entrée' : 'Sortie',
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      op.title,
+                      style: theme.textTheme.titleMedium!.copyWith(
+                        decoration: strike,
+                      ),
+                    ),
+                    Text(
+                      signedMoney(
+                        isIn ? op.amountCents : -op.amountCents,
+                        op.currency,
+                      ),
+                      key: Key('amount-${op.id}'),
+                      style: theme.textTheme.titleMedium!.copyWith(
+                        color: color,
+                        decoration: strike,
+                      ),
+                    ),
+                    Text(
+                      '${_categoryLabel(op.categoryId)} · ${op.createdByName}'
+                      '${op.createdAsInterim ? ' (intérim)' : ''}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    if (op.note.isNotEmpty)
+                      Text(op.note, style: theme.textTheme.bodySmall),
+                    if (deleted)
+                      Text(
+                        'Supprimée, non comptée',
+                        style: theme.textTheme.bodySmall!.copyWith(
+                          color: scheme.error,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            if (onPhoto != null)
+              IconButton(
+                key: Key('photo-${op.id}'),
+                tooltip: 'Voir la pièce jointe de ${op.title}',
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                icon: const Icon(Icons.attach_file),
+                onPressed: onPhoto,
+              ),
+            if (edit != null && delete != null)
+              SizedBox(
+                key: Key('menu-${op.id}'),
+                width: 48,
+                height: 48,
+                child: PopupMenuButton<VoidCallback>(
+                  tooltip: 'Actions pour ${op.title}',
+                  onSelected: (action) => action(),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(value: edit, child: const Text('Modifier')),
+                    PopupMenuItem(
+                      value: delete,
+                      child: const Text('Supprimer'),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Message extends StatelessWidget {
+  const _Message(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(24),
+    child: Text(
+      text,
+      textAlign: TextAlign.center,
+      style: Theme.of(context).textTheme.bodyLarge,
+    ),
+  );
+}
+
+class _LoadError extends StatelessWidget {
+  const _LoadError({required this.onRetry});
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      const _Message(_msgLoadError),
+      OutlinedButton(
+        key: const Key('retry'),
+        style: const ButtonStyle(
+          minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+        ),
+        onPressed: onRetry,
+        child: const Text('Réessayer'),
+      ),
+    ],
+  );
+}
+
+/// Phrase affichée à la place des boutons de saisie.
+class _BottomNote extends StatelessWidget {
+  const _BottomNote(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(16),
+    child: Text(
+      text,
+      textAlign: TextAlign.center,
+      style: Theme.of(context).textTheme.titleSmall,
+    ),
+  );
+}
+
+class _DeleteDialog extends StatefulWidget {
+  const _DeleteDialog({required this.op});
+
+  final Operation op;
+
+  @override
+  State<_DeleteDialog> createState() => _DeleteDialogState();
+}
+
+class _DeleteDialogState extends State<_DeleteDialog> {
+  /// Un second appui fermerait aussi la page.
+  bool _closing = false;
+
+  void _close(bool confirmed) {
+    if (_closing) return;
+    _closing = true;
+    Navigator.of(context).pop(confirmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const minButton = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+    );
+    final op = widget.op;
+    return AlertDialog(
+      scrollable: true,
+      title: const Text("Supprimer l'opération ?"),
+      content: Text(
+        '« ${op.title} » (${formatMoney(op.amountCents, op.currency)}) ne '
+        'comptera plus dans le solde du livre. Cette action est définitive.',
+      ),
+      actions: [
+        TextButton(
+          key: const Key('delete-cancel'),
+          style: minButton,
+          onPressed: () => _close(false),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(
+          key: const Key('delete-confirm'),
+          style: minButton,
+          onPressed: () => _close(true),
+          child: const Text('Supprimer'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Pièce jointe en plein écran, avec zoom.
+class _PhotoViewer extends StatefulWidget {
+  const _PhotoViewer({required this.title, required this.load});
+
+  final String title;
+  final Future<Uint8List?> Function() load;
+
+  @override
+  State<_PhotoViewer> createState() => _PhotoViewerState();
+}
+
+class _PhotoViewerState extends State<_PhotoViewer> {
+  late Future<Uint8List?> _photo = widget.load();
+  bool _closing = false;
+
+  void _retry() {
+    setState(() {
+      _photo = widget.load();
+    });
+  }
+
+  void _close() {
+    if (_closing) return;
+    _closing = true;
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog.fullscreen(
+      child: SafeArea(
+        child: Column(
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  key: const Key('photo-close'),
+                  tooltip: 'Fermer la photo',
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  icon: const Icon(Icons.close),
+                  onPressed: _close,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+              ],
+            ),
+            Expanded(
+              child: FutureBuilder<Uint8List?>(
+                future: _photo,
+                builder: (context, snap) {
+                  if (snap.connectionState != ConnectionState.done) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snap.hasError) {
+                    return Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const _Message('Impossible de charger la photo.'),
+                          OutlinedButton(
+                            key: const Key('photo-retry'),
+                            style: const ButtonStyle(
+                              minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+                            ),
+                            onPressed: _retry,
+                            child: const Text('Réessayer'),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+                  final bytes = snap.data;
+                  if (bytes == null) {
+                    return const Center(child: _Message('Photo introuvable.'));
+                  }
+                  return InteractiveViewer(
+                    maxScale: 5,
+                    child: SizedBox.expand(
+                      child: Image.memory(
+                        bytes,
+                        key: const Key('photo-view'),
+                        fit: BoxFit.contain,
+                        semanticLabel: 'Pièce jointe de ${widget.title}',
+                        errorBuilder: (_, _, _) => const Center(
+                          child: _Message('Cette image est illisible.'),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

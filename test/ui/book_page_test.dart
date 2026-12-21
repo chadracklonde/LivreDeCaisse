@@ -1,0 +1,674 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:material_ui/material_ui.dart';
+
+import 'package:livre_de_caisse/app.dart';
+import 'package:livre_de_caisse/data/audit_log.dart';
+import 'package:livre_de_caisse/data/operation_repository.dart';
+import 'package:livre_de_caisse/data/rate_repository.dart';
+import 'package:livre_de_caisse/domain/book.dart';
+import 'package:livre_de_caisse/domain/exchange_rate.dart';
+import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/money.dart';
+import 'package:livre_de_caisse/domain/operation.dart';
+import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/ui/book_page.dart';
+
+const _ws = 'w1';
+
+Member _m(String uid, Role role) => Member(
+  uid: uid,
+  displayName: 'Nom $uid',
+  email: '$uid@radio.cd',
+  role: role,
+  bookIds: const ['b1', 'b2'],
+);
+
+final _dir = _m('dir', Role.directeur);
+final _cai = _m('cai', Role.caissier);
+
+Member _interim(DateTime from, DateTime until) => Member(
+  uid: 'int',
+  displayName: 'Nom int',
+  email: 'int@radio.cd',
+  role: Role.caissierInterim,
+  interimFrom: from,
+  interimUntil: until,
+  bookIds: const ['b1'],
+);
+
+Book _book({String id = 'b1', bool archived = false}) => Book(
+  id: id,
+  name: 'Caisse $id',
+  type: BookType.caisseBanque,
+  color: 0xFF1565C0,
+  archived: archived,
+  openingUsdCents: 0,
+  openingCdfCents: 0,
+  balanceUsdCents: 0,
+  balanceCdfCents: 0,
+  createdAt: DateTime.utc(2026, 1, 1),
+);
+
+Operation _op(
+  String id, {
+  String bookId = 'b1',
+  OpKind kind = OpKind.entree,
+  String? title,
+  Currency currency = Currency.usd,
+  int amount = 1000,
+  DateTime? date,
+  String category = 'autre',
+  String note = '',
+  bool deleted = false,
+  bool interim = false,
+  bool photo = false,
+  int hour = 8,
+}) => Operation(
+  id: id,
+  bookId: bookId,
+  kind: kind,
+  title: title ?? 'Titre $id',
+  currency: currency,
+  amountCents: amount,
+  rateX100: 284550,
+  date: date ?? DateTime(2026, 12, 10),
+  categoryId: category,
+  note: note,
+  status: deleted ? OpStatus.deleted : OpStatus.active,
+  createdByUid: 'u',
+  createdByName: 'Awa',
+  createdAt: DateTime.utc(2026, 12, 10, hour),
+  createdAsInterim: interim,
+  updatedAt: null,
+  lastAuditId: null,
+  hasAttachment: photo,
+  rev: 1,
+);
+
+class _RecordingOps extends OperationRepository {
+  _RecordingOps(super.db, super.audit);
+
+  final months = <String>[];
+  final deleted = <Operation>[];
+  int records = 0;
+  Future<void> Function() result = () => Completer<void>().future;
+  Stream<List<Operation>> Function()? streamOverride;
+  Future<Uint8List?> Function()? photo;
+
+  @override
+  Stream<List<Operation>> watchMonth(
+    String ws,
+    String bookId,
+    int year,
+    int month,
+  ) {
+    months.add('$ws/$bookId/$year-$month');
+    return streamOverride?.call() ?? super.watchMonth(ws, bookId, year, month);
+  }
+
+  @override
+  Future<String> record(
+    String ws,
+    Member by, {
+    required String bookId,
+    required OpKind kind,
+    required String title,
+    required Currency currency,
+    required int amountCents,
+    required int rateX100,
+    required DateTime date,
+    required String categoryId,
+    String note = '',
+    Uint8List? photo,
+  }) async {
+    records++;
+    return 'x';
+  }
+
+  @override
+  Future<void> delete(String ws, Member by, Operation op) async {
+    deleted.add(op);
+    await result();
+  }
+
+  @override
+  Future<Uint8List?> loadPhoto(String ws, String bookId, String opId) =>
+      photo?.call() ?? super.loadPhoto(ws, bookId, opId);
+}
+
+class _Rates extends RateRepository {
+  _Rates(super.db, super.audit);
+
+  Stream<ExchangeRate?> Function()? answer;
+  int subscriptions = 0;
+
+  @override
+  Stream<ExchangeRate?> watchCurrent(String ws) {
+    subscriptions++;
+    return answer?.call() ?? super.watchCurrent(ws);
+  }
+}
+
+void main() {
+  late FakeFirebaseFirestore db;
+  late _RecordingOps ops;
+  late _Rates rates;
+  late DateTime clock;
+
+  Future<void> seed(List<Operation> list) async {
+    for (final o in list) {
+      await db
+          .doc('workspaces/$_ws/books/${o.bookId}/operations/${o.id}')
+          .set(o.toMap());
+    }
+  }
+
+  setUp(() {
+    db = FakeFirebaseFirestore();
+    final audit = AuditLog(db);
+    ops = _RecordingOps(db, audit);
+    rates = _Rates(db, audit)
+      ..answer = () => Stream.value(
+        ExchangeRate(
+          id: 'r',
+          rateX100: 284550,
+          at: DateTime.utc(2026, 12, 20),
+          setByName: 'Dir',
+          note: '',
+        ),
+      );
+    clock = DateTime(2026, 12, 21, 10);
+  });
+
+  Widget app(Member me, Book book, {String ws = _ws}) => LivreDeCaisseApp(
+    home: Scaffold(
+      body: BookPage(
+        book: book,
+        me: me,
+        workspaceId: ws,
+        operations: ops,
+        rates: rates,
+        now: () => clock,
+      ),
+    ),
+  );
+
+  Future<void> pumpPage(
+    WidgetTester tester, {
+    Member? me,
+    Book? book,
+    Size size = const Size(800, 1400),
+    double scale = 1,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = scale;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpWidget(app(me ?? _dir, book ?? _book()));
+    await tester.pumpAndSettle();
+  }
+
+  Finder k(String key) => find.byKey(Key(key));
+  String text(WidgetTester tester, String key) =>
+      tester.widget<Text>(k(key)).data!;
+  Future<void> tapKey(WidgetTester tester, String key) async {
+    await tester.tap(k(key));
+    await tester.pumpAndSettle();
+  }
+
+  group('liste', () {
+    testWidgets('mois courant, total signé par devise, sans les supprimées', (
+      tester,
+    ) async {
+      await seed([
+        _op('a', amount: 125050),
+        _op('b', kind: OpKind.sortie, amount: 25025),
+        _op('c', kind: OpKind.sortie, currency: Currency.cdf, amount: 280000),
+        _op('d', amount: 999999, deleted: true),
+        _op('n', amount: 777, date: DateTime(2026, 11, 30)),
+      ]);
+      await pumpPage(tester);
+      expect(text(tester, 'month-label'), 'Décembre 2026');
+      expect(text(tester, 'total-usd'), '+\u00a01\u202f000,25 \$');
+      expect(text(tester, 'total-cdf'), '−\u00a02\u202f800 FC');
+      expect(find.text('Titre n'), findsNothing);
+
+      expect(text(tester, 'amount-a'), '+\u00a01\u202f250,50 \$');
+      expect(text(tester, 'amount-b'), '−\u00a0250,25 \$');
+      expect(
+        tester.widget<Text>(k('amount-a')).style!.color,
+        isNot(tester.widget<Text>(k('amount-b')).style!.color),
+      );
+      expect(
+        find.descendant(
+          of: k('op-a'),
+          matching: find.byIcon(Icons.arrow_downward),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: k('op-b'),
+          matching: find.byIcon(Icons.arrow_upward),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('supprimée : barrée, signalée, sans actions', (tester) async {
+      await seed([_op('d', deleted: true), _op('a')]);
+      await pumpPage(tester);
+      TextDecoration? deco(String t) =>
+          tester.widget<Text>(find.text(t)).style!.decoration;
+      expect(deco('Titre d'), TextDecoration.lineThrough);
+      expect(deco('Titre a'), isNot(TextDecoration.lineThrough));
+      expect(find.textContaining('Supprimée'), findsOneWidget);
+      expect(k('menu-a'), findsOneWidget);
+      expect(k('menu-d'), findsNothing);
+    });
+
+    testWidgets('groupées par jour, la plus récente en tête', (tester) async {
+      await seed([
+        _op('old', date: DateTime(2026, 12, 7)),
+        _op('new1', date: DateTime(2026, 12, 21), hour: 7),
+        _op('new2', date: DateTime(2026, 12, 21), hour: 9),
+      ]);
+      await pumpPage(tester);
+      expect(find.text('Lundi 21 décembre'), findsOneWidget);
+      expect(find.text('Lundi 7 décembre'), findsOneWidget);
+      final ys = [
+        for (final id in ['new2', 'new1', 'old'])
+          tester.getTopLeft(k('op-$id')).dy,
+      ];
+      expect(ys[0], lessThan(ys[1]));
+      expect(ys[1], lessThan(ys[2]));
+    });
+
+    testWidgets('auteur, catégorie et mention « intérim »', (tester) async {
+      await seed([
+        _op('a', category: 'loyerLocaux', interim: true),
+        _op('b', category: 'inconnue'),
+      ]);
+      await pumpPage(tester);
+      expect(find.text('Loyer & Locaux · Awa (intérim)'), findsOneWidget);
+      expect(find.text('Catégorie inconnue · Awa'), findsOneWidget);
+    });
+
+    testWidgets('flèches : passé libre, jamais de mois futur', (tester) async {
+      clock = DateTime(2027, 1, 5);
+      await seed([_op('a'), _op('j', date: DateTime(2027, 1, 2))]);
+      await pumpPage(tester);
+      expect(text(tester, 'month-label'), 'Janvier 2027');
+      expect(tester.widget<IconButton>(k('month-next')).onPressed, isNull);
+      expect(find.text('Titre a'), findsNothing);
+      await tapKey(tester, 'month-prev');
+      expect(text(tester, 'month-label'), 'Décembre 2026');
+      expect(find.text('Titre a'), findsOneWidget);
+      expect(find.text('Titre j'), findsNothing);
+      await tapKey(tester, 'month-next');
+      expect(text(tester, 'month-label'), 'Janvier 2027');
+      expect(tester.widget<IconButton>(k('month-next')).onPressed, isNull);
+    });
+
+    testWidgets('recherche : titre, note, catégorie, sans accent ni casse', (
+      tester,
+    ) async {
+      await seed([
+        _op('a', title: 'Réparation émetteur', amount: 1000),
+        _op('b', title: 'Divers', note: 'Reçu de la SŒUR Élise'),
+        _op('c', title: 'Achat', category: 'santeSocial'),
+      ]);
+      await pumpPage(tester);
+      Future<List<String>> search(String q) async {
+        await tester.enterText(k('op-search'), q);
+        await tester.pumpAndSettle();
+        return [
+          for (final id in ['a', 'b', 'c'])
+            if (k('op-$id').evaluate().isNotEmpty) id,
+        ];
+      }
+
+      expect(await search('REPARATION'), ['a']);
+      expect(await search(' soeur elise '), ['b']);
+      expect(await search('Santé'), ['c']);
+      // Le total reste celui du mois entier.
+      expect(text(tester, 'total-usd'), '+\u00a030,00 \$');
+      expect(await search('zzz'), isEmpty);
+      expect(
+        find.text('Aucune opération ne correspond à la recherche.'),
+        findsOneWidget,
+      );
+      expect(await search(''), ['a', 'b', 'c']);
+    });
+
+    testWidgets('mois vide', (tester) async {
+      await pumpPage(tester);
+      expect(find.text('Aucune opération ce mois-ci.'), findsOneWidget);
+      expect(text(tester, 'total-usd'), '0,00 \$');
+      expect(text(tester, 'total-cdf'), '0 FC');
+    });
+
+    testWidgets('document malformé : erreur en français, puis reprise', (
+      tester,
+    ) async {
+      await seed([_op('a')]);
+      final bad = db.doc('workspaces/$_ws/books/b1/operations/bad');
+      await bad.set({..._op('bad').toMap(), 'kind': 'zzz'});
+      await pumpPage(tester);
+      expect(tester.takeException(), isNull);
+      expect(
+        find.text('Impossible de charger les opérations.'),
+        findsOneWidget,
+      );
+      expect(k('month-prev'), findsOneWidget); // la page garde son cadre
+      expect(k('add-in'), findsOneWidget);
+      expect(k('total-usd'), findsNothing); // jamais un total faux
+      await bad.delete();
+      await tapKey(tester, 'retry');
+      expect(find.text('Titre a'), findsOneWidget);
+    });
+  });
+
+  group('abonnement', () {
+    testWidgets('un seul par mois ; l\'ancien est annulé ; rien d\'ancien '
+        'affiché en attendant', (tester) async {
+      final ctrls = <StreamController<List<Operation>>>[];
+      ops.streamOverride = () {
+        final c = StreamController<List<Operation>>();
+        ctrls.add(c);
+        return c.stream;
+      };
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(app(_dir, _book()));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      ctrls[0].add([_op('a')]);
+      await tester.pumpAndSettle();
+      expect(find.text('Titre a'), findsOneWidget);
+
+      await tester.pumpWidget(app(_cai, _book())); // simple reconstruction
+      await tester.pumpAndSettle();
+      expect(ops.months, ['w1/b1/2026-12']);
+      expect(rates.subscriptions, 1);
+
+      await tester.tap(k('month-prev'));
+      await tester.pump();
+      expect(ops.months.last, 'w1/b1/2026-11');
+      expect(ctrls[0].hasListener, isFalse);
+      expect(find.text('Titre a'), findsNothing);
+      expect(k('total-usd'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      await tester.pumpWidget(app(_cai, _book(id: 'b2')));
+      await tester.pump();
+      expect(ops.months.last, 'w1/b2/2026-11');
+      expect(ctrls[1].hasListener, isFalse);
+      await tester.pumpWidget(app(_cai, _book(id: 'b2'), ws: 'w2'));
+      await tester.pump();
+      expect(ops.months.last, 'w2/b2/2026-11');
+      expect(rates.subscriptions, 2);
+      expect(ops.months, hasLength(4));
+
+      await tester.pumpWidget(const SizedBox());
+      expect(ctrls.every((c) => !c.hasListener), isTrue);
+    });
+  });
+
+  group('droits', () {
+    testWidgets('Caissier : saisit, ne modifie pas', (tester) async {
+      await seed([_op('a')]);
+      await pumpPage(tester, me: _cai);
+      expect(find.text('Entrée'), findsOneWidget);
+      expect(find.text('Sortie'), findsOneWidget);
+      expect(k('menu-a'), findsNothing);
+    });
+
+    testWidgets('Directeur et Chargé : Modifier et Supprimer', (tester) async {
+      await seed([_op('a')]);
+      for (final me in [_dir, _m('fin', Role.chargeFinances)]) {
+        await pumpPage(tester, me: me);
+        await tapKey(tester, 'menu-a');
+        expect(find.text('Modifier'), findsOneWidget);
+        expect(find.text('Supprimer'), findsOneWidget);
+        await tester.tapAt(const Offset(2, 2));
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('intérim : boutons dans la période, lecture seule en dehors', (
+      tester,
+    ) async {
+      await seed([_op('a')]);
+      final me = _interim(DateTime(2026, 12, 20), DateTime(2026, 12, 22));
+      await pumpPage(tester, me: me);
+      expect(k('add-in'), findsOneWidget);
+
+      // La période prend fin pendant que la page est ouverte.
+      clock = DateTime(2026, 12, 22);
+      await tapKey(tester, 'add-in');
+      expect(k('op-save'), findsNothing);
+      expect(k('add-in'), findsNothing);
+      expect(k('add-out'), findsNothing);
+      expect(k('op-a'), findsOneWidget);
+      expect(find.textContaining('Fixez'), findsNothing);
+    });
+
+    testWidgets('livre archivé : lecture seule, même pour le Directeur', (
+      tester,
+    ) async {
+      await seed([_op('a')]);
+      await pumpPage(tester, book: _book(archived: true));
+      expect(k('op-a'), findsOneWidget);
+      expect(k('add-in'), findsNothing);
+      expect(k('menu-a'), findsNothing);
+      expect(find.textContaining('Livre archivé'), findsOneWidget);
+    });
+
+    testWidgets('sans taux : « Fixez d\'abord le taux du jour »', (
+      tester,
+    ) async {
+      rates.answer = () => Stream.value(null);
+      await pumpPage(tester, me: _cai);
+      expect(find.text("Fixez d'abord le taux du jour"), findsOneWidget);
+      expect(k('add-in'), findsNothing);
+      expect(k('add-out'), findsNothing);
+    });
+
+    testWidgets('taux en erreur : dit indisponible, pas de saisie', (
+      tester,
+    ) async {
+      rates.answer = () => Stream.error(StateError('boom'));
+      await pumpPage(tester);
+      expect(find.text('Taux du jour indisponible.'), findsOneWidget);
+      expect(k('add-in'), findsNothing);
+    });
+  });
+
+  group('actions', () {
+    testWidgets('« Entrée » et « Sortie » ouvrent leur formulaire, une fois', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      final press = tester.widget<FilledButton>(k('add-in')).onPressed!;
+      press();
+      press();
+      await tester.pumpAndSettle();
+      expect(find.text('Nouvelle entrée'), findsOneWidget);
+      expect(
+        find.text('Taux du jour : 1 USD = 2\u202f845,50 FC'),
+        findsOneWidget,
+      );
+      await tapKey(tester, 'op-cancel');
+      await tapKey(tester, 'add-out');
+      expect(find.text('Nouvelle sortie'), findsOneWidget);
+    });
+
+    testWidgets('Modifier ouvre le formulaire pré-rempli, même sans taux', (
+      tester,
+    ) async {
+      rates.answer = () => Stream.value(null);
+      await seed([_op('a', title: 'Loyer', kind: OpKind.sortie)]);
+      await pumpPage(tester);
+      await tapKey(tester, 'menu-a');
+      await tester.tap(find.text('Modifier'));
+      await tester.pumpAndSettle();
+      expect(find.text('Modifier la sortie'), findsOneWidget);
+      expect(
+        tester.widget<TextFormField>(k('op-title')).controller!.text,
+        'Loyer',
+      );
+    });
+
+    Future<void> askDelete(WidgetTester tester) async {
+      await tapKey(tester, 'menu-a');
+      await tester.tap(find.text('Supprimer'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('Supprimer demande une confirmation', (tester) async {
+      await seed([_op('a', title: 'Loyer', amount: 5000)]);
+      await pumpPage(tester);
+      await askDelete(tester);
+      expect(find.text("Supprimer l'opération ?"), findsOneWidget);
+      expect(find.textContaining('50,00 \$'), findsWidgets);
+      await tapKey(tester, 'delete-cancel');
+      expect(ops.deleted, isEmpty);
+
+      await askDelete(tester);
+      final press = tester.widget<FilledButton>(k('delete-confirm')).onPressed!;
+      press();
+      press();
+      await tester.pumpAndSettle();
+      // La réponse ne vient jamais (hors ligne) : la page reste utilisable.
+      expect(ops.deleted.map((o) => o.id), ['a']);
+      expect(k('delete-confirm'), findsNothing);
+      expect(k('op-a'), findsOneWidget);
+    });
+
+    testWidgets('suppression refusée : messages en français', (tester) async {
+      await seed([_op('a')]);
+      await pumpPage(tester);
+      for (final (error, message) in [
+        (
+          const OperationException('Cette opération est déjà supprimée.'),
+          'Cette opération est déjà supprimée.',
+        ),
+        (
+          FirebaseException(
+            plugin: 'cloud_firestore',
+            code: 'permission-denied',
+          ),
+          'Action refusée. Vérifiez vos droits sur ce livre.',
+        ),
+      ]) {
+        ops.result = () async => throw error;
+        await askDelete(tester);
+        await tapKey(tester, 'delete-confirm');
+        expect(find.text(message), findsOneWidget);
+        ScaffoldMessenger.of(tester.element(k('op-a'))).clearSnackBars();
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('suppression réelle : barrée et hors total', (tester) async {
+      await seed([_op('a', amount: 5000), _op('b', amount: 700)]);
+      final real = OperationRepository(db, AuditLog(db));
+      await db
+          .doc('workspaces/$_ws/books/b1')
+          .set(_book().toCreateMap(lastAuditId: 'x'));
+      await pumpPage(tester);
+      expect(text(tester, 'total-usd'), '+\u00a057,00 \$');
+      await real.delete(_ws, _dir, _op('a', amount: 5000));
+      await tester.pumpAndSettle();
+      expect(text(tester, 'total-usd'), '+\u00a07,00 \$');
+      expect(k('menu-a'), findsNothing);
+    });
+  });
+
+  group('photo', () {
+    final jpg = Uint8List.fromList(
+      img.encodeJpg(img.Image(width: 4, height: 4)),
+    );
+
+    testWidgets('icône seulement s\'il y a une pièce ; attente puis image', (
+      tester,
+    ) async {
+      final answer = Completer<Uint8List?>();
+      ops.photo = () => answer.future;
+      await seed([_op('a', photo: true), _op('b')]);
+      await pumpPage(tester, me: _cai);
+      expect(k('photo-b'), findsNothing);
+      await tester.tap(k('photo-a'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      answer.complete(jpg);
+      await tester.pumpAndSettle();
+      final image = tester.widget<Image>(k('photo-view'));
+      expect((image.image as MemoryImage).bytes, jpg);
+      await tapKey(tester, 'photo-close');
+      expect(k('photo-view'), findsNothing);
+      expect(k('op-a'), findsOneWidget);
+    });
+
+    testWidgets('introuvable, puis erreur et nouvel essai', (tester) async {
+      ops.photo = () async => null;
+      await seed([_op('a', photo: true)]);
+      await pumpPage(tester);
+      await tapKey(tester, 'photo-a');
+      expect(find.text('Photo introuvable.'), findsOneWidget);
+      await tapKey(tester, 'photo-close');
+
+      ops.photo = () async => throw StateError('boom');
+      await tapKey(tester, 'photo-a');
+      expect(find.text('Impossible de charger la photo.'), findsOneWidget);
+      ops.photo = () async => jpg;
+      await tapKey(tester, 'photo-retry');
+      expect(k('photo-view'), findsOneWidget);
+    });
+  });
+
+  testWidgets('pas de débordement ; cibles d\'au moins 48 dp', (tester) async {
+    await seed([
+      _op(
+        'a',
+        title: 'Un titre vraiment long pour une opération de caisse ' * 2,
+        amount: 100000000000,
+        kind: OpKind.sortie,
+        note: 'une note assez longue ' * 5,
+        photo: true,
+        interim: true,
+        category: 'restaurationMission',
+      ),
+      _op('b', deleted: true, currency: Currency.cdf, amount: 100000000000),
+    ]);
+    for (final size in const [Size(360, 640), Size(1200, 800)]) {
+      await pumpPage(tester, size: size, scale: 1.5);
+      expect(tester.takeException(), isNull);
+      for (final key in ['month-prev', 'month-next', 'add-in', 'add-out']) {
+        final s = tester.getSize(k(key));
+        expect(s.height, greaterThanOrEqualTo(48), reason: key);
+        expect(s.width, greaterThanOrEqualTo(48), reason: key);
+      }
+      final list = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(k('menu-a'), 100, scrollable: list);
+      for (final key in ['menu-a', 'photo-a']) {
+        final s = tester.getSize(k(key));
+        expect(s.height, greaterThanOrEqualTo(48), reason: key);
+        expect(s.width, greaterThanOrEqualTo(48), reason: key);
+      }
+      await tester.scrollUntilVisible(k('op-b'), 100, scrollable: list);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+}

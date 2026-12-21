@@ -1,0 +1,614 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:material_ui/material_ui.dart';
+
+import 'package:livre_de_caisse/app.dart';
+import 'package:livre_de_caisse/data/audit_log.dart';
+import 'package:livre_de_caisse/data/operation_repository.dart';
+import 'package:livre_de_caisse/domain/book.dart';
+import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/money.dart';
+import 'package:livre_de_caisse/domain/operation.dart';
+import 'package:livre_de_caisse/domain/receipt_photo.dart';
+import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/ui/operation_form.dart';
+import 'package:livre_de_caisse/ui/organization_page.dart' show PickImage;
+
+const _ws = 'w1';
+
+final _today = DateTime(2026, 12, 21, 14, 30);
+
+const _me = Member(
+  uid: 'cai',
+  displayName: 'Awa',
+  email: 'awa@radio.cd',
+  role: Role.caissier,
+  bookIds: ['b1'],
+);
+
+final _book = Book(
+  id: 'b1',
+  name: 'Caisse principale',
+  type: BookType.caisseBanque,
+  color: 0xFF1565C0,
+  archived: false,
+  openingUsdCents: 0,
+  openingCdfCents: 0,
+  balanceUsdCents: 0,
+  balanceCdfCents: 0,
+  createdAt: DateTime.utc(2026, 1, 1),
+);
+
+Operation _op({DateTime? date, bool photo = false}) => Operation(
+  id: 'o1',
+  bookId: 'b1',
+  kind: OpKind.sortie,
+  title: 'Carburant',
+  currency: Currency.cdf,
+  amountCents: 125050,
+  rateX100: 270000,
+  date: (date ?? DateTime(2026, 12, 3)).toUtc(),
+  categoryId: 'transportLogistique',
+  note: 'groupe électrogène',
+  status: OpStatus.active,
+  createdByUid: 'x',
+  createdByName: 'Jean',
+  createdAt: DateTime.utc(2026, 12, 3, 9),
+  createdAsInterim: true,
+  updatedAt: null,
+  lastAuditId: null,
+  hasAttachment: photo,
+  rev: 4,
+);
+
+class _Record {
+  _Record(this.op, this.photo);
+  final Map<Symbol, Object?> op;
+  final Uint8List? photo;
+}
+
+/// Dépôt qui enregistre les appels ; `result` simule la réponse du serveur.
+class _RecordingOps extends OperationRepository {
+  _RecordingOps(super.db, super.audit);
+
+  final records = <_Record>[];
+  final edits = <({Operation before, Operation after, Uint8List? photo})>[];
+  Future<void> Function() result = () => Completer<void>().future;
+
+  @override
+  Future<String> record(
+    String ws,
+    Member by, {
+    required String bookId,
+    required OpKind kind,
+    required String title,
+    required Currency currency,
+    required int amountCents,
+    required int rateX100,
+    required DateTime date,
+    required String categoryId,
+    String note = '',
+    Uint8List? photo,
+  }) async {
+    records.add(
+      _Record({
+        #ws: ws,
+        #by: by.uid,
+        #bookId: bookId,
+        #kind: kind,
+        #title: title,
+        #currency: currency,
+        #amount: amountCents,
+        #rate: rateX100,
+        #date: date,
+        #category: categoryId,
+        #note: note,
+      }, photo),
+    );
+    await result();
+    return 'new';
+  }
+
+  @override
+  Future<void> edit(
+    String ws,
+    Member by, {
+    required Operation before,
+    required Operation after,
+    Uint8List? newPhoto,
+  }) async {
+    edits.add((before: before, after: after, photo: newPhoto));
+    await result();
+  }
+}
+
+void main() {
+  late _RecordingOps ops;
+  late List<DateTime?> nextDates;
+
+  setUp(() {
+    final db = FakeFirebaseFirestore();
+    ops = _RecordingOps(db, AuditLog(db));
+    nextDates = [];
+  });
+
+  Future<void> openForm(
+    WidgetTester tester, {
+    OpKind kind = OpKind.entree,
+    Operation? existing,
+    int rateX100 = 284550,
+    PickImage? pickImage,
+    CompressPhoto? compress,
+    Size size = const Size(800, 1400),
+    double scale = 1,
+    double keyboard = 0,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = scale;
+    if (keyboard > 0) {
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+    }
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpWidget(
+      LivreDeCaisseApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showOperationForm(
+                context,
+                kind: kind,
+                existing: existing,
+                book: _book,
+                me: _me,
+                workspaceId: _ws,
+                operations: ops,
+                rateX100: rateX100,
+                pickImage: pickImage,
+                pickDate: (context, {required initial, required help}) async =>
+                    nextDates.removeAt(0),
+                compress: compress,
+                now: () => _today,
+              ),
+              child: const Text('ouvrir'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('ouvrir'));
+    await tester.pumpAndSettle();
+  }
+
+  Finder k(String key) => find.byKey(Key(key));
+
+  Future<void> tapKey(WidgetTester tester, String key) async {
+    await tester.ensureVisible(k(key));
+    await tester.pumpAndSettle();
+    await tester.tap(k(key));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> chooseCategory(WidgetTester tester, String label) async {
+    await tapKey(tester, 'op-category');
+    await tester.tap(find.text(label).last);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> fill(WidgetTester tester, {String amount = '10'}) async {
+    await tester.enterText(k('op-title'), ' Vente de spots ');
+    await tester.enterText(k('op-amount'), amount);
+    await chooseCategory(tester, 'Ventes & Recettes');
+  }
+
+  testWidgets('titre, montant et catégorie sont obligatoires', (tester) async {
+    await openForm(tester);
+    await tapKey(tester, 'op-save');
+    expect(find.text('Saisissez le titre.'), findsOneWidget);
+    expect(find.text('Saisissez le montant.'), findsOneWidget);
+    expect(find.text('Choisissez une catégorie.'), findsOneWidget);
+    expect(ops.records, isEmpty);
+    expect(k('op-save'), findsOneWidget);
+  });
+
+  testWidgets('entrée : tous les champs, taux figé, fermeture immédiate', (
+    tester,
+  ) async {
+    await openForm(tester);
+    expect(find.text('Nouvelle entrée'), findsOneWidget);
+    expect(
+      find.text('Taux du jour : 1 USD = 2\u202f845,50 FC'),
+      findsOneWidget,
+    );
+    expect(find.text('21/12/2026'), findsOneWidget);
+    await fill(tester, amount: '1 250,5');
+    await tester.enterText(k('op-note'), ' facture 12 ');
+    await tapKey(tester, 'op-save');
+
+    // La réponse ne vient jamais (hors ligne) : le formulaire est fermé.
+    expect(k('op-save'), findsNothing);
+    final c = ops.records.single;
+    expect(c.op, {
+      #ws: 'w1',
+      #by: 'cai',
+      #bookId: 'b1',
+      #kind: OpKind.entree,
+      #title: 'Vente de spots',
+      #currency: Currency.usd,
+      #amount: 125050,
+      #rate: 284550,
+      #date: DateTime(2026, 12, 21),
+      #category: 'ventesRecettes',
+      #note: 'facture 12',
+    });
+    expect(c.photo, isNull);
+  });
+
+  testWidgets('sortie en francs', (tester) async {
+    await openForm(tester, kind: OpKind.sortie);
+    expect(find.text('Nouvelle sortie'), findsOneWidget);
+    await fill(tester, amount: '2 800');
+    await tapKey(tester, 'op-currency-cdf');
+    await tapKey(tester, 'op-save');
+    final c = ops.records.single.op;
+    expect(c[#kind], OpKind.sortie);
+    expect(c[#currency], Currency.cdf);
+    expect(c[#amount], 280000);
+  });
+
+  testWidgets('montants refusés, chacun avec son message', (tester) async {
+    await openForm(tester);
+    await fill(tester);
+    const zero = 'Le montant doit être supérieur à zéro.';
+    const cases = {
+      '0': zero,
+      '0,00': zero,
+      '-3': zero,
+      '1,234': 'Deux décimales au maximum.',
+      'abc': 'Montant invalide. Exemple : 1 250,50.',
+      '1000000000,01':
+          'Le montant dépasse le maximum autorisé '
+          '(1\u202f000\u202f000\u202f000,00 \$).',
+    };
+    for (final e in cases.entries) {
+      await tester.enterText(k('op-amount'), e.key);
+      await tapKey(tester, 'op-save');
+      expect(find.text(e.value), findsOneWidget, reason: e.key);
+      expect(ops.records, isEmpty, reason: e.key);
+    }
+    await tester.enterText(k('op-amount'), '1000000000');
+    await tapKey(tester, 'op-save');
+    expect(ops.records.single.op[#amount], 100000000000);
+  });
+
+  testWidgets('titre de 121 et note de 501 unités refusés', (tester) async {
+    await openForm(tester);
+    await fill(tester);
+    // Un émoji compte pour deux unités : le compteur du champ le laisse passer.
+    await tester.enterText(k('op-title'), '😀' * 61);
+    await tester.enterText(k('op-note'), '😀' * 251);
+    await tapKey(tester, 'op-save');
+    expect(
+      find.text('Le titre ne peut pas dépasser 120 caractères.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('La note ne peut pas dépasser 500 caractères.'),
+      findsOneWidget,
+    );
+    expect(ops.records, isEmpty);
+  });
+
+  testWidgets('date : demain accepté, après-demain refusé', (tester) async {
+    await openForm(tester);
+    await fill(tester);
+    nextDates = [DateTime(2026, 12, 23), null, DateTime(2026, 12, 22)];
+    await tapKey(tester, 'op-date');
+    const tooLate = 'La date ne peut pas dépasser demain.';
+    expect(find.text(tooLate), findsOneWidget);
+    await tapKey(tester, 'op-save');
+    expect(ops.records, isEmpty);
+    await tapKey(tester, 'op-date'); // annulé : rien ne change
+    expect(find.text(tooLate), findsOneWidget);
+    await tapKey(tester, 'op-date');
+    expect(find.text(tooLate), findsNothing);
+    expect(find.text('22/12/2026'), findsOneWidget);
+    await tapKey(tester, 'op-save');
+    expect(ops.records.single.op[#date], DateTime(2026, 12, 22));
+  });
+
+  testWidgets('double appui sur Enregistrer : une seule opération', (
+    tester,
+  ) async {
+    await openForm(tester);
+    await fill(tester);
+    // Appels directs : `tap` serait déjà arrêté par le navigateur, pas un
+    // double appui venu du clavier ou d'un lecteur d'écran.
+    final press = tester.widget<FilledButton>(k('op-save')).onPressed!;
+    press();
+    press();
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.tap(k('op-save'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(ops.records, hasLength(1));
+    // La page d'origine est toujours là : rien n'a été fermé en trop.
+    expect(find.text('ouvrir'), findsOneWidget);
+  });
+
+  testWidgets('Annuler n\'enregistre rien', (tester) async {
+    await openForm(tester);
+    await fill(tester);
+    await tapKey(tester, 'op-cancel');
+    expect(k('op-save'), findsNothing);
+    expect(ops.records, isEmpty);
+  });
+
+  group('échec tardif', () {
+    Future<void> failWith(WidgetTester tester, Object error) async {
+      final answer = Completer<void>();
+      ops.result = () => answer.future;
+      await openForm(tester);
+      await fill(tester);
+      await tapKey(tester, 'op-save');
+      expect(find.byType(SnackBar), findsNothing);
+      answer.completeError(error);
+      await tester.pumpAndSettle();
+    }
+
+    FirebaseException fb(String code) =>
+        FirebaseException(plugin: 'cloud_firestore', code: code);
+
+    testWidgets('OperationException : son message', (tester) async {
+      await failWith(tester, const OperationException('Motif précis.'));
+      expect(find.text('Motif précis.'), findsOneWidget);
+    });
+
+    testWidgets('droit refusé', (tester) async {
+      await failWith(tester, fb('permission-denied'));
+      expect(
+        find.text('Action refusée. Vérifiez vos droits sur ce livre.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('réseau : dit que rien n\'est enregistré', (tester) async {
+      await failWith(tester, fb('unavailable'));
+      expect(
+        find.text(
+          "Connexion indisponible : l'opération n'a pas été enregistrée. "
+          'Réessayez au retour du réseau.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('autre erreur : message général', (tester) async {
+      await failWith(tester, StateError('boom'));
+      expect(
+        find.text("L'opération n'a pas été enregistrée. Réessayez."),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('photo', () {
+    final raw = Uint8List.fromList([1, 2, 3]);
+    final small = Uint8List.fromList(
+      img.encodeJpg(img.Image(width: 4, height: 4)),
+    );
+
+    testWidgets('réduite, avec attente visible, puis enregistrée', (
+      tester,
+    ) async {
+      final done = Completer<Uint8List>();
+      Uint8List? received;
+      await openForm(
+        tester,
+        pickImage: () async => raw,
+        compress: (b) {
+          received = b;
+          return done.future;
+        },
+      );
+      await fill(tester);
+      await tester.ensureVisible(k('op-photo'));
+      await tester.tap(k('op-photo'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Réduction de la photo…'), findsOneWidget);
+      // Enregistrer maintenant perdrait la photo : bouton inactif.
+      expect(tester.widget<FilledButton>(k('op-save')).onPressed, isNull);
+      done.complete(small);
+      await tester.pumpAndSettle();
+      expect(find.text('Réduction de la photo…'), findsNothing);
+      expect(received, raw);
+      await tapKey(tester, 'op-save');
+      expect(ops.records.single.photo, small);
+    });
+
+    testWidgets('illisible : message, formulaire ouvert, rien d\'écrit', (
+      tester,
+    ) async {
+      await openForm(
+        tester,
+        pickImage: () async => raw,
+        compress: (_) async => throw const ReceiptPhotoException(),
+      );
+      await fill(tester);
+      await tapKey(tester, 'op-photo');
+      expect(find.text('Cette image est illisible.'), findsOneWidget);
+      expect(k('op-save'), findsOneWidget);
+      expect(ops.records, isEmpty);
+    });
+
+    testWidgets('réducteur réel : illisible refusée, image acceptée', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        await expectLater(
+          compressInBackground(raw),
+          throwsA(isA<ReceiptPhotoException>()),
+        );
+        final png = Uint8List.fromList(
+          img.encodePng(img.Image(width: 30, height: 20)),
+        );
+        final out = await compressInBackground(png);
+        expect(img.decodeJpg(out)!.width, 30);
+      });
+    });
+
+    testWidgets('choix annulé, sélecteur en erreur, photo retirée', (
+      tester,
+    ) async {
+      final answers = <Future<Uint8List?> Function()>[
+        () async => null,
+        () async => throw StateError('boom'),
+        () async => raw,
+      ];
+      await openForm(
+        tester,
+        pickImage: () => answers.removeAt(0)(),
+        compress: (_) async => small,
+      );
+      await fill(tester);
+      await tapKey(tester, 'op-photo');
+      expect(k('op-photo-remove'), findsNothing);
+      await tapKey(tester, 'op-photo');
+      expect(find.text("Impossible d'ouvrir cette image."), findsOneWidget);
+      await tapKey(tester, 'op-photo');
+      expect(find.text("Impossible d'ouvrir cette image."), findsNothing);
+      await tapKey(tester, 'op-photo-remove');
+      await tapKey(tester, 'op-save');
+      expect(ops.records.single.photo, isNull);
+    });
+
+    testWidgets('fermer pendant la réduction ne plante pas', (tester) async {
+      final done = Completer<Uint8List>();
+      await openForm(
+        tester,
+        pickImage: () async => raw,
+        compress: (_) => done.future,
+      );
+      await tester.ensureVisible(k('op-photo'));
+      await tester.tap(k('op-photo'));
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(k('op-cancel'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      done.complete(small);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(ops.records, isEmpty);
+    });
+  });
+
+  group('modification', () {
+    testWidgets('pré-remplie ; date, taux et auteur gardés', (tester) async {
+      final before = _op(photo: true);
+      await openForm(tester, existing: before, kind: OpKind.sortie);
+      expect(find.text('Modifier la sortie'), findsOneWidget);
+      String text(String key) =>
+          tester.widget<TextFormField>(k(key)).controller!.text;
+      expect(text('op-title'), 'Carburant');
+      expect(text('op-amount'), '1250,50');
+      expect(text('op-note'), 'groupe électrogène');
+      expect(find.text('Transport & Logistique'), findsOneWidget);
+      expect(find.text('03/12/2026'), findsOneWidget);
+      expect(
+        find.text("Taux de l'opération : 1 USD = 2\u202f700 FC"),
+        findsOneWidget,
+      );
+      expect(find.text('Remplacer la photo'), findsOneWidget);
+
+      await tester.enterText(k('op-amount'), '1300');
+      await tapKey(tester, 'op-save');
+      expect(ops.records, isEmpty);
+      final e = ops.edits.single;
+      expect(identical(e.before, before), isTrue);
+      expect(e.after.toMap(), {...before.toMap(), 'amountCents': 130000});
+      expect(e.after.id, 'o1');
+      expect(e.after.bookId, 'b1');
+      expect(e.photo, isNull);
+    });
+
+    testWidgets('même jour rechoisi : instant stocké inchangé', (tester) async {
+      // Saisie venue d'un autre fuseau : l'instant n'est pas le minuit d'ici.
+      final stored = DateTime(2026, 12, 3, 1);
+      nextDates = [DateTime(2026, 12, 3), DateTime(2026, 12, 4)];
+      await openForm(tester, existing: _op(date: stored));
+      await tapKey(tester, 'op-date');
+      await tapKey(tester, 'op-save');
+      expect(ops.edits.single.after.date.isAtSameMomentAs(stored), isTrue);
+
+      await tester.tap(find.text('ouvrir'));
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'op-date');
+      await tapKey(tester, 'op-save');
+      expect(ops.edits.last.after.date, DateTime(2026, 12, 4));
+    });
+  });
+
+  testWidgets('sélecteur par défaut : borné à demain', (tester) async {
+    await tester.pumpWidget(
+      LivreDeCaisseApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showOperationForm(
+                context,
+                kind: OpKind.entree,
+                book: _book,
+                me: _me,
+                workspaceId: _ws,
+                operations: ops,
+                rateX100: 284550,
+                now: () => _today,
+              ),
+              child: const Text('ouvrir'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('ouvrir'));
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'op-date');
+    final dialog = tester.widget<DatePickerDialog>(
+      find.byType(DatePickerDialog),
+    );
+    expect(dialog.initialDate, DateTime(2026, 12, 21));
+    expect(dialog.lastDate, DateTime(2026, 12, 22));
+  });
+
+  testWidgets('pas de débordement ; bouton visible clavier ouvert', (
+    tester,
+  ) async {
+    for (final (size, keyboard) in const [
+      (Size(360, 640), 0.0),
+      (Size(360, 640), 280.0),
+      (Size(1200, 800), 0.0),
+    ]) {
+      await openForm(tester, size: size, scale: 1.5, keyboard: keyboard);
+      await tester.tap(k('op-save'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final r = tester.getRect(k('op-save'));
+      expect(r.bottom, lessThanOrEqualTo(size.height - keyboard));
+      expect(r.height, greaterThanOrEqualTo(48));
+      // La première erreur est ramenée à l'écran.
+      expect(find.text('Saisissez le titre.').hitTestable(), findsOneWidget);
+      for (final key in ['op-currency-usd', 'op-date', 'op-photo']) {
+        expect(tester.getSize(k(key)).height, greaterThanOrEqualTo(48));
+      }
+      await tester.tap(k('op-cancel'));
+      await tester.pumpAndSettle();
+    }
+  });
+}
