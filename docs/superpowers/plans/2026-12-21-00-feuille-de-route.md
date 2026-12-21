@@ -1,0 +1,19 @@
+# Livre de Caisse — feuille de route des plans
+
+Le cahier des charges (`docs/cahier-des-charges.md`) couvre sept sous-projets. Chaque plan ci-dessous produit un logiciel **testable seul** ; on les exécute dans l'ordre, chacun après validation du précédent. Seul le plan 1 est détaillé pour l'instant : les suivants sont rédigés quand le précédent est terminé, avec ce qu'on aura appris.
+
+| # | Plan | Contenu (sections du cahier) | Dépend de | Livrable testable |
+|---|------|------------------------------|-----------|-------------------|
+| 1 | **Fondations** (`2026-12-21-01-fondations.md`) | Projet Flutter, connexion obligatoire et session permanente, équipe et rôles, invitations, révocation, intérim, profil de la radio, règles de sécurité (§3, §4.1, §4.2, §9) | — | Une personne invitée se connecte, voit les écrans que son rôle permet ; le Directeur la révoque ; rien n'est lisible sans connexion |
+| 2 | **Caisse** | Livres de caisse et accès par livre, opérations, taux de change, transferts et changes, clôtures, audit (§4.3–4.7, §4.12) | 1 | Un caissier saisit des opérations dans son livre ; le Directeur voit le consolidé |
+| 3 | **Documents** | Factures, pro forma, devis, PDF aux modèles, clients et articles, numérotation (§5, §6.2, §6.3) | 1 | Une facture PDF fidèle au modèle `assets/source/modele_facture.pdf`, numérotée 146/DR-RTCMALI/2026 après la 145 |
+| 4 | **Liens** | Paiements, créances automatiques, écritures de caisse liées, tableau de bord unique (§7 I1–I6, I9, I10) | 2, 3 | Payer une facture crée l'entrée de caisse au bon taux dans le bon livre |
+| 5 | **Reçus** | Modèle de reçu, numérotation sans trou, annulation, QR, page de vérification (§6.1) | 4 | Un reçu PDF fidèle à `assets/source/modele_recu.pdf`, lié à sa facture |
+| 6 | **Le reste** | Budgets, objectifs, récurrences, créances et dettes libres, rapports (PDF, Excel, Sheets), assistant IA, PIN et biométrie, rappels, sauvegarde (§4.5 à 4.15, §5.6) | 2 à 5 | Chaque fonction reprise de LivrePME et MPS Invoices a son test |
+| 7 | **Diffusion** | Installateurs Android, Windows, Mac au même numéro de version, accès web par lien (en-têtes de sécurité), mises à jour, rapport de plantages (§5.8, §9) | 1 à 6 | APK, Setup.exe et .dmg de la même version, plus l'adresse web |
+
+**Décisions d'architecture communes** (valables pour tous les plans, à contester avant le plan 1 si besoin) :
+- **Données dans Firestore avec son cache hors ligne intégré** (comme LivrePME), **pas de SQLite ni de synchronisation maison** (MPS Invoices en avait une, coûteuse à maintenir). Les écritures hors ligne sont mises en file et envoyées au retour du réseau.
+- **Un seul espace de travail** : l'application est dédiée à la radio (le document `config/app` désigne son identifiant).
+- **Un seul Directeur** (le propriétaire de l'espace), non révocable. Les autres rôles sont attribués par invitation.
+- **Aucun code serveur** : tout le contrôle passe par les règles Firestore (offre gratuite Spark uniquement).
