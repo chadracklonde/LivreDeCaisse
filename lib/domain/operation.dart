@@ -48,7 +48,8 @@ class Operation {
   final Currency currency;
   final int amountCents, rateX100, rev;
 
-  /// Minuit local du jour choisi.
+  /// Jour du calendrier choisi, à minuit UTC : le même jour sur tous les
+  /// appareils. Ne jamais lui appliquer `toLocal()`.
   final DateTime date;
   final OpStatus status;
   final DateTime createdAt;
@@ -111,9 +112,15 @@ class Operation {
   }
 }
 
-/// Minuit local du jour de [d].
-DateTime dayStart(DateTime d) => DateTime(d.year, d.month, d.day);
+/// Jour du calendrier de [d] (tel que [d] l'affiche), à minuit UTC.
+DateTime dayStart(DateTime d) => DateTime.utc(d.year, d.month, d.day);
 
-/// Bornes d'un mois (minuit local), `to` exclu.
+/// Jour d'une opération en français : `21/12/2026`.
+String formatDay(DateTime day) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(day.day)}/${two(day.month)}/${day.year}';
+}
+
+/// Bornes d'un mois (minuit UTC), `to` exclu.
 ({DateTime from, DateTime to}) monthRange(int year, int month) =>
-    (from: DateTime(year, month, 1), to: DateTime(year, month + 1, 1));
+    (from: DateTime.utc(year, month), to: DateTime.utc(year, month + 1));

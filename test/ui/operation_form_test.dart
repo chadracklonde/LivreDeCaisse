@@ -52,7 +52,7 @@ Operation _op({DateTime? date, bool photo = false}) => Operation(
   currency: Currency.cdf,
   amountCents: 125050,
   rateX100: 270000,
-  date: (date ?? DateTime(2026, 12, 3)).toUtc(),
+  date: dayStart(date ?? DateTime(2026, 12, 3)),
   categoryId: 'transportLogistique',
   note: 'groupe électrogène',
   status: OpStatus.active,
@@ -243,7 +243,7 @@ void main() {
       #currency: Currency.usd,
       #amount: 125050,
       #rate: 284550,
-      #date: DateTime(2026, 12, 21),
+      #date: DateTime.utc(2026, 12, 21),
       #category: 'ventesRecettes',
       #note: 'facture 12',
     });
@@ -320,7 +320,7 @@ void main() {
     expect(find.text(tooLate), findsNothing);
     expect(find.text('22/12/2026'), findsOneWidget);
     await tapKey(tester, 'op-save');
-    expect(ops.records.single.op[#date], DateTime(2026, 12, 22));
+    expect(ops.records.single.op[#date], DateTime.utc(2026, 12, 22));
   });
 
   testWidgets('double appui sur Enregistrer : une seule opération', (
@@ -712,20 +712,20 @@ void main() {
       expect(e.photo, isNull);
     });
 
-    testWidgets('même jour rechoisi : instant stocké inchangé', (tester) async {
-      // Saisie venue d'un autre fuseau : l'instant n'est pas le minuit d'ici.
-      final stored = DateTime(2026, 12, 3, 1);
+    testWidgets('même jour rechoisi : date inchangée ; autre jour pris', (
+      tester,
+    ) async {
       nextDates = [DateTime(2026, 12, 3), DateTime(2026, 12, 4)];
-      await openForm(tester, existing: _op(date: stored));
+      await openForm(tester, existing: _op());
       await tapKey(tester, 'op-date');
       await tapKey(tester, 'op-save');
-      expect(ops.edits.single.after.date.isAtSameMomentAs(stored), isTrue);
+      expect(ops.edits.single.after.date, DateTime.utc(2026, 12, 3));
 
       await tester.tap(find.text('ouvrir'));
       await tester.pumpAndSettle();
       await tapKey(tester, 'op-date');
       await tapKey(tester, 'op-save');
-      expect(ops.edits.last.after.date, DateTime(2026, 12, 4));
+      expect(ops.edits.last.after.date, DateTime.utc(2026, 12, 4));
     });
   });
 

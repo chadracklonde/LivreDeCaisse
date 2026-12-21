@@ -206,7 +206,7 @@ void main() {
       expect(o['updatedAt'], isNull);
       expect(o['lastAuditId'], isNull);
       expect(o['hasAttachment'], false);
-      expect(o['date'], DateTime(2026, 12, 21).millisecondsSinceEpoch);
+      expect(o['date'], DateTime.utc(2026, 12, 21).millisecondsSinceEpoch);
 
       final after = await doc(_book);
       expect(_affected(before, after), {'balanceUsdCents', 'lastOpId'});
@@ -449,17 +449,16 @@ void main() {
         _affected(raw, now),
         _strings(_body('opKeys')).difference({...protected, 'status'}),
       );
-      expect(now['date'], DateTime(2026, 11, 30).millisecondsSinceEpoch);
+      expect(now['date'], DateTime.utc(2026, 11, 30).millisecondsSinceEpoch);
       expect(now['createdByName'], 'Nom cai');
       final detail = (await audits()).single['detail'] as String;
       expect(detail.length, lessThan(AuditLog.maxDetailLength));
     });
 
-    test('une date non modifiée garde son instant exact', () async {
-      // Saisie sur un appareil d'un autre fuseau : pas minuit ici.
-      final id = await record();
-      final ms = DateTime(2026, 12, 20, 23).millisecondsSinceEpoch;
-      await db.doc('$_book/operations/$id').update({'date': ms});
+    test('une date non modifiée reste le même jour', () async {
+      final id = await record(date: DateTime(2026, 12, 1, 0, 30));
+      final ms = DateTime.utc(2026, 12, 1).millisecondsSinceEpoch;
+      expect((await rawOp(id))['date'], ms);
       final o = await op(id);
       await repo.edit(
         _ws,
@@ -656,12 +655,20 @@ void main() {
 
     test('un instant de 23 h 59 en fin de mois reste dans le mois', () async {
       final id = await record();
-      final late = DateTime(2026, 12, 31, 23, 59, 59, 999);
+      final late = DateTime.utc(2026, 12, 31, 23, 59, 59, 999);
       await db.doc('$_book/operations/$id').update({
         'date': late.millisecondsSinceEpoch,
       });
       expect(await repo.watchMonth(_ws, 'b1', 2026, 12).first, hasLength(1));
       expect(await repo.watchMonth(_ws, 'b1', 2027, 1).first, isEmpty);
+    });
+
+    test('une saisie du 1er décembre reste au 1er décembre', () async {
+      // Minuit et demi : la veille en UTC pour Kinshasa et Lubumbashi.
+      await record(date: DateTime(2026, 12, 1, 0, 30));
+      final list = await repo.watchMonth(_ws, 'b1', 2026, 12).first;
+      expect(list.single.date, DateTime.utc(2026, 12, 1));
+      expect(await repo.watchMonth(_ws, 'b1', 2026, 11).first, isEmpty);
     });
 
     test('le même jour, la dernière saisie vient en tête', () async {

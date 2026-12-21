@@ -16,7 +16,7 @@ Operation op({
   currency: currency,
   amountCents: amount,
   rateX100: 284550,
-  date: DateTime(2026, 12, 21),
+  date: DateTime.utc(2026, 12, 21),
   categoryId: 'ventesRecettes',
   note: 'n',
   status: status,
@@ -47,7 +47,7 @@ void main() {
     expect(m['kind'], 'out');
     expect(m['status'], 'active');
     expect(m['currency'], 'USD');
-    expect(m['date'], DateTime(2026, 12, 21).toUtc().millisecondsSinceEpoch);
+    expect(m['date'], DateTime.utc(2026, 12, 21).millisecondsSinceEpoch);
     expect(m['updatedAt'], isNull);
     expect(m['lastAuditId'], isNull);
     expect(m['rev'], 1);
@@ -73,7 +73,7 @@ void main() {
     expect(back.currency, Currency.usd);
     expect(back.amountCents, 50000);
     expect(back.rateX100, 284550);
-    expect(back.date.toUtc(), DateTime(2026, 12, 21).toUtc());
+    expect(back.date, DateTime.utc(2026, 12, 21));
     expect(back.createdAt, DateTime.utc(2026, 12, 21, 8));
     expect(
       back.updatedAt,
@@ -86,13 +86,27 @@ void main() {
 
   test('monthRange', () {
     final r = monthRange(2026, 12);
-    expect(r.from, DateTime(2026, 12, 1));
-    expect(r.to, DateTime(2027, 1, 1));
-    expect(monthRange(2026, 3).to, DateTime(2026, 4, 1));
+    expect(r.from, DateTime.utc(2026, 12, 1));
+    expect(r.to, DateTime.utc(2027, 1, 1));
+    expect(monthRange(2026, 3).to, DateTime.utc(2026, 4, 1));
   });
 
   test('dayStart', () {
-    expect(dayStart(DateTime(2026, 12, 21, 23, 59)), DateTime(2026, 12, 21));
+    // Le jour écrit au calendrier, quel que soit le fuseau de l'appareil.
+    for (final d in [
+      DateTime(2026, 12, 1),
+      DateTime(2026, 12, 1, 0, 30),
+      DateTime(2026, 12, 1, 23, 59),
+      DateTime.utc(2026, 12, 1),
+    ]) {
+      expect(dayStart(d), DateTime.utc(2026, 12, 1));
+      expect(dayStart(d).millisecondsSinceEpoch % 86400000, 0);
+    }
+  });
+
+  test('formatDay : le jour du calendrier, sans conversion', () {
+    expect(formatDay(DateTime.utc(2026, 12, 1)), '01/12/2026');
+    expect(formatDay(DateTime.utc(2026, 12, 31, 23, 59)), '31/12/2026');
   });
 
   group('categories', () {

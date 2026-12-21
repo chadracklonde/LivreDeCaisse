@@ -380,7 +380,7 @@ class _BookPageState extends State<BookPage> {
       DateTime? day;
       for (final op in all) {
         if (!_matches(op, query)) continue;
-        final d = dayStart(op.date.toLocal());
+        final d = dayStart(op.date);
         if (d != day) entries.add(day = d);
         entries.add(op);
       }

@@ -58,7 +58,7 @@ class OperationRepository {
     String opId,
   ) => _book(ws, bookId).collection('attachments').doc(opId);
 
-  /// Opérations du mois (heure locale), de la plus récente à la plus ancienne,
+  /// Opérations du mois, de la plus récente à la plus ancienne,
   /// suppressions comprises. Le même jour, la dernière saisie vient en tête.
   Stream<List<Operation>> watchMonth(
     String ws,
@@ -114,7 +114,7 @@ class OperationRepository {
       currency: currency,
       amountCents: amountCents,
       rateX100: rateX100,
-      date: dayStart(date.toLocal()),
+      date: dayStart(date),
       categoryId: categoryId,
       note: note,
       status: OpStatus.active,
@@ -177,11 +177,6 @@ class OperationRepository {
     Uint8List? newPhoto,
   ) async {
     final current = await _current(ws, before);
-    // Une date inchangée garde son instant : la ramener au minuit d'ici la
-    // décalerait d'un jour si la saisie vient d'un autre fuseau horaire.
-    final date = after.date.isAtSameMomentAs(current.date)
-        ? current.date
-        : dayStart(after.date.toLocal());
     final old = current.toMap();
     final wanted = <String, Object?>{
       'kind': after.kind.code,
@@ -189,7 +184,7 @@ class OperationRepository {
       'currency': after.currency.code,
       'amountCents': after.amountCents,
       'rateX100': after.rateX100,
-      'date': dateToMs(date),
+      'date': dateToMs(dayStart(after.date)),
       'categoryId': after.categoryId,
       'note': after.note,
       'hasAttachment': current.hasAttachment || newPhoto != null,
@@ -377,7 +372,7 @@ class OperationRepository {
     if (!categories.any((c) => c.id == op.categoryId)) {
       throw const OperationException('Choisissez une catégorie de la liste.');
     }
-    final day = dayStart(op.date.toLocal());
+    final day = dayStart(op.date);
     final ms = day.millisecondsSinceEpoch;
     if (day.year < 1970 || day.year > 2099 || ms <= 0 || ms >= _maxDateMs) {
       throw const OperationException(

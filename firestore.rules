@@ -470,6 +470,8 @@ service cloud.firestore {
         && d.rateX100 >= 1
         && d.rateX100 <= 10000000
         && isDateMs(d.date)
+        // Un jour du calendrier, à minuit UTC (dayStart en Dart).
+        && d.date % 86400000 == 0
         && d.categoryId in ['loyerLocaux', 'stockAchats', 'transportLogistique',
                             'restaurationMission', 'santeSocial',
                             'equipementDivers', 'fournitures', 'facturesTaxes',

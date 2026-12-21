@@ -2118,7 +2118,7 @@ describe('13. Opérations', () => {
     currency: 'USD',
     amountCents: 500,
     rateX100: 284550,
-    date: 1700000000000,
+    date: 1700006400000,
     categoryId: 'ventesRecettes',
     note: '',
     status: 'active',
@@ -2487,7 +2487,7 @@ describe('13. Opérations', () => {
         { amountCents: 1 }, { amountCents: 100000000000 },
         { rateX100: 1 }, { rateX100: 10000000 },
         { title: 'a' }, { title: 'a'.repeat(120) }, { note: 'a'.repeat(500) },
-        { date: 1 }, { date: 4102444799999 },
+        { date: 86400000 }, { date: 4102358400000 },
         { createdAt: 1 }, { createdAt: 4102444799999 },
       ];
       for (const [i, over] of limits.entries()) {
@@ -2514,7 +2514,11 @@ describe('13. Opérations', () => {
       categoryId: ['inconnue', '', null],
       title: ['', 'a'.repeat(121), null, ['a']],
       note: ['a'.repeat(501), null, ['a']],
-      date: ['hier', null, 1.5, 0, -1, 4102444800000],
+      // Un jour, pas une heure : minuit UTC seulement.
+      date: [
+        'hier', null, 1.5, 0, -1, 4102444800000, 1, 1700000000000,
+        1700006399999, 1700006400001, 1700002800000, 4102444799999,
+      ],
       createdAt: ['hier', null, 0, -1, 4102444800000],
       createdByName: ['', 'a'.repeat(101), null],
       hasAttachment: ['oui', null],
@@ -2679,7 +2683,7 @@ describe('13. Opérations', () => {
       await assertSucceeds(
         change('fin', {
           kind: 'out', title: 'T', currency: 'CDF', amountCents: 7,
-          rateX100: 300000, date: 1700000500000, categoryId: 'autre', note: 'n',
+          rateX100: 300000, date: 1700092800000, categoryId: 'autre', note: 'n',
         }),
       );
       assert.deepEqual(await balances(), [500, -7]);
@@ -2690,7 +2694,7 @@ describe('13. Opérations', () => {
         { amountCents: 0 }, { amountCents: -1 }, { amountCents: 100000000001 },
         { rateX100: 0 }, { currency: 'EUR' }, { categoryId: 'inconnue' },
         { title: '' }, { note: 'a'.repeat(501) }, { status: 'autre' },
-        { date: 0 }, { date: 4102444800000 },
+        { date: 0 }, { date: 4102444800000 }, { date: 1700002800000 },
         { extra: 1 }, { note: FieldValue.delete() },
       ]) {
         await assertFails(change('fin', over));
@@ -2744,7 +2748,7 @@ describe('13. Opérations', () => {
     it('une suppression ne réécrit rien d\'autre sur la ligne', async () => {
       for (const over of [
         { title: 'Autre' }, { amountCents: 800 }, { kind: 'out' },
-        { currency: 'CDF' }, { rateX100: 300000 }, { date: 1700000500000 },
+        { currency: 'CDF' }, { rateX100: 300000 }, { date: 1700092800000 },
         { categoryId: 'autre' }, { note: 'n' }, { hasAttachment: true },
       ]) {
         await assertFails(change('fin', { status: 'deleted', ...over }));

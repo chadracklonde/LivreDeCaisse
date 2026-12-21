@@ -77,7 +77,7 @@ Operation _op(
   currency: currency,
   amountCents: amount,
   rateX100: 284550,
-  date: date ?? DateTime(2026, 12, 10),
+  date: dayStart(date ?? DateTime(2026, 12, 10)),
   categoryId: category,
   note: note,
   status: deleted ? OpStatus.deleted : OpStatus.active,
@@ -169,8 +169,11 @@ void main() {
     }
   }
 
-  setUp(() {
+  setUp(() async {
     db = FakeFirebaseFirestore();
+    await db
+        .doc('workspaces/$_ws/books/b1')
+        .set(_book().toCreateMap(lastAuditId: 'x'));
     final audit = AuditLog(db);
     ops = _RecordingOps(db, audit);
     rates = _Rates(db, audit)
@@ -289,6 +292,31 @@ void main() {
       ];
       expect(ys[0], lessThan(ys[1]));
       expect(ys[1], lessThan(ys[2]));
+    });
+
+    testWidgets('le 1er décembre reste le 1er décembre, en décembre', (
+      tester,
+    ) async {
+      // Saisie du 1er décembre à Kindu, telle que stockée (jour en UTC).
+      final id = await OperationRepository(db, AuditLog(db)).record(
+        _ws,
+        _cai,
+        bookId: 'b1',
+        kind: OpKind.entree,
+        title: 'Premier',
+        currency: Currency.usd,
+        amountCents: 100,
+        rateX100: 284550,
+        date: DateTime(2026, 12, 1, 0, 30),
+        categoryId: 'autre',
+      );
+      final raw = await db.doc('workspaces/$_ws/books/b1/operations/$id').get();
+      expect(raw.data()!['date'], 1796083200000);
+      await pumpPage(tester);
+      expect(find.text('Mardi 1 décembre'), findsOneWidget);
+      expect(find.text('Premier'), findsOneWidget);
+      await tapKey(tester, 'month-prev');
+      expect(find.text('Premier'), findsNothing);
     });
 
     testWidgets('auteur, catégorie et mention « intérim »', (tester) async {

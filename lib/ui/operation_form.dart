@@ -53,13 +53,6 @@ String? amountError(String input, Currency currency) {
   return _msgAmountInvalid;
 }
 
-/// Date locale en français : `21/12/2026`.
-String formatDay(DateTime d) {
-  final l = d.toLocal();
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${two(l.day)}/${two(l.month)}/${l.year}';
-}
-
 /// Message français pour l'échec d'une écriture ; [done] dit ce qui n'a pas
 /// été fait (« enregistrée », « modifiée », « supprimée »).
 ///
@@ -343,8 +336,10 @@ class _OperationFormState extends State<_OperationForm> {
       ? widget.existing!.categoryId
       : null;
 
-  /// Tant que le jour n'est pas changé, l'instant stocké est gardé tel quel.
-  late DateTime _date = widget.existing?.date ?? dayStart(widget.now());
+  /// Jour choisi ; à la saisie, aujourd'hui selon le calendrier d'ici.
+  late DateTime _date = dayStart(
+    widget.existing?.date ?? widget.now().toLocal(),
+  );
 
   Uint8List? _photo;
   String? _photoError;
@@ -368,16 +363,17 @@ class _OperationFormState extends State<_OperationForm> {
 
   DateTime get _tomorrow {
     final n = widget.now().toLocal();
-    return DateTime(n.year, n.month, n.day + 1);
+    return DateTime.utc(n.year, n.month, n.day + 1);
   }
 
   String? get _dateError {
-    if (_date == widget.existing?.date) return null;
+    final stored = widget.existing?.date;
+    if (stored != null && _date == dayStart(stored)) return null;
     return _date.isAfter(_tomorrow) ? _msgDateTooLate : null;
   }
 
   Future<DateTime?> _pickWithDialog(DateTime initial) {
-    final oldest = DateTime(2000);
+    final oldest = DateTime.utc(2000);
     final tomorrow = _tomorrow;
     return showDatePicker(
       context: context,
@@ -389,15 +385,13 @@ class _OperationFormState extends State<_OperationForm> {
   }
 
   Future<void> _chooseDate() async {
-    final current = dayStart(_date.toLocal());
+    final current = _date;
     final pick = widget.pickDate;
     final picked = pick == null
         ? await _pickWithDialog(current)
         : await pick(context, initial: current, help: "Date de l'opération");
     if (picked == null || !mounted) return;
-    final day = dayStart(picked);
-    if (day == current) return;
-    setState(() => _date = day);
+    setState(() => _date = dayStart(picked));
   }
 
   Future<void> _choosePhoto() async {
