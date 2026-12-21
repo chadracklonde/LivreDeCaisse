@@ -1,0 +1,423 @@
+import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../domain/audit_entry.dart';
+import '../domain/categories.dart';
+import '../domain/member.dart';
+import '../domain/money.dart';
+import '../domain/operation.dart';
+import '../domain/permission.dart';
+import '../domain/role.dart';
+import 'audit_log.dart';
+
+/// Taille maximale d'une photo acceptée par les règles, en octets.
+const int maxPhotoBytes = 256000;
+
+/// Refus côté client, avant toute écriture.
+class OperationException implements Exception {
+  const OperationException(this.messageFr);
+
+  final String messageFr;
+
+  @override
+  String toString() => messageFr;
+}
+
+/// Opérations (`books/{b}/operations`) et photos (`books/{b}/attachments`).
+///
+/// Chaque écriture part dans un seul lot avec le mouvement exact du solde du
+/// livre et `lastOpId` : les règles refusent l'un sans l'autre. Le lot le plus
+/// lourd atteint déjà leur plafond de lectures : ne pas y ajouter de document.
+class OperationRepository {
+  OperationRepository(this._db, this._audit);
+
+  final FirebaseFirestore _db;
+  final AuditLog _audit;
+
+  static const int _maxTitleLength = 120;
+  static const int _maxNoteLength = 500;
+
+  /// Borne (exclue) des dates acceptées par les règles : 1er janvier 2100 UTC.
+  static const int _maxDateMs = 4102444800000;
+
+  DocumentReference<Map<String, dynamic>> _book(String ws, String bookId) =>
+      _db.collection('workspaces').doc(ws).collection('books').doc(bookId);
+
+  CollectionReference<Map<String, dynamic>> _operations(
+    String ws,
+    String bookId,
+  ) => _book(ws, bookId).collection('operations');
+
+  DocumentReference<Map<String, dynamic>> _photo(
+    String ws,
+    String bookId,
+    String opId,
+  ) => _book(ws, bookId).collection('attachments').doc(opId);
+
+  /// Opérations du mois (heure locale), de la plus récente à la plus ancienne,
+  /// suppressions comprises. Le même jour, la dernière saisie vient en tête.
+  Stream<List<Operation>> watchMonth(
+    String ws,
+    String bookId,
+    int year,
+    int month,
+  ) {
+    final range = monthRange(year, month);
+    return _operations(ws, bookId)
+        .where('date', isGreaterThanOrEqualTo: dateToMs(range.from))
+        .where('date', isLessThan: dateToMs(range.to))
+        .orderBy('date', descending: true)
+        .snapshots()
+        .map((snap) {
+          final list = [
+            for (final d in snap.docs) _operation(bookId, d.id, d.data()),
+          ];
+          list.sort((a, b) {
+            final byDate = b.date.compareTo(a.date);
+            return byDate != 0 ? byDate : b.createdAt.compareTo(a.createdAt);
+          });
+          return list;
+        });
+  }
+
+  /// Enregistre une opération et le mouvement du solde. Renvoie son id.
+  Future<String> record(
+    String ws,
+    Member by, {
+    required String bookId,
+    required OpKind kind,
+    required String title,
+    required Currency currency,
+    required int amountCents,
+    required int rateX100,
+    required DateTime date,
+    required String categoryId,
+    String note = '',
+    Uint8List? photo,
+  }) async {
+    final now = DateTime.now();
+    if (!by.can(Permission.recordCash, now)) {
+      throw const OperationException(
+        'Vous n\'avez pas le droit d\'enregistrer une opération.',
+      );
+    }
+    final ref = _operations(ws, bookId).doc();
+    final op = Operation(
+      id: ref.id,
+      bookId: bookId,
+      kind: kind,
+      title: title.trim(),
+      currency: currency,
+      amountCents: amountCents,
+      rateX100: rateX100,
+      date: dayStart(date.toLocal()),
+      categoryId: categoryId,
+      note: note,
+      status: OpStatus.active,
+      createdByUid: by.uid,
+      createdByName: by.displayName,
+      createdAt: now,
+      createdAsInterim: by.role == Role.caissierInterim,
+      updatedAt: null,
+      lastAuditId: null,
+      hasAttachment: photo != null,
+      rev: 1,
+    );
+    _checkValues(op);
+    _checkPhoto(photo);
+
+    final batch = _db.batch();
+    batch.set(ref, op.toMap());
+    batch.update(_book(ws, bookId), {
+      _balanceKey(currency): FieldValue.increment(op.effectCents(currency)),
+      'lastOpId': ref.id,
+    });
+    if (photo != null) _addPhoto(batch, ws, bookId, ref.id, photo);
+    await batch.commit();
+    return ref.id;
+  }
+
+  /// Remplace [before] par [after] (montant, titre, date…), corrige le solde
+  /// de l'écart et trace `operationEdited`. L'auteur et la date de saisie ne
+  /// changent jamais. Sans aucun changement ni photo, rien n'est écrit.
+  Future<void> edit(
+    String ws,
+    Member by, {
+    required Operation before,
+    required Operation after,
+    Uint8List? newPhoto,
+  }) async {
+    _checkCanChange(by);
+    if (after.id != before.id || after.bookId != before.bookId) {
+      throw const OperationException(
+        'Une opération ne peut pas être remplacée par une autre.',
+      );
+    }
+    if (before.status == OpStatus.deleted) throw _alreadyDeleted;
+    if (after.status == OpStatus.deleted) {
+      throw const OperationException(
+        'Une modification ne peut pas supprimer l\'opération.',
+      );
+    }
+    _checkValues(after);
+    _checkPhoto(newPhoto);
+
+    final current = await _current(ws, before);
+    // Une date inchangée garde son instant : la ramener au minuit d'ici la
+    // décalerait d'un jour si la saisie vient d'un autre fuseau horaire.
+    final date = after.date.isAtSameMomentAs(current.date)
+        ? current.date
+        : dayStart(after.date.toLocal());
+    final old = current.toMap();
+    final wanted = <String, Object?>{
+      'kind': after.kind.code,
+      'title': after.title.trim(),
+      'currency': after.currency.code,
+      'amountCents': after.amountCents,
+      'rateX100': after.rateX100,
+      'date': dateToMs(date),
+      'categoryId': after.categoryId,
+      'note': after.note,
+      'hasAttachment': current.hasAttachment || newPhoto != null,
+    };
+    final changes = {
+      for (final e in wanted.entries)
+        if (old[e.key] != e.value) e.key: e.value,
+    };
+    if (changes.isEmpty && newPhoto == null) return;
+
+    final batch = _db.batch();
+    _addTracedChange(
+      batch,
+      ws,
+      by,
+      current,
+      changes: changes,
+      effectAfter: after.effectCents,
+      action: AuditAction.operationEdited,
+      detail: _editDetail(current, after, changes.keys.toSet(), newPhoto),
+    );
+    if (newPhoto != null) {
+      _addPhoto(batch, ws, current.bookId, current.id, newPhoto);
+    }
+    await batch.commit();
+  }
+
+  /// Suppression logique : la ligne reste, le solde est restitué et
+  /// `operationDeleted` est tracé. Une opération supprimée ne revient pas.
+  Future<void> delete(String ws, Member by, Operation op) async {
+    _checkCanChange(by);
+    if (op.status == OpStatus.deleted) throw _alreadyDeleted;
+    final current = await _current(ws, op);
+    final batch = _db.batch();
+    _addTracedChange(
+      batch,
+      ws,
+      by,
+      current,
+      changes: {'status': OpStatus.deleted.name},
+      effectAfter: (_) => 0,
+      action: AuditAction.operationDeleted,
+      detail:
+          'Opération supprimée : « ${current.title} » '
+          '(${_kindFr(current.kind)}, '
+          '${formatMoney(current.amountCents, current.currency)})',
+    );
+    await batch.commit();
+  }
+
+  /// Photo d'une opération, ou `null` si elle n'en a pas.
+  Future<Uint8List?> loadPhoto(String ws, String bookId, String opId) async {
+    final data = (await _photo(ws, bookId, opId).get()).data();
+    final bytes = data?['bytes'];
+    return bytes is Blob ? bytes.bytes : null;
+  }
+
+  // ------------------------------------------------------------------ Lots
+
+  /// Ajoute au lot l'opération avancée d'une révision, l'écart de solde et
+  /// l'entrée d'audit.
+  void _addTracedChange(
+    WriteBatch batch,
+    String ws,
+    Member by,
+    Operation current, {
+    required Map<String, Object?> changes,
+    required int Function(Currency) effectAfter,
+    required AuditAction action,
+    required String detail,
+  }) {
+    final auditId = _audit.newId(ws);
+    batch.update(_operations(ws, current.bookId).doc(current.id), {
+      ...changes,
+      'updatedAt': dateToMs(DateTime.now()),
+      'lastAuditId': auditId,
+      'rev': current.rev + 1,
+    });
+    // Toujours écrit, même sans effet sur le solde : les règles exigent que
+    // le livre nomme l'opération.
+    batch.update(_book(ws, current.bookId), {
+      for (final c in Currency.values)
+        _balanceKey(c): FieldValue.increment(
+          effectAfter(c) - current.effectCents(c),
+        ),
+      'lastOpId': current.id,
+    });
+    _audit.addTo(
+      batch,
+      ws,
+      auditId,
+      _audit.entryMap(
+        by: by,
+        action: action,
+        bookId: current.bookId,
+        targetId: current.id,
+        detail: detail,
+      ),
+    );
+  }
+
+  void _addPhoto(
+    WriteBatch batch,
+    String ws,
+    String bookId,
+    String opId,
+    Uint8List bytes,
+  ) => batch.set(_photo(ws, bookId, opId), {
+    'bytes': Blob(bytes),
+    'contentType': 'image/jpeg',
+  });
+
+  // --------------------------------------------------------------- Contrôles
+
+  static const _alreadyDeleted = OperationException(
+    'Cette opération est déjà supprimée.',
+  );
+
+  /// Relit l'opération : l'écart de solde se calcule sur ce qui est stocké,
+  /// et une version périmée est refusée plutôt que d'écraser l'autre.
+  Future<Operation> _current(String ws, Operation seen) async {
+    final snap = await _operations(ws, seen.bookId).doc(seen.id).get();
+    final data = snap.data();
+    if (data == null) {
+      throw const OperationException('Cette opération est introuvable.');
+    }
+    final current = _operation(seen.bookId, seen.id, data);
+    if (current.status == OpStatus.deleted) throw _alreadyDeleted;
+    if (current.rev != seen.rev) {
+      throw const OperationException(
+        'Cette opération a été modifiée entre-temps. Rouvrez-la et '
+        'recommencez.',
+      );
+    }
+    return current;
+  }
+
+  static void _checkCanChange(Member by) {
+    if (!by.can(Permission.editOrDeleteCash, DateTime.now())) {
+      throw const OperationException(
+        'Seuls le Directeur et le Chargé des finances peuvent modifier ou '
+        'supprimer une opération.',
+      );
+    }
+  }
+
+  /// Mêmes bornes que `isOperationShape` dans les règles.
+  static void _checkValues(Operation op) {
+    if (op.amountCents < 1) {
+      throw const OperationException('Le montant doit être supérieur à zéro.');
+    }
+    if (op.amountCents > maxAmountCents) {
+      throw OperationException(
+        'Le montant dépasse le maximum autorisé '
+        '(${formatMoney(maxAmountCents, op.currency)}).',
+      );
+    }
+    if (op.rateX100 < 1) {
+      throw const OperationException(
+        'Aucun taux de change n\'est fixé. Le Directeur ou le Chargé des '
+        'finances doit d\'abord en fixer un.',
+      );
+    }
+    if (op.rateX100 > maxRateX100) {
+      throw const OperationException('Le taux de change est trop élevé.');
+    }
+    final title = op.title.trim();
+    if (title.isEmpty) {
+      throw const OperationException('Le titre est obligatoire.');
+    }
+    if (title.length > _maxTitleLength) {
+      throw const OperationException(
+        'Le titre ne peut pas dépasser $_maxTitleLength caractères.',
+      );
+    }
+    if (op.note.length > _maxNoteLength) {
+      throw const OperationException(
+        'La note ne peut pas dépasser $_maxNoteLength caractères.',
+      );
+    }
+    if (!categories.any((c) => c.id == op.categoryId)) {
+      throw const OperationException('Choisissez une catégorie de la liste.');
+    }
+    final day = dayStart(op.date.toLocal());
+    final ms = day.millisecondsSinceEpoch;
+    if (day.year < 1970 || day.year > 2099 || ms <= 0 || ms >= _maxDateMs) {
+      throw const OperationException(
+        'La date doit être comprise entre 1970 et 2099.',
+      );
+    }
+  }
+
+  static void _checkPhoto(Uint8List? photo) {
+    if (photo == null) return;
+    if (photo.isEmpty) {
+      throw const OperationException('La photo est vide.');
+    }
+    if (photo.length > maxPhotoBytes) {
+      throw const OperationException(
+        'La photo est trop lourde (250 Ko au maximum).',
+      );
+    }
+  }
+
+  // ------------------------------------------------------------------ Aides
+
+  static Operation _operation(
+    String bookId,
+    String id,
+    Map<String, dynamic> data,
+  ) => Operation.fromMap(bookId, id, Map<String, Object?>.from(data));
+
+  static String _balanceKey(Currency c) => switch (c) {
+    Currency.usd => 'balanceUsdCents',
+    Currency.cdf => 'balanceCdfCents',
+  };
+
+  static String _kindFr(OpKind k) => switch (k) {
+    OpKind.entree => 'entrée',
+    OpKind.sortie => 'sortie',
+  };
+
+  static String _editDetail(
+    Operation old,
+    Operation now,
+    Set<String> changed,
+    Uint8List? newPhoto,
+  ) {
+    final parts = [
+      if (changed.contains('kind'))
+        'sens : ${_kindFr(old.kind)} → ${_kindFr(now.kind)}',
+      if (changed.contains('amountCents') || changed.contains('currency'))
+        'montant : ${formatMoney(old.amountCents, old.currency)} → '
+            '${formatMoney(now.amountCents, now.currency)}',
+      if (changed.contains('title')) 'titre',
+      if (changed.contains('rateX100')) 'taux',
+      if (changed.contains('date')) 'date',
+      if (changed.contains('categoryId')) 'catégorie',
+      if (changed.contains('note')) 'note',
+      if (newPhoto != null) 'photo',
+    ];
+    return 'Opération modifiée : « ${old.title} » (${parts.join(', ')})';
+  }
+}
