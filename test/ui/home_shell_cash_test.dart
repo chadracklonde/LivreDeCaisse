@@ -634,6 +634,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('op-title')), 'Don');
     await tester.enterText(find.byKey(const Key('op-amount')), '500');
+    await tester.tap(find.byKey(const Key('op-currency-usd')));
     await tester.tap(find.byKey(const Key('op-category')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Ventes & Recettes').last);

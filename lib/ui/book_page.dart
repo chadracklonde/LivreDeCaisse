@@ -21,6 +21,9 @@ const _msgEmpty = 'Aucune opération ce mois-ci.';
 const _msgNoMatch = 'Aucune opération ne correspond à la recherche.';
 const _msgLoadError = 'Impossible de charger les opérations.';
 const _msgNoRate = "Fixez d'abord le taux du jour";
+const _msgAskRate =
+    "Aucun taux du jour n'est fixé. Demandez au Directeur ou au Chargé des "
+    'finances de le fixer.';
 const _msgRateError = 'Taux du jour indisponible.';
 const _msgArchived = 'Livre archivé : lecture seule.';
 
@@ -329,7 +332,9 @@ class _BookPageState extends State<BookPage> {
           return _BottomNote(
             snap.data?.fromCache ?? false
                 ? '$msgRateNotReceived. En attente du réseau…'
-                : _msgNoRate,
+                : _may(Permission.setExchangeRate)
+                ? _msgNoRate
+                : _msgAskRate,
           );
         }
         const style = ButtonStyle(
@@ -475,6 +480,7 @@ class _BookPageState extends State<BookPage> {
           ],
         ),
         if (fromCache) const OfflineNotice(),
+        _BookBalance(book: widget.book),
         if (all != null) _MonthTotal(operations: all),
         const SizedBox(height: 8),
         TextField(
@@ -490,6 +496,38 @@ class _BookPageState extends State<BookPage> {
         ),
         const SizedBox(height: 8),
       ],
+    );
+  }
+}
+
+/// Solde actuel du livre, toutes opérations comprises, par devise.
+class _BookBalance extends StatelessWidget {
+  const _BookBalance({required this.book});
+
+  final Book book;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SizedBox(
+      width: double.infinity,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Solde du livre', style: theme.textTheme.titleSmall),
+              for (final c in Currency.values)
+                Text(
+                  formatMoney(book.balanceIn(c), c),
+                  key: Key('balance-${c.name}'),
+                  style: theme.textTheme.titleLarge,
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

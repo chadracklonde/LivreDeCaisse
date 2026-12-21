@@ -204,6 +204,7 @@ void main() {
   Future<void> fill(WidgetTester tester, {String amount = '10'}) async {
     await tester.enterText(k('op-title'), ' Vente de spots ');
     await tester.enterText(k('op-amount'), amount);
+    await tapKey(tester, 'op-currency-usd');
     await chooseCategory(tester, 'Ventes & Recettes');
   }
 
@@ -215,6 +216,38 @@ void main() {
     expect(find.text('Choisissez une catégorie.'), findsOneWidget);
     expect(ops.records, isEmpty);
     expect(k('op-save'), findsOneWidget);
+  });
+
+  testWidgets('devise : aucune par défaut, choix obligatoire', (tester) async {
+    await openForm(tester);
+    bool selected(String c) => tester
+        .widget<ChoiceChip>(
+          find.descendant(
+            of: k('op-currency-$c'),
+            matching: find.byType(ChoiceChip),
+          ),
+        )
+        .selected;
+    expect(selected('usd'), isFalse);
+    expect(selected('cdf'), isFalse);
+    await tester.enterText(k('op-title'), 'Vente');
+    await tester.enterText(k('op-amount'), '10');
+    await chooseCategory(tester, 'Ventes & Recettes');
+    await tapKey(tester, 'op-save');
+    expect(find.text('Choisissez la devise.'), findsOneWidget);
+    expect(ops.records, isEmpty);
+    await tapKey(tester, 'op-currency-cdf');
+    expect(find.text('Choisissez la devise.'), findsNothing);
+    expect(selected('cdf'), isTrue);
+    await tapKey(tester, 'op-save');
+    expect(ops.records.single.op[#currency], Currency.cdf);
+  });
+
+  testWidgets('modification : la devise est gardée', (tester) async {
+    await openForm(tester, existing: _op());
+    await tester.enterText(k('op-title'), 'Autre');
+    await tapKey(tester, 'op-save');
+    expect(ops.edits.single.after.currency, Currency.cdf);
   });
 
   testWidgets('entrée : tous les champs, taux figé, fermeture immédiate', (
@@ -358,7 +391,10 @@ void main() {
       await tapKey(tester, 'op-save');
       // Le serveur n'a pas répondu : le message ne parle que du livre.
       expect(
-        find.text('Entrée du 30/11/2026 ajoutée au livre.'),
+        find.text(
+          'Entrée « Vente de spots » de 10,00 \$ ajoutée au livre, datée du '
+          '30/11/2026.',
+        ),
         findsOneWidget,
       );
     });
@@ -370,7 +406,10 @@ void main() {
       await tapKey(tester, 'op-date');
       await tapKey(tester, 'op-save');
       expect(
-        find.text('Sortie du 22/12/2026 ajoutée au livre.'),
+        find.text(
+          'Sortie « Vente de spots » de 10,00 \$ ajoutée au livre, datée du '
+          '22/12/2026.',
+        ),
         findsOneWidget,
       );
     });
@@ -381,7 +420,10 @@ void main() {
       await tapKey(tester, 'op-date');
       await tapKey(tester, 'op-save');
       expect(
-        find.text('Sortie modifiée, datée du 30/11/2026.'),
+        find.text(
+          'Sortie « Carburant » de 1\u202f250,50 FC modifiée, datée du '
+          '30/11/2026.',
+        ),
         findsOneWidget,
       );
     });
@@ -400,7 +442,9 @@ void main() {
   });
 
   group('échec tardif', () {
-    const added = 'Entrée du 21/12/2026 ajoutée au livre.';
+    const added =
+        'Entrée « Vente de spots » de 10,00 \$ ajoutée au livre, datée du '
+        '21/12/2026.';
     const label = 'Entrée « Vente de spots » de 10,00 \$ : ';
 
     Future<void> failWith(WidgetTester tester, Object error) async {
@@ -479,8 +523,13 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(find.textContaining('de 10,00 \$ : action'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 10));
+      // Reste tant que l'utilisateur ne l'a pas fermé.
+      await tester.pump(const Duration(hours: 1));
       await tester.pumpAndSettle();
+      expect(find.textContaining('de 10,00 \$ : action'), findsOneWidget);
+      await tester.tap(find.text('Fermer'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('de 10,00 \$ : action'), findsNothing);
       expect(find.textContaining('de 20,00 \$ : action'), findsOneWidget);
     });
 

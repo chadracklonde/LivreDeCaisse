@@ -44,7 +44,12 @@ Member _interim(DateTime from, DateTime until) => Member(
   bookIds: const ['b1'],
 );
 
-Book _book({String id = 'b1', bool archived = false}) => Book(
+Book _book({
+  String id = 'b1',
+  bool archived = false,
+  int usd = 0,
+  int cdf = 0,
+}) => Book(
   id: id,
   name: 'Caisse $id',
   type: BookType.caisseBanque,
@@ -52,8 +57,8 @@ Book _book({String id = 'b1', bool archived = false}) => Book(
   archived: archived,
   openingUsdCents: 0,
   openingCdfCents: 0,
-  balanceUsdCents: 0,
-  balanceCdfCents: 0,
+  balanceUsdCents: usd,
+  balanceCdfCents: cdf,
   createdAt: DateTime.utc(2026, 1, 1),
 );
 
@@ -99,6 +104,7 @@ class _RecordingOps extends OperationRepository {
   final months = <String>[];
   final deleted = <Operation>[];
   int records = 0;
+  Future<String> Function() recorded = () async => 'x';
   Future<void> Function() result = () => Completer<void>().future;
   Stream<List<Operation>> Function()? streamOverride;
   Stream<Loaded<List<Operation>>> Function()? loadedOverride;
@@ -133,7 +139,7 @@ class _RecordingOps extends OperationRepository {
     Uint8List? photo,
   }) async {
     records++;
-    return 'x';
+    return recorded();
   }
 
   @override
@@ -270,6 +276,23 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('solde du livre, au-dessus du total du mois, à jour', (
+      tester,
+    ) async {
+      await seed([_op('a', amount: 500)]);
+      await pumpPage(tester, book: _book(usd: 123450, cdf: -280000));
+      expect(find.text('Solde du livre'), findsOneWidget);
+      expect(text(tester, 'balance-usd'), formatMoney(123450, Currency.usd));
+      expect(text(tester, 'balance-cdf'), formatMoney(-280000, Currency.cdf));
+      expect(
+        tester.getTopLeft(k('balance-cdf')).dy,
+        lessThan(tester.getTopLeft(find.text('Total du mois')).dy),
+      );
+      await tester.pumpWidget(app(_dir, _book(usd: 100)));
+      await tester.pumpAndSettle();
+      expect(text(tester, 'balance-usd'), '1,00 \$');
     });
 
     testWidgets('supprimée : barrée, signalée, sans actions', (tester) async {
@@ -537,14 +560,26 @@ void main() {
       expect(find.textContaining('Livre archivé'), findsOneWidget);
     });
 
-    testWidgets('sans taux : « Fixez d\'abord le taux du jour »', (
+    testWidgets('sans taux : chacun sait quoi faire selon ses droits', (
       tester,
     ) async {
+      const fix = "Fixez d'abord le taux du jour";
+      const ask =
+          "Aucun taux du jour n'est fixé. Demandez au Directeur ou au Chargé "
+          'des finances de le fixer.';
       rates.answer = () => Stream.value(null);
-      await pumpPage(tester, me: _cai);
-      expect(find.text("Fixez d'abord le taux du jour"), findsOneWidget);
-      expect(k('add-in'), findsNothing);
-      expect(k('add-out'), findsNothing);
+      for (final (me, shown, hidden) in [
+        (_dir, fix, ask),
+        (_m('fin', Role.chargeFinances), fix, ask),
+        (_cai, ask, fix),
+        (_interim(DateTime(2026, 12, 20), DateTime(2026, 12, 22)), ask, fix),
+      ]) {
+        await pumpPage(tester, me: me);
+        expect(find.text(shown), findsOneWidget);
+        expect(find.text(hidden), findsNothing);
+        expect(k('add-in'), findsNothing);
+        expect(k('add-out'), findsNothing);
+      }
     });
 
     testWidgets('taux absent du cache : inconnu, pas « à fixer »', (
@@ -586,6 +621,51 @@ void main() {
       await tapKey(tester, 'op-cancel');
       await tapKey(tester, 'add-out');
       expect(find.text('Nouvelle sortie'), findsOneWidget);
+    });
+
+    testWidgets('confirmation puis échec : boutons de saisie dégagés', (
+      tester,
+    ) async {
+      for (final size in const [Size(360, 740), Size(1200, 900)]) {
+        final answer = Completer<String>();
+        ops.recorded = () => answer.future;
+        await pumpPage(tester, size: size);
+        await tapKey(tester, 'add-in');
+        await tester.enterText(k('op-title'), 'Don');
+        await tester.enterText(k('op-amount'), '10');
+        for (final key in ['op-currency-usd', 'op-category']) {
+          await tester.ensureVisible(k(key));
+          await tapKey(tester, key);
+        }
+        await tester.tap(find.text('Autre').last);
+        await tester.pumpAndSettle();
+        await tapKey(tester, 'op-save');
+
+        void expectClear(String message) {
+          expect(find.textContaining(message), findsOneWidget);
+          final bar = tester.getRect(
+            find
+                .descendant(
+                  of: find.byType(SnackBar),
+                  matching: find.byType(Material),
+                )
+                .first,
+          );
+          for (final key in ['add-in', 'add-out']) {
+            expect(bar.bottom, lessThanOrEqualTo(tester.getRect(k(key)).top));
+            expect(k(key).hitTestable(), findsOneWidget);
+          }
+        }
+
+        expectClear('Entrée « Don » de 10,00 \$ ajoutée');
+        answer.completeError(const OperationException('Motif.'));
+        await tester.pumpAndSettle();
+        expectClear('Entrée « Don » de 10,00 \$ : motif.');
+        await tester.tap(find.text('Fermer'));
+        await tester.pumpAndSettle();
+        expect(find.byType(SnackBar), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      }
     });
 
     testWidgets('Modifier ouvre le formulaire pré-rempli, même sans taux', (

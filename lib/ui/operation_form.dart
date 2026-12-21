@@ -25,6 +25,7 @@ const _msgAmountRequired = 'Saisissez le montant.';
 const _msgAmountZero = 'Le montant doit être supérieur à zéro.';
 const _msgAmountDecimals = 'Deux décimales au maximum.';
 const _msgAmountInvalid = 'Montant invalide. Exemple : 1 250,50.';
+const _msgCurrencyRequired = 'Choisissez la devise.';
 const _msgCategoryRequired = 'Choisissez une catégorie.';
 const _msgDateTooLate = 'La date ne peut pas dépasser demain.';
 const _msgPickFailed = "Impossible d'ouvrir cette image.";
@@ -37,16 +38,19 @@ typedef CompressPhoto = Future<Uint8List> Function(Uint8List bytes);
 Future<Uint8List> compressInBackground(Uint8List bytes) =>
     compute(compressReceiptPhoto, bytes);
 
-/// Message d'erreur du montant saisi, ou `null` s'il est valide.
-String? amountError(String input, Currency currency) {
+/// Message d'erreur du montant saisi, ou `null` s'il est valide. [currency] :
+/// `null` tant que la devise n'est pas choisie.
+String? amountError(String input, Currency? currency) {
   final text = input.replaceAll(RegExp(r'\s'), '');
   if (text.isEmpty) return _msgAmountRequired;
-  if (parseAmount(text, currency) != null) return null;
+  // Les bornes sont les mêmes dans les deux devises.
+  if (parseAmount(text, currency ?? Currency.usd) != null) return null;
   if (RegExp(r'^[-−]\d|^0+(?:[.,]0{1,2})?$').hasMatch(text)) {
     return _msgAmountZero;
   }
   if (RegExp(r'^\d+[.,]\d{3,}$').hasMatch(text)) return _msgAmountDecimals;
   if (RegExp(r'^\d+(?:[.,]\d{1,2})?$').hasMatch(text)) {
+    if (currency == null) return 'Le montant dépasse le maximum autorisé.';
     return 'Le montant dépasse le maximum autorisé '
         '(${formatMoney(maxAmountCents, currency)}).';
   }
@@ -92,6 +96,10 @@ String operationLabel(
   Currency currency,
 ) => '${_kindLabel(kind)} « $title » de ${formatMoney(amountCents, currency)}';
 
+/// Marge d'un message : il laisse libres « Entrée » et « Sortie », en bas de la
+/// page du livre.
+const _aboveButtons = EdgeInsets.fromLTRB(16, 0, 16, 72);
+
 /// Nombre d'échecs affichés ou en file, par messager.
 final _failures = Expando<int>();
 
@@ -120,9 +128,12 @@ void reportOperationFailure(
             content: Text(
               '$label : ${reason[0].toLowerCase()}${reason.substring(1)}',
             ),
-            // De l'argent n'a pas été enregistré : on laisse le temps de lire.
-            duration: const Duration(seconds: 10),
-            showCloseIcon: true,
+            behavior: SnackBarBehavior.floating,
+            margin: _aboveButtons,
+            // De l'argent n'a pas été enregistré : le message reste jusqu'à ce
+            // que l'utilisateur le ferme (l'action suffit à le fermer).
+            persist: true,
+            action: SnackBarAction(label: 'Fermer', onPressed: () {}),
           ),
         );
         shown.closed.then((_) {
@@ -139,7 +150,12 @@ void reportOperationFailure(
 void _confirm(ScaffoldMessengerState? messenger, String text) {
   if (messenger == null || !messenger.mounted) return;
   messenger.showSnackBar(
-    SnackBar(content: Text(text), duration: const Duration(seconds: 3)),
+    SnackBar(
+      content: Text(text),
+      behavior: SnackBarBehavior.floating,
+      margin: _aboveButtons,
+      duration: const Duration(seconds: 3),
+    ),
   );
 }
 
@@ -203,6 +219,12 @@ Future<void> showOperationForm(
     ),
   );
   if (draft == null) return;
+  final label = operationLabel(
+    existing?.kind ?? kind,
+    draft.title,
+    draft.amountCents,
+    draft.currency,
+  );
 
   if (existing == null) {
     final pending = operations.record(
@@ -221,17 +243,12 @@ Future<void> showOperationForm(
     );
     _confirm(
       messenger,
-      '${_kindLabel(kind)} du ${formatDay(draft.date)} ajoutée au livre.',
+      '$label ajoutée au livre, datée du ${formatDay(draft.date)}.',
     );
     reportOperationFailure(
       pending,
       messenger,
-      label: operationLabel(
-        kind,
-        draft.title,
-        draft.amountCents,
-        draft.currency,
-      ),
+      label: label,
       done: 'enregistrée',
     );
   } else {
@@ -247,8 +264,7 @@ Future<void> showOperationForm(
     if (draft.photo != null || !mapEquals(existing.toMap(), after.toMap())) {
       _confirm(
         messenger,
-        '${_kindLabel(existing.kind)} modifiée, datée du '
-        '${formatDay(draft.date)}.',
+        '$label modifiée, datée du ${formatDay(draft.date)}.',
       );
     }
     reportOperationFailure(
@@ -330,7 +346,10 @@ class _OperationFormState extends State<_OperationForm> {
         : _amountInput(widget.existing!.amountCents),
   );
   late final _note = TextEditingController(text: widget.existing?.note);
-  late Currency _currency = widget.existing?.currency ?? Currency.usd;
+
+  /// Aucune devise par défaut : des francs saisis en dollars fausseraient la
+  /// caisse.
+  late Currency? _currency = widget.existing?.currency;
   late String? _category =
       categories.any((c) => c.id == widget.existing?.categoryId)
       ? widget.existing!.categoryId
@@ -457,8 +476,8 @@ class _OperationFormState extends State<_OperationForm> {
     _close(
       _Draft(
         title: _title.text.trim(),
-        currency: _currency,
-        amountCents: parseAmount(_amount.text, _currency)!,
+        currency: _currency!,
+        amountCents: parseAmount(_amount.text, _currency!)!,
         date: _date,
         categoryId: _category!,
         note: _note.text.trim(),
@@ -567,7 +586,7 @@ class _OperationFormState extends State<_OperationForm> {
           decoration: InputDecoration(
             labelText: 'Montant',
             hintText: '1 250,50',
-            suffixText: _currency.symbol,
+            suffixText: _currency?.symbol,
             errorMaxLines: 3,
           ),
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -575,25 +594,40 @@ class _OperationFormState extends State<_OperationForm> {
           validator: (v) => amountError(v ?? '', _currency),
         ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text('Devise', style: theme.textTheme.bodyMedium),
-            for (final c in Currency.values)
-              SizedBox(
-                key: Key('op-currency-${c.name}'),
-                height: 48,
-                child: Center(
-                  widthFactor: 1,
-                  child: ChoiceChip(
-                    label: Text('${c.code} (${c.symbol})'),
-                    selected: _currency == c,
-                    onSelected: (_) => setState(() => _currency = c),
-                  ),
-                ),
+        FormField<Currency>(
+          initialValue: _currency,
+          validator: (c) => c == null ? _msgCurrencyRequired : null,
+          builder: (field) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('Devise', style: theme.textTheme.bodyMedium),
+                  for (final c in Currency.values)
+                    SizedBox(
+                      key: Key('op-currency-${c.name}'),
+                      height: 48,
+                      child: Center(
+                        widthFactor: 1,
+                        child: ChoiceChip(
+                          label: Text('${c.code} (${c.symbol})'),
+                          selected: _currency == c,
+                          onSelected: (_) {
+                            setState(() => _currency = c);
+                            field
+                              ..didChange(c)
+                              ..validate(); // efface l'erreur
+                          },
+                        ),
+                      ),
+                    ),
+                ],
               ),
-          ],
+              if (field.errorText case final error?) _ErrorText(error),
+            ],
+          ),
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
