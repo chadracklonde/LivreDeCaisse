@@ -99,13 +99,19 @@ service cloud.firestore {
               'interimFrom', 'interimUntil', 'bookIds'];
     }
 
-    // Forme d'une fiche membre (Member.toMap, plus inviteCode à l'adhésion).
+    // Nom affiché : 1 à 100 caractères.
+    function isDisplayName(n) {
+      return n is string && n.size() > 0 && n.size() <= 100;
+    }
+
+    // Forme d'une fiche membre à sa création (Member.toMap, plus inviteCode
+    // à l'adhésion).
     function isMemberShape(d) {
       return d.keys().hasAll(memberKeys())
         && d.keys().hasOnly(memberKeys().concat(['inviteCode']))
-        && d.displayName is string
+        && isDisplayName(d.displayName)
         && d.email is string
-        && (d.phone == null || d.phone is string)
+        && (d.phone == null || (d.phone is string && d.phone.size() <= 32))
         && d.bookIds is list
         && isOptInt(d.interimFrom)
         && isOptInt(d.interimUntil);
@@ -174,6 +180,8 @@ service cloud.firestore {
         && !exists(wsPath(ws))
         && getAfter(wsPath(ws)).data.ownerId == request.auth.uid
         && isMemberShape(d)
+        && request.auth.token.email is string
+        && d.email == request.auth.token.email.lower()
         && !d.keys().hasAny(['inviteCode'])
         && d.role == 'directeur'
         && d.status == 'active'
@@ -258,9 +266,7 @@ service cloud.firestore {
         && uid == request.auth.uid
         && isActiveMember(ws)
         && d.diff(resource.data).affectedKeys().hasOnly(['displayName'])
-        && d.displayName is string
-        && d.displayName.size() > 0
-        && d.displayName.size() <= 100;
+        && isDisplayName(d.displayName);
     }
 
     // -------------------------------------------------------------- Chemins

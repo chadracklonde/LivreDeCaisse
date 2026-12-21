@@ -350,6 +350,45 @@ describe('3. Première installation', () => {
     );
   });
 
+  it('la fiche du Directeur doit porter l\'adresse du jeton (toute casse)', async () => {
+    await assertFails(
+      bootstrapBatch(as('boss', 'boss@radio.cd'), {
+        uid: 'boss',
+        email: 'usurpe@radio.cd',
+      }).commit(),
+    );
+    await assertSucceeds(
+      bootstrapBatch(as('boss', 'BOSS@Radio.CD'), {
+        uid: 'boss',
+        email: 'boss@radio.cd',
+      }).commit(),
+    );
+  });
+
+  it('un jeton sans adresse ne peut pas créer le premier espace', async () => {
+    const db = testEnv.authenticatedContext('boss').firestore();
+    await assertFails(
+      bootstrapBatch(db, { uid: 'boss', email: 'boss@radio.cd' }).commit(),
+    );
+  });
+
+  it('le nom du Directeur est limité à 100 caractères', async () => {
+    const db = as('boss', 'boss@radio.cd');
+    const batchWithName = (name) =>
+      db
+        .batch()
+        .set(db.doc('workspaces/wsNew'), { name: 'Radio', ownerId: 'boss' })
+        .set(
+          db.doc('workspaces/wsNew/members/boss'),
+          member({ displayName: name, email: 'boss@radio.cd', role: 'directeur' }),
+        )
+        .set(db.doc('config/app'), { workspaceId: 'wsNew' });
+    await assertFails(batchWithName('x'.repeat(200000)).commit());
+    await assertFails(batchWithName('x'.repeat(101)).commit());
+    await assertFails(batchWithName('').commit());
+    await assertSucceeds(batchWithName('x'.repeat(100)).commit());
+  });
+
   it('config/app ne se modifie ni ne se supprime, même par le Directeur', async () => {
     await seed();
     await assertFails(as('dir').doc('config/app').set({ workspaceId: WS_B }));
@@ -511,6 +550,24 @@ describe('5. Modification des membres', () => {
       as('intPast')
         .doc(memberPath('intPast'))
         .update({ interimUntil: Date.now() + 365 * 24 * HOUR }),
+    );
+  });
+
+  it('un intérimaire dans sa période ne modifie pas ses propres dates', async () => {
+    const db = as('intIn');
+    await assertFails(
+      db.doc(memberPath('intIn')).update({ interimUntil: Date.now() + 365 * 24 * HOUR }),
+    );
+    await assertFails(
+      db.doc(memberPath('intIn')).update({ interimFrom: Date.now() - 365 * 24 * HOUR }),
+    );
+  });
+
+  it('un caissier ne se donne pas de dates d\'intérim', async () => {
+    const db = as('cai');
+    await assertFails(db.doc(memberPath('cai')).update({ interimFrom: Date.now() }));
+    await assertFails(
+      db.doc(memberPath('cai')).update({ interimUntil: Date.now() + HOUR }),
     );
   });
 
@@ -836,6 +893,246 @@ describe('7. Adhésion', () => {
           role: 'chargeFinances',
         })
         .commit(),
+    );
+  });
+});
+
+// --- 7 bis. Adhésion : invitations croisées et forme de la fiche ----------
+
+describe('7 bis. Adhésion : attaques croisées', () => {
+  beforeEach(async () => {
+    await seed();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      // Invitation de rang supérieur pour quelqu'un d'autre.
+      await db
+        .doc(invitePath('CODECHEFFI'))
+        .set(invite({ email: 'chef@radio.cd', role: 'chargeFinances' }));
+      // Deux invitations en attente pour l'attaquant.
+      await db
+        .doc(invitePath('CODEATTCAI'))
+        .set(invite({ email: 'att@radio.cd', role: 'caissier' }));
+      await db
+        .doc(invitePath('CODEATTFIN'))
+        .set(invite({ email: 'att@radio.cd', role: 'chargeFinances' }));
+      // Seconde invitation pour l'adresse de Marie.
+      await db
+        .doc(invitePath('CODEMARIE2'))
+        .set(invite({ email: 'marie@radio.cd', role: 'chargeFinances' }));
+    });
+  });
+
+  const marie = (over = {}) => ({
+    ...member({
+      displayName: 'Marie',
+      email: 'marie@radio.cd',
+      role: 'caissier',
+      bookIds: ['b1', 'b2'],
+    }),
+    ...over,
+  });
+  const att = () => as('att', 'att@radio.cd');
+
+  /** Lot légitime de Marie, mais l'invitation change aussi `extra`. */
+  function claimChangingInvite(extra) {
+    const db = as('u2', 'marie@radio.cd');
+    return db
+      .batch()
+      .set(db.doc(memberPath('u2')), { ...marie(), inviteCode: 'CODECAISSE' })
+      .update(db.doc(invitePath('CODECAISSE')), {
+        status: 'used',
+        claimedByUid: 'u2',
+        ...extra,
+      })
+      .commit();
+  }
+
+  it('refuse une adhésion qui change aussi les livres de l\'invitation', async () => {
+    await assertFails(claimChangingInvite({ bookIds: ['b9'] }));
+  });
+
+  it('refuse une adhésion qui change aussi l\'adresse de l\'invitation', async () => {
+    await assertFails(claimChangingInvite({ email: 'autre@radio.cd' }));
+  });
+
+  it('refuse une adhésion qui change aussi le rôle de l\'invitation', async () => {
+    await assertFails(claimChangingInvite({ role: 'chargeFinances' }));
+  });
+
+  it('refuse une adhésion qui change aussi l\'auteur de l\'invitation', async () => {
+    await assertFails(claimChangingInvite({ createdByUid: 'u2' }));
+  });
+
+  it('(a) refuse la fiche pointant l\'invitation supérieure d\'un autre, basculée', async () => {
+    const db = att();
+    await assertFails(
+      db
+        .batch()
+        .set(db.doc(memberPath('att')), {
+          ...member({ email: 'chef@radio.cd', role: 'chargeFinances' }),
+          inviteCode: 'CODECHEFFI',
+        })
+        .update(db.doc(invitePath('CODECHEFFI')), {
+          status: 'used',
+          claimedByUid: 'att',
+        })
+        .commit(),
+    );
+  });
+
+  it('(b) refuse la fiche pointant l\'invitation d\'un autre, sa propre invitation basculée', async () => {
+    const db = att();
+    await assertFails(
+      db
+        .batch()
+        .set(db.doc(memberPath('att')), {
+          ...member({ email: 'chef@radio.cd', role: 'chargeFinances' }),
+          inviteCode: 'CODECHEFFI',
+        })
+        .update(db.doc(invitePath('CODEATTCAI')), {
+          status: 'used',
+          claimedByUid: 'att',
+        })
+        .commit(),
+    );
+  });
+
+  it('(c) refuse la fiche pointant sa propre invitation supérieure, l\'inférieure basculée', async () => {
+    const db = att();
+    await assertFails(
+      db
+        .batch()
+        .set(db.doc(memberPath('att')), {
+          ...member({ email: 'att@radio.cd', role: 'chargeFinances' }),
+          inviteCode: 'CODEATTFIN',
+        })
+        .update(db.doc(invitePath('CODEATTCAI')), {
+          status: 'used',
+          claimedByUid: 'att',
+        })
+        .commit(),
+    );
+  });
+
+  it('(d) refuse une adhésion légitime qui consomme aussi une seconde invitation', async () => {
+    const db = as('u2', 'marie@radio.cd');
+    await assertFails(
+      db
+        .batch()
+        .set(db.doc(memberPath('u2')), { ...marie(), inviteCode: 'CODECAISSE' })
+        .update(db.doc(invitePath('CODECAISSE')), {
+          status: 'used',
+          claimedByUid: 'u2',
+        })
+        .update(db.doc(invitePath('CODEMARIE2')), {
+          status: 'used',
+          claimedByUid: 'u2',
+        })
+        .commit(),
+    );
+  });
+
+  it('(e) refuse la réutilisation d\'une invitation utilisée par un autre uid de même adresse', async () => {
+    await assertSucceeds(
+      claimBatch(as('u2', 'marie@radio.cd'), {
+        uid: 'u2',
+        code: 'CODECAISSE',
+        memberData: marie(),
+      }).commit(),
+    );
+    const db = as('u9', 'marie@radio.cd');
+    await assertFails(
+      claimBatch(db, { uid: 'u9', code: 'CODECAISSE', memberData: marie() }).commit(),
+    );
+    await assertFails(
+      db.doc(memberPath('u9')).set({ ...marie(), inviteCode: 'CODECAISSE' }),
+    );
+  });
+
+  it('(f) après l\'adhésion, refuse un second inviteCode sur sa propre fiche', async () => {
+    await assertSucceeds(
+      claimBatch(as('u2', 'marie@radio.cd'), {
+        uid: 'u2',
+        code: 'CODECAISSE',
+        memberData: marie(),
+      }).commit(),
+    );
+    const db = as('u2', 'marie@radio.cd');
+    await assertFails(
+      db
+        .batch()
+        .update(db.doc(memberPath('u2')), {
+          inviteCode: 'CODEMARIE2',
+          role: 'chargeFinances',
+        })
+        .update(db.doc(invitePath('CODEMARIE2')), {
+          status: 'used',
+          claimedByUid: 'u2',
+        })
+        .commit(),
+    );
+    await assertFails(
+      db
+        .batch()
+        .set(db.doc(memberPath('u2')), {
+          ...marie({ role: 'chargeFinances', bookIds: [] }),
+          inviteCode: 'CODEMARIE2',
+        })
+        .update(db.doc(invitePath('CODEMARIE2')), {
+          status: 'used',
+          claimedByUid: 'u2',
+        })
+        .commit(),
+    );
+    await assertFails(
+      db.doc(memberPath('u2')).update({ inviteCode: 'CODEMARIE2' }),
+    );
+  });
+
+  it('le nom à l\'adhésion : 100 caractères acceptés', async () => {
+    await assertSucceeds(
+      claimBatch(as('u2', 'marie@radio.cd'), {
+        uid: 'u2',
+        code: 'CODECAISSE',
+        memberData: marie({ displayName: 'x'.repeat(100) }),
+      }).commit(),
+    );
+  });
+
+  it('le nom à l\'adhésion : 101 caractères refusés', async () => {
+    await assertFails(
+      claimBatch(as('u2', 'marie@radio.cd'), {
+        uid: 'u2',
+        code: 'CODECAISSE',
+        memberData: marie({ displayName: 'x'.repeat(101) }),
+      }).commit(),
+    );
+  });
+
+  it('le nom à l\'adhésion : 200 000 caractères refusés', async () => {
+    await assertFails(
+      claimBatch(as('u2', 'marie@radio.cd'), {
+        uid: 'u2',
+        code: 'CODECAISSE',
+        memberData: marie({ displayName: 'x'.repeat(200000) }),
+      }).commit(),
+    );
+  });
+
+  it('le téléphone à l\'adhésion : 32 caractères au plus', async () => {
+    await assertFails(
+      claimBatch(as('u2', 'marie@radio.cd'), {
+        uid: 'u2',
+        code: 'CODECAISSE',
+        memberData: marie({ phone: '1'.repeat(33) }),
+      }).commit(),
+    );
+    await assertSucceeds(
+      claimBatch(as('u2', 'marie@radio.cd'), {
+        uid: 'u2',
+        code: 'CODECAISSE',
+        memberData: marie({ phone: '+243812345678' }),
+      }).commit(),
     );
   });
 });

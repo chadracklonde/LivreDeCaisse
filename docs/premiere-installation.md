@@ -1,0 +1,35 @@
+# Première installation
+
+Ces étapes se font une seule fois, avec le compte Google de la radio, avant de remettre l'application à qui que ce soit.
+
+## 1. Préparer le projet Firebase
+
+1. Créer un projet Firebase dédié (nom suggéré : `livre-de-caisse-rml`) sur l'offre gratuite **Spark**. **Ne lier aucun compte de facturation.**
+2. *Authentication* : activer **E-mail/Mot de passe**, et rien d'autre.
+3. *Firestore Database* : créer la base en **mode production** et choisir un emplacement européen proche. L'emplacement ne peut plus être changé ensuite.
+4. Déployer les règles de sécurité depuis le dossier du projet :
+
+   ```
+   firebase deploy --only firestore:rules
+   ```
+
+## 2. Créer l'espace de la radio, tout de suite
+
+1. **Immédiatement après le déploiement des règles**, et avant de distribuer une seule version de l'application, ouvrir l'application et choisir « Première installation de la radio ». Le compte utilisé devient celui du Directeur.
+2. Dans la console Firebase (*Firestore Database*), vérifier :
+   - que `config/app` désigne bien l'espace créé ;
+   - que, dans cet espace, `members` contient **une seule fiche** : celle du Directeur, dont l'identifiant est celui de son compte (*Authentication*, colonne « UID de l'utilisateur »), avec le rôle `directeur`.
+
+## 3. Risques connus et acceptés
+
+**Fenêtre de première installation.**
+- Tant que l'espace n'est pas créé, la première personne qui crée un compte et lance la première installation devient Directeur.
+- Cela vaut pour toute personne qui dispose des paramètres publics de l'application.
+- C'est pourquoi l'étape 2 doit suivre aussitôt l'étape 1.
+- Si quelqu'un d'autre a pris la place : dans la console, supprimer le document `config/app` et l'espace créé (avec ses sous-collections), puis recommencer l'étape 2.
+
+**Le code d'invitation est le vrai secret.**
+- L'adresse e-mail d'un invité n'est pas vérifiée au moment où il rejoint l'espace. Ce qui protège l'invitation, c'est son code.
+- Transmettre chaque code directement à la personne concernée.
+- Un code qui a circulé ailleurs doit être considéré comme compromis : le Directeur supprime l'invitation et en crée une nouvelle.
+- Si le code a déjà servi à quelqu'un d'autre, le Directeur révoque ce membre.
