@@ -75,8 +75,15 @@ Future<void> showBookAccessSheet(
 
   // Non bloquant : on n'attend pas la réponse du serveur.
   unawaited(
-    Future<void>.sync(() => books.setAccess(workspaceId, me, member.uid, ids))
-        .then<void>((_) {}, onError: report),
+    Future<void>.sync(
+      () => books.setAccess(
+        workspaceId,
+        me,
+        member.uid,
+        ids,
+        previous: member.bookIds,
+      ),
+    ).then<void>((_) {}, onError: report),
   );
 }
 

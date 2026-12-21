@@ -94,7 +94,7 @@ class RateRepository {
         by: by,
         action: AuditAction.rateSet,
         targetId: rateRef.id,
-        detail: 'Taux : $rateX100 (×100)',
+        detail: 'Taux : ${formatMoney(rateX100, Currency.cdf)} pour 1 \$',
       ),
     );
     await _pending.track(batch.commit());

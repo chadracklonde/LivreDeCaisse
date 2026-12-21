@@ -126,7 +126,8 @@ void main() {
       ),
       'livre archivé': () =>
           cash.books.updateBook(_ws, _dir, bookId, archived: true),
-      'accès changé': () => cash.books.setAccess(_ws, _dir, 'cai', [bookId]),
+      'accès changé': () =>
+          cash.books.setAccess(_ws, _dir, 'cai', [bookId], previous: const []),
       'taux fixé': () => cash.rates.setRate(_ws, _dir, 280000),
       'opération enregistrée': () => record(),
       'opération modifiée': () => cash.operations.edit(

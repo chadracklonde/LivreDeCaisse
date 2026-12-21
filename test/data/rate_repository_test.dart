@@ -52,6 +52,7 @@ void main() {
     expect(audit.single.data()['action'], 'rateSet');
     expect(audit.single.data()['targetId'], rates.single.id);
     expect(audit.single.data()['uid'], 'fin');
+    expect(audit.single.data()['detail'], 'Taux : 2\u202f845,50 FC pour 1 \$');
   });
 
   test('watchCurrent : null sans taux, puis le plus récent', () async {

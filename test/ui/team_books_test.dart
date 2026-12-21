@@ -58,13 +58,14 @@ class _Books extends BookRepository {
     String ws,
     Member by,
     String uid,
-    List<String> bookIds,
-  ) async {
+    List<String> bookIds, {
+    required List<String> previous,
+  }) async {
     calls.add('$uid:${bookIds.join(',')}');
     await gate?.future;
     final f = failure;
     if (f != null) throw f;
-    return super.setAccess(ws, by, uid, bookIds);
+    return super.setAccess(ws, by, uid, bookIds, previous: previous);
   }
 }
 

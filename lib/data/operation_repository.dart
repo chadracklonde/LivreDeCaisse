@@ -420,25 +420,44 @@ class OperationRepository {
     OpKind.sortie => 'sortie',
   };
 
+  /// Titre raccourci pour que l'ancien et le nouveau tiennent dans le détail
+  /// d'audit ([AuditLog.maxDetailLength]).
+  static String _shortTitle(String title) {
+    const max = 50;
+    if (title.length <= max) return title;
+    final out = StringBuffer();
+    for (final rune in title.runes) {
+      final c = String.fromCharCode(rune);
+      if (out.length + c.length >= max) break;
+      out.write(c);
+    }
+    return '$out…';
+  }
+
   static String _editDetail(
     Operation old,
     Operation now,
     Set<String> changed,
     Uint8List? newPhoto,
   ) {
+    final newTitle = changed.contains('title');
     final parts = [
       if (changed.contains('kind'))
         'sens : ${_kindFr(old.kind)} → ${_kindFr(now.kind)}',
       if (changed.contains('amountCents') || changed.contains('currency'))
         'montant : ${formatMoney(old.amountCents, old.currency)} → '
             '${formatMoney(now.amountCents, now.currency)}',
-      if (changed.contains('title')) 'titre',
+      if (newTitle)
+        'titre : « ${_shortTitle(old.title)} » → '
+            '« ${_shortTitle(now.title.trim())} »',
       if (changed.contains('rateX100')) 'taux',
-      if (changed.contains('date')) 'date',
+      if (changed.contains('date'))
+        'date : ${formatDay(old.date)} → ${formatDay(now.date)}',
       if (changed.contains('categoryId')) 'catégorie',
       if (changed.contains('note')) 'note',
       if (newPhoto != null) 'photo',
     ];
-    return 'Opération modifiée : « ${old.title} » (${parts.join(', ')})';
+    final name = newTitle ? '' : ' : « ${old.title} »';
+    return 'Opération modifiée$name (${parts.join(', ')})';
   }
 }

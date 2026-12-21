@@ -194,13 +194,15 @@ class BookRepository {
   }
 
   /// Remplace la liste des livres ouverts à `uid` et trace
-  /// `bookAccessChanged`, dans un seul lot. Refuse le Directeur.
+  /// `bookAccessChanged`, dans un seul lot. Refuse le Directeur. [previous] :
+  /// la liste remplacée, pour dire dans le journal ce qui change.
   Future<void> setAccess(
     String ws,
     Member by,
     String uid,
-    List<String> bookIds,
-  ) async {
+    List<String> bookIds, {
+    required List<String> previous,
+  }) async {
     if (uid == by.uid && by.role == Role.directeur) {
       throw const CannotModifyDirector();
     }
@@ -220,11 +222,23 @@ class BookRepository {
         by: by,
         action: AuditAction.bookAccessChanged,
         targetId: uid,
-        detail: bookIds.isEmpty
-            ? 'Aucun livre ouvert'
-            : 'Livres ouverts : ${bookIds.join(', ')}',
+        detail: _accessDetail(previous.toSet(), bookIds.toSet()),
       ),
     );
     await _pending.track(batch.commit());
+  }
+
+  /// `Accès : +2 livres, −1 livre (3 au total)`.
+  static String _accessDetail(Set<String> before, Set<String> after) {
+    if (after.isEmpty) return 'Accès retiré : aucun livre';
+    String books(int n) => '$n ${n == 1 ? 'livre' : 'livres'}';
+    final added = after.difference(before).length;
+    final removed = before.difference(after).length;
+    final parts = [
+      if (added > 0) '+${books(added)}',
+      if (removed > 0) '−${books(removed)}',
+    ];
+    final change = parts.isEmpty ? 'inchangé' : parts.join(', ');
+    return 'Accès : $change (${after.length} au total)';
   }
 }

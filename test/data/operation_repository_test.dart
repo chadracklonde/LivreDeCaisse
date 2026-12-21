@@ -361,6 +361,70 @@ void main() {
       expect(a['detail'], contains('montant'));
     });
 
+    test('détail : ancien → nouveau pour titre, montant et date', () async {
+      final id = await record(date: DateTime(2026, 12, 1));
+      final o = await op(id);
+      await repo.edit(
+        _ws,
+        fin,
+        before: o,
+        after: _with(
+          o,
+          title: 'Don',
+          amountCents: 800,
+          date: DateTime(2026, 11, 30),
+        ),
+      );
+      expect(
+        (await audits()).single['detail'],
+        'Opération modifiée (montant : 5,00 \$ → 8,00 \$, '
+        'titre : « Vente » → « Don », date : 01/12/2026 → 30/11/2026)',
+      );
+      final v2 = await op(id);
+      await repo.edit(
+        _ws,
+        fin,
+        before: v2,
+        after: _with(v2, note: 'x'),
+      );
+      expect(
+        (await audits()).map((a) => a['detail']),
+        contains('Opération modifiée : « Don » (note)'),
+      );
+    });
+
+    test('détail le plus long : jamais tronqué', () async {
+      for (final title in ['T' * 120, '😀' * 60]) {
+        final id = await record(title: title, amountCents: maxAmountCents);
+        final o = await op(id);
+        for (final after in [title, 'U' * 120]) {
+          final now = await op(id);
+          await repo.edit(
+            _ws,
+            fin,
+            before: now,
+            after: _with(
+              now,
+              title: after,
+              kind: now.kind == OpKind.entree ? OpKind.sortie : OpKind.entree,
+              currency: Currency.cdf,
+              amountCents: maxAmountCents - now.rev,
+              rateX100: o.rateX100 + now.rev,
+              date: DateTime(2026, 11, now.rev),
+              categoryId: now.rev == 1 ? 'autre' : 'fournitures',
+              note: 'note ${now.rev}',
+            ),
+            newPhoto: Uint8List.fromList([1]),
+          );
+        }
+      }
+      for (final a in await audits()) {
+        final detail = a['detail'] as String;
+        expect(detail.length, lessThan(AuditLog.maxDetailLength));
+        expect(detail, endsWith('photo)'));
+      }
+    });
+
     test('deux modifications : deux audits distincts', () async {
       final id = await record();
       final v1 = await op(id);

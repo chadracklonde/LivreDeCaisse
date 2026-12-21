@@ -169,7 +169,7 @@ void main() {
   });
 
   test('setAccess met à jour bookIds et trace bookAccessChanged', () async {
-    await repo.setAccess(_ws, dir, 'cai', ['b1', 'b2']);
+    await repo.setAccess(_ws, dir, 'cai', ['b1', 'b2'], previous: ['b1']);
     final m = (await db.doc('workspaces/$_ws/members/cai').get()).data()!;
     expect(m['bookIds'], ['b1', 'b2']);
     expect(m['role'], 'caissier');
@@ -180,9 +180,24 @@ void main() {
     expect((a.single['detail'] as String).length, lessThanOrEqualTo(300));
   });
 
+  test('setAccess : détail en nombres de livres, sans identifiant', () async {
+    for (final (before, after, detail) in [
+      (['a', 'b'], ['a', 'c', 'd'], 'Accès : +2 livres, −1 livre (3 au total)'),
+      (<String>[], ['a'], 'Accès : +1 livre (1 au total)'),
+      (['a', 'b', 'c'], ['a'], 'Accès : −2 livres (1 au total)'),
+      (['a'], ['a'], 'Accès : inchangé (1 au total)'),
+      (['a'], <String>[], 'Accès retiré : aucun livre'),
+    ]) {
+      await repo.setAccess(_ws, dir, 'cai', after, previous: before);
+      final m = (await db.doc('workspaces/$_ws/members/cai').get()).data()!;
+      expect(m['bookIds'], after);
+      expect((await audits()).map((a) => a['detail']), contains(detail));
+    }
+  });
+
   test('setAccess refuse le Directeur', () async {
     expect(
-      () => repo.setAccess(_ws, dir, 'dir', ['b1']),
+      () => repo.setAccess(_ws, dir, 'dir', ['b1'], previous: const []),
       throwsA(isA<CannotModifyDirector>()),
     );
     expect(await audits(), isEmpty);
