@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +18,19 @@ Member _member(Role r) =>
     Member(uid: 'u', displayName: 'N', email: 'n@r.cd', role: r);
 
 Uint8List _bytes(int n, [int v = 1]) => Uint8List.fromList(List.filled(n, v));
+
+class _CtlRepo extends OrganizationRepository {
+  _CtlRepo(super.db, {this.org, this.brand});
+
+  final Stream<Organization>? org;
+  final Stream<Branding>? brand;
+
+  @override
+  Stream<Organization> watch(String ws) => org ?? super.watch(ws);
+
+  @override
+  Stream<Branding> watchBranding(String ws) => brand ?? super.watchBranding(ws);
+}
 
 void main() {
   late FakeFirebaseFirestore db;
@@ -199,4 +214,178 @@ void main() {
     await tester.pump();
     expect(find.byKey(const Key('signatory-add')), findsNothing);
   });
+
+  Future<void> pumpWith(WidgetTester tester, OrganizationRepository r) async {
+    tester.view.physicalSize = const Size(1000, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: OrganizationPage(
+            me: _member(Role.directeur),
+            repo: r,
+            workspaceId: _ws,
+            pickImage: () async => next,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  FilledButton btn(WidgetTester t) => t.widget<FilledButton>(saveButton);
+
+  testWidgets('Enregistrer désactivé avant le premier chargement', (
+    tester,
+  ) async {
+    final org = StreamController<Organization>();
+    final brand = StreamController<Branding>();
+    addTearDown(org.close);
+    addTearDown(brand.close);
+    await pumpWith(tester, _CtlRepo(db, org: org.stream, brand: brand.stream));
+    expect(btn(tester).onPressed, isNull);
+    expect(
+      tester.widget<TextButton>(find.byKey(const Key('pick-logo'))).onPressed,
+      isNull,
+    );
+    org.add(Organization.initial());
+    await tester.pumpAndSettle();
+    expect(btn(tester).onPressed, isNotNull);
+    // Les images restent verrouillées tant que le branding n'a pas chargé.
+    expect(
+      tester.widget<TextButton>(find.byKey(const Key('pick-logo'))).onPressed,
+      isNull,
+    );
+    brand.add(const Branding());
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextButton>(find.byKey(const Key('pick-logo'))).onPressed,
+      isNotNull,
+    );
+  });
+
+  testWidgets('flux du profil en erreur : message, enregistrement désactivé', (
+    tester,
+  ) async {
+    final org = StreamController<Organization>();
+    addTearDown(org.close);
+    await pumpWith(tester, _CtlRepo(db, org: org.stream));
+    org.addError(StateError('x'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Profil indisponible pour le moment.'), findsOneWidget);
+    expect(btn(tester).onPressed, isNull);
+  });
+
+  testWidgets(
+    'flux des images en erreur : note, profil affiché, pas d\'images',
+    (tester) async {
+      await repo.save(
+        _ws,
+        Organization(
+          legalName: 'Radio X',
+          country: 'RDC',
+          province: 'P',
+          city: 'Kindu',
+          frequency: 'F',
+        ),
+      );
+      final brand = StreamController<Branding>();
+      addTearDown(brand.close);
+      await pumpWith(tester, _CtlRepo(db, brand: brand.stream));
+      brand.addError(FirebaseException(plugin: 'x', code: 'permission-denied'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Les images ne sont pas disponibles.'), findsOneWidget);
+      expect(find.text('Radio X'), findsOneWidget);
+      expect(
+        tester.widget<TextButton>(find.byKey(const Key('pick-logo'))).onPressed,
+        isNull,
+      );
+      await tester.enterText(find.byKey(const Key('slogan')), 'Libre');
+      await tester.tap(saveButton);
+      await tester.pumpAndSettle();
+      expect(
+        (await db.doc('workspaces/$_ws/organization/main').get())
+            .data()!['slogan'],
+        'Libre',
+      );
+      expect(
+        (await db.collection('workspaces/$_ws/branding').get()).docs,
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets('modifier le cachet seul ne touche pas aux autres images', (
+    tester,
+  ) async {
+    await repo.saveBranding(
+      _ws,
+      Branding(
+        logo: _bytes(5, 1),
+        stamp: _bytes(6, 2),
+        signatures: [_bytes(7, 3)],
+      ),
+    );
+    await db.doc('workspaces/$_ws/branding/logo').update({'updatedAt': 111});
+    await db.doc('workspaces/$_ws/branding/signature0').update({
+      'updatedAt': 222,
+    });
+    await pumpPage(tester, Role.directeur);
+    next = _bytes(8, 8);
+    await tester.tap(find.byKey(const Key('pick-stamp')));
+    await tester.pumpAndSettle();
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
+    final snap = await db.collection('workspaces/$_ws/branding').get();
+    final byId = {for (final d in snap.docs) d.id: d.data()};
+    expect(byId.keys.toSet(), {'logo', 'stamp', 'signature0'});
+    expect(byId['logo']!['updatedAt'], 111);
+    expect(byId['signature0']!['updatedAt'], 222);
+    final b = await repo.watchBranding(_ws).first;
+    expect(b.stamp, _bytes(8, 8));
+    expect(b.logo, _bytes(5, 1));
+  });
+
+  testWidgets(
+    'une émission tardive rafraîchit un formulaire intact mais pas modifié',
+    (tester) async {
+      final org = StreamController<Organization>();
+      addTearDown(org.close);
+      await pumpWith(tester, _CtlRepo(db, org: org.stream));
+      org.add(Organization.initial());
+      await tester.pumpAndSettle();
+      expect(find.text('Kindu'), findsOneWidget);
+
+      org.add(
+        Organization(
+          legalName: 'Radio Réelle',
+          country: 'RDC',
+          province: 'P',
+          city: 'Goma',
+          frequency: 'F',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Goma'), findsOneWidget);
+      expect(find.text('Radio Réelle'), findsOneWidget);
+
+      await tester.enterText(find.byKey(const Key('slogan')), 'Ma saisie');
+      org.add(
+        Organization(
+          legalName: 'Autre',
+          country: 'RDC',
+          province: 'P',
+          city: 'Bunia',
+          frequency: 'F',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Ma saisie'), findsOneWidget);
+      expect(find.text('Goma'), findsOneWidget);
+      expect(find.text('Bunia'), findsNothing);
+    },
+  );
 }

@@ -37,7 +37,11 @@ class OrganizationRepository {
         for (final d in snap.docs) {
           final data = d.data()['data'];
           if (data is String && data.isNotEmpty) {
-            images[d.id] = base64Decode(data);
+            try {
+              images[d.id] = base64Decode(data);
+            } on FormatException {
+              // Document corrompu : on l'ignore, les autres images restent.
+            }
           }
         }
         return Branding(
@@ -72,6 +76,37 @@ class OrganizationRepository {
     final now = DateTime.now().millisecondsSinceEpoch;
     final batch = _db.batch();
     images.forEach((id, img) {
+      final ref = _branding(ws).doc(id);
+      if (img == null) {
+        batch.delete(ref);
+      } else {
+        batch.set(ref, {'data': base64Encode(img), 'updatedAt': now});
+      }
+    });
+    await batch.commit();
+  }
+
+  /// Mise à jour partielle : `changes` associe un emplacement (`logo`,
+  /// `stamp`, `signature0`, `signature1`) à sa nouvelle image, ou à null pour
+  /// la retirer. Les emplacements absents ne sont pas touchés. Taille
+  /// contrôlée avant toute écriture.
+  Future<void> saveBrandingChanges(
+    String ws,
+    Map<String, Uint8List?> changes,
+  ) async {
+    const slots = {'logo', 'stamp', 'signature0', 'signature1'};
+    for (final k in changes.keys) {
+      if (!slots.contains(k)) throw ArgumentError.value(k, 'changes');
+    }
+    for (final img in changes.values) {
+      if (img != null && img.length > maxImageBytes) {
+        throw const BrandingTooLarge();
+      }
+    }
+    if (changes.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final batch = _db.batch();
+    changes.forEach((id, img) {
       final ref = _branding(ws).doc(id);
       if (img == null) {
         batch.delete(ref);

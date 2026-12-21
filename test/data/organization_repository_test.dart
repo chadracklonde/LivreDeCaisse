@@ -185,4 +185,75 @@ void main() {
       );
     });
   });
+
+  group('mise à jour partielle', () {
+    test('ne touche que l\'emplacement modifié', () async {
+      await repo.saveBranding(
+        ws,
+        Branding(
+          logo: _bytes(5, 1),
+          stamp: _bytes(6, 2),
+          signatures: [_bytes(7, 3)],
+        ),
+      );
+      await db.doc('workspaces/$ws/branding/logo').update({'updatedAt': 111});
+      await db.doc('workspaces/$ws/branding/signature0').update({
+        'updatedAt': 222,
+      });
+      await repo.saveBrandingChanges(ws, {'stamp': _bytes(9, 9)});
+      final logo = (await db.doc('workspaces/$ws/branding/logo').get()).data()!;
+      final sig = (await db.doc('workspaces/$ws/branding/signature0').get())
+          .data()!;
+      expect(logo['updatedAt'], 111);
+      expect(sig['updatedAt'], 222);
+      final r = await repo.watchBranding(ws).first;
+      expect(r.logo, _bytes(5, 1));
+      expect(r.stamp, _bytes(9, 9));
+      expect(r.signatures, [_bytes(7, 3)]);
+    });
+
+    test('null retire seulement cet emplacement', () async {
+      await repo.saveBranding(ws, Branding(logo: _bytes(5), stamp: _bytes(6)));
+      await repo.saveBrandingChanges(ws, {'stamp': null});
+      final ids = (await db.collection('workspaces/$ws/branding').get()).docs
+          .map((d) => d.id)
+          .toSet();
+      expect(ids, {'logo'});
+    });
+
+    test('trop lourd : rien d\'écrit', () async {
+      await expectLater(
+        repo.saveBrandingChanges(ws, {
+          'logo': _bytes(1),
+          'stamp': _bytes(250 * 1024 + 1),
+        }),
+        throwsA(isA<BrandingTooLarge>()),
+      );
+      expect(
+        (await db.collection('workspaces/$ws/branding').get()).docs,
+        isEmpty,
+      );
+    });
+
+    test('emplacement inconnu : ArgumentError', () {
+      expect(
+        () => repo.saveBrandingChanges(ws, {'x': _bytes(1)}),
+        throwsArgumentError,
+      );
+    });
+  });
+
+  test(
+    'un document base64 corrompu est ignoré, les autres images se chargent',
+    () async {
+      await repo.saveBranding(ws, Branding(logo: _bytes(5, 1)));
+      await db.doc('workspaces/$ws/branding/stamp').set({
+        'data': '%%%pas-base64',
+        'updatedAt': 1,
+      });
+      final r = await repo.watchBranding(ws).first;
+      expect(r.logo, _bytes(5, 1));
+      expect(r.stamp, isNull);
+    },
+  );
 }

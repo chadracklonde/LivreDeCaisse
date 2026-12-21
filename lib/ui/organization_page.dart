@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/organization_repository.dart';
@@ -11,6 +12,8 @@ import '../domain/permission.dart';
 
 const _msgTooLarge = 'Image trop lourde (250 Ko maximum).';
 const _msgSaved = 'Profil enregistré.';
+const _msgOrgUnavailable = 'Profil indisponible pour le moment.';
+const _msgImagesUnavailable = 'Les images ne sont pas disponibles.';
 const _msgGeneric = 'Une erreur est survenue. Réessayez.';
 
 /// Choisit une image ; renvoie null si l'utilisateur annule.
@@ -72,20 +75,45 @@ class _OrganizationPageState extends State<OrganizationPage> {
   StreamSubscription<Organization>? _orgSub;
   StreamSubscription<Branding>? _brandSub;
   bool _orgLoaded = false, _brandLoaded = false;
-  bool _imagesChanged = false;
+  bool _orgError = false, _brandError = false;
+  bool _dirty = false;
+  Uint8List? _origLogo, _origStamp;
+  List<Uint8List> _origSigs = const [];
   bool _busy = false;
   String? _error, _info;
 
   bool get _editable =>
       widget.me.can(Permission.editOrganization, DateTime.now());
 
+  bool get _fieldsOn => _editable && !_orgError;
+  bool get _imagesOn => _editable && _brandLoaded && !_brandError;
+
+  /// Emplacements réellement modifiés depuis le dernier état chargé.
+  Map<String, Uint8List?> _changes() {
+    bool same(Uint8List? a, Uint8List? b) =>
+        a == null || b == null ? a == b : listEquals(a, b);
+    final out = <String, Uint8List?>{};
+    if (!same(_logo, _origLogo)) out['logo'] = _logo;
+    if (!same(_stamp, _origStamp)) out['stamp'] = _stamp;
+    for (var i = 0; i < maxSignatories; i++) {
+      final cur = i < _signatures.length ? _signatures[i] : null;
+      final old = i < _origSigs.length ? _origSigs[i] : null;
+      if (!same(cur, old)) out['signature$i'] = cur;
+    }
+    return out;
+  }
+
   PickImage get _pick => widget.pickImage ?? pickImageFromDevice;
 
   @override
   void initState() {
     super.initState();
-    _orgSub = widget.repo.watch(widget.workspaceId).listen(_onOrg);
-    _brandSub = widget.repo.watchBranding(widget.workspaceId).listen(_onBrand);
+    _orgSub = widget.repo
+        .watch(widget.workspaceId)
+        .listen(_onOrg, onError: (_) => _onOrgError());
+    _brandSub = widget.repo
+        .watchBranding(widget.workspaceId)
+        .listen(_onBrand, onError: (_) => _onBrandError());
   }
 
   @override
@@ -114,10 +142,11 @@ class _OrganizationPageState extends State<OrganizationPage> {
   }
 
   void _onOrg(Organization o) {
-    // Un éditeur garde sa saisie : on ne charge que la première version.
-    if (_orgLoaded && _editable) return;
+    // La saisie en cours n'est jamais écrasée ; sinon le formulaire suit.
+    if (_dirty) return;
     setState(() {
       _orgLoaded = true;
+      _orgError = false;
       final m = o.toMap();
       for (final f in _textFields) {
         _ctrl[f.$1]!.text = m[f.$1] as String;
@@ -129,10 +158,29 @@ class _OrganizationPageState extends State<OrganizationPage> {
     });
   }
 
+  void _onOrgError() {
+    if (mounted) setState(() => _orgError = true);
+  }
+
+  void _onBrandError() {
+    if (!mounted) return;
+    setState(() {
+      _brandError = true;
+      _logo = _stamp = null;
+      _origLogo = _origStamp = null;
+      _signatures.clear();
+      _origSigs = const [];
+    });
+  }
+
   void _onBrand(Branding b) {
-    if (_brandLoaded && (_editable || _imagesChanged)) return;
+    if (_changes().isNotEmpty) return;
     setState(() {
       _brandLoaded = true;
+      _brandError = false;
+      _origLogo = b.logo;
+      _origStamp = b.stamp;
+      _origSigs = List.of(b.signatures);
       _logo = b.logo;
       _stamp = b.stamp;
       _signatures
@@ -146,7 +194,6 @@ class _OrganizationPageState extends State<OrganizationPage> {
     if (bytes == null || !mounted) return;
     setState(() {
       assign(bytes);
-      _imagesChanged = true;
     });
   }
 
@@ -158,12 +205,10 @@ class _OrganizationPageState extends State<OrganizationPage> {
       _info = null;
     });
     try {
-      if (_imagesChanged) {
+      final changes = _brandError ? <String, Uint8List?>{} : _changes();
+      if (changes.isNotEmpty) {
         // Refus de taille avant toute écriture : rien n'est enregistré.
-        await widget.repo.saveBranding(
-          widget.workspaceId,
-          Branding(logo: _logo, stamp: _stamp, signatures: _signatures),
-        );
+        await widget.repo.saveBrandingChanges(widget.workspaceId, changes);
       }
       final signatories = <Signatory>[
         for (var i = 0; i < _signNames.length; i++)
@@ -201,7 +246,10 @@ class _OrganizationPageState extends State<OrganizationPage> {
       );
       if (mounted) {
         setState(() {
-          _imagesChanged = false;
+          _origLogo = _logo;
+          _origStamp = _stamp;
+          _origSigs = List.of(_signatures);
+          _dirty = false;
           _info = _msgSaved;
         });
       }
@@ -221,7 +269,8 @@ class _OrganizationPageState extends State<OrganizationPage> {
     child: TextField(
       key: key,
       controller: c,
-      enabled: _editable,
+      enabled: _fieldsOn,
+      onChanged: (_) => _dirty = true,
       decoration: InputDecoration(labelText: label),
     ),
   );
@@ -245,30 +294,36 @@ class _OrganizationPageState extends State<OrganizationPage> {
                   child: TextField(
                     key: Key('$keyPrefix-$i'),
                     controller: list[i],
-                    enabled: _editable,
+                    enabled: _fieldsOn,
+                    onChanged: (_) => _dirty = true,
                     keyboardType: type,
                     decoration: InputDecoration(labelText: label),
                   ),
                 ),
-                if (_editable)
+                if (_fieldsOn)
                   IconButton(
                     key: Key('$keyPrefix-remove-$i'),
                     tooltip: 'Retirer',
                     icon: const Icon(Icons.remove_circle_outline),
-                    onPressed: () => setState(() => list.removeAt(i).dispose()),
+                    onPressed: () => setState(() {
+                      _dirty = true;
+                      list.removeAt(i).dispose();
+                    }),
                   ),
               ],
             ),
           ),
-        if (_editable)
+        if (_fieldsOn)
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
               key: Key('$keyPrefix-add'),
               icon: const Icon(Icons.add),
               label: Text(addLabel),
-              onPressed: () =>
-                  setState(() => list.add(TextEditingController())),
+              onPressed: () => setState(() {
+                _dirty = true;
+                list.add(TextEditingController());
+              }),
             ),
           ),
       ],
@@ -297,7 +352,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
                   key: Key('signatory-title-$i'),
                 ),
               ),
-              if (_editable)
+              if (_fieldsOn)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: IconButton(
@@ -305,6 +360,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
                     tooltip: 'Retirer',
                     icon: const Icon(Icons.remove_circle_outline),
                     onPressed: () => setState(() {
+                      _dirty = true;
                       _signNames.removeAt(i).dispose();
                       _signTitles.removeAt(i).dispose();
                     }),
@@ -312,7 +368,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
                 ),
             ],
           ),
-        if (_editable && _signNames.length < maxSignatories)
+        if (_fieldsOn && _signNames.length < maxSignatories)
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
@@ -320,6 +376,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
               icon: const Icon(Icons.add),
               label: const Text('Ajouter un signataire'),
               onPressed: () => setState(() {
+                _dirty = true;
                 _signNames.add(TextEditingController());
                 _signTitles.add(TextEditingController());
               }),
@@ -358,13 +415,13 @@ class _OrganizationPageState extends State<OrganizationPage> {
           if (_editable) ...[
             TextButton(
               key: Key('pick-$keyName'),
-              onPressed: onPick,
+              onPressed: _imagesOn ? onPick : null,
               child: Text(bytes == null ? 'Choisir une image' : 'Remplacer'),
             ),
             if (bytes != null)
               TextButton(
                 key: Key('remove-$keyName'),
-                onPressed: onRemove,
+                onPressed: _imagesOn ? onRemove : null,
                 child: const Text('Retirer'),
               ),
           ],
@@ -374,10 +431,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
   }
 
   Widget _images() {
-    void clear(void Function() f) => setState(() {
-      f();
-      _imagesChanged = true;
-    });
+    void clear(void Function() f) => setState(f);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -403,6 +457,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
             onPick: () => _choose((b) => _signatures[i] = b),
             onRemove: () => clear(() => _signatures.removeAt(i)),
           ),
+        if (_brandError) const Text(_msgImagesUnavailable),
         if (_editable && _signatures.length < maxSignatories)
           Align(
             alignment: Alignment.centerLeft,
@@ -410,7 +465,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
               key: const Key('pick-signature-new'),
               icon: const Icon(Icons.add),
               label: const Text('Ajouter une signature'),
-              onPressed: () => _choose(_signatures.add),
+              onPressed: _imagesOn ? () => _choose(_signatures.add) : null,
             ),
           ),
       ],
@@ -460,6 +515,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
               _signatories(),
               _title('Logo, cachet et signatures'),
               _images(),
+              if (_orgError) ...[_gap(), const Text(_msgOrgUnavailable)],
               if (_error != null) ...[
                 _gap(),
                 Text(
@@ -471,7 +527,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
               if (_editable) ...[
                 _gap(),
                 FilledButton(
-                  onPressed: _busy ? null : _save,
+                  onPressed: _busy || !_orgLoaded || _orgError ? null : _save,
                   child: const Text('Enregistrer'),
                 ),
               ],
