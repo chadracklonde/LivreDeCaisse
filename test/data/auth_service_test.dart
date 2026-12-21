@@ -131,19 +131,25 @@ void main() {
 
     test('deleteCurrentUser supprime l\'utilisateur connecté', () async {
       final user = _RecordingUser(email: 'a@b.cd');
-      final service = FirebaseAuthService(auth: MockFirebaseAuth(mockUser: user));
+      final service = FirebaseAuthService(
+        auth: MockFirebaseAuth(mockUser: user),
+      );
       await service.signInWithEmail('a@b.cd', 'motdepasse1');
       await service.deleteCurrentUser();
       expect(user.deleteCalls, 1);
     });
 
-    test('deleteCurrentUser sans utilisateur : aucun appel, aucune erreur',
-        () async {
-      final user = _RecordingUser(email: 'a@b.cd');
-      final service = FirebaseAuthService(auth: MockFirebaseAuth(mockUser: user));
-      await service.deleteCurrentUser();
-      expect(user.deleteCalls, 0);
-    });
+    test(
+      'deleteCurrentUser sans utilisateur : aucun appel, aucune erreur',
+      () async {
+        final user = _RecordingUser(email: 'a@b.cd');
+        final service = FirebaseAuthService(
+          auth: MockFirebaseAuth(mockUser: user),
+        );
+        await service.deleteCurrentUser();
+        expect(user.deleteCalls, 0);
+      },
+    );
 
     test('sendPasswordReset ne plante pas', () async {
       final service = FirebaseAuthService(auth: MockFirebaseAuth());
