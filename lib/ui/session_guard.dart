@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/auth_service.dart';
 import '../data/member_session.dart';
 import '../domain/member.dart';
+import 'brand_logo.dart';
 
 enum _Phase { waiting, active, ending, noMember }
 
@@ -143,20 +144,11 @@ class _SessionGuardState extends State<SessionGuard> {
   Widget build(BuildContext context) {
     switch (_phase) {
       case _Phase.waiting:
-        return const Center(child: CircularProgressIndicator());
+        return const BrandedWait();
       case _Phase.active:
         return widget.child(_member!);
       case _Phase.ending:
-        return const Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircularProgressIndicator(),
-              SizedBox(height: 16),
-              Text('Fin de session…'),
-            ],
-          ),
-        );
+        return const BrandedWait(message: 'Fin de session…');
       case _Phase.noMember:
         return Center(
           child: Padding(
@@ -164,6 +156,8 @@ class _SessionGuardState extends State<SessionGuard> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                const BrandLogo(size: 72),
+                const SizedBox(height: 16),
                 const Text('Votre accès n\'a pas encore été accordé.'),
                 const SizedBox(height: 16),
                 if (widget.onClaimInvite != null) ...[

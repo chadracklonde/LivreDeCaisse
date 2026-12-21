@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/auth_service.dart';
 import '../data/workspace_repository.dart';
 import 'account_flow.dart';
+import 'brand_logo.dart';
 
 /// Première installation : crée le compte du Directeur puis l'espace de la
 /// radio. Si l'espace existe déjà, le compte créé est supprimé.
@@ -124,6 +125,8 @@ class _SetupPageState extends State<SetupPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const Center(child: BrandLogo(size: 72)),
+              const SizedBox(height: 12),
               Text(
                 'Première installation',
                 style: Theme.of(context).textTheme.headlineSmall,

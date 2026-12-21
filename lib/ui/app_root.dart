@@ -5,6 +5,7 @@ import '../data/auth_service.dart';
 import '../data/member_session.dart';
 import 'account_flow.dart';
 import 'auth_gate.dart';
+import 'brand_logo.dart';
 import 'claim_invite_page.dart';
 import 'home_shell.dart';
 import 'join_page.dart';
@@ -146,7 +147,14 @@ class _AppRootState extends State<AppRoot> {
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(end, textAlign: TextAlign.center),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const BrandLogo(size: 72),
+                const SizedBox(height: 16),
+                Text(end, textAlign: TextAlign.center),
+              ],
+            ),
           ),
         ),
       );
@@ -209,6 +217,8 @@ class _SignedInState extends State<_SignedIn> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const BrandLogo(size: 72),
+            const SizedBox(height: 16),
             Text(text, textAlign: TextAlign.center),
             const SizedBox(height: 16),
             if (retry != null) ...[
@@ -232,9 +242,7 @@ class _SignedInState extends State<_SignedIn> {
       future: _workspaceId,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          );
+          return const Scaffold(body: BrandedWait());
         }
         if (snap.hasError) {
           return _message(

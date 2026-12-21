@@ -105,7 +105,10 @@ void main() {
           ),
         ),
       );
+      // L'en-tête (logo, titre) pousse les boutons sous le bas de l'écran de test.
+      await tester.ensureVisible(find.text("J'ai un code d'invitation"));
       await tester.tap(find.text("J'ai un code d'invitation"));
+      await tester.ensureVisible(find.text('Première installation de la radio'));
       await tester.tap(find.text('Première installation de la radio'));
       expect(joined, 1);
       expect(setup, 1);

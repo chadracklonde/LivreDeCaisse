@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/auth_service.dart';
 import '../data/workspace_repository.dart';
 import 'account_flow.dart';
+import 'brand_logo.dart';
 
 /// Adhésion par code pour une personne DÉJÀ connectée mais sans fiche de
 /// membre (par exemple après un parcours d'adhésion interrompu) : aucun
@@ -87,6 +88,8 @@ class _ClaimInvitePageState extends State<ClaimInvitePage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const Center(child: BrandLogo(size: 64)),
+              const SizedBox(height: 12),
               Text('Connecté en tant que ${widget.user.email}.'),
               const SizedBox(height: 16),
               TextField(

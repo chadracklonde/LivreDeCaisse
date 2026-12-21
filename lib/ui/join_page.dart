@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/auth_service.dart';
 import '../data/workspace_repository.dart';
 import 'account_flow.dart';
+import 'brand_logo.dart';
 
 /// Adhésion par code d'invitation : crée le compte, puis réclame l'invitation.
 /// Si l'invitation est refusée, le compte qui vient d'être créé est supprimé
@@ -131,6 +132,8 @@ class _JoinPageState extends State<JoinPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const Center(child: BrandLogo(size: 72)),
+              const SizedBox(height: 12),
               Text(
                 "Rejoindre l'équipe",
                 style: Theme.of(context).textTheme.headlineSmall,

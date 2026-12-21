@@ -13,11 +13,13 @@ import '../domain/book.dart';
 import '../domain/exchange_rate.dart';
 import '../domain/link_state.dart';
 import '../domain/member.dart';
+import '../domain/organization.dart';
 import '../domain/permission.dart';
 import '../domain/role.dart';
 import 'audit_page.dart';
 import 'book_page.dart';
 import 'books_page.dart';
+import 'brand_logo.dart';
 import 'connection_banner.dart';
 import 'organization_page.dart';
 import 'rate_sheet.dart';
@@ -85,6 +87,27 @@ class _HomeShellState extends State<HomeShell> {
   late final Stream<int> _pending = widget.pendingWrites();
   _Dest _selected = _Dest.home;
 
+  /// Logo du profil de la radio, lu une seule fois pour toute la coquille
+  /// (un seul abonnement) ; en attendant, ou sans logo, celui de l'application.
+  Uint8List? _orgLogo;
+  StreamSubscription<Branding>? _brandingSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _brandingSub = widget.organizations
+        .watchBranding(widget.workspaceId)
+        .listen(
+          (b) {
+            if (mounted && !listEquals(b.logo, _orgLogo)) {
+              setState(() => _orgLogo = b.logo);
+            }
+          },
+          // Lecture impossible : le logo intégré reste affiché.
+          onError: (Object _) {},
+        );
+  }
+
   /// Fiche à jour du membre, pour la page d'un livre : elle est posée sur le
   /// `Navigator`, hors de cette coquille, et ne se reconstruit pas avec elle.
   late final ValueNotifier<Member> _me = ValueNotifier(widget.me);
@@ -119,6 +142,7 @@ class _HomeShellState extends State<HomeShell> {
         navigator.popUntil((r) => r == route);
       }
     });
+    unawaited(_brandingSub?.cancel());
     _me.dispose();
     super.dispose();
   }
@@ -234,7 +258,22 @@ class _HomeShellState extends State<HomeShell> {
         );
         return Scaffold(
           appBar: AppBar(
-            title: Text(selected.label),
+            title: Row(
+              children: [
+                // Large : le logo est dans la barre latérale.
+                if (!wide) ...[
+                  BrandLogo(size: 32, organizationLogoBytes: _orgLogo),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: Text(
+                    selected.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
             actions: [
               TextButton.icon(
                 onPressed: _signOut,
@@ -254,6 +293,13 @@ class _HomeShellState extends State<HomeShell> {
                             selectedIndex: index,
                             onDestinationSelected: select,
                             labelType: NavigationRailLabelType.all,
+                            leading: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: BrandLogo(
+                                size: 48,
+                                organizationLogoBytes: _orgLogo,
+                              ),
+                            ),
                             // Téléphone couché : les entrées défilent.
                             scrollable: true,
                             destinations: [

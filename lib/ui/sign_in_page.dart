@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../data/auth_service.dart';
+import 'brand_logo.dart';
 
 /// Écran de connexion. Aucune création de compte libre : seuls l'invitation
 /// et la première installation (si les rappels sont fournis) y mènent.
@@ -82,6 +83,19 @@ class _SignInPageState extends State<SignInPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const Center(child: BrandLogo(size: 96)),
+              const SizedBox(height: 12),
+              Text(
+                'Livre de Caisse',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
+              Text(
+                'Radio Maniema Libertés',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 24),
               Text(
                 'Se connecter',
                 style: Theme.of(context).textTheme.headlineSmall,
