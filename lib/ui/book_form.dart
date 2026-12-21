@@ -24,6 +24,9 @@ const int maxBookNameLength = 60;
 const _msgNameRequired = 'Saisissez le nom du livre.';
 const _msgNameTooLong = 'Le nom ne peut pas dépasser 60 caractères.';
 const _msgAmountInvalid = 'Montant invalide.';
+const _msgOpeningFinal =
+    "Les soldes d'ouverture ne peuvent plus être modifiés après la création "
+    'du livre.';
 
 /// Solde d'ouverture saisi : vide ou nul = 0. Renvoie `null` si la saisie est
 /// invalide (négative, trois décimales, texte, au-delà du plafond).
@@ -243,6 +246,11 @@ class _BookFormDialogState extends State<_BookFormDialog> {
                       decimal: true,
                     ),
                     validator: (v) => _validateAmount(v, Currency.cdf),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _msgOpeningFinal,
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
                 const SizedBox(height: 16),

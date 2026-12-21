@@ -455,6 +455,21 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('soldes d\'ouverture : prévient qu\'ils sont définitifs', (
+      tester,
+    ) async {
+      const help =
+          "Les soldes d'ouverture ne peuvent plus être modifiés après la "
+          'création du livre.';
+      await openForm(tester);
+      expect(find.text(help), findsOneWidget);
+      await tester.tap(find.text('Annuler'));
+      await tester.pumpAndSettle();
+      await openForm(tester, existing: _book('b1', 'Caisse'));
+      expect(find.text('Modifier le livre'), findsOneWidget);
+      expect(find.text(help), findsNothing);
+    });
+
     testWidgets('exige un nom', (tester) async {
       await openForm(tester);
       await save(tester);
