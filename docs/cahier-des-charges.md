@@ -1,6 +1,6 @@
 # Cahier des charges — **Livre de Caisse**, application de gestion financière de la Radio Maniema Libertés
 
-> Version 0.9 — nom de l'application : **Livre de Caisse** (décidé) ; nom technique du dépôt et de l'adresse web : `livre-de-caisse` · rédigé à partir de l'inventaire des deux dépôts existants : **LivrePME** (livre de caisse et budget) et **MPS Invoices / Factures MPS** (factures, pro forma, devis).
+> Version 1.1 — nom de l'application : **Livre de Caisse** (décidé) ; nom technique du dépôt et de l'adresse web : `livre-de-caisse` · rédigé à partir de l'inventaire des deux dépôts existants : **LivrePME** (livre de caisse et budget) et **MPS Invoices / Factures MPS** (factures, pro forma, devis).
 > Les points marqués **[PROPOSITION]** sont des choix de ma part, à confirmer ou corriger. Les points marqués **[À DÉCIDER]** attendent votre réponse.
 
 ---
@@ -275,7 +275,7 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 3. Matrice des **droits par rôle** (section 3), dont les règles du **caissier par intérim**.
 4. ~~Numérotation~~ : **décidé**, automatique, modifiable, appuyée sur la série du document précédent (section 6.3).
 5. **Catégories** d'opérations propres à la radio (section 4.5).
-6. **Reprise des données existantes** — **recommandation** (en attente de votre accord) : ne pas importer l'historique ; démarrer avec les **soldes d'ouverture** de chaque livre, les **clients**, les **dernières numérotations** et les **créances en cours** ; garder les anciennes applications comme archive. Les données de MPS Invoices concernent Multimedia Prod Solution, une autre entité : elles ne sont **pas** importées dans les livres de la radio.
+6. ~~Reprise des données existantes~~ : **décidé, on repart de zéro**. Aucun import depuis LivrePME ni MPS Invoices. Les **deux dépôts ne sont pas modifiés** : ils servent uniquement de **référence et d'inspiration** (fonctions, écrans, PDF). Les soldes d'ouverture, les clients et le dernier numéro de chaque série sont saisis à la main au démarrage.
 12. **Coordonnées de la radio** à imprimer (siège, téléphones, e-mails, site) : voir 6.2.
 7. **Adresse web** de l'application.
 8. ~~Mot de passe oublié~~ : **décidé**, e-mail de secours obligatoire (section 9).
