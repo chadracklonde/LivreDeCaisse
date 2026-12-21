@@ -1,21 +1,32 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/cash_services.dart';
 import '../data/organization_repository.dart';
+import '../data/rate_repository.dart';
 import '../data/team_repository.dart';
 import '../data/workspace_repository.dart';
+import '../domain/book.dart';
+import '../domain/exchange_rate.dart';
 import '../domain/link_state.dart';
 import '../domain/member.dart';
 import '../domain/permission.dart';
 import '../domain/role.dart';
+import 'audit_page.dart';
+import 'book_page.dart';
+import 'books_page.dart';
 import 'connection_banner.dart';
 import 'organization_page.dart';
+import 'rate_sheet.dart';
 import 'team_page.dart';
 
 enum _Dest {
   home('Accueil', Icons.home_outlined, Icons.home),
   team('Équipe', Icons.group_outlined, Icons.group),
-  organization('Profil de la radio', Icons.radio_outlined, Icons.radio);
+  organization('Profil de la radio', Icons.radio_outlined, Icons.radio),
+  audit('Journal', Icons.history_outlined, Icons.history);
 
   const _Dest(this.label, this.icon, this.selectedIcon);
 
@@ -25,6 +36,8 @@ enum _Dest {
 
 /// Largeur à partir de laquelle la navigation passe sur le côté.
 const _wideLayout = 720.0;
+
+const _msgBookGone = 'Ce livre ne vous est plus accessible.';
 
 /// Coquille de l'application pour un membre actif : navigation selon ses
 /// droits, bandeau de connexion et déconnexion.
@@ -69,19 +82,86 @@ class _HomeShellState extends State<HomeShell> {
   late final Stream<int> _pending = widget.pendingWrites();
   _Dest _selected = _Dest.home;
 
+  /// Fiche à jour du membre, pour la page d'un livre : elle est posée sur le
+  /// `Navigator`, hors de cette coquille, et ne se reconstruit pas avec elle.
+  late final ValueNotifier<Member> _me = ValueNotifier(widget.me);
+  late NavigatorState _navigator;
+  ModalRoute<Object?>? _route;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _navigator = Navigator.of(context);
+    _route = ModalRoute.of(context);
+  }
+
+  @override
+  void didUpdateWidget(HomeShell old) {
+    super.didUpdateWidget(old);
+    if (old.me == widget.me) return;
+    // Après l'image en cours : prévenir la page du livre pendant une
+    // construction est interdit.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _me.value = widget.me;
+    });
+  }
+
+  @override
+  void dispose() {
+    // Session finie (révocation, déconnexion) : rien de ce que la coquille a
+    // ouvert par-dessus (livre, saisie, dialogue) ne doit rester affiché.
+    final navigator = _navigator, route = _route;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (navigator.mounted && route != null && route.isActive) {
+        navigator.popUntil((r) => r == route);
+      }
+    });
+    _me.dispose();
+    super.dispose();
+  }
+
+  void _openBook(Book book) {
+    // Un double appui n'ouvre pas deux fois le livre.
+    if (!(_route?.isCurrent ?? true)) return;
+    unawaited(
+      _navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => _BookScreen(
+            initial: book,
+            member: _me,
+            workspaceId: widget.workspaceId,
+            cash: widget.cash,
+            link: widget.link,
+            pendingWrites: widget.pendingWrites,
+            pickImage: widget.pickImage,
+            pickDate: widget.pickDate,
+            now: widget.now,
+          ),
+        ),
+      ),
+    );
+  }
+
   List<_Dest> _destinations() {
     final now = widget.now();
     return [
       _Dest.home,
       if (widget.me.can(Permission.manageTeam, now)) _Dest.team,
       if (widget.me.can(Permission.viewOrganization, now)) _Dest.organization,
+      if (widget.me.can(Permission.viewAudit, now)) _Dest.audit,
     ];
   }
 
   Widget _page(_Dest dest) {
     switch (dest) {
       case _Dest.home:
-        return _HomePlaceholder(me: widget.me, now: widget.now);
+        return _Home(
+          me: widget.me,
+          workspaceId: widget.workspaceId,
+          cash: widget.cash,
+          onOpenBook: _openBook,
+          now: widget.now,
+        );
       case _Dest.team:
         return TeamPage(
           me: widget.me,
@@ -97,6 +177,11 @@ class _HomeShellState extends State<HomeShell> {
           repo: widget.organizations,
           workspaceId: widget.workspaceId,
           pickImage: widget.pickImage,
+        );
+      case _Dest.audit:
+        return AuditPage(
+          workspaceId: widget.workspaceId,
+          audit: widget.cash.audit,
         );
     }
   }
@@ -140,6 +225,8 @@ class _HomeShellState extends State<HomeShell> {
                             selectedIndex: index,
                             onDestinationSelected: select,
                             labelType: NavigationRailLabelType.all,
+                            // Téléphone couché : les entrées défilent.
+                            scrollable: true,
                             destinations: [
                               for (final d in destinations)
                                 NavigationRailDestination(
@@ -177,40 +264,236 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
-/// Accueil provisoire, jusqu'à l'arrivée des livres de caisse (plan 2).
-class _HomePlaceholder extends StatelessWidget {
-  const _HomePlaceholder({required this.me, required this.now});
+/// Accueil : taux du jour, puis les livres du membre.
+class _Home extends StatelessWidget {
+  const _Home({
+    required this.me,
+    required this.workspaceId,
+    required this.cash,
+    required this.onOpenBook,
+    required this.now,
+  });
 
   final Member me;
+  final String workspaceId;
+  final CashServices cash;
+  final void Function(Book) onOpenBook;
   final DateTime Function() now;
 
   @override
   Widget build(BuildContext context) {
     final readOnly =
         me.role == Role.caissierInterim && !me.interimActiveAt(now());
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Bonjour, ${me.displayName}.',
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            const SizedBox(height: 8),
-            Text('Rôle : ${me.role.labelFr}'),
-            if (readOnly) ...[
-              const SizedBox(height: 8),
-              const Text(
-                "Votre période d'intérim n'est pas en cours : "
-                'vous êtes en lecture seule.',
-              ),
-            ],
-            const SizedBox(height: 16),
-            const Text('Les livres de caisse apparaîtront ici.'),
-          ],
+    return Column(
+      children: [
+        _RateHeader(
+          me: me,
+          workspaceId: workspaceId,
+          rates: cash.rates,
+          now: now,
         ),
+        if (readOnly)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              "Votre période d'intérim n'est pas en cours : "
+              'vous êtes en lecture seule.',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        Expanded(
+          child: BooksPage(
+            me: me,
+            workspaceId: workspaceId,
+            books: cash.books,
+            rates: cash.rates,
+            onOpenBook: onOpenBook,
+            now: now,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Taux du jour en tête de page. Garde un seul abonnement au taux d'une
+/// reconstruction à l'autre.
+class _RateHeader extends StatefulWidget {
+  const _RateHeader({
+    required this.me,
+    required this.workspaceId,
+    required this.rates,
+    required this.now,
+  });
+
+  final Member me;
+  final String workspaceId;
+  final RateRepository rates;
+  final DateTime Function() now;
+
+  @override
+  State<_RateHeader> createState() => _RateHeaderState();
+}
+
+class _RateHeaderState extends State<_RateHeader> {
+  late Stream<ExchangeRate?> _current;
+
+  void _subscribe() => _current = widget.rates.watchCurrent(widget.workspaceId);
+
+  @override
+  void initState() {
+    super.initState();
+    _subscribe();
+  }
+
+  @override
+  void didUpdateWidget(_RateHeader old) {
+    super.didUpdateWidget(old);
+    if (old.rates != widget.rates || old.workspaceId != widget.workspaceId) {
+      _subscribe();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 40),
+      child: Center(
+        heightFactor: 1,
+        child: RateBadge(
+          current: _current,
+          canEdit: widget.me.can(Permission.setExchangeRate, widget.now()),
+          onEdit: () => showRateSheet(
+            context,
+            rates: widget.rates,
+            workspaceId: widget.workspaceId,
+            me: widget.me,
+            now: widget.now,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Page d'un livre ouverte depuis l'accueil. Suit le livre et la fiche du
+/// membre ; se ferme si le livre ne lui est plus accessible.
+class _BookScreen extends StatefulWidget {
+  const _BookScreen({
+    required this.initial,
+    required this.member,
+    required this.workspaceId,
+    required this.cash,
+    required this.link,
+    required this.pendingWrites,
+    required this.pickImage,
+    required this.pickDate,
+    required this.now,
+  });
+
+  final Book initial;
+  final ValueListenable<Member> member;
+  final String workspaceId;
+  final CashServices cash;
+  final Stream<LinkState> Function() link;
+  final Stream<int> Function() pendingWrites;
+  final PickImage? pickImage;
+  final PickDate? pickDate;
+  final DateTime Function() now;
+
+  @override
+  State<_BookScreen> createState() => _BookScreenState();
+}
+
+class _BookScreenState extends State<_BookScreen> {
+  late final Stream<LinkState> _link = widget.link();
+  late final Stream<int> _pending = widget.pendingWrites();
+  late Book _book = widget.initial;
+  late Member _me = widget.member.value;
+  StreamSubscription<List<Book>>? _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.member.addListener(_onMember);
+    _subscribe();
+  }
+
+  @override
+  void dispose() {
+    widget.member.removeListener(_onMember);
+    unawaited(_sub?.cancel());
+    super.dispose();
+  }
+
+  void _subscribe() {
+    unawaited(_sub?.cancel());
+    _sub = widget.cash.books
+        .watchBooks(widget.workspaceId, _me)
+        .listen(_onBooks, onError: (Object _) => _close());
+  }
+
+  void _onMember() {
+    final old = _me;
+    setState(() => _me = widget.member.value);
+    // `watchBooks` prend un instantané du membre.
+    if (old.uid != _me.uid ||
+        old.role != _me.role ||
+        !listEquals(old.bookIds, _me.bookIds)) {
+      _subscribe();
+    }
+  }
+
+  void _onBooks(List<Book> books) {
+    if (!mounted) return;
+    for (final b in books) {
+      if (b.id == _book.id) {
+        setState(() => _book = b);
+        return;
+      }
+    }
+    _close();
+  }
+
+  /// Ferme la page et tout ce qu'elle a ouvert, une seule fois.
+  void _close() {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    Navigator.of(context)
+      ..popUntil((r) => r == route)
+      ..pop();
+    messenger?.showSnackBar(const SnackBar(content: Text(_msgBookGone)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(_book.name)),
+      body: Column(
+        children: [
+          ConnectionBanner(link: _link, pendingWrites: _pending),
+          _RateHeader(
+            me: _me,
+            workspaceId: widget.workspaceId,
+            rates: widget.cash.rates,
+            now: widget.now,
+          ),
+          Expanded(
+            child: BookPage(
+              book: _book,
+              me: _me,
+              workspaceId: widget.workspaceId,
+              operations: widget.cash.operations,
+              rates: widget.cash.rates,
+              pickImage: widget.pickImage,
+              pickDate: widget.pickDate,
+              now: widget.now,
+            ),
+          ),
+        ],
       ),
     );
   }
