@@ -17,7 +17,7 @@ rules_version = '2';
 // 'caissierInterim' ; statuts 'active' | 'revoked' ; interimFrom et
 // interimUntil en millisecondes UTC (entiers) ; adresses en minuscules.
 //
-// Tests : test/rules/rules.test.js (émulateur Firestore).
+// Tests : test/rules/rules.test.js et budget.test.js (émulateur Firestore).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -44,18 +44,16 @@ service cloud.firestore {
       return /databases/$(database)/documents/workspaces/$(ws)/invites/$(code);
     }
 
-    // Fiche de l'appelant (à n'appeler qu'après isMember).
+    // Fiche de l'appelant. Sans fiche, get() échoue et refuse la règle : un
+    // exists() avant lui coûterait une lecture de plus par écriture. Ne jamais
+    // nier (`!`) une condition qui passe par ici : l'erreur resterait un refus.
     function myMember(ws) {
       return get(memberPath(ws, request.auth.uid)).data;
     }
 
-    function isMember(ws) {
-      return signedIn() && exists(memberPath(ws, request.auth.uid));
-    }
-
     // Membre non révoqué, que sa période d'intérim soit en cours ou non.
     function isNotRevokedMember(ws) {
-      return isMember(ws) && myMember(ws).status == 'active';
+      return signedIn() && myMember(ws).status == 'active';
     }
 
     // Période d'intérim : début inclus, fin exclue, comparées en
@@ -74,7 +72,7 @@ service cloud.firestore {
       return isNotRevokedMember(ws) && inInterim(myMember(ws));
     }
 
-    // Rôle de l'appelant (à n'appeler qu'après isMember).
+    // Rôle de l'appelant (à n'appeler qu'après isNotRevokedMember).
     function memberRole(ws) {
       return myMember(ws).role;
     }
@@ -280,7 +278,7 @@ service cloud.firestore {
     }
 
     // Livre ouvert à l'appelant : tous pour le Directeur, sinon ceux de sa
-    // liste (à n'appeler qu'après isMember).
+    // liste (à n'appeler qu'après isNotRevokedMember).
     function hasBook(ws, b) {
       return isDirector(ws) || b in myMember(ws).bookIds;
     }
@@ -423,8 +421,9 @@ service cloud.firestore {
     // Lectures de documents (limites : 10 par écriture, 20 par lot). Compte
     // au pire, un même chemin étant relu à chaque écriture du lot et exists,
     // get et getAfter comptant chacun : Directeur, modification avec audit et
-    // photo = opération 7, livre 5, audit 3, photo 5, soit 20, le plafond même.
-    // Ne rien ajouter ici sans retirer une lecture ailleurs.
+    // photo = opération 6, livre 4, audit 2, photo 4, soit 16. Le pire lot doit
+    // rester à 18 au plus (marge de deux) : test/rules/budget.test.js refait ce
+    // compte, car l'émulateur, plus indulgent, ne le prouve pas.
 
     function bookPath(ws, b) {
       return /databases/$(database)/documents/workspaces/$(ws)/books/$(b);
@@ -435,8 +434,11 @@ service cloud.firestore {
     }
 
     // Membre actif (intérimaire dans sa période) à qui ce livre est ouvert.
+    // budget.test.js remplace le marqueur par deux lectures de plus.
     function canRecordIn(ws, b) {
-      return isActiveMember(ws) && hasBook(ws, b);
+      return isActiveMember(ws) && hasBook(ws, b)
+        // MARGE-TEST
+        ;
     }
 
     // Millisecondes UTC, de 1970 à 2099 : toujours lisible par dateFromMs.

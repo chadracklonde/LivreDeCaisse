@@ -294,6 +294,27 @@ describe('2. Utilisateur connecté non membre', () => {
   it('ne peut pas écrire organization', async () => {
     await assertFails(as('stranger').doc(orgPath()).set({ legalName: 'x' }));
   });
+
+  // Sans fiche, le get() de sa propre fiche échoue dans les règles : l'erreur
+  // ne doit ni ouvrir un accès, ni fermer celui qu'une autre branche de `||`
+  // accorde.
+  it('fiche absente : lit la sienne (vide), rien d\'autre ne s\'ouvre', async () => {
+    const db = as('stranger');
+    const own = await assertSucceeds(db.doc(memberPath('stranger')).get());
+    assert.equal(own.exists, false);
+    await assertFails(db.doc(memberPath('stranger')).update({ displayName: 'x' }));
+    await assertFails(db.doc(memberPath('cai')).update({ displayName: 'x' }));
+    await assertFails(db.doc(memberPath('cai')).delete());
+    await assertFails(db.doc(ws()).update({ name: 'x' }));
+    await assertFails(db.collection(`${ws()}/invites`).get());
+    await assertFails(db.doc(invitePath('CODECAISSE')).update({ bookIds: [] }));
+    await assertFails(db.doc(invitePath('CODECAISSE')).delete());
+    for (const name of ['books', 'rates', 'audit']) {
+      await assertFails(db.collection(`${ws()}/${name}`).get());
+      await assertFails(db.doc(`${ws()}/${name}/x`).get());
+      await assertFails(db.doc(`${ws()}/${name}/x`).set({ name: 'x' }));
+    }
+  });
 });
 
 // --- 3. Première installation ---------------------------------------------
@@ -2961,7 +2982,7 @@ describe('13. Opérations', () => {
 
   // L'émulateur ne recompte pas un chemin déjà lu par une autre écriture du
   // lot : ces deux tests montrent que les lots passent ici, pas le compte
-  // au pire (20) expliqué dans firestore.rules.
+  // au pire (16) expliqué dans firestore.rules et vérifié par budget.test.js.
   it('Directeur, photo seule, lastOpId déjà sur cette opération', async () => {
     await testEnv.withSecurityRulesDisabled((ctx) =>
       ctx.firestore().doc(bookPath('b3')).update({ lastOpId: 'opPhoto' }),
