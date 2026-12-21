@@ -51,7 +51,7 @@ class BooksPage extends StatefulWidget {
 class _BooksPageState extends State<BooksPage> {
   late Stream<Loaded<List<Book>>> _books;
   late Stream<Loaded<ExchangeRate?>> _rate;
-  Currency _display = Currency.usd;
+  Currency _display = Currency.cdf;
   bool _showArchived = false;
 
   bool get _isDirector => widget.me.role == Role.directeur;
@@ -82,7 +82,7 @@ class _BooksPageState extends State<BooksPage> {
         setState(() => _display = c.first);
       }
     } catch (_) {
-      // Préférence illisible : on garde les dollars.
+      // Préférence illisible : on garde les francs.
     }
   }
 

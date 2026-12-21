@@ -25,7 +25,6 @@ const _msgAmountRequired = 'Saisissez le montant.';
 const _msgAmountZero = 'Le montant doit être supérieur à zéro.';
 const _msgAmountDecimals = 'Deux décimales au maximum.';
 const _msgAmountInvalid = 'Montant invalide. Exemple : 1 250,50.';
-const _msgCurrencyRequired = 'Choisissez la devise.';
 const _msgCategoryRequired = 'Choisissez une catégorie.';
 const _msgDateTooLate = 'La date ne peut pas dépasser demain.';
 const _msgPickFailed = "Impossible d'ouvrir cette image.";
@@ -349,7 +348,7 @@ class _OperationFormState extends State<_OperationForm> {
 
   /// Aucune devise par défaut : des francs saisis en dollars fausseraient la
   /// caisse.
-  late Currency? _currency = widget.existing?.currency;
+  late Currency _currency = widget.existing?.currency ?? Currency.cdf;
   late String? _category =
       categories.any((c) => c.id == widget.existing?.categoryId)
       ? widget.existing!.categoryId
@@ -476,8 +475,8 @@ class _OperationFormState extends State<_OperationForm> {
     _close(
       _Draft(
         title: _title.text.trim(),
-        currency: _currency!,
-        amountCents: parseAmount(_amount.text, _currency!)!,
+        currency: _currency,
+        amountCents: parseAmount(_amount.text, _currency)!,
         date: _date,
         categoryId: _category!,
         note: _note.text.trim(),
@@ -586,7 +585,7 @@ class _OperationFormState extends State<_OperationForm> {
           decoration: InputDecoration(
             labelText: 'Montant',
             hintText: '1 250,50',
-            suffixText: _currency?.symbol,
+            suffixText: _currency.symbol,
             errorMaxLines: 3,
           ),
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -596,7 +595,6 @@ class _OperationFormState extends State<_OperationForm> {
         const SizedBox(height: 8),
         FormField<Currency>(
           initialValue: _currency,
-          validator: (c) => c == null ? _msgCurrencyRequired : null,
           builder: (field) => Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -616,16 +614,13 @@ class _OperationFormState extends State<_OperationForm> {
                           selected: _currency == c,
                           onSelected: (_) {
                             setState(() => _currency = c);
-                            field
-                              ..didChange(c)
-                              ..validate(); // efface l'erreur
+                            field.didChange(c);
                           },
                         ),
                       ),
                     ),
                 ],
               ),
-              if (field.errorText case final error?) _ErrorText(error),
             ],
           ),
         ),

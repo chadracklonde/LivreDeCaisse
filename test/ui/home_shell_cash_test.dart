@@ -613,7 +613,7 @@ void main() {
     await tester.tap(find.byKey(const Key('rate-save')));
     await tester.pumpAndSettle();
     expect(textOf(tester, 'rate-badge-text'), '1 USD = 2 800 FC');
-    expect(textOf(tester, 'consolidated-total'), '0,00 \$');
+    expect(textOf(tester, 'consolidated-total'), '0 FC');
 
     // … et ouvre le livre au caissier.
     await go(tester, 'Équipe');
@@ -665,10 +665,10 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(textOf(tester, 'consolidated-total'), '500,00 \$');
-    await tester.tap(find.byKey(const Key('currency-cdf')));
-    await tester.pumpAndSettle();
     expect(textOf(tester, 'consolidated-total'), '1 400 000 FC');
+    await tester.tap(find.byKey(const Key('currency-usd')));
+    await tester.pumpAndSettle();
+    expect(textOf(tester, 'consolidated-total'), '500,00 \$');
 
     // Le journal garde les trois actions du Directeur.
     await go(tester, 'Journal');

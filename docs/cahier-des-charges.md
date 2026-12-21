@@ -72,6 +72,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 ### 4.3 Taux de change
 - Taux du jour CDF/USD, avec **historique** (qui, quand, note).
 - Le taux utilisé est **figé sur chaque opération** ; les soldes se consolident dans la devise d'affichage.
+- **Le franc congolais (CDF) est la devise par défaut** (affichage des totaux consolidés comme saisie), l'USD restant un choix en un geste ; le choix de l'utilisateur est mémorisé.
 
 ### 4.4 Livres de caisse (plusieurs)
 - **Plusieurs livres de caisse** dans la même radio, comme Cashbook : par exemple « Caisse principale », « Studio », « Publicité », « Projet X ». Chaque livre a **ses propres opérations**, son solde en USD et en CDF, sa couleur ; création, modification, archivage.
@@ -82,7 +83,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - **Rapports** par livre ou consolidés (voir 4.13). Clôture, budgets et récurrences se font **par livre**.
 
 ### 4.5 Opérations
-- Entrée ou sortie, titre, montant dans la devise d'origine, date, note.
+- Entrée ou sortie, titre, montant dans la devise d'origine, date, note. **Le franc congolais (CDF) est préchoisi à la saisie** ; l'USD se choisit d'un geste ; la modification garde la devise de l'opération.
 - **12 catégories** : Loyer & Locaux, Stock & Achats, Transport & Logistique, Restauration & Mission, Santé & Social, Équipement & Divers, Fournitures, Factures & Taxes, Ventes & Recettes, Prestations, Apport/Financement, Autre. Ces catégories sont à adapter à la radio. **[À DÉCIDER]**
 - **Photo de pièce justificative** jointe, avec visionneuse.
 - Modification et suppression, avec contrôle des droits.

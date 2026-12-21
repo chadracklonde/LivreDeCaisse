@@ -222,20 +222,6 @@ class _BookFormDialogState extends State<_BookFormDialog> {
                 if (!_editing) ...[
                   const SizedBox(height: 16),
                   TextFormField(
-                    key: const Key('opening-usd'),
-                    controller: _usd,
-                    decoration: const InputDecoration(
-                      labelText: "Solde d'ouverture en dollars (\$)",
-                      hintText: '0,00',
-                    ),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    textInputAction: TextInputAction.next,
-                    validator: (v) => _validateAmount(v, Currency.usd),
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
                     key: const Key('opening-cdf'),
                     controller: _cdf,
                     decoration: const InputDecoration(
@@ -245,7 +231,21 @@ class _BookFormDialogState extends State<_BookFormDialog> {
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
+                    textInputAction: TextInputAction.next,
                     validator: (v) => _validateAmount(v, Currency.cdf),
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    key: const Key('opening-usd'),
+                    controller: _usd,
+                    decoration: const InputDecoration(
+                      labelText: "Solde d'ouverture en dollars (\$)",
+                      hintText: '0,00',
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    validator: (v) => _validateAmount(v, Currency.usd),
                   ),
                   const SizedBox(height: 4),
                   Text(

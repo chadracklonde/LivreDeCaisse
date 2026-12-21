@@ -221,6 +221,7 @@ void main() {
   testWidgets('consolidé : somme des seuls livres affichés, taux appliqué', (
     tester,
   ) async {
+    SharedPreferences.setMockInitialValues({'displayCurrency': 'USD'});
     await setRate();
     await pumpPage(tester, _dir);
     // b1 + b2 (b3 archivé exclu) : 17777 USD-cents + 280000 CDF-cents.
@@ -253,6 +254,7 @@ void main() {
   testWidgets('afficher les archivés les inclut dans le consolidé', (
     tester,
   ) async {
+    SharedPreferences.setMockInitialValues({'displayCurrency': 'USD'});
     await setRate();
     await pumpPage(tester, _dir);
     await tester.tap(find.byKey(const Key('show-archived')));
@@ -289,6 +291,35 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await pumpPage(tester, _dir);
     expect(total(tester, 'consolidated-total'), formatMoney(cdf, Currency.cdf));
+  });
+
+  testWidgets('devise d\'affichage : CDF par défaut sans préférence', (
+    tester,
+  ) async {
+    await setRate();
+    await pumpPage(tester, _dir);
+    final cdf = consolidateCents(
+      usdCents: 17777,
+      cdfCents: 280000,
+      into: Currency.cdf,
+      rateX100: 280000,
+    );
+    expect(total(tester, 'consolidated-total'), formatMoney(cdf, Currency.cdf));
+  });
+
+  testWidgets('devise d\'affichage : la préférence USD mémorisée l\'emporte', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({'displayCurrency': 'USD'});
+    await setRate();
+    await pumpPage(tester, _dir);
+    final usd = consolidateCents(
+      usdCents: 17777,
+      cdfCents: 280000,
+      into: Currency.usd,
+      rateX100: 280000,
+    );
+    expect(total(tester, 'consolidated-total'), formatMoney(usd, Currency.usd));
   });
 
   testWidgets('sans taux : devises séparées et « Taux du jour non fixé »', (

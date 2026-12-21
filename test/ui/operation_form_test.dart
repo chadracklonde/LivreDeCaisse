@@ -218,7 +218,7 @@ void main() {
     expect(k('op-save'), findsOneWidget);
   });
 
-  testWidgets('devise : aucune par défaut, choix obligatoire', (tester) async {
+  testWidgets('devise : le franc congolais est préchoisi', (tester) async {
     await openForm(tester);
     bool selected(String c) => tester
         .widget<ChoiceChip>(
@@ -228,19 +228,24 @@ void main() {
           ),
         )
         .selected;
+    expect(selected('cdf'), isTrue);
     expect(selected('usd'), isFalse);
-    expect(selected('cdf'), isFalse);
     await tester.enterText(k('op-title'), 'Vente');
     await tester.enterText(k('op-amount'), '10');
     await chooseCategory(tester, 'Ventes & Recettes');
     await tapKey(tester, 'op-save');
-    expect(find.text('Choisissez la devise.'), findsOneWidget);
-    expect(ops.records, isEmpty);
-    await tapKey(tester, 'op-currency-cdf');
     expect(find.text('Choisissez la devise.'), findsNothing);
-    expect(selected('cdf'), isTrue);
-    await tapKey(tester, 'op-save');
     expect(ops.records.single.op[#currency], Currency.cdf);
+  });
+
+  testWidgets('devise : toucher USD enregistre en dollars', (tester) async {
+    await openForm(tester);
+    await tester.enterText(k('op-title'), 'Vente');
+    await tester.enterText(k('op-amount'), '10');
+    await chooseCategory(tester, 'Ventes & Recettes');
+    await tapKey(tester, 'op-currency-usd');
+    await tapKey(tester, 'op-save');
+    expect(ops.records.single.op[#currency], Currency.usd);
   });
 
   testWidgets('modification : la devise est gardée', (tester) async {
