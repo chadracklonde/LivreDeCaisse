@@ -79,7 +79,7 @@
   - `int consolidateCents({required int usdCents, required int cdfCents, required Currency into, required int rateX100})`.
   - Constantes `maxAmountCents = 100000000000`, `maxRateX100 = 10000000`.
 
-- [ ] **Step 1: Écrire les tests.** Conversion : `convertCents(1000, from: usd, to: cdf, rateX100: 280000) == 2800000` ; l'inverse `convertCents(2800000, from: cdf, to: usd, rateX100: 280000) == 1000` ; même devise → inchangé ; arrondi à la moitié supérieure (`convertCents(1, from: cdf, to: usd, rateX100: 280000)` vaut `0`, `convertCents(140, from: cdf, to: usd, rateX100: 280000)` vaut `1`) ; un montant `maxAmountCents` en USD avec `maxRateX100` ne déborde pas (résultat exact `100000000000 * 10000000 ~/ 100`) ; montant négatif converti avec le même arrondi que son opposé, au signe près. `parseAmount` : `'1250,50'`, `'1 250.5'`, `'1250'`, `' 7 '` donnent `125050`, `125050`, `125000`, `700` ; `''`, `'0'`, `'-5'`, `'1,234'` (trois décimales), `'abc'`, `'1,2,3'`, un montant supérieur à `maxAmountCents` donnent `null`. `formatMoney(125050, usd)` et `formatMoney(280000000, cdf)` : en remplaçant toute espace (y compris insécable) par un espace simple, `'1 250,50 $'` et `'2 800 000 FC'` (le CDF s'affiche sans décimales quand elles sont nulles, avec `,50` sinon). `consolidateCents(usdCents: 1000, cdfCents: 2800000, into: usd, rateX100: 280000) == 2000`, et la même chose `into: cdf` donne `5600000`.
+- [ ] **Step 1: Écrire les tests.** Conversion : `convertCents(1000, from: usd, to: cdf, rateX100: 280000) == 2800000` ; l'inverse `convertCents(2800000, from: cdf, to: usd, rateX100: 280000) == 1000` ; même devise → inchangé ; arrondi à la moitié supérieure (`convertCents(1399, from: cdf, to: usd, rateX100: 280000)` vaut `0`, `convertCents(1400, from: cdf, to: usd, rateX100: 280000)` vaut `1`, et `convertCents(-1400, …)` vaut `-1`) ; un montant `maxAmountCents` en USD avec `maxRateX100` ne déborde pas (résultat exact `100000000000 * 10000000 ~/ 100`) ; montant négatif converti avec le même arrondi que son opposé, au signe près. `parseAmount` : `'1250,50'`, `'1 250.5'`, `'1250'`, `' 7 '` donnent `125050`, `125050`, `125000`, `700` ; `''`, `'0'`, `'-5'`, `'1,234'` (trois décimales), `'abc'`, `'1,2,3'`, un montant supérieur à `maxAmountCents` donnent `null`. `formatMoney(125050, usd)` et `formatMoney(280000000, cdf)` : en remplaçant toute espace (y compris insécable) par un espace simple, `'1 250,50 $'` et `'2 800 000 FC'` (le CDF s'affiche sans décimales quand elles sont nulles, avec `,50` sinon). `consolidateCents(usdCents: 1000, cdfCents: 2800000, into: usd, rateX100: 280000) == 2000`, et la même chose `into: cdf` donne `5600000`.
 - [ ] **Step 2: Lancer** `flutter test test/domain/money_test.dart` ; attendu : échec (fichier absent).
 - [ ] **Step 3: Implémenter `lib/domain/money.dart`** avec les signatures ci-dessus. `convertCents` passe par `BigInt` (exact sur le web) ; `formatMoney` s'appuie sur `intl` (`NumberFormat` en locale `fr`).
 - [ ] **Step 4: Lancer** le test ; attendu : tous passent.
@@ -107,7 +107,7 @@
 
 - [ ] **Step 1: Écrire les tests.** `Book` : aller-retour `toCreateMap` / `fromMap` ; à la création `balance == opening` dans les deux devises. `Operation` : `effectCents` d'une entrée de 500 USD vaut `500` en USD et `0` en CDF ; d'une sortie de 300 CDF vaut `-300` en CDF ; une opération `deleted` vaut `0` partout ; aller-retour `toMap` / `fromMap`, y compris `kind` sur `'in'`/`'out'` et `date` en millisecondes UTC. `monthRange(2026, 12)` : `from` = `DateTime(2026, 12, 1)`, `to` = `DateTime(2027, 1, 1)` (décembre passe bien à janvier). `categories` : exactement 12, identifiants uniques, `categoryById('autre').labelFr == 'Autre'`, identifiant inconnu → `ArgumentError`. `AuditEntry.fromMap` lit `role`, `action` et un `at` absent (`null`, écriture hors ligne pas encore synchronisée).
 - [ ] **Step 2: Lancer** `flutter test test/domain` ; attendu : échec.
-- [ ] **Step 3: Implémenter** les cinq fichiers. Les clés des documents sont exactement celles du tableau « Documents » de la tâche 3 (les deux tâches s'appuient dessus).
+- [ ] **Step 3: Implémenter** les cinq fichiers. Les clés des documents sont exactement celles des tableaux « Documents » : livres, taux et audit dans la tâche 3, opérations dans la tâche 4.
 - [ ] **Step 4: Lancer** le test ; attendu : tout passe.
 - [ ] **Step 5: Commit** `Ajoute le domaine des livres, opérations, taux et audit`.
 
@@ -293,12 +293,12 @@
 ### Task 11: Accès par livre, dans l'équipe
 
 **Files:**
-- Modify: `lib/ui/team_page.dart`
+- Modify: `lib/ui/team_page.dart`, `lib/ui/home_shell.dart`, `lib/ui/app_root.dart`, `lib/app.dart`, `lib/main.dart`, et les tests existants qui construisent `AppServices` ou `HomeShell`
 - Test: `test/ui/team_books_test.dart`
 
 **Interfaces:**
 - Consumes : `BookRepository.setAccess` et `watchBooks` (tâche 5), `Permission.manageTeam`.
-- Produces : une action « Livres » sur chaque membre non-Directeur de `TeamPage`, qui ouvre une feuille avec une case par livre non archivé, un bouton « Reprendre les livres de… » (liste des autres membres non révoqués) et « Enregistrer ». `TeamPage` reçoit un paramètre `BookRepository books`.
+- Produces : une action « Livres » sur chaque membre non-Directeur de `TeamPage`, qui ouvre une feuille avec une case par livre non archivé, un bouton « Reprendre les livres de… » (liste des autres membres non révoqués) et « Enregistrer ». `TeamPage` reçoit un paramètre `BookRepository books`. **Câblage commun fait ici** pour que l'application compile : `AppServices` et `HomeShell` reçoivent `final CashServices cash`, `main.dart` construit `CashServices.fromFirestore(db)`, `app_root.dart` le transmet, `HomeShell` passe `cash.books` à `TeamPage` ; les doublures de test utilisent un `FakeFirebaseFirestore`.
 
 - [ ] **Step 1: Écrire les tests.** L'action n'existe pas pour le Directeur ; cocher deux livres puis enregistrer appelle `setAccess` avec ces deux identifiants ; « Reprendre les livres de… » coche exactement les livres de l'autre membre ; les livres archivés ne sont pas proposés mais ceux déjà accordés et archivés restent listés (grisés) ; la feuille indique le nombre de livres accordés sur la ligne du membre ; un caissier sans aucun livre est signalé « Aucun livre ».
 - [ ] **Step 2: Lancer** ; attendu : échec.
@@ -329,17 +329,17 @@
 ### Task 13: Assemblage et navigation par droits
 
 **Files:**
-- Modify: `lib/app.dart`, `lib/main.dart`, `lib/ui/app_root.dart`, `lib/ui/home_shell.dart`
-- Modify (tests existants) : `test/app_test.dart` et tout test qui construit `AppServices` ou `HomeShell`
+- Modify: `lib/ui/home_shell.dart`
 - Test: `test/ui/home_shell_cash_test.dart`
 
 **Interfaces:**
 - Consumes : tout ce qui précède.
-- Produces : `AppServices` reçoit `final CashServices cash` ; `HomeShell` reçoit `final CashServices cash` ; destinations : **Accueil** = `BooksPage` (remplace `_HomePlaceholder`) avec `RateBadge` et ouverture de `BookPage`, **Journal** (droit `viewAudit`), en plus d'Équipe et du Profil de la radio déjà présents.
+- Consumes aussi : le câblage `cash` de la tâche 11.
+- Produces : destinations : **Accueil** = `BooksPage` (remplace `_HomePlaceholder`) avec `RateBadge` et ouverture de `BookPage`, **Journal** (droit `viewAudit`), en plus d'Équipe et du Profil de la radio déjà présents.
 
 - [ ] **Step 1: Écrire les tests** reprenant le tableau des droits du cahier §3 : le Directeur voit Accueil, Équipe, Profil, Journal ; le Chargé voit Accueil, Profil, Journal ; le Caissier et l'intérimaire dans sa période ne voient qu'Accueil (donc pas de barre de navigation) ; l'intérimaire hors période voit l'accueil en lecture seule, sans boutons de saisie ; un membre révoqué pendant l'affichage retombe sur l'écran du plan 1. Un parcours complet avec les doublures : le Directeur crée un livre, fixe le taux, ouvre le livre au caissier ; le caissier enregistre une entrée de 500 USD ; le solde du livre et le consolidé du Directeur affichent 500 USD.
 - [ ] **Step 2: Lancer** ; attendu : échec.
-- [ ] **Step 3: Brancher** : `main.dart` construit `CashServices.fromFirestore(db)` ; `app_root.dart` et `home_shell.dart` le transmettent.
+- [ ] **Step 3: Brancher** les destinations dans `home_shell.dart`.
 - [ ] **Step 4: Lancer** `dart format`, `flutter analyze`, `flutter test`, puis la suite d'émulateur ; attendu : tout passe, aucun message d'analyse.
 - [ ] **Step 5: Commit** `Branche la caisse dans l'application et la navigation par droits`.
 
