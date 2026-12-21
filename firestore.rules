@@ -10,6 +10,8 @@ rules_version = '2';
 //   - invitation : workspaces/{ws}/invites/{code} (Directeur)
 //   - adhésion : lot {members/{uid} (avec inviteCode), invites/{code} -> used}
 //   - livre et taux : lot {books/{b} ou rates/{id}, audit/{id} créé avec}
+//   - opération : lot {books/{b}/operations/{op}, books/{b} (solde)}, plus
+//     audit/{id} à la modification et books/{b}/attachments/{op} s'il y a photo
 //
 // Données : rôles 'directeur' | 'chargeFinances' | 'caissier' |
 // 'caissierInterim' ; statuts 'active' | 'revoked' ; interimFrom et
@@ -408,6 +410,168 @@ service cloud.firestore {
         && d.detail.size() <= 300;
     }
 
+    // --------------------------------------------- Opérations et soldes
+    //
+    // Le solde vit sur le livre et bouge dans le même lot que l'opération.
+    // Les deux documents se tiennent l'un l'autre :
+    //   - l'opération exige que le livre d'après le lot (getAfter) vaille celui
+    //     d'avant plus son effet exact, et qu'il la nomme dans lastOpId ; deux
+    //     opérations ne peuvent donc pas partager une mise à jour du livre ;
+    //   - le livre exige que l'opération nommée par lastOpId ait avancé d'une
+    //     révision dans ce lot, donc qu'elle ait passé ses propres règles.
+    //
+    // Lectures de documents (limites : 10 par écriture, 20 par lot). Au pire
+    // (Directeur, modification avec audit et photo, sans compter de cache entre
+    // les écritures) : opération 7, livre 5, audit 3, photo 5, soit 20. Ne pas
+    // en ajouter sans en retirer.
+
+    function bookPath(ws, b) {
+      return /databases/$(database)/documents/workspaces/$(ws)/books/$(b);
+    }
+
+    function opPath(ws, b, op) {
+      return /databases/$(database)/documents/workspaces/$(ws)/books/$(b)/operations/$(op);
+    }
+
+    // Membre actif (intérimaire dans sa période) à qui ce livre est ouvert.
+    function canRecordIn(ws, b) {
+      return isActiveMember(ws) && hasBook(ws, b);
+    }
+
+    function opKeys() {
+      return ['kind', 'title', 'currency', 'amountCents', 'rateX100', 'date',
+              'categoryId', 'note', 'status', 'createdByUid', 'createdByName',
+              'createdAt', 'createdAsInterim', 'updatedAt', 'lastAuditId',
+              'hasAttachment', 'rev'];
+    }
+
+    // Forme d'une opération (Operation.toMap). Les identifiants de catégorie
+    // sont ceux de lib/domain/categories.dart (test/rules_parity_test.dart).
+    // Le taux est borné, pas comparé au dernier taux fixé : une règle ne peut
+    // pas interroger la collection rates.
+    function isOperationShape(d) {
+      return d.keys().hasAll(opKeys())
+        && d.keys().hasOnly(opKeys())
+        && d.kind in ['in', 'out']
+        && d.title is string
+        && d.title.size() > 0
+        && d.title.size() <= 120
+        && d.currency in ['USD', 'CDF']
+        && d.amountCents is int
+        && d.amountCents >= 1
+        && d.amountCents <= 100000000000
+        && d.rateX100 is int
+        && d.rateX100 >= 1
+        && d.rateX100 <= 10000000
+        && d.date is int
+        && d.categoryId in ['loyerLocaux', 'stockAchats', 'transportLogistique',
+                            'restaurationMission', 'santeSocial',
+                            'equipementDivers', 'fournitures', 'facturesTaxes',
+                            'ventesRecettes', 'prestations',
+                            'apportFinancement', 'autre']
+        && d.note is string
+        && d.note.size() <= 500
+        && d.status in ['active', 'deleted']
+        && isDisplayName(d.createdByName)
+        && d.createdAt is int
+        && d.hasAttachment is bool
+        && d.rev is int;
+    }
+
+    // Montant signé dans la devise `currency` ; 0 pour l'autre devise ou pour
+    // une opération supprimée (Operation.effectCents).
+    function opEffect(d, currency) {
+      return d.status == 'deleted' || d.currency != currency
+        ? 0
+        : (d.kind == 'in' ? d.amountCents : 0 - d.amountCents);
+    }
+
+    // Livre non archivé, dont les deux soldes bougent exactement de `usd` et
+    // `cdf` dans ce lot, et qui nomme cette opération.
+    function bookMovedBy(ws, b, op, usd, cdf) {
+      let before = get(bookPath(ws, b)).data;
+      let after = getAfter(bookPath(ws, b)).data;
+      return before.archived == false
+        && after.lastOpId == op
+        && after.balanceUsdCents == before.balanceUsdCents + usd
+        && after.balanceCdfCents == before.balanceCdfCents + cdf;
+    }
+
+    function isOperationCreate(ws, b, op) {
+      let d = request.resource.data;
+      return canRecordIn(ws, b)
+        && isOperationShape(d)
+        && d.createdByUid == request.auth.uid
+        && d.createdAsInterim == (memberRole(ws) == 'caissierInterim')
+        && d.status == 'active'
+        && d.rev == 1
+        && d.updatedAt == null
+        && d.lastAuditId == null
+        && bookMovedBy(ws, b, op, opEffect(d, 'USD'), opEffect(d, 'CDF'));
+    }
+
+    // Modification ou suppression logique, toujours tracée. L'audit doit viser
+    // ce livre aussi : un identifiant d'opération n'est unique que dans son
+    // livre. Une opération supprimée ne change plus.
+    function isOperationEdit(ws, b, op) {
+      let d = request.resource.data;
+      let old = resource.data;
+      return isFinanceManager(ws)
+        && hasBook(ws, b)
+        && old.status == 'active'
+        && isOperationShape(d)
+        && !d.diff(old).affectedKeys().hasAny(
+             ['createdByUid', 'createdByName', 'createdAt', 'createdAsInterim'])
+        && d.rev == old.rev + 1
+        && d.updatedAt is int
+        && auditCreatedWith(ws, d.lastAuditId, op)
+        && auditActionIs(ws, d.lastAuditId,
+             d.status == 'deleted' ? 'operationDeleted' : 'operationEdited')
+        && getAfter(auditPath(ws, d.lastAuditId)).data.bookId == b
+        && bookMovedBy(ws, b, op,
+             opEffect(d, 'USD') - opEffect(old, 'USD'),
+             opEffect(d, 'CDF') - opEffect(old, 'CDF'));
+    }
+
+    // L'opération est écrite par ce lot même : créée (révision 1, absente
+    // avant), ou avancée d'une révision. Vrai seulement si elle a passé
+    // isOperationCreate ou isOperationEdit. Deux lectures dans chaque cas.
+    function opWrittenWith(ws, b, op) {
+      let rev = getAfter(opPath(ws, b, op)).data.rev;
+      return rev == 1
+        ? !exists(opPath(ws, b, op))
+        : rev == get(opPath(ws, b, op)).data.rev + 1;
+    }
+
+    // Mouvement du solde : rien d'autre ne change sur le livre. Le montant
+    // exact est vérifié par l'opération que nomme lastOpId.
+    function isBalanceMove(ws, b) {
+      let d = request.resource.data;
+      return canRecordIn(ws, b)
+        && resource.data.archived == false
+        && d.diff(resource.data).affectedKeys()
+             .hasOnly(['balanceUsdCents', 'balanceCdfCents', 'lastOpId'])
+        && d.balanceUsdCents is int
+        && d.balanceCdfCents is int
+        && d.lastOpId is string
+        && opWrittenWith(ws, b, d.lastOpId);
+    }
+
+    // Photo : seulement avec l'écriture de son opération (qui vérifie déjà
+    // que le livre n'est pas archivé), encore active et marquée hasAttachment.
+    function isPhotoWrite(ws, b, op) {
+      let d = request.resource.data;
+      return canRecordIn(ws, b)
+        && d.keys().hasAll(['bytes', 'contentType'])
+        && d.keys().hasOnly(['bytes', 'contentType'])
+        && d.bytes is bytes
+        && d.bytes.size() <= 256000
+        && d.contentType == 'image/jpeg'
+        && opWrittenWith(ws, b, op)
+        && getAfter(opPath(ws, b, op)).data.status == 'active'
+        && getAfter(opPath(ws, b, op)).data.hasAttachment == true;
+    }
+
     // -------------------------------------------------------------- Chemins
 
     // Lisible par tout utilisateur connecté (identifiant de l'espace) ;
@@ -473,8 +637,24 @@ service cloud.firestore {
         allow get: if canReadBook(ws, b);
         allow list: if isDirector(ws);
         allow create: if isBookCreate(ws, b);
-        allow update: if isBookEdit(ws, b);
+        allow update: if isBookEdit(ws, b) || isBalanceMove(ws, b);
         allow delete: if false;
+
+        // Jamais de suppression physique : status passe à 'deleted'.
+        match /operations/{op} {
+          allow read: if canReadBook(ws, b);
+          allow create: if isOperationCreate(ws, b, op);
+          allow update: if isOperationEdit(ws, b, op);
+          allow delete: if false;
+        }
+
+        // Pièce justificative, au même identifiant que son opération.
+        match /attachments/{op} {
+          allow read: if canReadBook(ws, b);
+          allow create: if isPhotoWrite(ws, b, op);
+          allow update: if isFinanceManager(ws) && isPhotoWrite(ws, b, op);
+          allow delete: if false;
+        }
       }
 
       // Historique des taux : on ajoute, on ne corrige ni n'efface.

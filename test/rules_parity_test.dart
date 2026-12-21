@@ -1,0 +1,125 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:livre_de_caisse/domain/audit_entry.dart';
+import 'package:livre_de_caisse/domain/book.dart';
+import 'package:livre_de_caisse/domain/categories.dart';
+import 'package:livre_de_caisse/domain/money.dart';
+import 'package:livre_de_caisse/domain/operation.dart';
+
+/// Les règles Firestore recopient des listes du domaine Dart : ce test échoue
+/// dès que l'une change sans l'autre. Les commentaires des règles sont ôtés
+/// pour qu'un nom cité en commentaire ne compte pas.
+final String _rules = File('firestore.rules')
+    .readAsLinesSync()
+    .where((line) => !line.trimLeft().startsWith('//'))
+    .join('\n');
+
+/// Corps de la fonction [name] des règles.
+String _body(String name) {
+  final match = RegExp(
+    'function $name\\([^)]*\\) \\{(.*?)\\n    \\}',
+    dotAll: true,
+  ).firstMatch(_rules);
+  if (match == null) fail('Fonction $name absente de firestore.rules');
+  return match.group(1)!;
+}
+
+/// Chaînes entre apostrophes de [source].
+Set<String> _strings(String source) => {
+  for (final m in RegExp("'([^']*)'").allMatches(source)) m.group(1)!,
+};
+
+/// Valeurs de toutes les listes `<field> in [...]` de la fonction [function].
+Set<String> _allowed(String function, String field) => {
+  for (final m in RegExp(
+    '${RegExp.escape(field)} in \\[([^\\]]*)\\]',
+  ).allMatches(_body(function)))
+    ..._strings(m.group(1)!),
+};
+
+void main() {
+  test('les 12 catégories sont celles des règles', () {
+    expect(categories, hasLength(12));
+    expect(_allowed('isOperationShape', 'd.categoryId'), {
+      for (final c in categories) c.id,
+    });
+  });
+
+  test('les 4 types de livre sont ceux des règles', () {
+    expect(BookType.values, hasLength(4));
+    expect(_allowed('isNewBookShape', 'd.type'), {
+      for (final t in BookType.values) t.name,
+    });
+  });
+
+  test('les 6 actions d\'audit sont celles des règles', () {
+    expect(AuditAction.values, hasLength(6));
+    expect(_allowed('isAuditCreate', 'd.action'), {
+      for (final a in AuditAction.values) a.name,
+    });
+  });
+
+  test('sens, devises et états d\'une opération sont ceux des règles', () {
+    expect(_allowed('isOperationShape', 'd.kind'), {
+      for (final k in OpKind.values) k.code,
+    });
+    expect(_allowed('isOperationShape', 'd.currency'), {
+      for (final c in Currency.values) c.code,
+    });
+    expect(_allowed('isOperationShape', 'd.status'), {
+      for (final s in OpStatus.values) s.name,
+    });
+  });
+
+  test('les plafonds de montant et de taux sont ceux des règles', () {
+    final shape = _body('isOperationShape');
+    expect(shape, contains('d.amountCents <= $maxAmountCents\n'));
+    expect(shape, contains('d.rateX100 <= $maxRateX100\n'));
+  });
+
+  test('Operation.toMap a exactement les clés des règles', () {
+    final day = DateTime(2026, 12, 21);
+    final operation = Operation(
+      id: 'op',
+      bookId: 'b',
+      kind: OpKind.entree,
+      title: 'Vente',
+      currency: Currency.usd,
+      amountCents: 500,
+      rateX100: 284550,
+      date: day,
+      categoryId: categories.first.id,
+      note: '',
+      status: OpStatus.active,
+      createdByUid: 'uid',
+      createdByName: 'Nom',
+      createdAt: day,
+      createdAsInterim: false,
+      updatedAt: null,
+      lastAuditId: null,
+      hasAttachment: false,
+      rev: 1,
+    );
+    expect(operation.toMap().keys.toSet(), _strings(_body('opKeys')));
+  });
+
+  test('Book.toCreateMap a exactement les clés des règles', () {
+    final book = Book(
+      id: 'b',
+      name: 'Caisse',
+      type: BookType.caisseEspeces,
+      color: 0,
+      archived: false,
+      openingUsdCents: 0,
+      openingCdfCents: 0,
+      balanceUsdCents: 0,
+      balanceCdfCents: 0,
+      createdAt: DateTime(2026, 12, 21),
+    );
+    expect(
+      book.toCreateMap(lastAuditId: 'a').keys.toSet(),
+      _strings(_body('bookKeys')),
+    );
+  });
+}

@@ -15,6 +15,7 @@
 // de la tâche 3 (Member.interimActiveAt) ; la règle utilise la même
 // comparaison (>= début, < fin).
 
+const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { describe, it, before, after, beforeEach } = require('node:test');
@@ -1467,43 +1468,64 @@ describe('11. Équipe : écritures du dépôt et invitations en attente', () => 
   });
 });
 
+// --- 12 et 13. Aides communes ---------------------------------------------
+
+const serverNow = () => firebase.firestore.FieldValue.serverTimestamp();
+const bookPath = (id) => `${ws()}/books/${id}`;
+const ratePath = (id) => `${ws()}/rates/${id}`;
+const auditPath = (id) => `${ws()}/audit/${id}`;
+
+const ROLES = {
+  dir: 'directeur',
+  fin: 'chargeFinances',
+  cai: 'caissier',
+  cai2: 'caissier',
+  rev: 'caissier',
+  intIn: 'caissierInterim',
+  intPast: 'caissierInterim',
+};
+const EVERYONE = Object.keys(ROLES);
+
+/** Même forme que Book.toCreateMap() en Dart. */
+const book = (over = {}) => ({
+  name: 'Caisse principale',
+  type: 'caisseEspeces',
+  color: 0xff112233,
+  archived: false,
+  openingUsdCents: 1000,
+  openingCdfCents: 500,
+  balanceUsdCents: 1000,
+  balanceCdfCents: 500,
+  createdAt: 1700000000000,
+  lastAuditId: 'aNew',
+  ...over,
+});
+
+const audit = (uid, over = {}) => ({
+  at: serverNow(),
+  uid,
+  name: 'Nom',
+  role: ROLES[uid],
+  asInterim: ROLES[uid] === 'caissierInterim',
+  action: 'bookCreated',
+  bookId: 'bNew',
+  targetId: 'bNew',
+  detail: '',
+  ...over,
+});
+
+const without = (data, key) => {
+  const copy = { ...data };
+  delete copy[key];
+  return copy;
+};
+
 // --- 12. Livres, taux, audit ------------------------------------------------
 //
 // Chaque refus ne change qu'une chose par rapport à un lot de base accepté
 // (premier test de chaque groupe).
 
 describe('12. Livres, taux, audit', () => {
-  const serverNow = () => firebase.firestore.FieldValue.serverTimestamp();
-  const bookPath = (id) => `${ws()}/books/${id}`;
-  const ratePath = (id) => `${ws()}/rates/${id}`;
-  const auditPath = (id) => `${ws()}/audit/${id}`;
-
-  const ROLES = {
-    dir: 'directeur',
-    fin: 'chargeFinances',
-    cai: 'caissier',
-    cai2: 'caissier',
-    rev: 'caissier',
-    intIn: 'caissierInterim',
-    intPast: 'caissierInterim',
-  };
-  const EVERYONE = Object.keys(ROLES);
-
-  /** Même forme que Book.toCreateMap() en Dart. */
-  const book = (over = {}) => ({
-    name: 'Caisse principale',
-    type: 'caisseEspeces',
-    color: 0xff112233,
-    archived: false,
-    openingUsdCents: 1000,
-    openingCdfCents: 500,
-    balanceUsdCents: 1000,
-    balanceCdfCents: 500,
-    createdAt: 1700000000000,
-    lastAuditId: 'aNew',
-    ...over,
-  });
-
   const rate = (uid, over = {}) => ({
     at: serverNow(),
     rateX100: 284550,
@@ -1513,25 +1535,6 @@ describe('12. Livres, taux, audit', () => {
     lastAuditId: 'aNew',
     ...over,
   });
-
-  const audit = (uid, over = {}) => ({
-    at: serverNow(),
-    uid,
-    name: 'Nom',
-    role: ROLES[uid],
-    asInterim: ROLES[uid] === 'caissierInterim',
-    action: 'bookCreated',
-    bookId: 'bNew',
-    targetId: 'bNew',
-    detail: '',
-    ...over,
-  });
-
-  const without = (data, key) => {
-    const copy = { ...data };
-    delete copy[key];
-    return copy;
-  };
 
   /** Lot de création d'un livre ; `entry: null` omet l'audit. */
   function createBook(uid, { data = book(), entry = audit(uid) } = {}) {
@@ -2087,5 +2090,860 @@ describe('12. Livres, taux, audit', () => {
         await assertFails(as(uid).doc(auditPath('aOld')).delete());
       }
     });
+  });
+});
+
+// --- 13. Opérations ---------------------------------------------------------
+//
+// b1 : livre ouvert aux membres ; b2 : archivé, ouvert lui aussi ; b3 : actif,
+// ouvert au seul Directeur. Chaque refus ne change qu'une chose par rapport à
+// un lot accepté ; le solde envoyé suit le montant (sauf quand c'est lui qu'on
+// fausse), pour que le refus vienne bien de la chose changée.
+
+describe('13. Opérations', () => {
+  const { FieldValue, Blob } = firebase.firestore;
+  const opPath = (id, b = 'b1') => `${bookPath(b)}/operations/${id}`;
+  const photoPath = (id, b = 'b1') => `${bookPath(b)}/attachments/${id}`;
+
+  const CATEGORIES = [
+    'loyerLocaux', 'stockAchats', 'transportLogistique', 'restaurationMission',
+    'santeSocial', 'equipementDivers', 'fournitures', 'facturesTaxes',
+    'ventesRecettes', 'prestations', 'apportFinancement', 'autre',
+  ];
+
+  /** Même forme que Operation.toMap() en Dart. */
+  const operation = (uid, over = {}) => ({
+    kind: 'in',
+    title: 'Vente',
+    currency: 'USD',
+    amountCents: 500,
+    rateX100: 284550,
+    date: 1700000000000,
+    categoryId: 'ventesRecettes',
+    note: '',
+    status: 'active',
+    createdByUid: uid,
+    createdByName: 'Nom',
+    createdAt: 1700000000000,
+    createdAsInterim: ROLES[uid] === 'caissierInterim',
+    updatedAt: null,
+    lastAuditId: null,
+    hasAttachment: false,
+    rev: 1,
+    ...over,
+  });
+
+  const photo = (size = 1000, over = {}) => ({
+    bytes: Blob.fromUint8Array(new Uint8Array(size).fill(7)),
+    contentType: 'image/jpeg',
+    ...over,
+  });
+
+  /** Montant signé par devise, comme Operation.effectCents en Dart. */
+  function effect(op) {
+    const signed = op.kind === 'out' ? -op.amountCents : op.amountCents;
+    const cents = op.status === 'deleted' ? 0 : signed;
+    return op.currency === 'CDF' ? { usd: 0, cdf: cents } : { usd: cents, cdf: 0 };
+  }
+
+  /** Mise à jour du livre avec `increment` ; une devise à 0 n'est pas écrite. */
+  function moveOf({ usd, cdf }, lastOpId) {
+    const move = { lastOpId };
+    if (usd !== 0) move.balanceUsdCents = FieldValue.increment(usd);
+    if (cdf !== 0) move.balanceCdfCents = FieldValue.increment(cdf);
+    return move;
+  }
+
+  /**
+   * Lot de saisie (non envoyé). `move` remplace la mise à jour du livre
+   * (`null` l'omet), `picture` ajoute une photo.
+   */
+  function recordBatch(uid, options = {}) {
+    const { b = 'b1', id = 'opNew', data = operation(uid), picture } = options;
+    const { move = moveOf(effect(data), id) } = options;
+    const db = as(uid);
+    const batch = db.batch().set(db.doc(opPath(id, b)), data);
+    if (move) batch.update(db.doc(bookPath(b)), move);
+    if (picture) batch.set(db.doc(photoPath(id, b)), picture);
+    return batch;
+  }
+  const record = (uid, options) => recordBatch(uid, options).commit();
+  const recordWith = (over, uid = 'cai') =>
+    record(uid, { data: operation(uid, over) });
+
+  /** Opérations de départ, telles qu'écrites par `beforeEach`. */
+  const SEEDED = {
+    op1: operation('cai'),
+    opPhoto: operation('cai', { hasAttachment: true }),
+    opGone: operation('cai', {
+      status: 'deleted', rev: 2, updatedAt: 1700000000001, lastAuditId: 'aGone',
+    }),
+  };
+
+  /**
+   * Lot de modification de `id`. `entry` remplace l'audit (`null` l'omet) ;
+   * `move` remplace la mise à jour du livre (`null` l'omet).
+   */
+  function change(uid, changes = {}, options = {}) {
+    const { b = 'b1', id = 'op1', from = SEEDED[id], picture } = options;
+    const { auditId = 'aNew' } = options;
+    const patch = {
+      updatedAt: 1700000000002,
+      lastAuditId: auditId,
+      rev: from.rev + 1,
+      ...changes,
+    };
+    const next = { ...from, ...patch };
+    const [was, now] = [effect(from), effect(next)];
+    const {
+      move = moveOf({ usd: now.usd - was.usd, cdf: now.cdf - was.cdf }, id),
+      entry = opAudit(uid, {
+        bookId: b,
+        targetId: id,
+        action: next.status === 'deleted' ? 'operationDeleted' : 'operationEdited',
+      }),
+    } = options;
+    const db = as(uid);
+    const batch = db.batch().update(db.doc(opPath(id, b)), patch);
+    if (move) batch.update(db.doc(bookPath(b)), move);
+    if (entry) batch.set(db.doc(auditPath(auditId)), entry);
+    if (picture) batch.set(db.doc(photoPath(id, b)), picture);
+    return batch.commit();
+  }
+
+  const opAudit = (uid, over = {}) =>
+    audit(uid, {
+      action: 'operationEdited', bookId: 'b1', targetId: 'op1', ...over,
+    });
+
+  /** Soldes réels du livre, lus sans règles. */
+  async function balances(b = 'b1') {
+    let data;
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      data = (await ctx.firestore().doc(bookPath(b)).get()).data();
+    });
+    return [data.balanceUsdCents, data.balanceCdfCents];
+  }
+
+  beforeEach(async () => {
+    await seed();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      for (const uid of ['fin', 'cai', 'rev', 'intIn', 'intPast']) {
+        await db.doc(memberPath(uid)).update({ bookIds: ['b1', 'b2'] });
+      }
+      await db
+        .doc(memberPath('cai2'))
+        .set(member({ email: 'cai2@exemple.cd', role: 'caissier' }));
+      const base = {
+        balanceUsdCents: 1000, balanceCdfCents: 0,
+        lastAuditId: 'aOld', lastOpId: 'opOther',
+      };
+      await db.doc(bookPath('b1')).set(book(base));
+      await db.doc(bookPath('b2')).set(book({ ...base, archived: true }));
+      await db.doc(bookPath('b3')).set(book(base));
+      for (const b of ['b1', 'b2', 'b3']) {
+        for (const [id, data] of Object.entries(SEEDED)) {
+          await db.doc(opPath(id, b)).set(data);
+        }
+        await db.doc(photoPath('opPhoto', b)).set(photo());
+      }
+      // Entrée antérieure, visant pourtant la bonne opération.
+      await db.doc(auditPath('aOldOp')).set(opAudit('fin'));
+    });
+  });
+
+  describe('saisie : soldes', () => {
+    it('cas de base : entrée de 500 USD avec increment(500)', async () => {
+      await assertSucceeds(record('cai'));
+      assert.deepEqual(await balances(), [1500, 0]);
+    });
+
+    it('sortie de 300 avec increment(-300)', async () => {
+      await assertSucceeds(recordWith({ kind: 'out', amountCents: 300 }));
+      assert.deepEqual(await balances(), [700, 0]);
+    });
+
+    it('une sortie en CDF ne touche que le solde CDF', async () => {
+      await assertSucceeds(
+        recordWith({ kind: 'out', currency: 'CDF', amountCents: 300 }),
+      );
+      assert.deepEqual(await balances(), [1000, -300]);
+    });
+
+    it('la première opération d\'un livre sans lastOpId est acceptée', async () => {
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(bookPath('b1')).update({ lastOpId: FieldValue.delete() }),
+      );
+      await assertSucceeds(record('cai'));
+    });
+
+    it('refusé sans mise à jour du livre', async () => {
+      await assertFails(record('cai', { move: null }));
+    });
+
+    it('refusé si seul lastOpId change', async () => {
+      await assertFails(record('cai', { move: { lastOpId: 'opNew' } }));
+    });
+
+    it('refusé avec un incrément faux ou de signe contraire', async () => {
+      for (const usd of [300, 501, -500]) {
+        await assertFails(
+          record('cai', { move: moveOf({ usd, cdf: 0 }, 'opNew') }),
+        );
+      }
+    });
+
+    it('refusé si l\'autre devise bouge, ou si elle bouge à la place', async () => {
+      await assertFails(
+        record('cai', { move: moveOf({ usd: 500, cdf: 1 }, 'opNew') }),
+      );
+      await assertFails(
+        record('cai', { move: moveOf({ usd: 0, cdf: 500 }, 'opNew') }),
+      );
+      await assertFails(
+        record('cai', {
+          data: operation('cai', { currency: 'CDF' }),
+          move: moveOf({ usd: 1, cdf: 500 }, 'opNew'),
+        }),
+      );
+    });
+
+    it('refusé si un solde cesse d\'être un entier (-0 est un double)', async () => {
+      const move = moveOf({ usd: 500, cdf: 0 }, 'opNew');
+      await assertSucceeds(record('cai', { move: { ...move, balanceCdfCents: 0 } }));
+      await assertFails(
+        record('cai', {
+          id: 'opNew2',
+          move: { ...move, lastOpId: 'opNew2', balanceCdfCents: -0 },
+        }),
+      );
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(bookPath('b1')).update({ balanceUsdCents: 0 }),
+      );
+      const data = operation('cai', { currency: 'CDF' });
+      const cdf = moveOf({ usd: 0, cdf: 500 }, 'opNew2');
+      await assertFails(
+        record('cai', {
+          id: 'opNew2', data, move: { ...cdf, balanceUsdCents: -0 },
+        }),
+      );
+      await assertSucceeds(
+        record('cai', {
+          id: 'opNew2', data, move: { ...cdf, balanceUsdCents: 0 },
+        }),
+      );
+    });
+
+    it('refusé si lastOpId manque ou nomme une autre opération', async () => {
+      const { lastOpId, ...move } = moveOf({ usd: 500, cdf: 0 }, 'opNew');
+      await assertFails(record('cai', { move }));
+      await assertFails(record('cai', { move: { ...move, lastOpId: 'op1' } }));
+      await assertFails(record('cai', { move: { ...move, lastOpId: null } }));
+    });
+
+    it('refusé si le livre change aussi d\'une autre clé', async () => {
+      const move = moveOf({ usd: 500, cdf: 0 }, 'opNew');
+      for (const extra of [
+        { name: 'x' }, { archived: true }, { openingUsdCents: 5 },
+        { lastAuditId: 'x' }, { extra: 1 },
+      ]) {
+        for (const uid of ['cai', 'dir']) {
+          await assertFails(record(uid, { move: { ...move, ...extra } }));
+        }
+      }
+    });
+
+    it('mise à jour du livre sans opération dans le lot : refusée à tous', async () => {
+      for (const uid of EVERYONE) {
+        // op1 est à la révision 1, opGone à la révision 2.
+        for (const lastOpId of ['op1', 'opGone', 'opAbsent', 'opOther']) {
+          await assertFails(
+            as(uid).doc(bookPath('b1')).update(moveOf({ usd: 500, cdf: 0 }, lastOpId)),
+          );
+        }
+      }
+    });
+
+    it('deux opérations dans un lot ne partagent pas une mise à jour', async () => {
+      for (const usd of [500, 1000]) {
+        const db = as('cai');
+        await assertFails(
+          db
+            .batch()
+            .set(db.doc(opPath('opNew')), operation('cai'))
+            .set(db.doc(opPath('opNew2')), operation('cai'))
+            .update(db.doc(bookPath('b1')), moveOf({ usd, cdf: 0 }, 'opNew'))
+            .commit(),
+        );
+      }
+    });
+
+    it('créer puis modifier la même opération dans un lot est refusé', async () => {
+      const db = as('dir');
+      await assertFails(
+        db
+          .batch()
+          .set(db.doc(opPath('opNew')), operation('dir'))
+          .update(db.doc(opPath('opNew')), {
+            amountCents: 1000, rev: 2, updatedAt: 1, lastAuditId: 'aNew',
+          })
+          .set(db.doc(auditPath('aNew')), opAudit('dir', { targetId: 'opNew' }))
+          .update(db.doc(bookPath('b1')), moveOf({ usd: 500, cdf: 0 }, 'opNew'))
+          .commit(),
+      );
+    });
+
+    it('les lots de deux caissiers préparés hors ligne s\'additionnent', async () => {
+      const first = recordBatch('cai', { id: 'opA' });
+      const second = recordBatch('intIn', {
+        id: 'opB', data: operation('intIn', { kind: 'out', amountCents: 200 }),
+      });
+      await assertSucceeds(first.commit());
+      await assertSucceeds(second.commit());
+      assert.deepEqual(await balances(), [1300, 0]);
+    });
+  });
+
+  describe('saisie : qui et quand', () => {
+    it('Directeur, Chargé, Caissier et intérimaire en période : oui', async () => {
+      for (const uid of ['dir', 'fin', 'cai', 'intIn']) {
+        await assertSucceeds(record(uid, { id: `op-${uid}` }));
+      }
+      assert.deepEqual(await balances(), [3000, 0]);
+    });
+
+    it('le Directeur saisit dans un livre absent de sa liste', async () => {
+      await assertSucceeds(record('dir', { b: 'b3' }));
+    });
+
+    it('sans ce livre, révoqué ou hors période : non', async () => {
+      for (const uid of ['cai2', 'rev', 'intPast']) {
+        await assertFails(record(uid));
+      }
+    });
+
+    it('intérimaire pas encore en période : non', async () => {
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(memberPath('intFuture')).update({ bookIds: ['b1'] }),
+      );
+      await assertFails(
+        record('intFuture', {
+          data: operation('intFuture', { createdAsInterim: true }),
+        }),
+      );
+    });
+
+    it('non-membre, Directeur d\'un autre espace, non connecté : non', async () => {
+      await assertFails(record('stranger'));
+      await assertFails(record('dirB'));
+      const db = anon();
+      await assertFails(
+        db
+          .batch()
+          .set(db.doc(opPath('opNew')), operation('cai'))
+          .update(db.doc(bookPath('b1')), moveOf({ usd: 500, cdf: 0 }, 'opNew'))
+          .commit(),
+      );
+    });
+
+    it('livre non ouvert : refusé à tout autre que le Directeur', async () => {
+      for (const uid of ['fin', 'cai', 'intIn']) {
+        await assertFails(record(uid, { b: 'b3' }));
+      }
+    });
+
+    it('livre archivé : refusé à tous, Directeur compris', async () => {
+      for (const uid of ['dir', 'fin', 'cai', 'intIn']) {
+        await assertFails(record(uid, { b: 'b2' }));
+      }
+    });
+
+    it('livre inexistant : refusé', async () => {
+      const db = as('dir');
+      await assertFails(db.doc(opPath('opNew', 'bNone')).set(operation('dir')));
+    });
+
+    it('createdByUid d\'un autre : refusé', async () => {
+      await assertFails(recordWith({ createdByUid: 'fin' }));
+    });
+
+    it('createdAsInterim ne correspondant pas au rôle : refusé', async () => {
+      await assertFails(recordWith({ createdAsInterim: true }, 'cai'));
+      await assertFails(recordWith({ createdAsInterim: false }, 'intIn'));
+    });
+
+    it('état de départ : status, rev, updatedAt et lastAuditId imposés', async () => {
+      await assertFails(recordWith({ status: 'deleted' }));
+      for (const rev of [0, 2, '1']) await assertFails(recordWith({ rev }));
+      await assertFails(recordWith({ updatedAt: 1700000000000 }));
+      await assertFails(recordWith({ lastAuditId: 'aOldOp' }));
+    });
+  });
+
+  describe('saisie : bornes et forme', () => {
+    it('les valeurs limites sont acceptées', async () => {
+      const limits = [
+        { amountCents: 1 }, { amountCents: 100000000000 },
+        { rateX100: 1 }, { rateX100: 10000000 },
+        { title: 'a' }, { title: 'a'.repeat(120) }, { note: 'a'.repeat(500) },
+      ];
+      for (const [i, over] of limits.entries()) {
+        await assertSucceeds(
+          record('cai', { id: `op-${i}`, data: operation('cai', over) }),
+        );
+      }
+    });
+
+    it('chacune des 12 catégories est acceptée', async () => {
+      for (const categoryId of CATEGORIES) {
+        await assertSucceeds(
+          record('cai', {
+            id: categoryId, data: operation('cai', { categoryId }),
+          }),
+        );
+      }
+    });
+
+    const refused = {
+      amountCents: [0, -1, 100000000001, 1.5],
+      rateX100: [0, -1, 10000001, 1.5, null],
+      status: ['autre', null],
+      categoryId: ['inconnue', '', null],
+      title: ['', 'a'.repeat(121), null, ['a']],
+      note: ['a'.repeat(501), null, ['a']],
+      date: ['hier', null, 1.5],
+      createdAt: ['hier', null],
+      createdByName: ['', 'a'.repeat(101), null],
+      hasAttachment: ['oui', null],
+    };
+    for (const [key, values] of Object.entries(refused)) {
+      it(`${key} hors bornes ou mal typé : refusé`, async () => {
+        for (const value of values) {
+          await assertFails(recordWith({ [key]: value }));
+        }
+      });
+    }
+
+    it('devise ou sens inconnu : refusé, quel que soit le solde envoyé', async () => {
+      const moves = [500, -500, 0].map((usd) => moveOf({ usd, cdf: 0 }, 'opNew'));
+      for (const over of [
+        { currency: 'EUR' }, { currency: 'usd' }, { currency: null },
+        { kind: 'entree' }, { kind: null },
+      ]) {
+        for (const move of moves) {
+          await assertFails(
+            record('cai', { data: operation('cai', over), move }),
+          );
+        }
+      }
+    });
+
+    it('un montant textuel est refusé', async () => {
+      await assertFails(
+        record('cai', {
+          data: operation('cai', { amountCents: '500' }),
+          move: moveOf({ usd: 500, cdf: 0 }, 'opNew'),
+        }),
+      );
+    });
+
+    it('clé en trop ou clé manquante : refusé', async () => {
+      await assertFails(recordWith({ extra: 1 }));
+      const move = moveOf({ usd: 500, cdf: 0 }, 'opNew');
+      for (const key of Object.keys(operation('cai'))) {
+        await assertFails(
+          record('cai', { data: without(operation('cai'), key), move }),
+        );
+      }
+    });
+  });
+
+  describe('modification et suppression', () => {
+    it('le Chargé passe un montant de 500 à 800 avec audit', async () => {
+      await assertSucceeds(change('fin', { amountCents: 800 }));
+      assert.deepEqual(await balances(), [1300, 0]);
+    });
+
+    it('le Directeur aussi, même dans un livre absent de sa liste', async () => {
+      await assertSucceeds(change('dir', { amountCents: 200 }, { b: 'b3' }));
+      assert.deepEqual(await balances('b3'), [700, 0]);
+    });
+
+    it('un changement de devise corrige les deux soldes', async () => {
+      await assertSucceeds(change('fin', { currency: 'CDF', amountCents: 900 }));
+      assert.deepEqual(await balances(), [500, 900]);
+    });
+
+    it('un changement de sens compte double', async () => {
+      await assertSucceeds(change('fin', { kind: 'out' }));
+      assert.deepEqual(await balances(), [0, 0]);
+    });
+
+    it('un changement sans effet sur le solde nomme quand même l\'opération', async () => {
+      await assertFails(change('fin', { title: 'Autre' }, { move: null }));
+      await assertSucceeds(change('fin', { title: 'Autre' }));
+      assert.deepEqual(await balances(), [1000, 0]);
+    });
+
+    it('refusé si le solde ne suit pas l\'écart exact', async () => {
+      const wrong = [
+        null,
+        { lastOpId: 'op1' },
+        moveOf({ usd: 800, cdf: 0 }, 'op1'),
+        moveOf({ usd: -300, cdf: 0 }, 'op1'),
+        moveOf({ usd: 300, cdf: 1 }, 'op1'),
+      ];
+      for (const move of wrong) {
+        await assertFails(change('fin', { amountCents: 800 }, { move }));
+      }
+    });
+
+    it('changement de devise : refusé si un seul des deux soldes suit', async () => {
+      for (const delta of [
+        { usd: -500, cdf: 0 }, { usd: 0, cdf: 500 }, { usd: 500, cdf: 500 },
+      ]) {
+        await assertFails(
+          change('fin', { currency: 'CDF' }, { move: moveOf(delta, 'op1') }),
+        );
+      }
+    });
+
+    it('refusé sans audit, avec un ancien audit ou lastAuditId nul', async () => {
+      const c = { amountCents: 800 };
+      await assertFails(change('fin', c, { entry: null }));
+      await assertFails(
+        change('fin', { ...c, lastAuditId: 'aOldOp' }, { entry: null }),
+      );
+      await assertFails(change('fin', { ...c, lastAuditId: null }));
+    });
+
+    it('un audit ne sert pas deux modifications successives', async () => {
+      await assertSucceeds(change('fin', { amountCents: 800 }));
+      await assertFails(
+        change('fin', { amountCents: 900 }, {
+          from: { ...SEEDED.op1, amountCents: 800, rev: 2 }, entry: null,
+        }),
+      );
+    });
+
+    it('refusé si l\'audit vise une autre opération ou un autre livre', async () => {
+      for (const over of [
+        { targetId: 'opPhoto' }, { targetId: null },
+        { bookId: 'b3' }, { bookId: null },
+      ]) {
+        await assertFails(
+          change('fin', { amountCents: 800 }, { entry: opAudit('fin', over) }),
+        );
+      }
+    });
+
+    it('refusé si l\'action de l\'audit ne correspond pas', async () => {
+      for (const action of ['operationDeleted', 'rateSet']) {
+        await assertFails(
+          change('fin', { amountCents: 800 }, { entry: opAudit('fin', { action }) }),
+        );
+      }
+      await assertFails(
+        change('fin', { status: 'deleted' }, { entry: opAudit('fin') }),
+      );
+    });
+
+    it('refusé si rev n\'avance pas d\'exactement 1', async () => {
+      for (const rev of [1, 3, 0]) {
+        await assertFails(change('fin', { amountCents: 800, rev }));
+      }
+    });
+
+    it('refusé si updatedAt n\'est pas un entier', async () => {
+      for (const updatedAt of [null, 'hier']) {
+        await assertFails(change('fin', { amountCents: 800, updatedAt }));
+      }
+    });
+
+    it('l\'auteur et la date de saisie ne changent jamais', async () => {
+      for (const over of [
+        { createdByUid: 'fin' }, { createdByName: 'Autre' },
+        { createdAt: 1 }, { createdAsInterim: true },
+      ]) {
+        await assertFails(change('fin', over));
+      }
+    });
+
+    it('les autres clés se modifient ensemble', async () => {
+      await assertSucceeds(
+        change('fin', {
+          kind: 'out', title: 'T', currency: 'CDF', amountCents: 7,
+          rateX100: 300000, date: 1700000500000, categoryId: 'autre', note: 'n',
+        }),
+      );
+      assert.deepEqual(await balances(), [500, -7]);
+    });
+
+    it('les bornes valent aussi à la modification', async () => {
+      for (const over of [
+        { amountCents: 0 }, { amountCents: -1 }, { amountCents: 100000000001 },
+        { rateX100: 0 }, { currency: 'EUR' }, { categoryId: 'inconnue' },
+        { title: '' }, { note: 'a'.repeat(501) }, { status: 'autre' },
+        { extra: 1 }, { note: FieldValue.delete() },
+      ]) {
+        await assertFails(change('fin', over));
+      }
+    });
+
+    it('refusé aux Caissiers, intérimaires et révoqué, même à l\'auteur', async () => {
+      for (const uid of ['cai', 'cai2', 'intIn', 'intPast', 'rev']) {
+        await assertFails(change(uid, { amountCents: 800 }));
+        // Sans audit, qui leur est de toute façon refusé.
+        await assertFails(change(uid, { amountCents: 800 }, { entry: null }));
+        await assertFails(change(uid, { status: 'deleted' }));
+      }
+    });
+
+    it('refusé au Chargé dans un livre non ouvert, à tous s\'il est archivé', async () => {
+      await assertFails(change('fin', { amountCents: 800 }, { b: 'b3' }));
+      await assertFails(change('fin', { amountCents: 800 }, { b: 'b2' }));
+      await assertFails(change('dir', { amountCents: 800 }, { b: 'b2' }));
+    });
+
+    // Quand le livre nomme déjà l'opération et que le solde ne bouge pas, le
+    // livre n'est pas écrit : l'opération doit se défendre seule.
+    it('sans écriture du livre, les règles de l\'opération suffisent', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        for (const b of ['b1', 'b2', 'b3']) {
+          await ctx.firestore().doc(bookPath(b)).update({ lastOpId: 'op1' });
+        }
+      });
+      const c = { title: 'Autre' };
+      await assertFails(change('fin', { ...c, rev: 3 }, { move: null }));
+      await assertFails(change('fin', { ...c, rev: 1 }, { move: null }));
+      await assertFails(change('cai', c, { move: null }));
+      await assertFails(change('fin', c, { move: null, b: 'b3' }));
+      await assertFails(change('fin', c, { move: null, b: 'b2' }));
+      await assertFails(change('dir', c, { move: null, b: 'b2' }));
+      await assertFails(change('fin', { amountCents: 501 }, { move: null }));
+      await assertSucceeds(change('fin', c, { move: null }));
+    });
+
+    it('la suppression logique restitue le solde, sans retour possible', async () => {
+      await assertSucceeds(change('fin', { status: 'deleted' }));
+      assert.deepEqual(await balances(), [500, 0]);
+      const from = { ...SEEDED.op1, status: 'deleted', rev: 2 };
+      await assertFails(
+        change('fin', { status: 'active' }, { from, auditId: 'aNew2' }),
+      );
+      assert.deepEqual(await balances(), [500, 0]);
+    });
+
+    it('supprimer sans restituer le solde est refusé', async () => {
+      for (const move of [null, { lastOpId: 'op1' }]) {
+        await assertFails(change('fin', { status: 'deleted' }, { move }));
+      }
+    });
+
+    it('une opération supprimée ne revient pas et ne se modifie plus', async () => {
+      for (const uid of ['dir', 'fin']) {
+        for (const over of [
+          { status: 'active' }, { title: 'Autre' }, { amountCents: 800 },
+        ]) {
+          await assertFails(change(uid, over, { id: 'opGone' }));
+        }
+      }
+    });
+
+    it('recréer une opération existante ou supprimée est refusé', async () => {
+      for (const id of ['op1', 'opGone']) {
+        await assertFails(record('cai', { id }));
+        await assertFails(record('dir', { id }));
+      }
+    });
+
+    it('la suppression physique est refusée à tous, Directeur compris', async () => {
+      for (const uid of EVERYONE) {
+        await assertFails(as(uid).doc(opPath('op1')).delete());
+        await assertFails(as(uid).doc(opPath('opGone')).delete());
+      }
+      const db = as('dir');
+      await assertFails(
+        db
+          .batch()
+          .delete(db.doc(opPath('op1')))
+          .update(db.doc(bookPath('b1')), moveOf({ usd: -500, cdf: 0 }, 'op1'))
+          .set(
+            db.doc(auditPath('aNew')),
+            opAudit('dir', { action: 'operationDeleted' }),
+          )
+          .commit(),
+      );
+    });
+  });
+
+  describe('lecture', () => {
+    const month = (db, b) =>
+      db
+        .collection(`${bookPath(b)}/operations`)
+        .where('date', '>=', 1)
+        .where('date', '<', 1800000000000);
+
+    it('livre ouvert : opérations et photos, même hors période d\'intérim', async () => {
+      for (const uid of ['dir', 'fin', 'cai', 'intIn', 'intPast']) {
+        const db = as(uid);
+        await assertSucceeds(db.doc(opPath('op1')).get());
+        await assertSucceeds(month(db, 'b1').get());
+        await assertSucceeds(db.doc(photoPath('opPhoto')).get());
+        await assertSucceeds(db.doc(opPath('op1', 'b2')).get());
+      }
+      await assertSucceeds(as('dir').doc(opPath('op1', 'b3')).get());
+    });
+
+    it('livre non ouvert : ni opération ni photo', async () => {
+      for (const uid of ['fin', 'cai', 'intIn', 'intPast']) {
+        const db = as(uid);
+        await assertFails(db.doc(opPath('op1', 'b3')).get());
+        await assertFails(month(db, 'b3').get());
+        await assertFails(db.doc(photoPath('opPhoto', 'b3')).get());
+      }
+    });
+
+    it('sans livre, révoqué, non-membre, non connecté : rien', async () => {
+      for (const db of [
+        as('cai2'), as('rev'), as('stranger'), as('dirB'), anon(),
+      ]) {
+        await assertFails(db.doc(opPath('op1')).get());
+        await assertFails(month(db, 'b1').get());
+        await assertFails(db.doc(photoPath('opPhoto')).get());
+      }
+    });
+
+    it('pas de requête sur les opérations de tous les livres', async () => {
+      for (const uid of ['dir', 'cai']) {
+        await assertFails(as(uid).collectionGroup('operations').get());
+      }
+    });
+  });
+
+  describe('photo', () => {
+    const withPhoto = (uid, picture = photo(), over = {}) =>
+      record(uid, {
+        data: operation(uid, { hasAttachment: true, ...over }), picture,
+      });
+
+    it('cai ajoute une photo de 256000 octets avec l\'opération', async () => {
+      await assertSucceeds(withPhoto('cai', photo(256000)));
+    });
+
+    it('intIn aussi, dans sa période', async () => {
+      await assertSucceeds(withPhoto('intIn'));
+    });
+
+    it('refusé à 256001 octets', async () => {
+      await assertFails(withPhoto('cai', photo(256001)));
+    });
+
+    it('refusé si l\'opération ne porte pas hasAttachment', async () => {
+      await assertFails(withPhoto('cai', photo(), { hasAttachment: false }));
+    });
+
+    it('refusé à cai2, au révoqué et hors période', async () => {
+      for (const uid of ['cai2', 'rev', 'intPast']) {
+        await assertFails(withPhoto(uid));
+      }
+    });
+
+    it('refusé si la forme est mauvaise', async () => {
+      for (const over of [
+        { bytes: 'texte' }, { bytes: null },
+        { contentType: 'image/png' }, { extra: 1 },
+      ]) {
+        await assertFails(withPhoto('cai', photo(10, over)));
+      }
+      for (const key of ['bytes', 'contentType']) {
+        await assertFails(withPhoto('cai', without(photo(), key)));
+      }
+    });
+
+    it('refusé hors du lot de l\'opération, ou sans opération', async () => {
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(photoPath('opPhoto')).delete(),
+      );
+      for (const uid of ['cai', 'fin', 'dir']) {
+        await assertFails(as(uid).doc(photoPath('opPhoto')).set(photo()));
+        await assertFails(as(uid).doc(photoPath('opAbsent')).set(photo()));
+      }
+      // Même refus pour une opération déjà modifiée (révision 2).
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(opPath('opPhoto')).update({ rev: 2 }),
+      );
+      for (const uid of ['cai', 'fin', 'dir']) {
+        await assertFails(as(uid).doc(photoPath('opPhoto')).set(photo()));
+      }
+    });
+
+    it('fin et dir remplacent la photo en modifiant l\'opération', async () => {
+      await assertSucceeds(
+        change('fin', {}, { id: 'opPhoto', picture: photo(20) }),
+      );
+      await assertSucceeds(
+        change('dir', {}, {
+          id: 'opPhoto', b: 'b3', picture: photo(20), auditId: 'aNew2',
+        }),
+      );
+    });
+
+    it('fin ajoute une photo à une opération qui n\'en avait pas', async () => {
+      await assertSucceeds(
+        change('fin', { hasAttachment: true }, { picture: photo() }),
+      );
+    });
+
+    it('remplacement refusé sans modification tracée de l\'opération', async () => {
+      for (const uid of EVERYONE) {
+        await assertFails(as(uid).doc(photoPath('opPhoto')).set(photo(20)));
+        await assertFails(
+          as(uid).doc(photoPath('opPhoto')).update({ bytes: photo(20).bytes }),
+        );
+      }
+    });
+
+    it('remplacement refusé à cai et intIn', async () => {
+      for (const uid of ['cai', 'intIn']) {
+        await assertFails(change(uid, {}, { id: 'opPhoto', picture: photo(20) }));
+      }
+    });
+
+    it('un caissier ne reprend pas une photo orpheline de même nom', async () => {
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(photoPath('opNew')).set(photo()),
+      );
+      await assertFails(withPhoto('cai', photo(20)));
+    });
+
+    it('remplacement trop lourd ou lors d\'une suppression : refusé', async () => {
+      await assertFails(
+        change('fin', {}, { id: 'opPhoto', picture: photo(256001) }),
+      );
+      await assertFails(
+        change('fin', { status: 'deleted' }, { id: 'opPhoto', picture: photo(20) }),
+      );
+    });
+
+    it('la suppression d\'une photo est refusée à tous', async () => {
+      for (const uid of EVERYONE) {
+        await assertFails(as(uid).doc(photoPath('opPhoto')).delete());
+      }
+    });
+  });
+
+  it('le lot le plus lourd tient dans le plafond de lectures', async () => {
+    for (const [uid, b] of [['fin', 'b1'], ['dir', 'b3']]) {
+      await assertSucceeds(
+        change(uid, { currency: 'CDF', amountCents: 900 }, {
+          b, id: 'opPhoto', picture: photo(256000),
+          entry: opAudit(uid, { bookId: b, targetId: 'opPhoto' }),
+          auditId: `a-${uid}`,
+        }),
+      );
+      assert.deepEqual(await balances(b), [500, 900]);
+    }
   });
 });
