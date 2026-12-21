@@ -13,10 +13,11 @@ const _real = FirebaseOptions(
 
 void main() {
   test('les options provisoires sont reconnues', () {
-    expect(
-      isPlaceholderOptions(DefaultFirebaseOptions.currentPlatform),
-      isTrue,
-    );
+    // Les vraies options du projet ne doivent plus être prises pour un faux.
+    expect(isPlaceholderOptions(DefaultFirebaseOptions.web), isFalse);
+    expect(isPlaceholderOptions(DefaultFirebaseOptions.android), isFalse);
+    expect(isPlaceholderOptions(DefaultFirebaseOptions.macos), isFalse);
+    expect(isPlaceholderOptions(DefaultFirebaseOptions.windows), isFalse);
     expect(
       isPlaceholderOptions(
         const FirebaseOptions(
