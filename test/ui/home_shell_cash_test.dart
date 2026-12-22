@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,22 +12,29 @@ import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/member_session.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
 import 'package:livre_de_caisse/data/team_repository.dart';
 import 'package:livre_de_caisse/data/workspace_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
+import 'package:livre_de_caisse/domain/closure.dart';
 import 'package:livre_de_caisse/domain/exchange_rate.dart';
 import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/money.dart';
+import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/domain/transfer.dart';
 import 'package:livre_de_caisse/ui/app_root.dart';
 import 'package:livre_de_caisse/ui/audit_page.dart';
 import 'package:livre_de_caisse/ui/book_page.dart';
 import 'package:livre_de_caisse/ui/books_page.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/organization_page.dart';
+import 'package:livre_de_caisse/ui/refused_entries_page.dart';
 
 import '../helpers/fake_auth_service.dart';
+import '../helpers/gated_firestore.dart';
 
 const _dir = AuthUser(uid: 'dir', email: 'directeur@radio.cd');
 const _cai = AuthUser(uid: 'cai', email: 'caissier@radio.cd');
@@ -79,7 +85,7 @@ class _Rates extends RateRepository {
 }
 
 void main() {
-  late FakeFirebaseFirestore db;
+  late GatedFirestore db;
   late FakeAuthService auth;
   late CashServices cash;
   late _Books books;
@@ -89,7 +95,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    db = FakeFirebaseFirestore();
+    db = GatedFirestore();
     auth = FakeAuthService();
     wipe = _FakeWipe();
     final real = CashServices.fromFirestore(db);
@@ -681,4 +687,368 @@ void main() {
     expect(find.textContaining('a fixé le taux du jour'), findsOneWidget);
     expect(find.textContaining("a changé l'accès"), findsOneWidget);
   });
+
+  // ------------------------------------------------- Assemblage (tâche 10)
+
+  const director = Member(
+    uid: 'dir',
+    displayName: 'Awa',
+    email: 'directeur@radio.cd',
+    role: Role.directeur,
+  );
+
+  Future<Operation> recordIn(String bookId, String name) async {
+    final id = await cash.operations.record(
+      ws,
+      director,
+      bookId: bookId,
+      bookName: name,
+      kind: OpKind.entree,
+      title: 'Don',
+      currency: Currency.usd,
+      amountCents: 1000,
+      rateX100: 280000,
+      date: DateTime.now(),
+      categoryId: 'autre',
+    );
+    final month = await cash.operations
+        .watchMonth(ws, bookId, DateTime.now().year, DateTime.now().month)
+        .first;
+    return month.firstWhere((o) => o.id == id);
+  }
+
+  group('actions de la caisse selon le rôle (cahier §3)', () {
+    setUp(() async {
+      await putBook('b1', 'Caisse principale', usd: 5000);
+      await putBook('b2', 'Réserve');
+      await putRate();
+      await recordIn('b1', 'Caisse principale');
+    });
+
+    Future<void> openB1(
+      WidgetTester tester,
+      Role role, {
+      DateTime? from,
+      DateTime? until,
+    }) async {
+      await putMember(role, bookIds: ['b1', 'b2'], from: from, until: until);
+      await pumpApp(tester, user: _cai, size: _desktop);
+      await openBook(tester, 'b1');
+    }
+
+    Future<void> expectActions(
+      WidgetTester tester, {
+      required bool write,
+      required bool manage,
+    }) async {
+      expect(
+        find.byKey(const Key('add-in')),
+        write ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.byKey(const Key('add-exchange')),
+        write ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.byKey(const Key('add-transfer')),
+        write ? findsOneWidget : findsNothing,
+      );
+      expect(find.text('Change'), write ? findsOneWidget : findsNothing);
+      expect(find.text('Transférer'), write ? findsOneWidget : findsNothing);
+      expect(
+        find.text('Clôtures de caisse'),
+        write ? findsOneWidget : findsNothing,
+      );
+      // Le menu d'une opération : Modifier, Déplacer ou copier, Supprimer.
+      final menus = find.byWidgetPredicate(
+        (w) => w.key is Key && '${w.key}'.contains('menu-'),
+      );
+      if (!manage) {
+        expect(menus, findsNothing);
+        expect(find.textContaining('Déplacer'), findsNothing);
+        expect(find.textContaining('Copier'), findsNothing);
+        return;
+      }
+      await tester.tap(menus.first);
+      await tester.pumpAndSettle();
+      expect(find.text('Modifier'), findsOneWidget);
+      expect(find.text('Déplacer ou copier'), findsOneWidget);
+      expect(find.text('Supprimer'), findsOneWidget);
+    }
+
+    testWidgets('Caissier : change, transfert, clôture, jamais déplacer', (
+      tester,
+    ) async {
+      await openB1(tester, Role.caissier);
+      await expectActions(tester, write: true, manage: false);
+    });
+
+    testWidgets('Caissier par intérim en période : comme un caissier', (
+      tester,
+    ) async {
+      await openB1(
+        tester,
+        Role.caissierInterim,
+        from: yesterday,
+        until: tomorrow,
+      );
+      await expectActions(tester, write: true, manage: false);
+    });
+
+    testWidgets('Caissier par intérim hors période : aucune écriture', (
+      tester,
+    ) async {
+      await openB1(
+        tester,
+        Role.caissierInterim,
+        from: lastWeek,
+        until: yesterday,
+      );
+      await expectActions(tester, write: false, manage: false);
+      expect(find.byKey(const Key('closures')), findsNothing);
+    });
+
+    testWidgets('Chargé des finances : tout, déplacer ou copier compris', (
+      tester,
+    ) async {
+      await openB1(tester, Role.chargeFinances);
+      await expectActions(tester, write: true, manage: true);
+    });
+
+    testWidgets('Directeur : tout, déplacer ou copier compris', (tester) async {
+      await pumpApp(tester, size: _desktop);
+      await openBook(tester, 'b1');
+      await expectActions(tester, write: true, manage: true);
+    });
+  });
+
+  testWidgets(
+    'parcours : changes, transfert, réception, clôture validée — soldes '
+    'et « en transit » justes à chaque étape',
+    (tester) async {
+      final chief = Member(
+        uid: 'fin',
+        displayName: 'Chantal',
+        email: 'chef@radio.cd',
+        role: Role.chargeFinances,
+        bookIds: const [],
+      );
+      Future<Book> book(String id) async =>
+          (await cash.books.watchBooks(ws, director).first).firstWhere(
+            (b) => b.id == id,
+          );
+      Future<List<int>> balances(String id) async {
+        final b = await book(id);
+        return [b.balanceUsdCents, b.balanceCdfCents];
+      }
+
+      Future<List<int>> inTransit(Member who) async {
+        final list = (await cash.transfers.watchInTransit(ws, who).first).value;
+        return [
+          inTransitCents(list, Currency.usd),
+          inTransitCents(list, Currency.cdf),
+        ];
+      }
+
+      late String a, b, tid;
+      late Member cai, fin;
+      await tester.runAsync(() async {
+        // Le Directeur crée deux livres et fixe le taux (2 800 FC pour 1 $).
+        a = await cash.books.createBook(
+          ws,
+          director,
+          name: 'Caisse A',
+          type: BookType.caisseEspeces,
+          color: 0xFF1565C0,
+          openingUsdCents: 10000,
+        );
+        b = await cash.books.createBook(
+          ws,
+          director,
+          name: 'Caisse B',
+          type: BookType.caisseBanque,
+          color: 0xFF2E7D32,
+        );
+        await cash.rates.setRate(ws, director, 280000);
+        expect(await balances(a), [10000, 0]);
+        expect(await balances(b), [0, 0]);
+
+        // Il ouvre A au caissier et A et B au Chargé.
+        await putMember(Role.caissier, bookIds: const []);
+        await cash.books.setAccess(ws, director, 'cai', [
+          a,
+        ], previous: const []);
+        await db.doc('workspaces/$ws/members/fin').set(chief.toMap());
+        await cash.books.setAccess(ws, director, 'fin', [
+          a,
+          b,
+        ], previous: const []);
+        cai = Member.fromMap(
+          'cai',
+          (await db.doc('workspaces/$ws/members/cai').get()).data()!,
+        );
+        fin = Member.fromMap(
+          'fin',
+          (await db.doc('workspaces/$ws/members/fin').get()).data()!,
+        );
+        expect(cai.bookIds, [a]);
+
+        // Le caissier change 10 $ en 28 000 FC.
+        await cash.operations.recordExchange(
+          ws,
+          cai,
+          bookId: a,
+          from: Currency.usd,
+          fromAmountCents: 1000,
+          to: Currency.cdf,
+          toAmountCents: 2800000,
+          rateX100: 280000,
+          date: DateTime.now(),
+        );
+        expect(await balances(a), [9000, 2800000]);
+        expect(await inTransit(director), [0, 0]);
+
+        // Il envoie 5 $ vers B : ils quittent A, ne sont pas encore dans B.
+        tid = await cash.transfers.send(
+          ws,
+          cai,
+          from: await book(a),
+          to: await book(b),
+          currency: Currency.usd,
+          amountCents: 500,
+          rateX100: 280000,
+          date: DateTime.now(),
+        );
+        expect(await balances(a), [8500, 2800000]);
+        expect(await balances(b), [0, 0]);
+        expect(await inTransit(director), [500, 0]);
+        expect(await inTransit(cai), [500, 0]);
+      });
+      // L'écran du Directeur montre l'argent en transit, hors des soldes.
+      await pumpApp(tester, size: _desktop);
+      expect(textOf(tester, 'in-transit-usd'), '5,00 \$');
+      expect(find.byKey(const Key('in-transit-cdf')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      await tester.runAsync(() async {
+        // Le Directeur reçoit dans B.
+        final waiting =
+            (await cash.transfers.watchInTransit(ws, director).first).value;
+        expect(waiting.single.id, tid);
+        await cash.transfers.receive(
+          ws,
+          director,
+          waiting.single,
+          to: await book(b),
+          rateX100: 280000,
+          date: DateTime.now(),
+        );
+        expect(await balances(a), [8500, 2800000]);
+        expect(await balances(b), [500, 0]);
+        expect(await inTransit(director), [0, 0]);
+        expect(await inTransit(cai), [0, 0]);
+      });
+      await pumpApp(tester, size: _desktop);
+      expect(find.byKey(const Key('in-transit-card')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      await tester.runAsync(() async {
+        // Le caissier soumet une clôture de A : rien ne bouge.
+        final cid = await cash.closures.submit(
+          ws,
+          cai,
+          book: await book(a),
+          countedUsdCents: 8500,
+          countedCdfCents: 2800000,
+        );
+        expect(await balances(a), [8500, 2800000]);
+        final closureRef = db.doc('workspaces/$ws/books/$a/closures/$cid');
+        final submitted = Closure.fromMap(
+          a,
+          cid,
+          (await closureRef.get()).data()!,
+        );
+        expect(submitted.status, ClosureStatus.submitted);
+        expect(
+          [submitted.expectedUsdCents, submitted.expectedCdfCents],
+          [8500, 2800000],
+        );
+
+        // Le Chargé la valide : le solde noté est celui du livre.
+        await cash.closures.validate(ws, fin, submitted, book: await book(a));
+        final validated = Closure.fromMap(
+          a,
+          cid,
+          (await closureRef.get()).data()!,
+        );
+        expect(validated.status, ClosureStatus.validated);
+        expect(validated.validatedByUid, 'fin');
+        expect(
+          [
+            validated.validatedBalanceUsdCents,
+            validated.validatedBalanceCdfCents,
+          ],
+          [8500, 2800000],
+        );
+        expect(await balances(a), [8500, 2800000]);
+        expect(await balances(b), [500, 0]);
+        expect(await inTransit(director), [0, 0]);
+      });
+    },
+  );
+
+  testWidgets(
+    'saisie faite hors ligne puis refusée : signalée après un redémarrage',
+    (tester) async {
+      await putBook('b1', 'Caisse principale', usd: 1000);
+      await putRate();
+      await putMember(Role.caissier, bookIds: ['b1']);
+      final cai = Member(
+        uid: 'cai',
+        displayName: 'Bob',
+        email: _cai.email,
+        role: Role.caissier,
+        bookIds: const ['b1'],
+      );
+      final prefs = await SharedPreferences.getInstance();
+
+      // Première session : l'envoi reste en suspens (hors ligne), puis
+      // l'application est fermée sans que le serveur ait jamais répondu.
+      db.gate = Completer<void>();
+      cash = CashServices.fromFirestore(db, outbox: Outbox(prefs));
+      await tester.runAsync(() async {
+        unawaited(
+          cash.operations
+              .record(
+                ws,
+                cai,
+                bookId: 'b1',
+                bookName: 'Caisse principale',
+                kind: OpKind.sortie,
+                title: 'Carburant',
+                currency: Currency.usd,
+                amountCents: 700,
+                rateX100: 280000,
+                date: DateTime.now(),
+                categoryId: 'autre',
+              )
+              .then((_) {}, onError: (Object _) {}),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+      expect(Outbox(prefs).pending, hasLength(1));
+      expect(Outbox(prefs).refused, isEmpty);
+
+      // Redémarrage : nouvelle file lue sur l'appareil, serveur joignable.
+      db.gate = null;
+      cash = CashServices.fromFirestore(db, outbox: Outbox(prefs));
+      await pumpApp(tester, user: _cai, size: _desktop);
+      expect(find.text("1 saisie n'a pas été acceptée"), findsOneWidget);
+      await tester.tap(find.text("1 saisie n'a pas été acceptée"));
+      await tester.pumpAndSettle();
+      expect(find.byType(RefusedEntriesPage), findsOneWidget);
+      expect(find.textContaining('Carburant'), findsOneWidget);
+      expect(find.text('Caisse principale'), findsOneWidget);
+    },
+  );
 }
