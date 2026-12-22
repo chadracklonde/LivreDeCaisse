@@ -426,12 +426,16 @@ class OperationRepository {
   /// Remplace [before] par [after] (montant, titre, date…), corrige le solde
   /// de l'écart et trace `operationEdited`. L'auteur et la date de saisie ne
   /// changent jamais. Sans aucun changement ni photo, rien n'est écrit.
+  ///
+  /// Une modification n'entre pas dans la file durable : [onSent] est appelé
+  /// quand le lot est remis à Firestore, et l'écran n'annonce rien avant.
   Future<void> edit(
     String ws,
     Member by, {
     required Operation before,
     required Operation after,
     Uint8List? newPhoto,
+    void Function()? onSent,
   }) async {
     _checkCanChange(by);
     if (after.id != before.id || after.bookId != before.bookId) {
@@ -453,8 +457,8 @@ class OperationRepository {
     }
     checkValues(after);
     _checkPhoto(newPhoto);
-    // L'écran annonce déjà la modification : la relecture compte aussi.
-    await _pending.track(_commitEdit(ws, by, before, after, newPhoto));
+    // La relecture du cache compte aussi comme écriture en attente.
+    await _pending.track(_commitEdit(ws, by, before, after, newPhoto, onSent));
   }
 
   Future<void> _commitEdit(
@@ -463,8 +467,9 @@ class OperationRepository {
     Operation before,
     Operation after,
     Uint8List? newPhoto,
+    void Function()? onSent,
   ) async {
-    final current = await _current(ws, before);
+    final current = await _cachedOr(ws, before);
     final old = current.toMap();
     final wanted = <String, Object?>{
       'kind': after.kind.code,
@@ -497,7 +502,9 @@ class OperationRepository {
     if (newPhoto != null) {
       _addPhoto(batch, ws, current.bookId, current.id, newPhoto);
     }
-    await batch.commit();
+    final sent = batch.commit();
+    onSent?.call();
+    await sent;
   }
 
   /// Suppression logique : la ligne reste, le solde est restitué et
@@ -518,7 +525,7 @@ class OperationRepository {
     Book? movedTo,
     String? auditId,
   }) async {
-    final current = await _current(ws, op);
+    final current = await _cachedOr(ws, op);
     final what = movedTo == null
         ? 'Opération supprimée'
         : 'Déplacée vers « ${movedTo.name} »';
@@ -782,7 +789,7 @@ class OperationRepository {
       ),
     );
     // Une ligne périmée à l'écran serait copiée avec l'ancien montant.
-    await _fromCache(() => _current(ws, op, source: Source.cache));
+    await _fromCache(() => _current(ws, op));
     final from = sourceName ?? cachedName;
     if (from == null) {
       throw const OperationException(
@@ -976,17 +983,20 @@ class OperationRepository {
     'se supprime seule.',
   );
 
-  /// Relit l'opération : l'écart de solde se calcule sur ce qui est stocké,
-  /// et une version périmée est refusée plutôt que d'écraser l'autre.
-  Future<Operation> _current(
-    String ws,
-    Operation seen, {
-    Source source = Source.serverAndCache,
-  }) async {
+  /// [seen] relue dans le cache, ou telle quelle si le cache est vide ou trop
+  /// lent. Jamais d'attente du serveur : l'application peut se fermer avant que
+  /// le lot existe. Une révision périmée est refusée par les règles.
+  Future<Operation> _cachedOr(String ws, Operation seen) async =>
+      await _fromCache(() => _current(ws, seen)) ?? seen;
+
+  /// Relit l'opération dans le cache : l'écart de solde se calcule sur ce qui
+  /// est stocké, et une version périmée est refusée plutôt que d'écraser
+  /// l'autre.
+  Future<Operation> _current(String ws, Operation seen) async {
     final snap = await _operations(
       ws,
       seen.bookId,
-    ).doc(seen.id).get(GetOptions(source: source));
+    ).doc(seen.id).get(const GetOptions(source: Source.cache));
     final data = snap.data();
     if (data == null) throw _notFound;
     final current = _operation(seen.bookId, seen.id, data);

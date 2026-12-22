@@ -388,14 +388,13 @@ Future<void> showOperationForm(
       before: existing,
       after: after,
       newPhoto: draft.photo,
-    );
-    // Sans changement, le dépôt n'écrit rien : rien à confirmer.
-    if (draft.photo != null || !mapEquals(existing.toMap(), after.toMap())) {
-      showOperationConfirmation(
+      // Sans changement, le dépôt n'écrit rien et n'appelle pas : rien à
+      // confirmer.
+      onSent: () => showOperationConfirmation(
         messenger,
         '$label modifiée, datée du ${formatDay(draft.date)}.',
-      );
-    }
+      ),
+    );
     reportOperationFailure(
       pending,
       messenger,

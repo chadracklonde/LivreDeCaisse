@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
@@ -80,6 +81,9 @@ class _RecordingOps extends OperationRepository {
   _RecordingOps(super.db, super.audit);
 
   final records = <_Record>[];
+
+  /// La modification est remise à Firestore ; sinon elle attend une lecture.
+  bool handsOver = true;
   final edits = <({Operation before, Operation after, Uint8List? photo})>[];
   Future<void> Function() result = () => Completer<void>().future;
 
@@ -126,8 +130,13 @@ class _RecordingOps extends OperationRepository {
     required Operation before,
     required Operation after,
     Uint8List? newPhoto,
+    void Function()? onSent,
   }) async {
     edits.add((before: before, after: after, photo: newPhoto));
+    if (handsOver &&
+        (newPhoto != null || !mapEquals(before.toMap(), after.toMap()))) {
+      onSent?.call();
+    }
     await result();
   }
 }
@@ -479,6 +488,17 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('modification pas encore remise : rien d\'annoncé', (
+      tester,
+    ) async {
+      ops.handsOver = false;
+      await openForm(tester, existing: _op());
+      await tester.enterText(k('op-title'), 'Autre');
+      await tapKey(tester, 'op-save');
+      expect(ops.edits, hasLength(1));
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     testWidgets('modification sans changement : aucun message', (tester) async {

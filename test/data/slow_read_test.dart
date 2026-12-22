@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart' show Source;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -8,6 +9,7 @@ import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
+import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
 
@@ -130,5 +132,74 @@ void main() {
         expect(cash.pendingWrites.current, 1);
       },
     );
+  }
+
+  // Ni modification ni suppression n'entrent dans la file durable : seul le lot
+  // remis à Firestore les garde. Il part donc sans attendre le serveur.
+  final op = Operation(
+    id: 'o1',
+    bookId: 'b1',
+    kind: OpKind.entree,
+    title: 'Vente',
+    currency: Currency.usd,
+    amountCents: 1000,
+    rateX100: 280000,
+    date: DateTime.utc(2026, 12, 21),
+    categoryId: 'ventesRecettes',
+    note: '',
+    status: OpStatus.active,
+    createdByUid: 'u',
+    createdByName: 'Ben',
+    createdAt: DateTime.utc(2026, 12, 21),
+    createdAsInterim: false,
+    updatedAt: null,
+    lastAuditId: null,
+    hasAttachment: false,
+    rev: 1,
+    transferId: null,
+    toCurrency: null,
+    toAmountCents: null,
+  );
+  final edited = Operation.fromMap('b1', 'o1', {
+    ...op.toMap(),
+    'amountCents': 1500,
+  });
+
+  for (final (name, step) in [
+    (
+      'modifier',
+      (void Function() onSent) => cash.operations.edit(
+        _ws,
+        _fin,
+        before: op,
+        after: edited,
+        onSent: onSent,
+      ),
+    ),
+    (
+      'supprimer',
+      (void Function() onSent) =>
+          cash.operations.delete(_ws, _fin, op).whenComplete(onSent),
+    ),
+  ]) {
+    test('$name : le lot part même si la lecture ne répond pas', () async {
+      var sent = 0;
+      unawaited(step(() => sent++));
+      await pumpEventQueue();
+      expect(db.commits, isEmpty);
+      expect(sent, 0);
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      expect(
+        db.commits.single,
+        containsAll([
+          'workspaces/$_ws/books/b1/operations/o1',
+          'workspaces/$_ws/books/b1',
+        ]),
+      );
+      expect(db.gets.single.$2, Source.cache);
+      // Annoncé seulement une fois le lot remis.
+      expect(sent, name == 'modifier' ? 1 : 0);
+      expect(cash.pendingWrites.current, 1);
+    });
   }
 }
