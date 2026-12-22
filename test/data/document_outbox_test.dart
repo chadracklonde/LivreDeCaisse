@@ -310,6 +310,50 @@ void main() {
       expect(ids(refused(DocumentOutbox(flaky))), ['a']);
     });
 
+    group('place comptée', () {
+      DocumentOutboxEntry big(String id) {
+        final e = _entry(id);
+        return DocumentOutboxEntry(
+          workspaceId: e.workspaceId,
+          docId: id,
+          byUid: e.byUid,
+          byName: e.byName,
+          action: e.action,
+          snapshot: {...e.snapshot, 'footnote': 'x' * 5000},
+          label: e.label,
+          firedAtMs: e.firedAtMs,
+        );
+      }
+
+      List<String> kept(FlakyPrefs p) => [
+        for (final k in p.device.keys) k.split('.')[3],
+      ];
+
+      test('une grosse copie refusée n\'en bloque pas une petite', () async {
+        final flaky = FlakyPrefs()..refuses = true;
+        final box = DocumentOutbox(flaky);
+        await box.add(big('gros'));
+        await box.add(_entry('petit'));
+        flaky
+          ..refuses = false
+          ..capacity = 4000;
+        await judge(box, (_) => fail('rien à juger'));
+        expect(kept(flaky), ['petit']);
+        expect(ids(box.volatileFor('fin', workspaceId: _ws)), ['gros']);
+      });
+
+      test('une confirmation libère la place pour la suivante', () async {
+        final flaky = FlakyPrefs()..capacity = 7000;
+        final box = DocumentOutbox(flaky);
+        await box.add(big('un'));
+        await box.add(big('deux'));
+        expect(kept(flaky), ['un']);
+        await box.acknowledge('un');
+        expect(kept(flaky), ['deux']);
+        expect(box.volatileFor('fin', workspaceId: _ws), isEmpty);
+      });
+    });
+
     test('confirmée pendant une panne : ne revient pas ensuite', () async {
       final flaky = FlakyPrefs()..refuses = true;
       final box = DocumentOutbox(flaky);

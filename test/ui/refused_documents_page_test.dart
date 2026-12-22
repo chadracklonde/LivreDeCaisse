@@ -424,6 +424,7 @@ void main() {
       await pump(tester);
       await open(tester, 'Facture n° 146/DR/2026');
       expect(find.textContaining('rien ne dit si'), findsWidgets);
+      expect(find.textContaining('que vous la fermiez'), findsOneWidget);
       await tester.tap(key('refused-close'));
       await tester.pumpAndSettle();
       await tester.tap(key('refused-close-yes'));
@@ -547,7 +548,21 @@ void main() {
         FirebaseException(plugin: 'firestore', code: 'permission-denied'),
       );
       await tester.pumpAndSettle();
-      expect(note(), contains("n'a pas été enregistrée"));
+      expect(note(), contains('Action refusée'));
+
+      // Issue inconnue : ne pas pousser à refaire la facture.
+      (await copy()).completeError(
+        FirebaseException(plugin: 'firestore', code: 'unavailable'),
+      );
+      await tester.pumpAndSettle();
+      expect(note(), contains("n'a pas pu être confirmé"));
+      expect(note(), isNot(contains('pas été enregistré')));
+
+      (await copy()).completeError(
+        FirebaseException(plugin: 'firestore', code: 'internal'),
+      );
+      await tester.pumpAndSettle();
+      expect('pas été enregistré'.allMatches(note()), hasLength(1));
 
       final second = await copy();
       second.complete();
@@ -601,12 +616,19 @@ void main() {
       await pump(tester);
       await open(tester, 'Facture n° 146/DR/2026');
       expect(key('refused-waiting'), findsOneWidget);
+      final waiting = tester.widget<Text>(key('refused-waiting')).data!;
+      expect(waiting, contains("jusqu'à la réponse du serveur"));
+      expect(waiting, isNot(contains('fermiez')));
       expect(key('refused-copy'), findsNothing);
       expect(key('refused-close'), findsNothing);
       await box.refuse('a', _reason);
       await tester.pumpAndSettle();
       expect(key('refused-reason'), findsOneWidget);
       expect(key('refused-copy'), findsOneWidget);
+      expect(
+        tester.widget<Text>(key('refused-kept')).data,
+        contains("jusqu'à ce que vous la fermiez"),
+      );
     });
 
     testWidgets('copie illisible : signalée, jamais cachée', (tester) async {

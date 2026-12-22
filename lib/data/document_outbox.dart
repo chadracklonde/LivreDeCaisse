@@ -485,10 +485,11 @@ class DocumentOutbox extends ChangeNotifier {
     return ok;
   }
 
-  /// Réessaie ce que l'appareil a refusé de garder, jusqu'au premier échec.
+  /// Réessaie tout ce que l'appareil a refusé de garder : une copie trop
+  /// grosse n'empêche pas de ranger les suivantes.
   Future<void> _retryUnsaved() async {
     for (final key in [..._unsaved]) {
-      if (!await _store(key)) return;
+      await _store(key);
     }
   }
 
@@ -499,6 +500,8 @@ class DocumentOutbox extends ChangeNotifier {
     _unsaved.remove(e._key);
     notifyListeners();
     await _erase(e._key);
+    // La place libérée peut suffire à une autre copie.
+    await _retryUnsaved();
   }
 
   Future<void> _erase(String key) async {

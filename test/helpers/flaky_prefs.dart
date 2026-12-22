@@ -9,6 +9,9 @@ class FlakyPrefs implements SharedPreferences {
   /// Vrai : l'écriture répond « non ».
   bool refuses = false;
 
+  /// Place totale, en caractères ; au-delà, l'écriture répond « non ».
+  int? capacity;
+
   /// Vrai : l'écriture lève une erreur (quota du navigateur).
   bool throws = false;
 
@@ -17,6 +20,11 @@ class FlakyPrefs implements SharedPreferences {
     _cache[key] = value;
     if (throws) throw StateError('QuotaExceededError');
     if (refuses) return false;
+    final used = {
+      ...device,
+      key: value,
+    }.values.fold(0, (n, v) => n + (v as String).length);
+    if (capacity case final max? when used > max) return false;
     device[key] = value;
     return true;
   }

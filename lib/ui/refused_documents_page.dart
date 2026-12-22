@@ -37,6 +37,8 @@ const _msgKeptStatus =
     "refaites-y l'action.";
 const _msgStays =
     "Cette copie reste sur cet appareil jusqu'à ce que vous la fermiez.";
+const _msgStaysWaiting =
+    "Cette copie reste sur cet appareil jusqu'à la réponse du serveur.";
 const _msgNotKept =
     "Cette copie n'est pas gardée sur l'appareil : exportez le PDF avant de "
     "fermer l'application.";
@@ -553,8 +555,8 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
     unawaited(
       written.then<void>(
         (_) => say(_msgCopied),
-        onError: (Object e) =>
-            say("La copie n'a pas été enregistrée. ${documentErrorMessage(e)}"),
+        // Le message seul : lui sait si l'issue est un refus ou inconnue.
+        onError: (Object e) => say(documentErrorMessage(e)),
       ),
     );
   }
@@ -683,7 +685,11 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
     final theme = Theme.of(context);
     final reason = e.refusedReason;
     final closable = !_gone && (reason != null || e.toVerify || e.unreadable);
-    final stays = _page.outbox.isKept(e) ? _msgStays : _msgNotKept;
+    final stays = !_page.outbox.isKept(e)
+        ? _msgNotKept
+        : closable
+        ? _msgStays
+        : _msgStaysWaiting;
     // Refaire un simple changement de statut par une copie créerait un second
     // document : seul un contenu perdu se recopie.
     final hasContent =
