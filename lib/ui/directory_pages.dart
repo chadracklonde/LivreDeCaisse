@@ -27,6 +27,9 @@ const _msgAddressTooLong = "L'adresse ne peut pas dépasser 300 caractères.";
 const _msgDesignationRequired = 'Saisissez la désignation.';
 const _msgDesignationTooLong =
     'La désignation ne peut pas dépasser 300 caractères.';
+const _msgUnitDigit =
+    "L'unité ne peut pas commencer par un chiffre (écrivez « g » et mettez "
+    '500 en quantité).';
 const _msgUnitTooLong = "L'unité ne peut pas dépasser 20 caractères.";
 const _msgPriceRequired = 'Saisissez le prix unitaire.';
 const _msgPriceInvalid =
@@ -549,8 +552,11 @@ class _ArticleDialogState extends State<_ArticleDialog> {
     return d.length > 300 ? _msgDesignationTooLong : null;
   }
 
-  String? _validateUnit(String? v) =>
-      (v ?? '').trim().length > 20 ? _msgUnitTooLong : null;
+  String? _validateUnit(String? v) {
+    final u = (v ?? '').trim();
+    if (u.length > 20) return _msgUnitTooLong;
+    return RegExp(r'^\d').hasMatch(u) ? _msgUnitDigit : null;
+  }
 
   String? _validatePrice(String? v) {
     final text = (v ?? '').trim();

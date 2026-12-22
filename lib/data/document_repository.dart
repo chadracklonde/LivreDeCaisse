@@ -245,6 +245,10 @@ class DocumentRepository {
   /// toujours [by] et la création maintenant, quoi que dise le brouillon. Un
   /// client nouveau est ajouté au répertoire.
   ///
+  /// [onCreated] reçoit l'identifiant du nouveau document au moment de la
+  /// remise du lot à Firestore (avec [onSent], jamais avant, jamais sur un
+  /// refus) ; l'identifiant est connu avant la réponse du serveur.
+  ///
   /// Lève [DocumentInvalid], [NumberMissing] ou [NumberTaken] sans rien
   /// écrire, et [OperationUnconfirmedException] si l'issue de l'envoi est
   /// inconnue ; toute autre erreur veut dire que rien n'est enregistré.
@@ -253,10 +257,13 @@ class DocumentRepository {
     Member by,
     Document draft, {
     void Function()? onSent,
+    void Function(String id)? onCreated,
   }) async {
     _checkRights(by);
     final d = _checked(draft);
-    return _pending.track(_create(ws, by, d, onSent: onSent));
+    return _pending.track(
+      _create(ws, by, d, onSent: onSent, onCreated: onCreated),
+    );
   }
 
   /// Remplace le contenu de [before] par celui de [after] ; le type, l'auteur,
@@ -375,6 +382,7 @@ class DocumentRepository {
     DocType target, {
     String? number,
     void Function()? onSent,
+    void Function(String id)? onCreated,
   }) async {
     _checkRights(by);
     _checkAlive(source);
@@ -401,6 +409,7 @@ class DocumentRepository {
         (d, n) => ops.draftFrom(d, target, number: n, todayMs: today),
         accept: true,
         onSent: onSent,
+        onCreated: onCreated,
       ),
     );
   }
@@ -413,6 +422,7 @@ class DocumentRepository {
     Document source, {
     String? number,
     void Function()? onSent,
+    void Function(String id)? onCreated,
   }) async {
     _checkRights(by);
     _checkAlive(source);
@@ -427,6 +437,7 @@ class DocumentRepository {
         number,
         (d, n) => ops.duplicateOf(d, number: n, dateMs: today),
         onSent: onSent,
+        onCreated: onCreated,
       ),
     );
   }
@@ -439,6 +450,7 @@ class DocumentRepository {
     Document source, {
     String? number,
     void Function()? onSent,
+    void Function(String id)? onCreated,
   }) async {
     _checkRights(by);
     _checkAlive(source);
@@ -452,6 +464,7 @@ class DocumentRepository {
         number,
         (d, n) => ops.duplicateForNextMonth(d, number: n),
         onSent: onSent,
+        onCreated: onCreated,
       ),
     );
   }
@@ -467,6 +480,7 @@ class DocumentRepository {
     Document Function(Document source, String number) build, {
     bool accept = false,
     void Function()? onSent,
+    void Function(String id)? onCreated,
   }) async {
     final current = await _cachedOr(ws, source);
     final n = number ?? await suggestNumber(ws, type, dateMs);
@@ -477,6 +491,7 @@ class DocumentRepository {
       _checked(build(current, n)),
       accepting: accept ? current : null,
       onSent: onSent,
+      onCreated: onCreated,
     );
   }
 
@@ -487,6 +502,7 @@ class DocumentRepository {
     Document d, {
     Document? accepting,
     void Function()? onSent,
+    void Function(String id)? onCreated,
   }) async {
     await _checkNumber(ws, d);
     final clientId = d.clientId ?? await _clientId(ws, d.clientName);
@@ -536,7 +552,11 @@ class DocumentRepository {
     await commitQueued(
       null,
       ref.id,
-      commit: () => _send(batch, onSent),
+      commit: () => _send(
+        batch,
+        onSent,
+        onCreated == null ? null : () => onCreated(ref.id),
+      ),
       existsOnServer: () => _existsOnServer(ref),
     );
     return ref.id;
@@ -555,8 +575,13 @@ class DocumentRepository {
 
   // -------------------------------------------------------------------- Lots
 
-  static Future<void> _send(WriteBatch batch, void Function()? onSent) {
+  static Future<void> _send(
+    WriteBatch batch,
+    void Function()? onSent, [
+    void Function()? onCreated,
+  ]) {
     final sent = batch.commit();
+    onCreated?.call();
     onSent?.call();
     return sent;
   }

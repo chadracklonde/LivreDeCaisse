@@ -26,7 +26,20 @@ class LineDraft {
 
   String? _priceHint;
   String _priceSeen = '';
+  String _qtySeen = '';
   VoidCallback? _onHint;
+  VoidCallback? _listener;
+
+  /// Remarque sous la quantité (unité de l'article non reprise) ; elle
+  /// s'efface dès que la quantité est modifiée.
+  String? get unitHint => _unitHint;
+  String? _unitHint;
+
+  set unitHint(String? hint) {
+    if (hint == _unitHint) return;
+    _unitHint = hint;
+    _onHint?.call();
+  }
 
   /// Remarque sous le prix (article dans une autre devise) ; elle s'efface
   /// dès que le prix est saisi.
@@ -153,6 +166,7 @@ class LinesController extends ChangeNotifier {
   LineDraft _adopt(LineDraft d) {
     d._signature = d._currentSignature;
     d._priceSeen = d.price.text;
+    d._qtySeen = d.qty.text;
     d._onHint = notifyListeners;
     void changed() {
       final now = d._currentSignature;
@@ -162,9 +176,14 @@ class LinesController extends ChangeNotifier {
         d._priceSeen = d.price.text;
         d._priceHint = null;
       }
+      if (d.qty.text != d._qtySeen) {
+        d._qtySeen = d.qty.text;
+        d._unitHint = null;
+      }
       notifyListeners();
     }
 
+    d._listener = changed;
     d.qty.addListener(changed);
     d.designation.addListener(changed);
     d.price.addListener(changed);
@@ -193,6 +212,14 @@ class LinesController extends ChangeNotifier {
   /// Retire la ligne sans la détruire : elle va dans une autre liste.
   LineDraft takeAt(int i) {
     final d = drafts.removeAt(i);
+    final l = d._listener;
+    if (l != null) {
+      d.qty.removeListener(l);
+      d.designation.removeListener(l);
+      d.price.removeListener(l);
+    }
+    d._listener = null;
+    d._onHint = null;
     notifyListeners();
     return d;
   }
@@ -234,11 +261,25 @@ class LinesController extends ChangeNotifier {
 void applyArticle(LineDraft d, Article a, Currency documentCurrency) {
   d.designation.text = a.designation;
   final unit = a.unit.trim();
+  final current = parseQuantity(d.qty.text);
+  d.unitHint = null;
+  final hundredths = current?.qtyHundredths ?? 100;
   if (unit.isNotEmpty) {
-    final current = parseQuantity(d.qty.text);
-    d.qty.text = current == null
-        ? '1 $unit'
-        : formatQuantity(current.qtyHundredths, unit);
+    // Une unité qui changerait la quantité lue (« 500 g » → 1 500 g) n'est
+    // jamais écrite.
+    final text = formatQuantity(hundredths, unit);
+    final back = parseQuantity(text);
+    if (back != null && back.qtyHundredths == hundredths && back.unit == unit) {
+      d.qty.text = text;
+    } else {
+      if (current == null) d.qty.text = '1';
+      d.unitHint =
+          "L'unité « $unit » n'a pas été reprise : saisissez-la après la "
+          'quantité.';
+    }
+  } else if (current != null) {
+    // Un article sans unité efface l'unité de l'article précédent.
+    d.qty.text = formatQuantity(current.qtyHundredths, '');
   }
   if (a.currency == documentCurrency) {
     d.priceHint = null;
@@ -378,7 +419,8 @@ class _LineRow extends StatelessWidget {
       textInputAction: TextInputAction.next,
       decoration: InputDecoration(
         labelText: 'Quantité',
-        helperText: 'Ex. : 2,5 m',
+        helperText: draft.unitHint ?? 'Ex. : 2,5 m',
+        helperMaxLines: 3,
         errorText: problems.qty,
         errorMaxLines: 3,
         border: const OutlineInputBorder(),

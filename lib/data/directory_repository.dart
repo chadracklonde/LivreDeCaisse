@@ -42,6 +42,11 @@ void _checkArticle(Article a) {
   _check(d.length <= 300, 'La désignation dépasse 300 caractères.');
   _check(a.unit.length <= 20, 'L\'unité dépasse 20 caractères.');
   _check(
+    a.unit.trim().isEmpty || !RegExp(r'^\d').hasMatch(a.unit.trim()),
+    'L\'unité ne peut pas commencer par un chiffre (écrivez « g » et '
+    'mettez 500 en quantité).',
+  );
+  _check(
     a.unitPriceCents >= 0 && a.unitPriceCents <= maxAmountCents,
     'Le prix unitaire est hors limites.',
   );

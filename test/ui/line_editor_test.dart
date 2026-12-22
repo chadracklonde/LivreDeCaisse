@@ -5,6 +5,7 @@ import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/domain/article.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/money.dart';
+import 'package:livre_de_caisse/domain/quantity.dart';
 import 'package:livre_de_caisse/ui/line_editor.dart';
 
 Finder field(String key) => find.descendant(
@@ -211,6 +212,77 @@ void main() {
     expect(
       tester.widget<EditableText>(field('line-qty-0')).controller.text,
       '3 sac',
+    );
+  });
+
+  testWidgets('une unité qui commence par un chiffre ne multiplie jamais la '
+      'quantité', (tester) async {
+    await pump(
+      tester,
+      articles: const [
+        Article(
+          id: 'a1',
+          designation: 'Sucre',
+          unit: '500 g',
+          unitPriceCents: 1000,
+          currency: Currency.usd,
+        ),
+      ],
+    );
+    await tester.enterText(field('line-designation-0'), 'suc');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('typeahead-option-0')));
+    await tester.pumpAndSettle();
+    final qty = tester.widget<EditableText>(field('line-qty-0')).controller;
+    final q = parseQuantity(qty.text);
+    expect(q?.qtyHundredths, 100);
+    expect(qty.text, isNot(contains('500')));
+    expect(textOf(tester, 'line-total-0'), formatMoney(1000, Currency.usd));
+    expect(find.textContaining("n'a pas été reprise"), findsOneWidget);
+    // l'avis disparaît quand la quantité est modifiée
+    await tester.enterText(field('line-qty-0'), '2');
+    await tester.pump();
+    expect(find.textContaining("n'a pas été reprise"), findsNothing);
+  });
+
+  testWidgets('un article sans unité efface l\'unité précédente', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      articles: const [
+        Article(
+          id: 'a1',
+          designation: 'Câble',
+          unit: 'm',
+          unitPriceCents: 100,
+          currency: Currency.usd,
+        ),
+        Article(
+          id: 'a2',
+          designation: 'Forfait',
+          unit: '',
+          unitPriceCents: 500,
+          currency: Currency.usd,
+        ),
+      ],
+    );
+    await tester.enterText(field('line-qty-0'), '3');
+    await tester.enterText(field('line-designation-0'), 'câb');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('typeahead-option-0')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<EditableText>(field('line-qty-0')).controller.text,
+      '3 m',
+    );
+    await tester.enterText(field('line-designation-0'), 'for');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('typeahead-option-0')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<EditableText>(field('line-qty-0')).controller.text,
+      '3',
     );
   });
 

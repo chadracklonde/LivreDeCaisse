@@ -317,4 +317,26 @@ void main() {
       }
     }
   });
+
+  test('une ligne déplacée puis son ancienne rubrique supprimée : le total '
+      'suit la saisie, sans écouteur périmé', () {
+    final c = SectionsController();
+    addTearDown(c.dispose);
+    c.add();
+    c.add();
+    c.sections[0].lines.drafts[0]
+      ..qty.text = '2'
+      ..designation.text = 'Micro'
+      ..price.text = '10';
+    c.moveLine(0, 0, 1);
+    c.removeAt(0);
+    var calls = 0;
+    c.addListener(() => calls++);
+    final moved = c.sections[0].lines.drafts.firstWhere((d) => !d.isBlank);
+    expect(c.totalCents(Currency.usd), 2000);
+    moved.qty.text = '50';
+    expect(calls, greaterThan(0), reason: 'le formulaire doit être prévenu');
+    expect(c.totalCents(Currency.usd), 50000);
+    expect(c.build(Currency.usd).single.items.single.qtyHundredths, 5000);
+  });
 }

@@ -73,6 +73,7 @@ class _StubDocs extends DocumentRepository {
   int creates = 0, updates = 0, suggests = 0;
   Document? lastDraft;
   void Function()? sent;
+  void Function(String)? createdCb;
   Completer<String> created = Completer<String>();
 
   @override
@@ -87,11 +88,29 @@ class _StubDocs extends DocumentRepository {
     Member by,
     Document draft, {
     void Function()? onSent,
+    void Function(String id)? onCreated,
   }) {
     creates++;
     lastDraft = draft;
     sent = onSent;
+    createdCb = onCreated;
     return created.future;
+  }
+}
+
+/// Les propositions de numéro attendent la main du test.
+class _GatedDocs extends DocumentRepository {
+  _GatedDocs(super.db, super.audit, super.directory, {super.now});
+
+  final asked = <int>[];
+  final gates = <Completer<String?>>[];
+
+  @override
+  Future<String?> suggestNumber(String ws, DocType t, int dateMs) {
+    asked.add(dateMs);
+    final c = Completer<String?>();
+    gates.add(c);
+    return c.future;
   }
 }
 
@@ -132,6 +151,7 @@ void main() {
     Size size = const Size(400, 800),
     double scale = 1,
     PickDate? pickDate,
+    void Function(Future<String>)? onWritten,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -158,6 +178,7 @@ void main() {
                       directory: directory,
                       organizations: orgs,
                       pickDate: pickDate,
+                      onWritten: onWritten,
                       previewBuilder: fakeView,
                       now: () => _noon,
                     );
@@ -377,6 +398,68 @@ void main() {
       await tester.pump();
       await tapVisible(tester, 'doc-date');
       expect(fieldText(tester, 'doc-number'), 'MON-NUMERO');
+    });
+  });
+
+  group('proposition de numéro en cours', () {
+    testWidgets('enregistrer est bloqué tant que la nouvelle année se '
+        'cherche', (tester) async {
+      final gated = _GatedDocs(db, AuditLog(db), directory, now: () => _noon);
+      await open(
+        tester,
+        repo: gated,
+        pickDate: (context, {required initial, required help}) async =>
+            DateTime(2027, 1, 2),
+      );
+      gated.gates[0].complete('146/DR/2026');
+      await tester.pumpAndSettle();
+      expect(fieldText(tester, 'doc-number'), '146/DR/2026');
+      await fillValidInvoice(tester);
+      expect(canSave(tester), isTrue);
+      await tapVisible(tester, 'doc-date');
+      expect(gated.asked, hasLength(2));
+      expect(canSave(tester), isFalse);
+      expect(find.byKey(const Key('form-problem')), findsOneWidget);
+      gated.gates[1].complete('1/DR/2027');
+      await tester.pumpAndSettle();
+      expect(fieldText(tester, 'doc-number'), '1/DR/2027');
+      expect(canSave(tester), isTrue);
+    });
+
+    testWidgets('une date changée pendant la première proposition en '
+        'redemande une, et la réponse périmée est ignorée', (tester) async {
+      final gated = _GatedDocs(db, AuditLog(db), directory, now: () => _noon);
+      await open(
+        tester,
+        repo: gated,
+        pickDate: (context, {required initial, required help}) async =>
+            DateTime(2027, 1, 2),
+      );
+      expect(gated.asked, hasLength(1));
+      await fillValidInvoice(tester);
+      await tapVisible(tester, 'doc-date');
+      expect(gated.asked, hasLength(2));
+      expect(gated.asked[1], day(2027, 1, 2));
+      gated.gates[0].complete('146/DR/2026');
+      await tester.pumpAndSettle();
+      expect(fieldText(tester, 'doc-number'), '', reason: 'réponse périmée');
+      expect(canSave(tester), isFalse);
+      gated.gates[1].complete('1/DR/2027');
+      await tester.pumpAndSettle();
+      expect(fieldText(tester, 'doc-number'), '1/DR/2027');
+      expect(canSave(tester), isTrue);
+    });
+
+    testWidgets('un numéro saisi pendant la proposition n\'est pas écrasé', (
+      tester,
+    ) async {
+      final gated = _GatedDocs(db, AuditLog(db), directory, now: () => _noon);
+      await open(tester, repo: gated);
+      await tester.enterText(field('doc-number'), 'MIEN');
+      await tester.pump();
+      gated.gates[0].complete('146/DR/2026');
+      await tester.pumpAndSettle();
+      expect(fieldText(tester, 'doc-number'), 'MIEN');
     });
   });
 
@@ -724,20 +807,71 @@ void main() {
       expect(stub.creates, 1);
     });
 
-    testWidgets('l\'identifiant est rendu quand le serveur a déjà répondu', (
-      tester,
-    ) async {
+    testWidgets('l\'identifiant créé est rendu', (tester) async {
       await open(tester);
       await fillValidInvoice(tester);
       await tester.enterText(field('doc-number'), '1/DR/2026');
       await save(tester);
       expect(closed, isTrue);
-      final id = (await stored()).single.id;
-      // la réponse du serveur peut arriver juste après la fermeture
-      expect(result == null || result == id, isTrue);
+      expect(result, (await stored()).single.id);
     });
 
-    testWidgets('l\'identifiant arrive aussi par onWritten', (tester) async {
+    testWidgets(
+      'l\'identifiant est rendu à la remise du lot, sans réponse du serveur ; '
+      'onWritten suit la fin de l\'écriture',
+      (tester) async {
+        final stub = _StubDocs(db, AuditLog(db), directory, now: () => _noon);
+        Future<String>? written;
+        await open(tester, repo: stub, onWritten: (f) => written = f);
+        await fillValidInvoice(tester);
+        await tester.enterText(field('doc-number'), '1/DR/2026');
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('doc-save')));
+        await settleSoft(tester);
+        expect(closed, isFalse);
+        stub.createdCb!('nouveau-id');
+        stub.sent!();
+        await tester.pumpAndSettle();
+        expect(closed, isTrue);
+        expect(result, 'nouveau-id', reason: 'le serveur n\'a pas répondu');
+        expect(written, isNotNull, reason: 'onWritten est appelé');
+        var done = false;
+        unawaited(written!.then((_) => done = true));
+        await tester.pump();
+        expect(done, isFalse);
+        stub.created.complete('nouveau-id');
+        await tester.pump();
+        await tester.pump();
+        expect(done, isTrue);
+        expect(await written, 'nouveau-id');
+      },
+    );
+
+    testWidgets('Aperçu est inactif pendant l\'enregistrement', (tester) async {
+      final stub = _StubDocs(db, AuditLog(db), directory, now: () => _noon);
+      await open(tester, repo: stub);
+      await fillValidInvoice(tester);
+      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.pump();
+      expect(
+        tester
+            .widget<OutlinedButton>(find.byKey(const Key('doc-preview')))
+            .onPressed,
+        isNotNull,
+      );
+      await tester.tap(find.byKey(const Key('doc-save')));
+      await settleSoft(tester);
+      expect(
+        tester
+            .widget<OutlinedButton>(find.byKey(const Key('doc-preview')))
+            .onPressed,
+        isNull,
+      );
+    });
+
+    testWidgets('onSent ferme le formulaire, pas la page posée par-dessus', (
+      tester,
+    ) async {
       final stub = _StubDocs(db, AuditLog(db), directory, now: () => _noon);
       await open(tester, repo: stub);
       await fillValidInvoice(tester);
@@ -745,11 +879,21 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const Key('doc-save')));
       await settleSoft(tester);
+      final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+      unawaited(
+        nav.push<void>(
+          MaterialPageRoute(
+            builder: (_) => const Scaffold(body: Text('PAGE PAR-DESSUS')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      stub.createdCb!('x1');
       stub.sent!();
       await tester.pumpAndSettle();
-      stub.created.complete('nouveau-id');
-      await tester.pumpAndSettle();
-      expect(closed, isTrue);
+      expect(find.byKey(const Key('doc-number')), findsNothing);
+      expect(find.text('PAGE PAR-DESSUS'), findsOneWidget);
+      expect(result, 'x1');
     });
 
     testWidgets('un refus avant l\'envoi garde le formulaire et le message', (

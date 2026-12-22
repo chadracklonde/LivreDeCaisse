@@ -40,6 +40,7 @@ const _msgCancelled =
     'transformé.';
 const _msgNumberFirst = 'Saisissez le premier numéro.';
 const _msgNumber = 'Saisissez le numéro.';
+const _msgNumberPending = 'Le numéro est en cours de proposition.';
 const _msgClientRequired = 'Indiquez le client.';
 
 /// Message français d'un échec d'enregistrement.
@@ -87,10 +88,11 @@ class _Saved {
 /// sans attendre le serveur ; un refus plus tardif s'affiche par le messager de
 /// l'écran qui l'a ouvert. [onWritten] reçoit la fin de l'écriture.
 ///
-/// Renvoie l'identifiant du document : celui de [editing], ou celui du
-/// nouveau document **si le serveur a déjà répondu** à la fermeture ; sinon
-/// (hors ligne, ou serveur lent) `null` : l'identifiant arrive par
-/// [onWritten]. `null` aussi si la saisie est abandonnée.
+/// Renvoie l'identifiant du document enregistré, **dès la remise du lot à
+/// Firestore** (même hors ligne, sans attendre le serveur) : celui de
+/// [editing], ou celui du nouveau document. `null` seulement si la saisie est
+/// abandonnée. [onWritten] reçoit la fin de l'écriture, au serveur : elle
+/// peut venir bien plus tard hors ligne.
 Future<String?> showDocumentForm(
   BuildContext context, {
   required DocType type,
@@ -226,6 +228,8 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
   /// le porte encore, un changement de date en propose un autre.
   String? _lastSuggested;
   bool _numberLoading = false;
+  int _suggestSeq = 0;
+  String? _createdId;
   String? _numberTaken;
   bool _suggestionFailed = false;
   bool _clientEdited = false;
@@ -388,8 +392,9 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     });
     // Un nouveau jour peut changer d'année, donc de numéro proposé.
     if (!_isEditing &&
-        _lastSuggested != null &&
-        _number.text == _lastSuggested) {
+        (_numberLoading ||
+            _number.text.trim().isEmpty ||
+            _number.text == _lastSuggested)) {
       _suggest();
     }
   }
@@ -407,6 +412,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
 
   Future<void> _suggest({bool initial = false}) async {
     final asked = _dateMs;
+    final seq = ++_suggestSeq;
     if (initial) {
       _numberLoading = true;
     } else {
@@ -422,7 +428,9 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     } catch (_) {
       n = null;
     }
-    if (!mounted) return;
+    // Une réponse périmée (la date a changé entre-temps) est ignorée : la
+    // dernière demande décide.
+    if (!mounted || seq != _suggestSeq) return;
     setState(() {
       _numberLoading = false;
       _suggestionFailed = n == null;
@@ -535,6 +543,13 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
 
   // ------------------------------------------------------------- Contrôles
 
+  /// Une proposition de numéro est en route et le champ n'a pas été touché :
+  /// enregistrer maintenant stockerait un numéro périmé.
+  bool get _numberPending =>
+      !_isEditing &&
+      _numberLoading &&
+      (_number.text.trim().isEmpty || _number.text == _lastSuggested);
+
   String? _numberError() {
     if (_numberTaken != null) return _numberTaken;
     final t = _number.text.trim();
@@ -618,7 +633,8 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
   /// Ce qui empêche d'enregistrer, dans l'ordre de l'écran ; `null` si tout va.
   String? _firstProblem(Document d) {
     final lines = _linesError();
-    return _numberError() ??
+    return (_numberPending ? _msgNumberPending : null) ??
+        _numberError() ??
         _clientError() ??
         _textsError() ??
         lines ??
@@ -642,13 +658,32 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     if (!mounted) return;
     final b = widget.editing;
     final number = _number.text.trim();
-    Navigator.of(context).pop(
+    _closeWith(
       _Saved(
         done: _done.future,
         label: '${_typeLabel(widget.type)} n° $number',
-        id: b?.id,
+        id: b?.id ?? _createdId,
       ),
     );
+  }
+
+  /// Ferme **cette** page, même si l'aperçu est ouvert par-dessus.
+  void _closeWith<T>([T? result]) {
+    final route = _route;
+    final navigator = Navigator.of(context);
+    if (route == null || route.isCurrent) {
+      navigator.pop(result);
+    } else if (route.isActive) {
+      navigator.removeRoute(route, result);
+    }
+  }
+
+  ModalRoute<Object?>? _route;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
   }
 
   static String _typeLabel(DocType t) => switch (t) {
@@ -674,6 +709,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
           widget.me,
           draft,
           onSent: _onSent,
+          onCreated: (created) => _createdId = created,
         );
       } else {
         await widget.documents.update(
@@ -689,7 +725,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
         if (!_done.isCompleted) _done.complete(id);
       } else if (mounted) {
         // Rien à écrire : aucun changement.
-        Navigator.of(context).pop(
+        _closeWith(
           _Saved(done: Future.value(id), label: '', id: id, changed: false),
         );
       }
@@ -737,7 +773,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
   Future<void> _close() async {
     if (_saving) return;
     if (_dirty && !_readOnly && !await _confirmDiscard()) return;
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) _closeWith<_Saved>();
   }
 
   // ------------------------------------------------------------------ Aperçu
@@ -1251,11 +1287,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
 
   Widget _bottomBar(Document doc) {
     final problem = _firstProblem(doc);
-    final canSave =
-        !_saving &&
-        !_readOnly &&
-        problem == null &&
-        !(_numberLoading && _number.text.trim().isEmpty);
+    final canSave = !_saving && !_readOnly && problem == null;
     final theme = Theme.of(context);
     final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
     final wide = MediaQuery.sizeOf(context).width >= previewBesideWidth;
@@ -1308,7 +1340,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size(48, 48),
                       ),
-                      onPressed: _openPreview,
+                      onPressed: _saving ? null : _openPreview,
                       icon: const Icon(Icons.visibility_outlined),
                       label: const Text('Aperçu'),
                     ),

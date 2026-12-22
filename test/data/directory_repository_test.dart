@@ -229,6 +229,8 @@ void main() {
       await refused(repo.saveArticle(_ws, a(d: ' ')));
       await refused(repo.saveArticle(_ws, a(d: 'x' * 301)));
       await refused(repo.saveArticle(_ws, a(u: 'x' * 21)));
+      await refused(repo.saveArticle(_ws, a(u: '500 g')));
+      await refused(repo.saveArticle(_ws, a(u: ' 2m')));
       await refused(repo.saveArticle(_ws, a(p: -1)));
       await refused(repo.saveArticle(_ws, a(p: maxAmountCents + 1)));
       await repo.saveArticle(

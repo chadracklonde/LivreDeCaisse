@@ -941,6 +941,82 @@ void main() {
       }
     });
 
+    test(
+      'onCreated : l\'identifiant, avec onSent, une fois, après le lot',
+      () async {
+        final scripted = ScriptedFirestore()..getData = doc(id: 'd1').toMap();
+        final r = build(scripted);
+        final log = <String>[];
+        final created = <String>[];
+        final src = doc(id: 'd1');
+        unawaited(
+          r.create(
+            _ws,
+            _fin,
+            _draft().copyWith(clientId: 'c1'),
+            onSent: () => log.add('sent:${scripted.commits.length}'),
+            onCreated: (id) {
+              created.add(id);
+              log.add('created:${scripted.commits.length}');
+            },
+          ),
+        );
+        unawaited(
+          r.duplicate(_ws, _fin, src, number: '2', onCreated: created.add),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(log, [
+          'created:1',
+          'sent:1',
+        ], reason: 'après le lot, avant onSent');
+        expect(created, hasLength(2), reason: 'une fois chacun');
+        expect(created.every((id) => id.isNotEmpty), isTrue);
+      },
+    );
+
+    test('onCreated rend l\'identifiant que renvoie la création', () async {
+      final seen = <String>[];
+      final id = await repo.create(
+        _ws,
+        _dir,
+        _draft(client: 'Nouveau'),
+        onCreated: seen.add,
+      );
+      expect(seen, [id]);
+      final copy = await repo.duplicate(
+        _ws,
+        _dir,
+        (await repo.watch(_ws).first).value.single,
+        number: '147/DR/2026',
+        onCreated: seen.add,
+      );
+      expect(seen, [id, copy]);
+    });
+
+    test('onCreated : jamais appelé sur un refus', () async {
+      await make(_draft(number: '146/DR/2026'));
+      var created = 0;
+      await expectLater(
+        repo.create(
+          _ws,
+          _dir,
+          _draft(number: '146/DR/2026', client: 'Nouveau'),
+          onCreated: (_) => created++,
+        ),
+        throwsA(isA<NumberTaken>()),
+      );
+      await expectLater(
+        repo.create(
+          _ws,
+          _dir,
+          _draft(number: ' ', client: 'Nouveau'),
+          onCreated: (_) => created++,
+        ),
+        throwsA(isA<DocumentException>()),
+      );
+      expect(created, 0);
+    });
+
     test('aucune lecture ne répond : le lot part quand même', () async {
       final scripted = ScriptedFirestore()..getHangs = true;
       final r = build(scripted, dir: _StuckDirectory(scripted));

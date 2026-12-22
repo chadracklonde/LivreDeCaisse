@@ -429,6 +429,22 @@ void main() {
       );
     });
 
+    testWidgets('une unité qui commence par un chiffre est refusée', (
+      tester,
+    ) async {
+      await pump(tester);
+      await openArticles(tester);
+      await fillArticle(tester, unit: '500 g');
+      expect(
+        find.textContaining("L'unité ne peut pas commencer par un chiffre"),
+        findsOneWidget,
+      );
+      await tester.enterText(find.byKey(const Key('article-unit')), 'g');
+      await tester.tap(find.byKey(const Key('article-save')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('commencer par un chiffre'), findsNothing);
+    });
+
     testWidgets('modifier un article pré-remplit le prix et le met à jour', (
       tester,
     ) async {
