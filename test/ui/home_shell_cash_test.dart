@@ -718,12 +718,28 @@ void main() {
   }
 
   group('actions de la caisse selon le rôle (cahier §3)', () {
+    late String opId;
+
     setUp(() async {
       await putBook('b1', 'Caisse principale', usd: 5000);
       await putBook('b2', 'Réserve');
       await putRate();
-      await recordIn('b1', 'Caisse principale');
+      opId = (await recordIn('b1', 'Caisse principale')).id;
     });
+
+    /// Aucun bouton d'écriture à l'écran, quel que soit le livre.
+    void expectNoWrite() {
+      for (final key in [
+        'add-in',
+        'add-out',
+        'add-exchange',
+        'add-transfer',
+        'closures',
+        'menu-$opId',
+      ]) {
+        expect(find.byKey(Key(key)), findsNothing, reason: key);
+      }
+    }
 
     Future<void> openB1(
       WidgetTester tester,
@@ -760,16 +776,15 @@ void main() {
         write ? findsOneWidget : findsNothing,
       );
       // Le menu d'une opération : Modifier, Déplacer ou copier, Supprimer.
-      final menus = find.byWidgetPredicate(
-        (w) => w.key is Key && '${w.key}'.contains('menu-'),
-      );
+      expect(find.text('Don'), findsOneWidget);
+      final menu = find.byKey(Key('menu-$opId'));
       if (!manage) {
-        expect(menus, findsNothing);
+        expect(menu, findsNothing);
         expect(find.textContaining('Déplacer'), findsNothing);
         expect(find.textContaining('Copier'), findsNothing);
         return;
       }
-      await tester.tap(menus.first);
+      await tester.tap(menu);
       await tester.pumpAndSettle();
       expect(find.text('Modifier'), findsOneWidget);
       expect(find.text('Déplacer ou copier'), findsOneWidget);
@@ -806,6 +821,72 @@ void main() {
       );
       await expectActions(tester, write: false, manage: false);
       expect(find.byKey(const Key('closures')), findsNothing);
+    });
+
+    testWidgets('Caissier par intérim pas encore commencé : aucune écriture', (
+      tester,
+    ) async {
+      await openB1(
+        tester,
+        Role.caissierInterim,
+        from: tomorrow,
+        until: now.add(const Duration(days: 7)),
+      );
+      await expectActions(tester, write: false, manage: false);
+      expectNoWrite();
+    });
+
+    testWidgets('membre révoqué, livre ouvert : plus aucune écriture', (
+      tester,
+    ) async {
+      await openB1(tester, Role.caissier);
+      await expectActions(tester, write: true, manage: false);
+      await db.doc('workspaces/$ws/members/cai').update({'status': 'revoked'});
+      await tester.pumpAndSettle();
+      expect(find.byType(BookPage), findsNothing);
+      expect(find.text(_msgRevoked), findsOneWidget);
+      expectNoWrite();
+    });
+
+    testWidgets('Caissier sans accès au livre : ni livre ni écriture', (
+      tester,
+    ) async {
+      await putMember(Role.caissier);
+      await pumpApp(tester, user: _cai, size: _desktop);
+      expect(find.byKey(const Key('book-b1')), findsNothing);
+      expect(find.text('Caisse principale'), findsNothing);
+      expectNoWrite();
+    });
+
+    testWidgets('clôture à valider : le Caissier la voit, sans rien pouvoir y '
+        'faire ; le Directeur peut', (tester) async {
+      final book = (await cash.books.watchBooks(ws, director).first).firstWhere(
+        (b) => b.id == 'b1',
+      );
+      final id = await cash.closures.submit(
+        ws,
+        director,
+        book: book,
+        countedUsdCents: 6000,
+        countedCdfCents: 0,
+      );
+      Future<void> openClosures() async {
+        await tester.tap(find.byKey(const Key('closures')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Awa'), findsWidgets);
+      }
+
+      await openB1(tester, Role.caissier);
+      await openClosures();
+      expect(find.byKey(Key('closure-validate-$id')), findsNothing);
+      expect(find.byKey(Key('closure-delete-$id')), findsNothing);
+      expect(find.text('Valider'), findsNothing);
+
+      await pumpApp(tester, size: _desktop);
+      await openBook(tester, 'b1');
+      await openClosures();
+      expect(find.byKey(Key('closure-validate-$id')), findsOneWidget);
+      expect(find.byKey(Key('closure-delete-$id')), findsOneWidget);
     });
 
     testWidgets('Chargé des finances : tout, déplacer ou copier compris', (
@@ -1014,6 +1095,11 @@ void main() {
 
       // Première session : l'envoi reste en suspens (hors ligne), puis
       // l'application est fermée sans que le serveur ait jamais répondu.
+      //
+      // Ce test joue donc une saisie jamais arrivée au serveur, pas un refus
+      // par les règles (la base factice n'en a pas) : au redémarrage, la file
+      // ne la trouve pas en ligne et la signale. Le refus lui-même est couvert
+      // par les tests de la file (Outbox) et du dépôt.
       db.gate = Completer<void>();
       cash = CashServices.fromFirestore(db, outbox: Outbox(prefs));
       await tester.runAsync(() async {
