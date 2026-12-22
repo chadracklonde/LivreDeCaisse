@@ -163,18 +163,21 @@ class DocumentRepository {
   /// aucun des deux ne répond. Les écritures en attente y sont comprises.
   static Future<QuerySnapshot<Map<String, dynamic>>?> _serverThenCache(
     Query<Map<String, dynamic>> query,
+  ) async =>
+      await _tryGet(query, Source.server) ?? await _tryGet(query, Source.cache);
+
+  /// `null` si [source] est injoignable, refuse la lecture ou tarde trop.
+  static Future<QuerySnapshot<Map<String, dynamic>>?> _tryGet(
+    Query<Map<String, dynamic>> query,
+    Source source,
   ) async {
-    for (final (source, limit) in [
-      (Source.server, _serverLimit),
-      (Source.cache, _cacheLimit),
-    ]) {
-      try {
-        return await query.get(GetOptions(source: source)).timeout(limit);
-      } catch (_) {
-        // Hors ligne, trop lent ou refusé : source suivante.
-      }
+    try {
+      return await query
+          .get(GetOptions(source: source))
+          .timeout(source == Source.server ? _serverLimit : _cacheLimit);
+    } catch (_) {
+      return null;
     }
-    return null;
   }
 
   /// Numéro à proposer pour un document [t] daté de [dateMs] : la suite du
@@ -206,23 +209,29 @@ class DocumentRepository {
     return nextNumber(seed, dateMs);
   }
 
-  /// Vrai si un document [t] autre que [exceptId] porte déjà [number], à la
-  /// casse et aux espaces près. Faux si rien n'a pu être lu : un doublon créé
-  /// hors ligne est signalé après coup ([duplicateIds]), pas empêché.
+  /// Vrai si un document [t] autre que [exceptId] porte déjà [number].
   ///
-  /// Le numéro normalisé n'est pas stocké : tous les documents du type sont lus.
+  /// Le serveur ne cherche que le numéro exact, pour ne pas lire (ni payer)
+  /// tous les documents du type ; une variante de casse ou d'espaces n'est
+  /// trouvée que parmi ceux que l'appareil a en cache. Un doublon qui échappe
+  /// aux deux est signalé après coup ([duplicateIds]), pas empêché.
   Future<bool> isNumberTaken(
     String ws,
     DocType t,
     String number, {
     String? exceptId,
   }) async {
-    final wanted = normalizeNumber(number);
-    final snap = await _serverThenCache(
-      _documents(ws).where('type', isEqualTo: t.code),
+    final ofType = _documents(ws).where('type', isEqualTo: t.code);
+    final exact = await _tryGet(
+      ofType.where('number', isEqualTo: number.trim()),
+      Source.server,
     );
-    return snap != null &&
-        snap.docs.any((d) {
+    if (exact != null && exact.docs.any((d) => d.id != exceptId)) return true;
+
+    final wanted = normalizeNumber(number);
+    final cached = await _tryGet(ofType, Source.cache);
+    return cached != null &&
+        cached.docs.any((d) {
           final n = d.data()['number'];
           return d.id != exceptId &&
               n is String &&
@@ -621,11 +630,21 @@ class DocumentRepository {
     }
   }
 
-  /// [d] tel qu'il sera écrit (jours à minuit UTC, numéro et client sans
-  /// espaces autour), ou l'erreur qui empêche de l'enregistrer vivant.
+  /// [d] tel qu'il sera écrit, ou l'erreur qui empêche de l'enregistrer vivant.
+  ///
+  /// Ce que les règles refuseraient sans que [validate] le voie est corrigé :
+  /// jours à minuit UTC, numéro et client sans espaces autour, identifiant vide
+  /// remplacé par `null`, et liste étrangère au type vidée (rubriques d'une
+  /// facture ou d'une pro forma, lignes d'un devis : jamais dans le total).
   static Document _checked(Document d) {
+    String? id(String? v) => v == null || v.trim().isEmpty ? null : v;
     final until = d.validUntilMs;
+    final isQuote = d.type == DocType.quote;
     final clean = d.copyWith(
+      lines: isQuote ? const [] : d.lines,
+      sections: isQuote ? d.sections : const [],
+      clientId: id(d.clientId),
+      sourceDocId: id(d.sourceDocId),
       number: d.number.trim(),
       clientName: d.clientName.trim(),
       dateMs: _midnight(d.dateMs),

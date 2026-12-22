@@ -27,6 +27,12 @@ class ScriptedFirestore implements FirebaseFirestore {
   /// Documents rendus par les lectures simples de collection.
   Map<String, JsonMap> queryDocs = {};
 
+  /// Même chose pour le cache seul ; [queryDocs] s'il est nul.
+  Map<String, JsonMap>? cacheDocs;
+
+  /// Filtres d'égalité demandés, dans l'ordre, jamais appliqués.
+  final filters = <(Object field, Object? value)>[];
+
   /// Lots remis, sans réponse du serveur : chemins écrits par chacun.
   final commits = <List<String>>[];
   int _ids = 0;
@@ -87,16 +93,27 @@ class _Col implements CollectionReference<JsonMap> {
       await Completer<void>().future;
     }
     final cache = source == Source.cache;
+    final docs = cache ? _db.cacheDocs ?? _db.queryDocs : _db.queryDocs;
     return _QuerySnap([
-      for (final e in _db.queryDocs.entries) _QueryDoc(e.key, e.value, cache),
+      for (final e in docs.entries) _QueryDoc(e.key, e.value, cache),
     ], _Meta(cache));
   }
 
   @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      const {#where, #orderBy, #limit}.contains(invocation.memberName)
-      ? this
-      : super.noSuchMethod(invocation);
+  dynamic noSuchMethod(Invocation invocation) {
+    if (invocation.memberName == #where) {
+      final value = invocation.namedArguments[#isEqualTo];
+      if (value != null) {
+        _db.filters.add((
+          invocation.positionalArguments.first as Object,
+          value,
+        ));
+      }
+    }
+    return const {#where, #orderBy, #limit}.contains(invocation.memberName)
+        ? this
+        : super.noSuchMethod(invocation);
+  }
 }
 
 class _Doc implements DocumentReference<JsonMap> {

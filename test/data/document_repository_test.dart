@@ -310,6 +310,68 @@ void main() {
     });
   });
 
+  // Ce que les règles refusent toujours ne doit jamais partir : l'écran
+  // annoncerait un succès, et le serveur refuserait le lot plus tard.
+  group('forme exigée par les règles', () {
+    final stray = [
+      QuoteSection(name: 'Reste', items: [line(100, 999)]),
+    ];
+    final cases = <String, (Document, Map<String, Object?>)>{
+      'facture avec rubriques': (
+        _draft().copyWith(sections: stray),
+        {'sections': <Object?>[]},
+      ),
+      'pro forma avec rubriques': (
+        _draft(type: DocType.proforma).copyWith(sections: stray),
+        {'sections': <Object?>[]},
+      ),
+      'devis avec lignes': (
+        _draft(type: DocType.quote).copyWith(lines: [line(100, 999)]),
+        {'lines': <Object?>[]},
+      ),
+    };
+    for (final MapEntry(key: name, value: (bad, fixed)) in cases.entries) {
+      test('$name : la liste étrangère est vidée', () async {
+        final created = await make(bad);
+        expect(await raw(created.id), containsPair(fixed.keys.single, isEmpty));
+        expect(created.totalCents, bad.totalCents);
+
+        await repo.update(
+          _ws,
+          _fin,
+          created,
+          created.copyWith(
+            subject: 'Modifié',
+            lines: bad.lines,
+            sections: bad.sections,
+          ),
+        );
+        final updated = await raw(created.id);
+        expect(updated['subject'], 'Modifié');
+        expect(updated, containsPair(fixed.keys.single, isEmpty));
+      });
+    }
+
+    for (final blank in ['', '  ']) {
+      test('clientId « $blank » : jamais écrit', () async {
+        final d = await make(_draft().copyWith(clientId: blank));
+        final clients = await db.collection('workspaces/$_ws/clients').get();
+        expect(d.clientId, clients.docs.single.id);
+
+        await repo.update(_ws, _fin, d, d.copyWith(clientId: blank));
+        expect((await raw(d.id))['clientId'], isNull);
+
+        final q = await make(
+          _draft(
+            type: DocType.quote,
+            client: '',
+          ).copyWith(clientId: blank, sourceDocId: blank),
+        );
+        expect((q.clientId, q.sourceDocId), (null, null));
+      });
+    }
+  });
+
   test('droits : le Caissier et l\'intérimaire n\'écrivent rien', () async {
     final d = await make(_draft());
     final q = await make(_draft(type: DocType.quote));
@@ -441,7 +503,9 @@ void main() {
 
     test('sans changement : rien n\'est écrit', () async {
       final d = await make(_draft());
-      await repo.update(_ws, _fin, d, d);
+      var sent = 0;
+      await repo.update(_ws, _fin, d, d, onSent: () => sent++);
+      expect(sent, 0);
       expect((await read(d.id)).rev, 1);
       expect(await count('audit'), 1);
     });
@@ -714,6 +778,20 @@ void main() {
       expect((await read(id)).number, '12/P/2026');
     });
 
+    test('pro forma avec remise : la facture garde remise et total', () async {
+      final p = await make(
+        _draft(type: DocType.proforma).copyWith(
+          lines: [line(100, 100000)],
+          discountCents: 10000,
+          depositCents: 5000,
+          totalCents: 90000,
+        ),
+      );
+      final f = await read(await repo.transform(_ws, _fin, p, DocType.invoice));
+      expect((f.discountCents, f.totalCents), (10000, 90000));
+      expect(f.depositCents, 0);
+    });
+
     test('devis sans client : une facture en exige un', () async {
       final q = await make(_draft(type: DocType.quote, client: ''));
       await expectLater(
@@ -887,9 +965,40 @@ void main() {
       expect(watch.elapsedMilliseconds, inInclusiveRange(900, 1600));
       expect(scripted.gets.map((g) => g.$2), [Source.server, Source.cache]);
       expect(
+        await r.isNumberTaken(_ws, DocType.invoice, '146', exceptId: 'a'),
+        isFalse,
+      );
+      expect(
         await r.suggestNumber(_ws, DocType.invoice, day(2026, 1, 1)),
         '147',
       );
+    });
+
+    test('numéro : le serveur ne cherche que le numéro exact', () async {
+      final scripted = ScriptedFirestore()
+        ..queryDocs = {'a': doc(number: '146/DR/2026').toMap()}
+        ..cacheDocs = {};
+      final r = build(scripted);
+      Future<bool> taken({String? but}) =>
+          r.isNumberTaken(_ws, DocType.invoice, ' 146/DR/2026 ', exceptId: but);
+      expect(await taken(), isTrue, reason: 'inconnu du cache');
+      expect(scripted.gets.single.$2, Source.server);
+      expect(scripted.filters, [
+        ('type', 'invoice'),
+        ('number', '146/DR/2026'),
+      ]);
+      expect(await taken(but: 'a'), isFalse);
+    });
+
+    test('numéro : une variante est trouvée dans le cache', () async {
+      final scripted = ScriptedFirestore()
+        ..cacheDocs = {'a': doc(number: '146/dr/2026').toMap()};
+      final r = build(scripted);
+      Future<bool> taken({String? but}) =>
+          r.isNumberTaken(_ws, DocType.invoice, ' 146/DR/2026 ', exceptId: but);
+      expect(await taken(), isTrue);
+      expect(scripted.gets.map((g) => g.$2), [Source.server, Source.cache]);
+      expect(await taken(but: 'a'), isFalse);
     });
 
     test('documents illisibles faute de réseau et de cache : null, pas le '

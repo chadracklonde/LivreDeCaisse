@@ -300,8 +300,8 @@ class Document {
   );
 
   /// Document Firestore (sans `id`, porté par le chemin). Comme
-  /// `Operation.toMap`, `createdAt` et `updatedAt` y sont des millisecondes ;
-  /// le dépôt les remplace par des horodatages serveur à l'écriture.
+  /// `Operation.toMap`, `createdAt` et `updatedAt` y sont des millisecondes
+  /// de l'horloge de l'appareil, posées par le dépôt à l'écriture.
   Map<String, Object?> toMap() => {
     'type': type.code,
     'number': number,

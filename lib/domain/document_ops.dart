@@ -166,8 +166,9 @@ Document _fresh(
 
 /// Transformation (D5) : les articles repris dans l'ordre, sans noms de
 /// rubrique ni sous-totaux, nouvelle date ([todayMs]), nouveau [number],
-/// `sourceDocId` = source, remise et acompte à 0, statut initial du type
-/// cible. Vers un devis, les articles forment une rubrique unique.
+/// `sourceDocId` = source, acompte à 0, statut initial du type cible. La remise
+/// est gardée, sauf depuis ou vers un devis, qui n'en a pas. Vers un devis, les
+/// articles forment une rubrique unique.
 Document draftFrom(
   Document source,
   DocType target, {
@@ -185,7 +186,9 @@ Document draftFrom(
         ? [QuoteSection(name: '', items: items)]
         : const [],
     validUntilMs: null,
-    discountCents: 0,
+    discountCents: source.type == DocType.quote || target == DocType.quote
+        ? 0
+        : source.discountCents,
     sourceDocId: source.id,
   );
 }

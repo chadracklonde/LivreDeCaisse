@@ -155,6 +155,56 @@ void main() {
       expect(d.status, DocStatus.sent);
       expect(d.validUntilMs, isNull);
     });
+
+    test('pro forma en facture : remise gardée, acompte remis à 0', () {
+      final src = doc(
+        type: DocType.proforma,
+        lines: [line(100, 100000)],
+        discountCents: 10000,
+        depositCents: 5000,
+      );
+      final d = draftFrom(
+        src,
+        DocType.invoice,
+        number: '1',
+        todayMs: day(2026, 12, 22),
+      );
+      expect(d.discountCents, 10000);
+      expect(d.totalCents, 90000);
+      expect(d.totalCents, src.totalCents);
+      expect(d.depositCents, 0);
+      expect(validate(d), isNull);
+    });
+
+    test('un devis n\'a pas de remise, ni comme origine ni comme cible', () {
+      DocType.values.where((t) => t != DocType.quote).forEach((target) {
+        final d = draftFrom(
+          quote.copyWith(discountCents: 100),
+          target,
+          number: '1',
+          todayMs: day(2026, 12, 22),
+        );
+        expect((d.discountCents, d.totalCents), (0, 2300));
+      });
+      final q = draftFrom(
+        doc(type: DocType.proforma, discountCents: 1000),
+        DocType.quote,
+        number: '1',
+        todayMs: day(2026, 12, 22),
+      );
+      expect((q.discountCents, q.totalCents), (0, 10000));
+      expect(validate(q), isNull);
+    });
+  });
+
+  test('les copies gardent la remise', () {
+    final src = doc(discountCents: 1000, depositCents: 500);
+    for (final d in [
+      duplicateOf(src, number: '2', dateMs: day(2027, 1, 1)),
+      duplicateForNextMonth(src, number: '2'),
+    ]) {
+      expect((d.discountCents, d.depositCents, d.totalCents), (1000, 0, 9000));
+    }
   });
 
   group('duplicateOf', () {
