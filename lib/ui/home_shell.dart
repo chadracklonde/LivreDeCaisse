@@ -694,6 +694,7 @@ class _BookScreenState extends State<_BookScreen> {
               books: widget.cash.books,
               operations: widget.cash.operations,
               transfers: widget.cash.transfers,
+              closures: widget.cash.closures,
               rates: widget.cash.rates,
               pickImage: widget.pickImage,
               pickDate: widget.pickDate,

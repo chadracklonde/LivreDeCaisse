@@ -140,6 +140,7 @@ void main() {
             books: books,
             operations: cash.operations,
             transfers: cash.transfers,
+            closures: cash.closures,
             rates: cash.rates,
             now: () => DateTime(2026, 12, 21, 10),
           ),

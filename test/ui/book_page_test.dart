@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/book_repository.dart';
+import 'package:livre_de_caisse/data/closure_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
@@ -240,6 +241,7 @@ void main() {
         books: BookRepository(db, ops.audit),
         operations: ops,
         transfers: transfers,
+        closures: ClosureRepository(db, ops.audit, PendingWrites()),
         rates: rates,
         now: () => clock,
       ),
@@ -269,6 +271,40 @@ void main() {
     await tester.tap(k(key));
     await tester.pumpAndSettle();
   }
+
+  group('clôtures', () {
+    testWidgets('« Clôtures de caisse » ouvre la page, même sans taux ou sur '
+        'un livre archivé', (tester) async {
+      rates.answer = () => Stream.value(null);
+      for (final archived in [false, true]) {
+        await pumpPage(
+          tester,
+          me: _cai,
+          book: _book(archived: archived),
+        );
+        await tapKey(tester, 'closures');
+        expect(find.text('Aucune clôture pour ce livre.'), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('intérim : seulement pendant la période', (tester) async {
+      final day = DateTime(2026, 12, 21);
+      await pumpPage(
+        tester,
+        me: _interim(day, day.add(const Duration(days: 1))),
+      );
+      expect(k('closures'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await pumpPage(
+        tester,
+        me: _interim(day.subtract(const Duration(days: 2)), day),
+      );
+      expect(k('closures'), findsNothing);
+    });
+  });
 
   group('liste', () {
     testWidgets('mois courant, total signé par devise, sans les supprimées', (

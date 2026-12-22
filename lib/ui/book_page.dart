@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/book_repository.dart';
+import '../data/closure_repository.dart';
 import '../data/loaded.dart';
 import '../data/operation_repository.dart';
 import '../data/rate_repository.dart';
@@ -15,6 +16,7 @@ import '../domain/money.dart';
 import '../domain/operation.dart';
 import '../domain/permission.dart';
 import '../domain/transfer.dart';
+import 'closures_page.dart';
 import 'offline_notice.dart';
 import 'exchange_form.dart';
 import 'move_copy_sheet.dart';
@@ -137,6 +139,7 @@ class BookPage extends StatefulWidget {
     required this.books,
     required this.operations,
     required this.transfers,
+    required this.closures,
     required this.rates,
     this.pickImage,
     this.pickDate,
@@ -150,6 +153,7 @@ class BookPage extends StatefulWidget {
   final BookRepository books;
   final OperationRepository operations;
   final TransferRepository transfers;
+  final ClosureRepository closures;
   final RateRepository rates;
   final PickImage? pickImage;
   final PickDate? pickDate;
@@ -316,6 +320,19 @@ class _BookPageState extends State<BookPage> {
       workspaceId: widget.workspaceId,
       transfers: widget.transfers,
       rateX100: _rateX100,
+      now: widget.now,
+    ),
+  );
+
+  Future<void> _showClosures() => _open(
+    null,
+    () => showClosuresPage(
+      context,
+      book: widget.book,
+      me: widget.me,
+      workspaceId: widget.workspaceId,
+      books: widget.books,
+      closures: widget.closures,
       now: widget.now,
     ),
   );
@@ -621,6 +638,20 @@ class _BookPageState extends State<BookPage> {
         if (fromCache) const OfflineNotice(),
         _BookBalance(book: widget.book),
         _InTransitButton(snap: transit, onPressed: _showTransfers),
+        // Sur un livre archivé aussi : il peut y rester une clôture à valider.
+        if (widget.me.can(Permission.closingSubmit, widget.now()))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: OutlinedButton.icon(
+              key: const Key('closures'),
+              style: const ButtonStyle(
+                minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+              ),
+              onPressed: _showClosures,
+              icon: const Icon(Icons.calculate_outlined),
+              label: const Text('Clôtures de caisse'),
+            ),
+          ),
         if (all != null) _MonthTotal(operations: all, skipped: skipped),
         const SizedBox(height: 8),
         TextField(
