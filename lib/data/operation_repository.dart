@@ -167,17 +167,17 @@ class OperationRepository {
       toCurrency: null,
       toAmountCents: null,
     );
-    _checkValues(op);
+    checkValues(op);
     _checkPhoto(photo);
 
     final batch = _db.batch();
     batch.set(ref, op.toMap());
     batch.update(_book(ws, bookId), {
-      _balanceKey(currency): FieldValue.increment(op.effectCents(currency)),
+      balanceKey(currency): FieldValue.increment(op.effectCents(currency)),
       'lastOpId': ref.id,
     });
     if (photo != null) _addPhoto(batch, ws, bookId, ref.id, photo);
-    await _pending.track(_commitCreation(batch, ws, op, bookName));
+    await _pending.track(commitCreation(batch, ws, op, bookName));
     return ref.id;
   }
 
@@ -241,7 +241,7 @@ class OperationRepository {
       toCurrency: to,
       toAmountCents: toAmountCents,
     );
-    _checkValues(op);
+    checkValues(op);
     // L'écran annonce déjà le change : la lecture du livre compte aussi.
     return _pending.track(_commitExchange(ws, op, bookName));
   }
@@ -271,10 +271,10 @@ class OperationRepository {
     batch.set(_operations(ws, op.bookId).doc(op.id), op.toMap());
     batch.update(_book(ws, op.bookId), {
       for (final c in Currency.values)
-        _balanceKey(c): FieldValue.increment(op.effectCents(c)),
+        balanceKey(c): FieldValue.increment(op.effectCents(c)),
       'lastOpId': op.id,
     });
-    await _commitCreation(batch, ws, op, bookName ?? name ?? op.bookId);
+    await commitCreation(batch, ws, op, bookName ?? name ?? op.bookId);
     return op.id;
   }
 
@@ -283,12 +283,18 @@ class OperationRepository {
 
   /// Envoie la création de [op] en la gardant dans la file durable jusqu'à la
   /// réponse du serveur. Hors ligne, l'envoi reste en suspens, donc en file.
-  Future<void> _commitCreation(
+  ///
+  /// Sert aussi aux jambes de transfert (`TransferRepository`) : [label] y
+  /// remplace le libellé tiré de l'opération, et [onSent] est appelé dès que le
+  /// lot est remis à Firestore, qui envoie les lots dans l'ordre reçu.
+  Future<void> commitCreation(
     WriteBatch batch,
     String ws,
     Operation op,
-    String bookName,
-  ) async {
+    String bookName, {
+    String? label,
+    void Function()? onSent,
+  }) async {
     final outbox = _outbox;
     if (outbox != null) {
       await outbox.add(
@@ -296,14 +302,16 @@ class OperationRepository {
           opId: op.id,
           bookId: op.bookId,
           bookName: bookName,
-          label: operationLabel(
-            op.kind,
-            op.title,
-            op.amountCents,
-            op.currency,
-            toCurrency: op.toCurrency,
-            toAmountCents: op.toAmountCents,
-          ),
+          label:
+              label ??
+              operationLabel(
+                op.kind,
+                op.title,
+                op.amountCents,
+                op.currency,
+                toCurrency: op.toCurrency,
+                toAmountCents: op.toAmountCents,
+              ),
           dateLabel: formatDay(op.date),
           firedAtMs: op.createdAt.millisecondsSinceEpoch,
           byUid: op.createdByUid,
@@ -311,7 +319,9 @@ class OperationRepository {
       );
     }
     try {
-      await batch.commit();
+      final sent = batch.commit();
+      onSent?.call();
+      await sent;
     } catch (e, stack) {
       switch (await _isOnServer(ws, op, e)) {
         case true:
@@ -388,7 +398,7 @@ class OperationRepository {
         'Une modification ne peut pas supprimer l\'opération.',
       );
     }
-    _checkValues(after);
+    checkValues(after);
     _checkPhoto(newPhoto);
     // L'écran annonce déjà la modification : la relecture compte aussi.
     await _pending.track(_commitEdit(ws, by, before, after, newPhoto));
@@ -497,7 +507,7 @@ class OperationRepository {
     // le livre nomme l'opération.
     batch.update(_book(ws, current.bookId), {
       for (final c in Currency.values)
-        _balanceKey(c): FieldValue.increment(
+        balanceKey(c): FieldValue.increment(
           effectAfter(c) - current.effectCents(c),
         ),
       'lastOpId': current.id,
@@ -567,7 +577,7 @@ class OperationRepository {
   }
 
   /// Mêmes bornes que `isOperationShape` dans les règles.
-  static void _checkValues(Operation op) {
+  static void checkValues(Operation op) {
     final to = op.toCurrency, toAmount = op.toAmountCents;
     final valid = op.kind == OpKind.change
         ? to != null &&
@@ -666,7 +676,8 @@ class OperationRepository {
     return null;
   }
 
-  static String _balanceKey(Currency c) => switch (c) {
+  /// Champ du livre qui porte le solde en [c].
+  static String balanceKey(Currency c) => switch (c) {
     Currency.usd => 'balanceUsdCents',
     Currency.cdf => 'balanceCdfCents',
   };

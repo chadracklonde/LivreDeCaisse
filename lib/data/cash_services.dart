@@ -6,13 +6,15 @@ import 'operation_repository.dart';
 import 'outbox.dart';
 import 'pending_writes.dart';
 import 'rate_repository.dart';
+import 'transfer_repository.dart';
 
-/// Les quatre dépôts de la caisse, partageant le même journal d'audit et le
+/// Les dépôts de la caisse, partageant le même journal d'audit et le
 /// même compteur d'écritures en attente.
 class CashServices {
   const CashServices({
     required this.books,
     required this.operations,
+    required this.transfers,
     required this.rates,
     required this.audit,
     required this.pendingWrites,
@@ -22,13 +24,21 @@ class CashServices {
   factory CashServices.fromFirestore(FirebaseFirestore db, {Outbox? outbox}) {
     final audit = AuditLog(db);
     final pending = PendingWrites();
+    final operations = OperationRepository(
+      db,
+      audit,
+      pending: pending,
+      outbox: outbox,
+    );
     return CashServices(
       books: BookRepository(db, audit, pending: pending),
-      operations: OperationRepository(
+      operations: operations,
+      transfers: TransferRepository(
         db,
         audit,
-        pending: pending,
-        outbox: outbox,
+        pending,
+        outbox,
+        operations: operations,
       ),
       rates: RateRepository(db, audit, pending: pending),
       audit: audit,
@@ -39,6 +49,7 @@ class CashServices {
 
   final BookRepository books;
   final OperationRepository operations;
+  final TransferRepository transfers;
   final RateRepository rates;
   final AuditLog audit;
   final PendingWrites pendingWrites;

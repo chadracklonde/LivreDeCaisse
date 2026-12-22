@@ -98,6 +98,7 @@ void main() {
     cash = CashServices(
       books: books,
       operations: real.operations,
+      transfers: real.transfers,
       rates: rates,
       audit: real.audit,
       pendingWrites: real.pendingWrites,

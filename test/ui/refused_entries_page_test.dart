@@ -244,6 +244,7 @@ void main() {
           pending: real.pendingWrites,
           outbox: box,
         )..check = check,
+        transfers: real.transfers,
         rates: real.rates,
         audit: real.audit,
         pendingWrites: real.pendingWrites,
