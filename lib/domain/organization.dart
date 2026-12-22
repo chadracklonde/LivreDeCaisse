@@ -113,7 +113,11 @@ class Branding {
   const Branding({this.logo, this.stamp, this.signatures = const []});
 
   final Uint8List? logo, stamp;
-  final List<Uint8List> signatures;
+
+  /// Une case par signataire (au plus [maxSignatories]), `null` si absente :
+  /// la signature du second signataire reste à l'indice 1 même sans la
+  /// première. Les cases vides de la fin ne sont pas gardées.
+  final List<Uint8List?> signatures;
 }
 
 /// Une image dépasse la taille permise (250 Ko).

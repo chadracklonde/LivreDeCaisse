@@ -9,6 +9,7 @@ import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/pdf/fonts.dart';
 import 'package:livre_de_caisse/pdf/invoice_pdf.dart';
+import 'package:livre_de_caisse/pdf/letterhead.dart';
 
 import '../domain/doc_fixtures.dart';
 
@@ -266,6 +267,157 @@ void main() {
     });
   });
 
+  group('nombre de pages (sans pdftotext)', () {
+    test('de 8 à 40 lignes : le nombre de pages ne diminue jamais', () async {
+      var previous = 0;
+      for (var n = 8; n <= 40; n++) {
+        final b = await build(bigDoc(DocType.proforma, n: n));
+        final pages = pageCount(b);
+        expect(pages, greaterThanOrEqualTo(previous), reason: 'n=$n');
+        // Le total et les signatures tiennent sur la dernière page : au plus
+        // une page de plus que n lignes ne remplissent.
+        expect(pages, lessThanOrEqualTo(1 + n ~/ 8), reason: 'n=$n');
+        previous = pages;
+      }
+      expect(previous, greaterThan(1));
+    });
+
+    test('8 lignes : une page ; 100 lignes : au moins quatre', () async {
+      expect(pageCount(await build(bigDoc(DocType.proforma, n: 8))), 1);
+      expect(
+        pageCount(await build(bigDoc(DocType.proforma))),
+        greaterThanOrEqualTo(4),
+      );
+    });
+  });
+
+  group('signatures : chacune contre son signataire', () {
+    final hasPdftoppm = () {
+      try {
+        return Process.runSync('pdftoppm', ['-v']).exitCode == 0;
+      } on ProcessException {
+        return false;
+      }
+    }();
+
+    /// Pixels bleus de l'encre de test dans la moitié basse de la page, à
+    /// gauche (premier signataire) et à droite (second).
+    ({int left, int right}) blueSides(Uint8List pdf) {
+      final dir = Directory.systemTemp.createTempSync('ldc_png');
+      try {
+        File('${dir.path}/a.pdf').writeAsBytesSync(pdf);
+        final r = Process.runSync('pdftoppm', [
+          '-r',
+          '50',
+          '-png',
+          '-singlefile',
+          '${dir.path}/a.pdf',
+          '${dir.path}/a',
+        ]);
+        expect(r.exitCode, 0);
+        final page = img.decodePng(
+          File('${dir.path}/a.png').readAsBytesSync(),
+        )!;
+        final k = 50 / 72;
+        var left = 0, right = 0;
+        for (var y = (450 * k).round(); y < page.height; y++) {
+          for (var x = 0; x < page.width; x++) {
+            final p = page.getPixel(x, y);
+            if (p.b > 150 && p.r < 100 && p.g < 120) {
+              if (x < 270 * k) left++;
+              if (x > 300 * k) right++;
+            }
+          }
+        }
+        return (left: left, right: right);
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    }
+
+    test(
+      'seule la seconde signature : à droite, contre le second signataire',
+      () async {
+        final sig = ink(oval: false);
+        final only2 = blueSides(
+          await build(modelInvoice(), b: Branding(signatures: [null, sig])),
+        );
+        expect(only2.left, 0);
+        expect(only2.right, greaterThan(20));
+        final only1 = blueSides(
+          await build(modelInvoice(), b: Branding(signatures: [sig])),
+        );
+        expect(only1.left, greaterThan(20));
+        expect(only1.right, 0);
+        final both = blueSides(
+          await build(modelInvoice(), b: Branding(signatures: [sig, sig])),
+        );
+        expect(both.left, greaterThan(20));
+        expect(both.right, greaterThan(20));
+      },
+      skip: hasPdftoppm ? false : 'pdftoppm absent',
+    );
+
+    test('une signature absente ou illisible ne bloque pas le PDF', () async {
+      final bad = Uint8List.fromList([1, 2, 3]);
+      expectPdf(
+        await build(modelInvoice(), b: Branding(signatures: [null, bad])),
+      );
+    });
+  });
+
+  group('marques en travers de la page', () {
+    test('annulé : « ANNULÉE », jamais brouillon ; devis : « ANNULÉ »', () {
+      for (final draft in [false, true]) {
+        expect(
+          watermarkLabels(doc(status: DocStatus.cancelled), draft: draft),
+          ['ANNULÉE'],
+        );
+        expect(
+          watermarkLabels(
+            doc(type: DocType.proforma, status: DocStatus.cancelled),
+            draft: draft,
+          ),
+          ['ANNULÉE'],
+        );
+        expect(
+          watermarkLabels(
+            doc(type: DocType.quote, status: DocStatus.cancelled),
+            draft: draft,
+          ),
+          ['ANNULÉ'],
+        );
+        expect(
+          isDraftPdf(doc(status: DocStatus.cancelled), draft: draft),
+          isFalse,
+        );
+      }
+    });
+
+    test('brouillon demandé : « BROUILLON » ; sinon aucune marque', () {
+      expect(watermarkLabels(doc(), draft: true), ['BROUILLON']);
+      expect(watermarkLabels(doc(), draft: false), isEmpty);
+      expect(
+        watermarkLabels(doc(status: DocStatus.paid), draft: false),
+        isEmpty,
+      );
+      expect(isDraftPdf(doc(), draft: true), isTrue);
+      expect(isDraftPdf(doc(), draft: false), isFalse);
+    });
+
+    test(
+      'annulé : cachet et signatures restent, au contraire du brouillon',
+      () async {
+        final d = modelInvoice().copyWith(status: DocStatus.cancelled);
+        final cancelled = await build(d, b: branding, draft: true);
+        final plain = await build(modelInvoice(), b: branding);
+        final draft = await build(modelInvoice(), b: branding, draft: true);
+        expect(cancelled.length, greaterThan(draft.length));
+        expect(cancelled.length, closeTo(plain.length, 3000));
+      },
+    );
+  });
+
   group('texte du PDF', skip: skipText, () {
     test('facture du modèle', () async {
       final t = pageTexts(await build(modelInvoice(), b: branding)).single;
@@ -293,7 +445,7 @@ void main() {
       ]) {
         expect(t, contains(s));
       }
-      expect(t, isNot(contains('Page 1')));
+      expect(t, contains('Page 1/1'));
       expect(t, isNot(contains('BROUILLON')));
     });
 
@@ -316,6 +468,34 @@ void main() {
       }
     });
 
+    test('annulé : « ANNULÉE » sur chaque page, pas sinon', () async {
+      final cancelled = bigDoc(DocType.invoice)
+          .copyWith(status: DocStatus.cancelled);
+      final pages = pageTexts(await build(cancelled), mode: '-raw');
+      expect(pages.length, greaterThan(1));
+      for (final p in pages) {
+        expect(p.replaceAll(' ', ''), contains('ANNULÉE'));
+        expect(p, isNot(contains('BROUILLON')));
+      }
+      final sent = pageTexts(
+        await build(bigDoc(DocType.invoice)),
+        mode: '-raw',
+      );
+      for (final p in sent) {
+        expect(p.replaceAll(' ', ''), isNot(contains('ANNULÉE')));
+      }
+      // Annulé et demandé en brouillon : « ANNULÉE » seul.
+      final both = pageTexts(
+        await build(
+          modelInvoice().copyWith(status: DocStatus.cancelled),
+          draft: true,
+        ),
+        mode: '-raw',
+      ).single.replaceAll(' ', '');
+      expect(both, contains('ANNULÉE'));
+      expect(both, isNot(contains('BROUILLON')));
+    });
+
     test('100 lignes : titres répétés, total jamais seul', () async {
       for (final n in [for (var i = 8; i <= 40; i++) i, 100]) {
         final pages = pageTexts(await build(bigDoc(DocType.proforma, n: n)));
@@ -327,9 +507,7 @@ void main() {
           expect(p.contains('POUR LA RADIO MALI'), last);
           expect(p.contains('Siège :'), last);
           expect(p.contains('Facture pro forma N° 0012/PF/2026'), i == 0);
-          if (pages.length > 1) {
-            expect(p, contains('Page ${i + 1}/${pages.length}'));
-          }
+          expect(p, contains('Page ${i + 1}/${pages.length}'));
         }
         final all = pages.join(' ');
         for (var i = 1; i <= n; i++) {

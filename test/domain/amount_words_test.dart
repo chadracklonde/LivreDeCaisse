@@ -78,7 +78,7 @@ void main() {
       );
       expect(
         amountInWordsSentence(DocType.proforma, 18000, Currency.usd),
-        'Arrêtée la présente facture proforma à la somme de '
+        'Arrêtée la présente facture pro forma à la somme de '
         'cent quatre-vingts dollars américains.',
       );
       expect(

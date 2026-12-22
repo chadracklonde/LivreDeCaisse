@@ -29,7 +29,8 @@ class _CtlRepo extends OrganizationRepository {
   Stream<Organization> watch(String ws) => org ?? super.watch(ws);
 
   @override
-  Stream<Branding> watchBranding(String ws) => brand ?? super.watchBranding(ws);
+  Stream<Branding> watchBranding(String ws, {bool includeSeals = true}) =>
+      brand ?? super.watchBranding(ws, includeSeals: includeSeals);
 }
 
 void main() {

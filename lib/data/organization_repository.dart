@@ -31,28 +31,48 @@ class OrganizationRepository {
 
   Future<void> save(String ws, Organization o) => _org(ws).set(o.toMap());
 
-  Stream<Branding> watchBranding(String ws) =>
-      _branding(ws).snapshots().map((snap) {
-        final images = <String, Uint8List>{};
-        for (final d in snap.docs) {
-          final data = d.data()['data'];
-          if (data is String && data.isNotEmpty) {
-            try {
-              images[d.id] = base64Decode(data);
-            } on FormatException {
-              // Document corrompu : on l'ignore, les autres images restent.
-            }
-          }
-        }
-        return Branding(
-          logo: images['logo'],
-          stamp: images['stamp'],
-          signatures: [
-            for (var i = 0; i < maxSignatories; i++)
-              if (images['signature$i'] != null) images['signature$i']!,
-          ],
-        );
-      });
+  /// Images décodées ; un document illisible est ignoré, les autres restent.
+  Uint8List? _decode(Object? data) {
+    if (data is! String || data.isEmpty) return null;
+    try {
+      return base64Decode(data);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Logo, cachet et signatures du profil. Avec [includeSeals] à faux (version
+  /// web), seul le logo est lu : les documents du cachet et des signatures ne
+  /// sont même pas demandés. Les signatures gardent leur case : si seule la
+  /// seconde existe, elle est à l'indice 1 et l'indice 0 est `null`.
+  Stream<Branding> watchBranding(String ws, {bool includeSeals = true}) {
+    if (!includeSeals) {
+      return _branding(ws)
+          .doc('logo')
+          .snapshots(includeMetadataChanges: true)
+          .map(
+            (s) => Branding(logo: s.exists ? _decode(s.data()?['data']) : null),
+          );
+    }
+    return _branding(ws).snapshots().map((snap) {
+      final images = <String, Uint8List>{};
+      for (final d in snap.docs) {
+        final image = _decode(d.data()['data']);
+        if (image != null) images[d.id] = image;
+      }
+      final signatures = <Uint8List?>[
+        for (var i = 0; i < maxSignatories; i++) images['signature$i'],
+      ];
+      while (signatures.isNotEmpty && signatures.last == null) {
+        signatures.removeLast();
+      }
+      return Branding(
+        logo: images['logo'],
+        stamp: images['stamp'],
+        signatures: signatures,
+      );
+    });
+  }
 
   Future<void> saveBranding(String ws, Branding b) async {
     if (b.signatures.length > maxSignatories) {

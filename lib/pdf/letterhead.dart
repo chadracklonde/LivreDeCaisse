@@ -6,6 +6,7 @@ import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../domain/document.dart';
 import '../domain/organization.dart';
 import 'fonts.dart';
 
@@ -77,7 +78,10 @@ Future<PdfImages> loadPdfImages(
   return PdfImages(
     logo: logo,
     stamp: stamp == null ? null : _decode(stamp, _sealSide),
-    signatures: [for (final s in branding.signatures) _decode(s, _sealSide)],
+    signatures: [
+      for (final s in branding.signatures)
+        s == null ? null : _decode(s, _sealSide),
+    ],
   );
 }
 
@@ -311,19 +315,34 @@ List<pw.Widget> buildSignOff(
   ];
 }
 
-/// Filigrane « BROUILLON » en travers de la page.
-pw.Widget buildDraftWatermark(PdfFonts fonts) => pw.Positioned.fill(
+/// Marques à poser en travers de chaque page. Un document annulé porte
+/// « ANNULÉE » (« ANNULÉ » pour un devis) et n'est jamais un brouillon ; un
+/// brouillon porte « BROUILLON ».
+List<String> watermarkLabels(Document doc, {required bool draft}) {
+  if (doc.status == DocStatus.cancelled) {
+    return [DocStatus.cancelled.labelFor(doc.type).toUpperCase()];
+  }
+  return draft ? const ['BROUILLON'] : const [];
+}
+
+/// Brouillon au sens du PDF : demandé, et pas annulé. Un brouillon est sans
+/// cachet ni signatures.
+bool isDraftPdf(Document doc, {required bool draft}) =>
+    draft && doc.status != DocStatus.cancelled;
+
+/// Mot [text] en grand, rouge pâle, en travers de la page.
+pw.Widget buildWatermark(PdfFonts fonts, String text) => pw.Positioned.fill(
   child: pw.Center(
     child: pw.Opacity(
       opacity: 0.16,
       child: pw.Transform.rotate(
         angle: 0.9,
         child: pw.Text(
-          'BROUILLON',
+          text,
           softWrap: false,
           style: pw.TextStyle(
             font: fonts.bold.font,
-            fontSize: 540 / fonts.bold.width('BROUILLON', 1),
+            fontSize: math.min(150, 540 / fonts.bold.width(text, 1)),
             color: PdfColors.red800,
           ),
         ),

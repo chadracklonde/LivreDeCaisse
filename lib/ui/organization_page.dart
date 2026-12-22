@@ -70,7 +70,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
   final _signTitles = <TextEditingController>[];
 
   Uint8List? _logo, _stamp;
-  final _signatures = <Uint8List>[];
+  final _signatures = <Uint8List?>[];
 
   StreamSubscription<Organization>? _orgSub;
   StreamSubscription<Branding>? _brandSub;
@@ -78,7 +78,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
   bool _orgError = false, _brandError = false;
   bool _dirty = false;
   Uint8List? _origLogo, _origStamp;
-  List<Uint8List> _origSigs = const [];
+  List<Uint8List?> _origSigs = const [];
   bool _busy = false;
   String? _error, _info;
 
@@ -187,6 +187,16 @@ class _OrganizationPageState extends State<OrganizationPage> {
         ..clear()
         ..addAll(b.signatures);
     });
+  }
+
+  /// Première case de signature libre, sinon une nouvelle case.
+  void _addSignature(Uint8List bytes) {
+    final free = _signatures.indexOf(null);
+    if (free >= 0) {
+      _signatures[free] = bytes;
+    } else {
+      _signatures.add(bytes);
+    }
   }
 
   Future<void> _choose(void Function(Uint8List) assign) async {
@@ -455,7 +465,15 @@ class _OrganizationPageState extends State<OrganizationPage> {
             label: 'Signature ${i + 1}',
             bytes: _signatures[i],
             onPick: () => _choose((b) => _signatures[i] = b),
-            onRemove: () => clear(() => _signatures.removeAt(i)),
+            // La case garde sa place : retirer la première ne fait pas
+            // passer la seconde à sa position (elle s'imprime contre le
+            // signataire de même rang).
+            onRemove: () => clear(() {
+              _signatures[i] = null;
+              while (_signatures.isNotEmpty && _signatures.last == null) {
+                _signatures.removeLast();
+              }
+            }),
           ),
         if (_brandError) const Text(_msgImagesUnavailable),
         if (_editable && _signatures.length < maxSignatories)
@@ -465,7 +483,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
               key: const Key('pick-signature-new'),
               icon: const Icon(Icons.add),
               label: const Text('Ajouter une signature'),
-              onPressed: _imagesOn ? () => _choose(_signatures.add) : null,
+              onPressed: _imagesOn ? () => _choose(_addSignature) : null,
             ),
           ),
       ],

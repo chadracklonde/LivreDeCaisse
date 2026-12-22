@@ -99,7 +99,7 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     _brandingSub = widget.organizations
-        .watchBranding(widget.workspaceId)
+        .watchBranding(widget.workspaceId, includeSeals: false)
         .listen(
           (b) {
             if (mounted && !listEquals(b.logo, _orgLogo)) {

@@ -116,7 +116,7 @@ String amountInWords(int cents, Currency currency) {
 /// Phrase affichée sous le tableau.
 String amountInWordsSentence(DocType type, int totalCents, Currency currency) {
   final what = switch (type) {
-    DocType.proforma => 'Arrêtée la présente facture proforma',
+    DocType.proforma => 'Arrêtée la présente facture pro forma',
     DocType.quote => 'Arrêté le présent état de besoin',
     DocType.invoice => 'Arrêtée la présente facture',
   };
