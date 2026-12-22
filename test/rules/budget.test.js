@@ -288,6 +288,23 @@ const directorAudit = (action, targetId) => ({
   asInterim: false, action, bookId: 'b1', targetId, detail: '',
 });
 
+/** Lot du Directeur : `write` ajoute l'écriture tracée par l'audit `entry`. */
+const traced = (write, entry) => (db) =>
+  write(db.batch(), db).set(db.doc(AUDIT), entry);
+
+const setRate = (uid, role) =>
+  traced(
+    (batch, db) => batch.set(db.doc(`${WS}/rates/rNew`), {
+      at: FieldValue.serverTimestamp(), rateX100: 284550, setByUid: uid,
+      setByName: 'Nom', note: '', lastAuditId: 'aNew',
+    }),
+    { ...directorAudit('rateSet', 'rNew'), bookId: null, uid, role },
+  );
+const RATE_WRITES = [
+  { match: 'rates', operation: 'create' },
+  { match: 'audit', operation: 'create' },
+];
+
 const createWithPhoto = (uid) => (db) =>
   db
     .batch()
@@ -476,6 +493,70 @@ const BATCHES = [
       BALANCE_MOVE,
       { match: 'audit', operation: 'create' },
       { match: 'attachments', operation: 'update' },
+    ],
+  },
+  {
+    name: 'le Directeur modifie une opération et y joint une première photo',
+    uid: 'dir',
+    batch: (db) =>
+      db
+        .batch()
+        .update(db.doc(`${BOOK}/operations/opBare`), {
+          amountCents: 800, hasAttachment: true, updatedAt: 1700000000002,
+          lastAuditId: 'aNew', rev: 2,
+        })
+        .update(db.doc(BOOK), {
+          balanceUsdCents: FieldValue.increment(300), lastOpId: 'opBare',
+        })
+        .set(db.doc(AUDIT), directorAudit('operationEdited', 'opBare'))
+        .set(db.doc(`${BOOK}/attachments/opBare`), photo()),
+    writes: [
+      { match: 'operations', operation: 'update' },
+      BALANCE_MOVE,
+      { match: 'audit', operation: 'create' },
+      { match: 'attachments', operation: 'create' },
+    ],
+  },
+  {
+    name: 'le Directeur fixe le taux, avec audit',
+    uid: 'dir',
+    batch: setRate('dir', 'directeur'),
+    writes: RATE_WRITES,
+  },
+  {
+    name: 'le Chargé fixe le taux, avec audit',
+    uid: 'fin',
+    batch: setRate('fin', 'chargeFinances'),
+    writes: RATE_WRITES,
+  },
+  {
+    name: 'le Directeur crée un livre, avec audit',
+    uid: 'dir',
+    batch: traced(
+      (batch, db) => batch.set(db.doc(`${WS}/books/bNew`), {
+        name: 'Projet', type: 'caisseEspeces', color: 1, archived: false,
+        openingUsdCents: 1000, openingCdfCents: 0, balanceUsdCents: 1000,
+        balanceCdfCents: 0, createdAt: 1700000000000, lastAuditId: 'aNew',
+      }),
+      { ...directorAudit('bookCreated', 'bNew'), bookId: 'bNew' },
+    ),
+    writes: [
+      { match: 'books', operation: 'create' },
+      { match: 'audit', operation: 'create' },
+    ],
+  },
+  {
+    name: 'le Directeur change les livres d\'un membre, avec audit',
+    uid: 'dir',
+    batch: traced(
+      (batch, db) => batch.update(db.doc(`${WS}/members/cai`), {
+        bookIds: ['b1'],
+      }),
+      { ...directorAudit('bookAccessChanged', 'cai'), bookId: null },
+    ),
+    writes: [
+      { match: 'members', operation: 'update' },
+      { match: 'audit', operation: 'create' },
     ],
   },
   {
@@ -669,6 +750,8 @@ for (const [title, rules] of Object.entries(RULESETS)) {
         await db.doc(`${WS}/transfers/tSent`).set(transfer('cai'));
         await db.doc(`${BOOK}/closures/cSub`).set(closure('cai'));
         await db.doc(`${BOOK}/operations/op1`).set(operation('cai'));
+        await db.doc(`${BOOK}/operations/opBare`)
+          .set({ ...operation('cai'), hasAttachment: false });
         await db.doc(`${BOOK}/operations/opEx`).set(exchange('cai'));
         await db.doc(`${BOOK}/attachments/op1`).set(photo());
       });
