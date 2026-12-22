@@ -30,6 +30,17 @@ class _RecordingUser extends MockUser {
   }
 }
 
+/// Note les adresses à qui un lien de réinitialisation est envoyé.
+class _RecordingAuth extends MockFirebaseAuth {
+  final resets = <String>[];
+
+  @override
+  Future<void> sendPasswordResetEmail({
+    required String email,
+    ActionCodeSettings? actionCodeSettings,
+  }) async => resets.add(email);
+}
+
 void main() {
   group('fromFirebaseCode', () {
     test('identifiants invalides', () {
@@ -186,9 +197,13 @@ void main() {
       },
     );
 
-    test('sendPasswordReset ne plante pas', () async {
-      final service = FirebaseAuthService(auth: MockFirebaseAuth());
-      await service.sendPasswordReset('a@b.cd');
-    });
+    test(
+      'sendPasswordReset : une demande, à l\'adresse sans espaces',
+      () async {
+        final auth = _RecordingAuth();
+        await FirebaseAuthService(auth: auth).sendPasswordReset(' a@b.cd ');
+        expect(auth.resets, ['a@b.cd']);
+      },
+    );
   });
 }

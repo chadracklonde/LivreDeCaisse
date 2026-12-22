@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../domain/audit_entry.dart';
 import '../domain/member.dart';
 import '../domain/role.dart';
+import '../domain/truncate.dart';
 
 /// Construction et lecture du journal d'audit (`workspaces/{ws}/audit`).
 ///
@@ -39,9 +40,7 @@ class AuditLog {
     'action': action.name,
     'bookId': bookId,
     'targetId': targetId,
-    'detail': detail.length > maxDetailLength
-        ? detail.substring(0, maxDetailLength)
-        : detail,
+    'detail': truncate(detail, maxDetailLength),
   };
 
   /// Ajoute l'entrée `id` au lot.

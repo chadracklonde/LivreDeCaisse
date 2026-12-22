@@ -9,6 +9,7 @@ import '../domain/money.dart';
 import '../domain/operation.dart';
 import '../domain/permission.dart';
 import '../domain/role.dart';
+import '../domain/truncate.dart';
 import 'audit_log.dart';
 import 'loaded.dart';
 import 'outbox.dart';
@@ -848,11 +849,7 @@ class OperationRepository {
     final origin =
         'Copie de « ${op.title} » (livre $from, ${formatDay(op.date)})';
     final note = op.note.trim();
-    final full = note.isEmpty ? origin : '$origin — $note';
-    if (full.length <= _maxNoteLength) return full;
-    // Ne coupe pas un caractère écrit sur deux unités (émoji).
-    final split = (full.codeUnitAt(_maxNoteLength - 1) & 0xFC00) == 0xD800;
-    return full.substring(0, split ? _maxNoteLength - 1 : _maxNoteLength);
+    return truncate(note.isEmpty ? origin : '$origin — $note', _maxNoteLength);
   }
 
   Future<Uint8List> _photoToCopy(String ws, Operation op) async {
