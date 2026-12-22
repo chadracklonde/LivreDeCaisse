@@ -1906,9 +1906,11 @@ describe('12. Livres, taux, audit', () => {
     });
 
     it('refusé si setByName ou note est invalide', async () => {
-      await assertFails(
-        setRate('dir', { data: rate('dir', { setByName: '' }) }),
-      );
+      for (const setByName of ['', 'Autre']) {
+        await assertFails(
+          setRate('dir', { data: rate('dir', { setByName }) }),
+        );
+      }
       await assertFails(
         setRate('dir', { data: rate('dir', { note: 'a'.repeat(201) }) }),
       );
@@ -2109,6 +2111,7 @@ describe('12. Livres, taux, audit', () => {
 
     it('refusé si name, bookId ou targetId est invalide', async () => {
       await assertFails(addAudit('fin', rateAudit('fin', { name: '' })));
+      await assertFails(addAudit('fin', rateAudit('fin', { name: 'Autre' })));
       await assertFails(addAudit('fin', rateAudit('fin', { bookId: 5 })));
       await assertFails(addAudit('fin', rateAudit('fin', { targetId: 5 })));
     });
@@ -2389,6 +2392,21 @@ describe('13. Opérations', () => {
           id: 'opNew2', data, move: { ...cdf, balanceUsdCents: 0 },
         }),
       );
+    });
+
+    it('nom d\'un autre refusé, le sien accepté', async () => {
+      for (const uid of ['cai', 'fin', 'dir']) {
+        await assertFails(recordWith({ createdByName: 'Autre' }, uid));
+      }
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(memberPath('cai')).update({ displayName: 'Jean' }),
+      );
+      await assertFails(recordWith({}));
+      await assertSucceeds(recordWith({ createdByName: 'Jean' }));
+      // Qui corrige ensuite laisse le nom de l'auteur.
+      await assertSucceeds(change('fin', { amountCents: 800 }, {
+        id: 'opNew', from: operation('cai', { createdByName: 'Jean' }),
+      }));
     });
 
     it('refusé si lastOpId manque ou nomme une autre opération', async () => {

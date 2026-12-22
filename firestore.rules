@@ -123,6 +123,13 @@ service cloud.firestore {
       return n is string && n.size() > 0 && n.size() <= 100;
     }
 
+    // Auteur d'une écriture : le nom de sa propre fiche, déjà lue pour ses
+    // droits. Une saisie faite hors ligne avant un changement de nom est donc
+    // refusée à l'envoi.
+    function isMyName(ws, n) {
+      return n == myMember(ws).displayName;
+    }
+
     // Forme d'une fiche membre à sa création (Member.toMap, plus inviteCode
     // à l'adhésion).
     function isMemberShape(d) {
@@ -400,7 +407,7 @@ service cloud.firestore {
         && d.rateX100 >= 1
         && d.rateX100 <= 10000000
         && d.setByUid == request.auth.uid
-        && isDisplayName(d.setByName)
+        && isMyName(ws, d.setByName)
         && d.note is string
         && d.note.size() <= 200
         && auditCreatedWith(ws, d.lastAuditId, id)
@@ -421,7 +428,7 @@ service cloud.firestore {
         && d.keys().hasOnly(auditKeys())
         && d.at == request.time
         && d.uid == request.auth.uid
-        && isDisplayName(d.name)
+        && isMyName(ws, d.name)
         && d.role == memberRole(ws)
         && d.asInterim == (memberRole(ws) == 'caissierInterim')
         && (d.action in ['rateSet', 'operationEdited', 'operationDeleted',
@@ -557,6 +564,7 @@ service cloud.firestore {
       return canRecordIn(ws, b)
         && isOperationShape(d)
         && d.createdByUid == request.auth.uid
+        && isMyName(ws, d.createdByName)
         && d.createdAsInterim == (memberRole(ws) == 'caissierInterim')
         && d.status == 'active'
         && d.rev == 1
@@ -743,7 +751,7 @@ service cloud.firestore {
         && d.note.size() <= 500
         && d.status == 'sent'
         && d.sentByUid == request.auth.uid
-        && isDisplayName(d.sentByName)
+        && isMyName(ws, d.sentByName)
         && isDateMs(d.sentAtMs)
         && d.receiveOpId == null
         && d.receivedByUid == null
@@ -774,7 +782,7 @@ service cloud.firestore {
         && isTransferInt(d)
         && d.status == 'received'
         && d.receivedByUid == request.auth.uid
-        && isDisplayName(d.receivedByName)
+        && isMyName(ws, d.receivedByName)
         && isDateMs(d.receivedAtMs)
         && legWrittenWith(ws, old.toBookId, d.receiveOpId, id);
     }
@@ -792,7 +800,7 @@ service cloud.firestore {
         && isTransferInt(d)
         && d.status == 'cancelled'
         && d.cancelledByUid == request.auth.uid
-        && isDisplayName(d.cancelledByName)
+        && isMyName(ws, d.cancelledByName)
         && isDateMs(d.cancelledAtMs)
         && legWrittenWith(ws, old.fromBookId, d.cancelOpId, id)
         && auditCreatedWith(ws, d.cancelOpId, id)
@@ -907,7 +915,7 @@ service cloud.firestore {
         && d.note.size() <= 500
         && d.status == 'submitted'
         && d.submittedByUid == request.auth.uid
-        && isDisplayName(d.submittedByName)
+        && isMyName(ws, d.submittedByName)
         && d.submittedAsInterim == (memberRole(ws) == 'caissierInterim')
         && isPastMs(d.submittedAtMs)
         && d.validatedByUid == null
@@ -949,7 +957,7 @@ service cloud.firestore {
         && isClosureStep(ws, b, id, 'closureValidated')
         && (resource.data.submittedByUid != request.auth.uid || isDirector(ws))
         && d.validatedByUid == request.auth.uid
-        && isDisplayName(d.validatedByName)
+        && isMyName(ws, d.validatedByName)
         && isPastMs(d.validatedAtMs)
         && d.validatedBalanceUsdCents is int
         && d.validatedBalanceUsdCents

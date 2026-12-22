@@ -714,6 +714,32 @@ describe('Transferts : annulation', () => {
   });
 });
 
+// Seul le nom est faux : le même lot passe ensuite avec le vrai nom.
+describe('Transferts : le nom écrit est celui de la fiche', () => {
+  const rename = (uid, displayName) =>
+    admin((db) => db.doc(`${WS}/members/${uid}`).update({ displayName }));
+
+  for (const [step, run, uid, key] of [
+    ['envoi', send, 'src', 'sentByName'],
+    ['réception', receive, 'dst', 'receivedByName'],
+    ['annulation', cancel, 'fin', 'cancelledByName'],
+  ]) {
+    it(`${step} : nom d'un autre refusé, le sien accepté`, async () => {
+      await assertFails(run(uid, { t: { [key]: 'Autre' } }));
+      await assertFails(run(uid, { op: { createdByName: 'Autre' } }));
+      // Un nom juste hier ne l'est plus après un changement de nom.
+      await rename(uid, 'Jean');
+      await assertFails(run(uid));
+      const names = { t: { [key]: 'Jean' }, op: { createdByName: 'Jean' } };
+      await assertSucceeds(
+        run(uid, step === 'annulation'
+          ? { ...names, entry: { name: 'Jean' } }
+          : names),
+      );
+    });
+  }
+});
+
 describe('Transferts : lots croisés', () => {
   it('envoyer et recevoir dans un seul lot : refusé', async () => {
     for (const status of ['sent', 'received']) {
