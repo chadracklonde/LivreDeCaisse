@@ -453,6 +453,14 @@ void main() {
       expect(find.text('Impossible de charger les opérations.'), findsNothing);
       expect(find.text('Titre a'), findsOneWidget);
       expect(find.text('Titre bad'), findsNothing);
+      expect(k('month-prev'), findsOneWidget);
+      expect(k('add-in'), findsOneWidget);
+      expect(k('total-usd'), findsOneWidget);
+      expect(
+        find.text('1 opération illisible — total incomplet'),
+        findsOneWidget,
+      );
+      expect(find.text('Total du mois (total partiel)'), findsOneWidget);
     });
   });
 

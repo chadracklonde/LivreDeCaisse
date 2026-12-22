@@ -73,11 +73,14 @@ class RateRepository {
           .orderBy('at', descending: true)
           .limit(limit)
           .snapshots(includeMetadataChanges: true)
-          .map(
-            (snap) => Loaded([
-              for (final doc in snap.docs) ?_rate(doc),
-            ], fromCache: snap.metadata.isFromCache),
-          );
+          .map((snap) {
+            final list = [for (final doc in snap.docs) ?_rate(doc)];
+            return Loaded(
+              list,
+              fromCache: snap.metadata.isFromCache,
+              skipped: snap.docs.length - list.length,
+            );
+          });
 
   /// Fixe un taux (FC pour 1 USD, ×100) et trace `rateSet`, dans un lot.
   Future<void> setRate(

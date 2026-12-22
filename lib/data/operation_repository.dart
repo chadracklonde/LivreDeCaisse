@@ -88,7 +88,11 @@ class OperationRepository {
             final byDate = b.date.compareTo(a.date);
             return byDate != 0 ? byDate : b.createdAt.compareTo(a.createdAt);
           });
-          return Loaded(list, fromCache: snap.metadata.isFromCache);
+          return Loaded(
+            list,
+            fromCache: snap.metadata.isFromCache,
+            skipped: snap.docs.length - list.length,
+          );
         });
   }
 

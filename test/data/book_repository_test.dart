@@ -214,6 +214,7 @@ void main() {
       expect(books.map((x) => x.id), [a, c]);
       final l = await repo.watchBooksLoaded(_ws, dir).first;
       expect(l.value.map((x) => x.id), [a, c]);
+      expect(l.skipped, 1);
     },
   );
 
@@ -231,6 +232,7 @@ void main() {
       expect(l.value.map((x) => x.id), [a, c]);
       expect(l.fromCache, false);
       expect(l.incomplete, false);
+      expect(l.skipped, 1);
     },
   );
 }

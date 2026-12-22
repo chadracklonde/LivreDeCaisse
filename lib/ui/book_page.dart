@@ -416,7 +416,14 @@ class _BookPageState extends State<BookPage> {
       padding: const EdgeInsets.all(16),
       itemCount: 1 + (message != null ? 1 : entries.length),
       itemBuilder: (context, i) {
-        if (i == 0) return _header(context, all, fromCache: fromCache);
+        if (i == 0) {
+          return _header(
+            context,
+            all,
+            fromCache: fromCache,
+            skipped: loaded?.skipped ?? 0,
+          );
+        }
         if (message != null) return message;
         final entry = entries[i - 1];
         if (entry is DateTime) return _DayHeader(entry);
@@ -442,6 +449,7 @@ class _BookPageState extends State<BookPage> {
     BuildContext context,
     List<Operation>? all, {
     required bool fromCache,
+    int skipped = 0,
   }) {
     final theme = Theme.of(context);
     return Column(
@@ -481,7 +489,7 @@ class _BookPageState extends State<BookPage> {
         ),
         if (fromCache) const OfflineNotice(),
         _BookBalance(book: widget.book),
-        if (all != null) _MonthTotal(operations: all),
+        if (all != null) _MonthTotal(operations: all, skipped: skipped),
         const SizedBox(height: 8),
         TextField(
           key: const Key('op-search'),
@@ -534,9 +542,12 @@ class _BookBalance extends StatelessWidget {
 
 /// Total du mois entier (la recherche ne le change pas), par devise.
 class _MonthTotal extends StatelessWidget {
-  const _MonthTotal({required this.operations});
+  const _MonthTotal({required this.operations, this.skipped = 0});
 
   final List<Operation> operations;
+
+  /// Opérations illisibles ignorées : le total est alors incomplet.
+  final int skipped;
 
   @override
   Widget build(BuildContext context) {
@@ -549,7 +560,20 @@ class _MonthTotal extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Total du mois', style: theme.textTheme.titleSmall),
+              Text(
+                skipped > 0 ? 'Total du mois (total partiel)' : 'Total du mois',
+                style: theme.textTheme.titleSmall,
+              ),
+              if (skipped > 0)
+                Text(
+                  skipped == 1
+                      ? '1 opération illisible — total incomplet'
+                      : '$skipped opérations illisibles — total incomplet',
+                  key: const Key('skipped-notice'),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
               for (final c in Currency.values)
                 Text(
                   signedMoney(

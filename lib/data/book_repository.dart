@@ -64,7 +64,11 @@ class BookRepository {
       return _books(ws).snapshots(includeMetadataChanges: true).map((snap) {
         final list = [for (final d in snap.docs) ?_readable(d.id, d.data())];
         _sortByName(list);
-        return Loaded(list, fromCache: snap.metadata.isFromCache);
+        return Loaded(
+          list,
+          fromCache: snap.metadata.isFromCache,
+          skipped: snap.docs.length - list.length,
+        );
       });
     }
     final ids = me.bookIds.toSet().toList();
@@ -83,6 +87,7 @@ class BookRepository {
         Loaded(
           list,
           fromCache: cached.isNotEmpty,
+          skipped: unreadable.length,
           incomplete: cached.any(
             (id) => current[id] == null && !unreadable.contains(id),
           ),

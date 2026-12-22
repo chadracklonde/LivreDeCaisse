@@ -729,6 +729,7 @@ void main() {
         final l = await repo.watchMonthLoaded(_ws, 'b1', 2026, 12).first;
         expect(l.value.map((o) => o.title), ['d3', 'd1']);
         expect(l.fromCache, false);
+        expect(l.skipped, 1);
       },
     );
 

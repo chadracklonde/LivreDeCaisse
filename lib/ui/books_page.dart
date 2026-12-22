@@ -157,7 +157,7 @@ class _BooksPageState extends State<BooksPage> {
           _Consolidated(
             rate: _rate,
             books: shown,
-            partial: loaded.incomplete,
+            partial: loaded.incomplete || loaded.skipped > 0,
             display: _display,
             onCurrency: _setCurrency,
           ),

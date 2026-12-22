@@ -386,6 +386,16 @@ void main() {
       expect(find.text(msgOfflineData), findsNothing);
     });
 
+    testWidgets('livre illisible ignoré : « total partiel »', (tester) async {
+      await setRate();
+      books.loaded = Stream.value(
+        Loaded([_book('b1', 'Caisse principale', usd: 10000)], skipped: 1),
+      );
+      await pumpPage(tester, _dir);
+      expect(find.textContaining('total partiel'), findsOneWidget);
+      expect(find.text('Caisse principale'), findsOneWidget);
+    });
+
     testWidgets('taux vide du cache ou en erreur : pas « non fixé »', (
       tester,
     ) async {

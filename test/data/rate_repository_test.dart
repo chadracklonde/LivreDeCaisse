@@ -87,6 +87,7 @@ void main() {
       final l = await repo.watchHistoryLoaded(_ws).first;
       expect(l.value.map((r) => r.id), ['a', 'c']);
       expect(l.fromCache, false);
+      expect(l.skipped, 1);
     },
   );
 
