@@ -2,13 +2,13 @@
 
 > Journal de bord de l'exécution du plan 2b (notes de travail, en anglais pour la plupart). Il garde les décisions prises à la place du propriétaire (« Ruling »), les points mineurs reportés (« deferred ») et les décisions qui attendent le propriétaire. À relire avant la mise en service.
 
-## À décider par le propriétaire avant la mise en service
+## Décisions du propriétaire (22 décembre 2026)
 
-1. **Caissiers à un seul livre** : deux caissiers qui ont chacun un livre ne peuvent pas lancer un transfert depuis l'écran (R8, provisoire).
-2. **Dépôt GitHub public** : les modèles PDF (cachet, signature) sont dans `assets/source/` : rendre le dépôt privé ou purger l'historique.
-3. **Quota gratuit** : flux mensuel non paginé (≈60 000 lectures/jour à 100 opérations/jour) → pagination « Voir plus » au plan 3 ; politique des photos (1 Go gratuit, jamais supprimées).
-4. **Période de grâce** après la fin d'un intérim ; **journal** réservé au Directeur (R18 du plan 2).
-5. **Branche par défaut** : GitHub → Settings → Branches → `main` (le proxy refuse de le faire).
+1. **Livres partagés** : un livre peut être géré par plusieurs personnes, attribué par le Directeur comme dans Cashbook (déjà le cas : accès par livre, plusieurs membres par livre). Le transfert vers un livre qu'on ne peut pas ouvrir reste hors de l'écran (R8) : on partage le livre avec les personnes concernées.
+2. **Dépôt privé** : le propriétaire passera le dépôt en privé avec la construction de l'application (les modèles PDF avec cachet et signature y restent d'ici là).
+3. **Quota gratuit** : moins de 10 opérations par jour, donc le flux mensuel non paginé tient largement dans le quota ; la pagination « Voir plus » n'est plus prioritaire (à reprendre si le volume grandit). La politique des photos reste à surveiller (1 Go gratuit, photos jamais supprimées).
+4. **Pas de période de grâce** pour le Caissier par intérim ; extensible plus tard si besoin.
+5. **Branche par défaut** : le proxy refuse de la changer ; à faire dans GitHub → Settings → Branches (propriétaire). Le journal reste réservé au Directeur (R18 du plan 2).
 
 ## À faire sur le vrai projet juste après la publication des règles
 
