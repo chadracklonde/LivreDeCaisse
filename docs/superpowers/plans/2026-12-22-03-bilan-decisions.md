@@ -36,7 +36,7 @@ D10 vous a été soumise et vous avez délégué le choix. Les neuf autres vous 
 | D9 | Trois réglages communs à toute la radio (montant en lettres, trait de clôture, mention de signature) ; PDF en A4 alors que votre modèle est au format Letter | Un seul endroit à régler ; A4 est le format prévu au cahier | Les PDF n'ont pas exactement les proportions de l'original | Réglages modifiables dans l'application ; format de page à changer dans le programme |
 | D10 | Un document non confirmé est gardé en entier sur l'appareil, et montré s'il est refusé | Une facture faite hors ligne ne doit pas disparaître sans bruit | Du travail en plus, sans effet sur le reste | Retirer la page « Documents refusés » |
 
-### Décisions prises pendant la construction (R1 à R31)
+### Décisions prises pendant la construction (R1 à R32)
 
 | N° | Ce qui a été décidé | Pourquoi | Ce que coûte une erreur | Comment revenir en arrière |
 |---|---|---|---|---|
@@ -71,6 +71,7 @@ D10 vous a été soumise et vous avez délégué le choix. Les neuf autres vous 
 | R29 | Trois petites corrections finales n'ont pas eu de relecture séparée ; la relecture d'ensemble du plan doit les couvrir | Elles ne changeaient surtout que des phrases | Une formulation maladroite | Sans objet |
 | R30 | La tâche 12 (documentation seule) n'a pas eu de relecture séparée ; la relecture finale de la branche l'a couverte | Aucun code n'y changeait | Une inexactitude de documentation trouvée une étape plus tard | Sans objet |
 | R31 | Une seule vague de corrections après la relecture finale, puis une seule relecture ciblée | Ne pas enchaîner les relectures sans fin | Un défaut résiduel vous serait signalé à la fin | Demander une relecture de plus |
+| R32 | Deux petits défauts de l'avertissement de changement de devise laissés tels quels | Pas de seconde vague de corrections après la relecture finale ; ils ne touchent aucune donnée enregistrée | Un acompte ou une remise saisi avant tout prix, puis une devise changée, serait lu dans la nouvelle devise sans avertissement (les totaux affichent le nouveau symbole et l'enregistrement exige une ligne chiffrée) | Réactiver l'avertissement quand un acompte ou une remise est déjà saisi, et le remettre à zéro quand les prix sont vidés (`document_form.dart`, lignes 624-629 et 1017-1024) |
 
 ## 3. Ce qui reste à décider ou à surveiller
 
@@ -244,6 +245,10 @@ Tous les petits points notés pendant la construction, avec leur état. Aucun ne
 - La file des opérations de caisse n'avertit pas quand l'appareil ne peut rien garder ; ce défaut est antérieur au plan 3.
 - Les copies écrites avant la dernière correction n'indiquent pas la facture liée ; sans effet, rien n'étant publié.
 - Une transformation refusée compte pour deux dans le badge : le devis et la facture.
+
+- **Avertissement de changement de devise** (`document_form.dart:1017-1024`, `:624-629`) : il revient à tort sur des prix retapés dans la nouvelle devise, et il ne se déclenche pas quand seul un acompte ou une remise est saisi (voir R32).
+- **Texte de la révocation** (cahier §9) : il dit que les données locales sont effacées, alors que les copies non confirmées ou refusées restent aussi après un retrait d'accès (l'exception n'est écrite que pour la déconnexion).
+- **Nom de projet historique** : `docs/superpowers/plans/2026-12-21-01-fondations.md:16` et `test/startup_test.dart` utilisent encore `livre-de-caisse-rml` (plan ancien et données factices, sans effet).
 
 ## 6. Comment tester à la main
 
