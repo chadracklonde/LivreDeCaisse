@@ -1,0 +1,289 @@
+// Aucun champ entier ne peut devenir un nombre à virgule (firestore.rules).
+//
+// Pour les règles, 9500.0 == 9500 : `affectedKeys` ne voit pas un entier
+// inchangé réécrit à virgule, et l'application ne sait pas relire le document.
+// Le SDK JavaScript écrit tout nombre entier comme un entier ; seule l'API REST
+// envoie un doubleValue, comme pourrait le faire un autre client.
+//
+// Chaque étape est un lot complet. Il est d'abord accepté en entiers, puis
+// refusé dès qu'un seul de ses nombres, dans n'importe lequel de ses documents
+// et changé ou non, passe à virgule. Les nombres sont trouvés dans les données :
+// un nouveau champ est testé sans rien ajouter ici. Les clôtures ont leurs
+// propres tests (closures.test.js). Même lancement que rules.test.js.
+
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const { describe, it, before, after, beforeEach } = require('node:test');
+const {
+  initializeTestEnvironment,
+} = require('@firebase/rules-unit-testing');
+
+const PROJECT_ID = 'demo-livre-de-caisse';
+const DAY = 86400000;
+const NOW = Date.now();
+const WS = 'workspaces/wsA';
+const book = (b) => `${WS}/books/${b}`;
+const op = (b, id) => `${book(b)}/operations/${id}`;
+const transfer = (id) => `${WS}/transfers/${id}`;
+const audit = `${WS}/audit/aNew`;
+
+// --- Documents de départ ----------------------------------------------------
+
+const ROLES = {
+  dir: 'directeur', fin: 'chargeFinances', cai: 'caissier',
+  int: 'caissierInterim',
+};
+const PERIOD = { interimFrom: NOW - DAY, interimUntil: NOW + DAY };
+const memberDoc = (uid, role, over = {}) => ({
+  displayName: 'Nom', email: `${uid}@radio.cd`, phone: null, role,
+  status: 'active', interimFrom: null, interimUntil: null,
+  bookIds: ['b1', 'b2'], ...over,
+});
+const inviteDoc = (over = {}) => ({
+  email: 'neuf@radio.cd', createdByUid: 'dir', role: 'caissierInterim',
+  status: 'pending', bookIds: ['b1'], ...PERIOD, claimedByUid: null, ...over,
+});
+const newBook = {
+  name: 'Caisse', type: 'caisseEspeces', color: 7, archived: false,
+  openingUsdCents: 5000, openingCdfCents: 6000,
+  balanceUsdCents: 5000, balanceCdfCents: 6000,
+  createdAt: 1700000000000, lastAuditId: 'aOld',
+};
+const BOOK = { ...newBook, balanceUsdCents: 100000, balanceCdfCents: 900000, lastOpId: 'opOld' };
+const opDoc = (uid, over = {}) => ({
+  kind: 'in', title: 'Vente', currency: 'USD', amountCents: 1000,
+  rateX100: 284550, date: 19700 * DAY, categoryId: 'ventesRecettes', note: '',
+  status: 'active', createdByUid: uid, createdByName: 'Nom',
+  createdAt: 1700000000000, createdAsInterim: false, updatedAt: null,
+  lastAuditId: null, hasAttachment: false, rev: 1, transferId: null,
+  toCurrency: null, toAmountCents: null, ...over,
+});
+const EXCHANGE = {
+  kind: 'exchange', categoryId: 'autre', toCurrency: 'CDF',
+  toAmountCents: 28000,
+};
+const SENT = {
+  fromBookId: 'b1', fromBookName: 'Caisse', toBookId: 'b2', toBookName: 'Banque',
+  currency: 'USD', amountCents: 1000, note: '', status: 'sent',
+  sentByUid: 'cai', sentByName: 'Nom', sentAtMs: 1700000000000,
+  sendOpId: 'opNew', receiveOpId: null, receivedByUid: null,
+  receivedByName: null, receivedAtMs: null, cancelOpId: null,
+  cancelledByUid: null, cancelledByName: null, cancelledAtMs: null,
+};
+const SEEDED_TRANSFER = { ...SENT, sendOpId: 'opSent' };
+const leg = (uid, kind, title) =>
+  opDoc(uid, { kind, title, categoryId: 'autre', transferId: 't1' });
+const entry = (uid, action, targetId, bookId = 'b1') => ({
+  uid, name: 'Nom', role: ROLES[uid], asInterim: false, action, bookId,
+  targetId, detail: '',
+});
+
+const SEED = {
+  'config/app': { workspaceId: 'wsA' },
+  [WS]: { name: 'Radio', ownerId: 'dir' },
+  ...Object.fromEntries(Object.entries(ROLES).map(([uid, role]) => [
+    `${WS}/members/${uid}`,
+    memberDoc(uid, role, uid === 'int' ? PERIOD : {}),
+  ])),
+  [`${WS}/invites/code1`]: inviteDoc(),
+  [book('b1')]: BOOK,
+  [book('b2')]: BOOK,
+  [op('b1', 'opIn')]: opDoc('cai'),
+  [op('b1', 'opEx')]: opDoc('cai', EXCHANGE),
+  [transfer('t1')]: SEEDED_TRANSFER,
+};
+
+// --- Étapes : une par façon d'écrire un document qui porte des nombres ------
+//
+// `writes` : chemin -> document entier d'après le lot. `at` reçoit l'heure du
+// serveur là où il est attendu.
+
+const moved = (id, usd, cdf = 0) => ({
+  ...BOOK, balanceUsdCents: BOOK.balanceUsdCents + usd,
+  balanceCdfCents: BOOK.balanceCdfCents + cdf, lastOpId: id,
+});
+const step2 = { updatedAt: 1700000000001, lastAuditId: 'aNew', rev: 2 };
+
+const STEPS = [
+  ['livre : création', 'dir', {
+    [book('bNew')]: { ...newBook, lastAuditId: 'aNew' },
+    [audit]: entry('dir', 'bookCreated', 'bNew', 'bNew'),
+  }],
+  ['livre : modification', 'dir', {
+    [book('b1')]: { ...BOOK, name: 'Autre', lastAuditId: 'aNew' },
+    [audit]: entry('dir', 'bookUpdated', 'b1'),
+  }],
+  ['opération : création', 'cai', {
+    [op('b1', 'opNew')]: opDoc('cai'),
+    [book('b1')]: moved('opNew', 1000),
+  }],
+  ['change : création', 'cai', {
+    [op('b1', 'opNew')]: opDoc('cai', EXCHANGE),
+    [book('b1')]: moved('opNew', -1000, 28000),
+  }],
+  ['opération : modification', 'fin', {
+    [op('b1', 'opIn')]: opDoc('cai', { amountCents: 1500, ...step2 }),
+    [book('b1')]: moved('opIn', 500),
+    [audit]: entry('fin', 'operationEdited', 'opIn'),
+  }],
+  ['opération : suppression', 'fin', {
+    [op('b1', 'opIn')]: opDoc('cai', { status: 'deleted', ...step2 }),
+    [book('b1')]: moved('opIn', -1000),
+    [audit]: entry('fin', 'operationDeleted', 'opIn'),
+  }],
+  ['change : suppression', 'fin', {
+    [op('b1', 'opEx')]: opDoc('cai', { ...EXCHANGE, status: 'deleted', ...step2 }),
+    [book('b1')]: moved('opEx', 1000, -28000),
+    [audit]: entry('fin', 'operationDeleted', 'opEx'),
+  }],
+  ['transfert : envoi', 'cai', {
+    [transfer('t2')]: SENT,
+    [op('b1', 'opNew')]: {
+      ...leg('cai', 'out', 'Transfert vers Banque'), transferId: 't2',
+    },
+    [book('b1')]: moved('opNew', -1000),
+  }],
+  ['transfert : réception', 'cai', {
+    [transfer('t1')]: {
+      ...SEEDED_TRANSFER, status: 'received', receiveOpId: 'opNew',
+      receivedByUid: 'cai', receivedByName: 'Nom', receivedAtMs: 1700000000001,
+    },
+    [op('b2', 'opNew')]: leg('cai', 'in', 'Transfert depuis Caisse'),
+    [book('b2')]: moved('opNew', 1000),
+  }],
+  ['transfert : annulation', 'fin', {
+    [transfer('t1')]: {
+      ...SEEDED_TRANSFER, status: 'cancelled', cancelOpId: 'aNew',
+      cancelledByUid: 'fin', cancelledByName: 'Nom',
+      cancelledAtMs: 1700000000001,
+    },
+    [op('b1', 'aNew')]: leg('fin', 'in', 'Annulation du transfert vers Banque'),
+    [book('b1')]: moved('aNew', 1000),
+    [audit]: entry('fin', 'transferCancelled', 't1'),
+  }],
+  ['taux : ajout', 'fin', {
+    [`${WS}/rates/r1`]: {
+      rateX100: 284550, setByUid: 'fin', setByName: 'Nom', note: '',
+      lastAuditId: 'aNew',
+    },
+    [audit]: entry('fin', 'rateSet', 'r1', null),
+  }],
+  ['invitation : création', 'dir', {
+    [`${WS}/invites/code2`]: inviteDoc(),
+  }],
+  ['invitation : modification', 'dir', {
+    [`${WS}/invites/code1`]: inviteDoc({ bookIds: ['b2'] }),
+  }],
+  ['adhésion', 'neuf', {
+    [`${WS}/invites/code1`]: inviteDoc({ status: 'used', claimedByUid: 'neuf' }),
+    [`${WS}/members/neuf`]: memberDoc('neuf', 'caissierInterim', {
+      ...PERIOD, bookIds: ['b1'], inviteCode: 'code1',
+    }),
+  }],
+  ['membre : change son nom', 'int', {
+    [`${WS}/members/int`]: memberDoc('int', 'caissierInterim', {
+      ...PERIOD, displayName: 'Autre',
+    }),
+  }],
+  ['membre : modifié par le Directeur', 'dir', {
+    [`${WS}/members/int`]: memberDoc('int', 'caissierInterim', {
+      ...PERIOD, bookIds: ['b2'],
+    }),
+  }],
+];
+
+// --- API REST ---------------------------------------------------------------
+
+const ROOT = `projects/${PROJECT_ID}/databases/(default)/documents`;
+
+const valueOf = (v) => {
+  if (v === null) return { nullValue: null };
+  if (typeof v === 'string') return { stringValue: v };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') return { integerValue: String(v) };
+  if (Array.isArray(v)) return { arrayValue: { values: v.map(valueOf) } };
+  return { doubleValue: v.double };
+};
+
+/** Jeton non signé, accepté par l'émulateur, avec les règles appliquées. */
+function token(uid) {
+  const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const claims = { user_id: uid, sub: uid, email: `${uid}@radio.cd` };
+  return `${part({ alg: 'none', typ: 'JWT' })}.${part(claims)}.`;
+}
+
+async function commit(uid, docs) {
+  const writes = Object.entries(docs).map(([name, data]) => ({
+    update: {
+      name: `${ROOT}/${name}`,
+      fields: Object.fromEntries(
+        Object.entries(data).map(([k, v]) => [k, valueOf(v)]),
+      ),
+    },
+    currentDocument: { exists: name in SEED },
+    ...(/\/(audit|rates)\//.test(name) && {
+      updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }],
+    }),
+  }));
+  const res = await fetch(
+    `http://${process.env.FIRESTORE_EMULATOR_HOST}/v1/${ROOT}:commit`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token(uid)}`,
+      },
+      body: JSON.stringify({ writes }),
+    },
+  );
+  return res.status;
+}
+
+// --- Tests ------------------------------------------------------------------
+
+let testEnv;
+before(async () => {
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules: readFileSync(
+        path.join(__dirname, '..', '..', 'firestore.rules'),
+        'utf8',
+      ),
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) await testEnv.cleanup();
+});
+
+beforeEach(async () => {
+  await testEnv.clearFirestore();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    for (const [name, data] of Object.entries(SEED)) {
+      await db.doc(name).set(data);
+    }
+  });
+});
+
+for (const [step, uid, docs] of STEPS) {
+  describe(`Entiers : ${step}`, () => {
+    it('contrôle : le lot en entiers est accepté', async () => {
+      assert.equal(await commit(uid, docs), 200);
+    });
+
+    for (const [name, data] of Object.entries(docs)) {
+      const kind = name.split('/').at(-2);
+      for (const [field, value] of Object.entries(data)) {
+        if (typeof value !== 'number') continue;
+        it(`refusé : ${kind}.${field} à virgule`, async () => {
+          const forged = { ...data, [field]: { double: value } };
+          assert.equal(await commit(uid, { ...docs, [name]: forged }), 403);
+        });
+      }
+    }
+  });
+}

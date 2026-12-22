@@ -21,8 +21,8 @@ rules_version = '2';
 // 'caissierInterim' ; statuts 'active' | 'revoked' ; interimFrom et
 // interimUntil en millisecondes UTC (entiers) ; adresses en minuscules.
 //
-// Tests : test/rules/ (rules, transfers, closures et budget ; émulateur
-// Firestore).
+// Tests : test/rules/ (rules, transfers, closures, doubles et budget ;
+// émulateur Firestore).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -99,6 +99,17 @@ service cloud.firestore {
 
     function isOptInt(v) {
       return v == null || v is int;
+    }
+
+    // Période d'intérim (fiche ou invitation) : absente ou en entiers.
+    //
+    // À vérifier même quand la période ne change pas, comme tout nombre d'un
+    // document modifié : pour les règles 9500.0 == 9500, donc `affectedKeys`
+    // et `==` ne voient pas un entier réécrit à virgule, et l'application ne
+    // sait pas le relire. Preuve : test/rules/doubles.test.js.
+    function isInterimInt(d) {
+      return isOptInt(d.get('interimFrom', null))
+        && isOptInt(d.get('interimUntil', null));
     }
 
     function memberKeys() {
@@ -239,6 +250,7 @@ service cloud.firestore {
         && resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'claimedByUid'])
+        && isInterimInt(request.resource.data)
         && request.resource.data.status == 'used'
         && request.resource.data.claimedByUid == request.auth.uid
         && request.auth.token.email is string
@@ -262,8 +274,7 @@ service cloud.firestore {
         && isGrantableRole(d.role)
         && isStatus(d.status)
         && d.bookIds is list
-        && isOptInt(d.get('interimFrom', null))
-        && isOptInt(d.get('interimUntil', null));
+        && isInterimInt(d);
     }
 
     // Un membre actif ne change de sa fiche que son nom affiché.
@@ -273,6 +284,7 @@ service cloud.firestore {
         && uid == request.auth.uid
         && isActiveMember(ws)
         && d.diff(resource.data).affectedKeys().hasOnly(['displayName'])
+        && isInterimInt(d)
         && isDisplayName(d.displayName);
     }
 
@@ -312,8 +324,17 @@ service cloud.firestore {
       return d.name is string
         && d.name.size() > 0
         && d.name.size() <= 60
-        && d.color is int
         && d.archived is bool;
+    }
+
+    // Tous les nombres d'un livre, à chaque écriture (voir isInterimInt).
+    function isBookInt(d) {
+      return d.color is int
+        && d.openingUsdCents is int
+        && d.openingCdfCents is int
+        && d.balanceUsdCents is int
+        && d.balanceCdfCents is int
+        && d.createdAt is int;
     }
 
     function bookKeys() {
@@ -331,13 +352,9 @@ service cloud.firestore {
         && isBookLabel(d)
         && d.type in ['caisseBanque', 'reserveEpargne',
                       'caisseEspeces', 'capitalProjets']
-        && d.openingUsdCents is int
-        && d.openingCdfCents is int
-        && d.balanceUsdCents is int
-        && d.balanceCdfCents is int
+        && isBookInt(d)
         && d.balanceUsdCents == d.openingUsdCents
-        && d.balanceCdfCents == d.openingCdfCents
-        && d.createdAt is int;
+        && d.balanceCdfCents == d.openingCdfCents;
     }
 
     function isBookCreate(ws, b) {
@@ -356,6 +373,7 @@ service cloud.firestore {
         && d.diff(resource.data).affectedKeys()
              .hasOnly(['name', 'color', 'archived', 'lastAuditId'])
         && isBookLabel(d)
+        && isBookInt(d)
         && auditCreatedWith(ws, d.lastAuditId, b)
         && auditActionIs(ws, d.lastAuditId, 'bookUpdated');
     }
@@ -597,8 +615,7 @@ service cloud.firestore {
         && resource.data.archived == false
         && d.diff(resource.data).affectedKeys()
              .hasOnly(['balanceUsdCents', 'balanceCdfCents', 'lastOpId'])
-        && d.balanceUsdCents is int
-        && d.balanceCdfCents is int
+        && isBookInt(d)
         && d.lastOpId is string
         && opWrittenWith(ws, b, d.lastOpId);
     }
@@ -739,6 +756,11 @@ service cloud.firestore {
         && legWrittenWith(ws, d.fromBookId, d.sendOpId, id);
     }
 
+    // Nombres de l'envoi, à chaque étape (voir isInterimInt).
+    function isTransferInt(d) {
+      return d.amountCents is int && d.sentAtMs is int;
+    }
+
     function isTransferReceive(ws, id) {
       let d = request.resource.data;
       let old = resource.data;
@@ -747,6 +769,7 @@ service cloud.firestore {
         && d.diff(old).affectedKeys()
              .hasOnly(['status', 'receiveOpId', 'receivedByUid',
                        'receivedByName', 'receivedAtMs'])
+        && isTransferInt(d)
         && d.status == 'received'
         && d.receivedByUid == request.auth.uid
         && isDisplayName(d.receivedByName)
@@ -764,6 +787,7 @@ service cloud.firestore {
         && d.diff(old).affectedKeys()
              .hasOnly(['status', 'cancelOpId', 'cancelledByUid',
                        'cancelledByName', 'cancelledAtMs'])
+        && isTransferInt(d)
         && d.status == 'cancelled'
         && d.cancelledByUid == request.auth.uid
         && isDisplayName(d.cancelledByName)
