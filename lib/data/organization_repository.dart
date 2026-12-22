@@ -45,7 +45,7 @@ class OrganizationRepository {
   /// web), seul le logo est lu : les documents du cachet et des signatures ne
   /// sont même pas demandés. Les signatures gardent leur case : si seule la
   /// seconde existe, elle est à l'indice 1 et l'indice 0 est `null`.
-  Stream<Branding> watchBranding(String ws, {bool includeSeals = true}) {
+  Stream<Branding> watchBranding(String ws, {required bool includeSeals}) {
     if (!includeSeals) {
       return _branding(ws)
           .doc('logo')

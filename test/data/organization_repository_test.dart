@@ -93,14 +93,14 @@ void main() {
         signatures: [_bytes(12, 3), _bytes(13, 4)],
       );
       await repo.saveBranding(ws, b);
-      final r = await repo.watchBranding(ws).first;
+      final r = await repo.watchBranding(ws, includeSeals: true).first;
       expect(r.logo, b.logo);
       expect(r.stamp, b.stamp);
       expect(r.signatures, b.signatures);
     });
 
     test('watchBranding sans rien : tout vide', () async {
-      final r = await repo.watchBranding(ws).first;
+      final r = await repo.watchBranding(ws, includeSeals: true).first;
       expect(r.logo, isNull);
       expect(r.stamp, isNull);
       expect(r.signatures, isEmpty);
@@ -110,13 +110,16 @@ void main() {
       'seule la seconde signature : elle garde la case 1, la case 0 est vide',
       () async {
         await repo.saveBrandingChanges(ws, {'signature1': _bytes(9, 5)});
-        final r = await repo.watchBranding(ws).first;
+        final r = await repo.watchBranding(ws, includeSeals: true).first;
         expect(r.signatures, [null, _bytes(9, 5)]);
         // Un aller-retour garde les cases.
         await repo.saveBranding(ws, r);
         final snap = await db.collection('workspaces/$ws/branding').get();
         expect(snap.docs.map((d) => d.id).toSet(), {'signature1'});
-        expect((await repo.watchBranding(ws).first).signatures, r.signatures);
+        expect(
+          (await repo.watchBranding(ws, includeSeals: true).first).signatures,
+          r.signatures,
+        );
       },
     );
 
@@ -124,7 +127,10 @@ void main() {
       'seule la première signature : une case, sans case vide derrière',
       () async {
         await repo.saveBrandingChanges(ws, {'signature0': _bytes(9, 5)});
-        expect((await repo.watchBranding(ws).first).signatures, [_bytes(9, 5)]);
+        expect(
+          (await repo.watchBranding(ws, includeSeals: true).first).signatures,
+          [_bytes(9, 5)],
+        );
       },
     );
 
@@ -194,7 +200,7 @@ void main() {
       );
       final snap = await db.collection('workspaces/$ws/branding').get();
       expect(snap.docs.map((d) => d.id).toSet(), {'logo', 'signature0'});
-      final r = await repo.watchBranding(ws).first;
+      final r = await repo.watchBranding(ws, includeSeals: true).first;
       expect(r.logo, _bytes(6));
       expect(r.stamp, isNull);
       expect(r.signatures, [_bytes(7)]);
@@ -282,7 +288,7 @@ void main() {
           .data()!;
       expect(logo['updatedAt'], 111);
       expect(sig['updatedAt'], 222);
-      final r = await repo.watchBranding(ws).first;
+      final r = await repo.watchBranding(ws, includeSeals: true).first;
       expect(r.logo, _bytes(5, 1));
       expect(r.stamp, _bytes(9, 9));
       expect(r.signatures, [_bytes(7, 3)]);
@@ -327,7 +333,7 @@ void main() {
         'data': '%%%pas-base64',
         'updatedAt': 1,
       });
-      final r = await repo.watchBranding(ws).first;
+      final r = await repo.watchBranding(ws, includeSeals: true).first;
       expect(r.logo, _bytes(5, 1));
       expect(r.stamp, isNull);
     },

@@ -87,7 +87,11 @@ List<TableBlock> quoteBlocks(Document doc, PdfFonts fonts) {
   final blocks = <TableBlock>[];
   for (final (s, section) in doc.sections.indexed) {
     final letter = sectionLetter(s);
-    final heading = _headingBlock(letter, section.name, fonts);
+    // Un nom vide n'imprime pas d'intitulé : les lignes et le sous-total
+    // restent groupés.
+    final heading = section.name.trim().isEmpty
+        ? null
+        : _headingBlock(letter, section.name, fonts);
     final items = [
       for (final l in section.items) lineBlock(l, doc.currency, fonts),
     ];
@@ -98,12 +102,12 @@ List<TableBlock> quoteBlocks(Document doc, PdfFonts fonts) {
       fonts,
     );
     if (items.isEmpty) {
-      blocks.add(_stack([heading, subtotal]));
+      blocks.add(_stack([?heading, subtotal]));
     } else if (items.length == 1) {
-      blocks.add(_stack([heading, items.first, subtotal]));
+      blocks.add(_stack([?heading, items.first, subtotal]));
     } else {
       blocks
-        ..add(_stack([heading, items.first]))
+        ..add(_stack([?heading, items.first]))
         ..addAll(items.sublist(1, items.length - 1))
         ..add(_stack([items.last, subtotal]));
     }

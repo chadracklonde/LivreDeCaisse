@@ -6,6 +6,7 @@ import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 
 import '../data/operation_repository.dart' show OperationException;
+import '../data/organization_repository.dart';
 import '../domain/doc_settings.dart';
 import '../domain/document.dart';
 import '../domain/organization.dart';
@@ -18,6 +19,17 @@ bool shouldEmbedSeals({required bool isWeb}) => !isWeb;
 
 /// [shouldEmbedSeals] pour la plateforme courante.
 bool get embedSealsByDefault => shouldEmbedSeals(isWeb: kIsWeb);
+
+/// Profil à lire pour fabriquer un PDF : sur le web, ni le cachet ni les
+/// signatures ne sont lus. [isWeb] sert aux tests.
+Stream<Branding> watchBrandingForPdf(
+  OrganizationRepository organizations,
+  String workspaceId, {
+  bool isWeb = kIsWeb,
+}) => organizations.watchBranding(
+  workspaceId,
+  includeSeals: shouldEmbedSeals(isWeb: isWeb),
+);
 
 /// Fabrique le PDF du document : une facture ou une facture pro forma par
 /// [buildInvoicePdf], un devis par [buildQuotePdf]. [embedSeals] vaut

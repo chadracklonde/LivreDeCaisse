@@ -112,7 +112,13 @@ class _OrganizationPageState extends State<OrganizationPage> {
         .watch(widget.workspaceId)
         .listen(_onOrg, onError: (_) => _onOrgError());
     _brandSub = widget.repo
-        .watchBranding(widget.workspaceId)
+        .watchBranding(
+          widget.workspaceId,
+          // L'écran de saisie doit lire le cachet et les signatures pour que le
+          // Directeur les gère ; ils ne sont jamais embarqués dans un PDF de la
+          // version web (voir `shouldEmbedSeals`).
+          includeSeals: true,
+        )
         .listen(_onBrand, onError: (_) => _onBrandError());
   }
 

@@ -1,6 +1,10 @@
 import 'dart:typed_data';
 
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
 import 'package:livre_de_caisse/domain/document_ops.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
@@ -32,6 +36,7 @@ class _Fake implements PdfPlatform {
 }
 
 void main() {
+  webRule();
   final bytes = Uint8List.fromList([37, 80, 68, 70]);
   final name = pdfFileName(doc(clientName: 'WCS/PNKB'));
 
@@ -93,5 +98,26 @@ void main() {
     addTearDown(() => pdfPlatform = old);
     await shareDocumentPdf(bytes, name);
     expect(fake.calls.single.$1, 'share');
+  });
+}
+
+class _Spy extends OrganizationRepository {
+  _Spy() : super(FakeFirebaseFirestore());
+  final asked = <bool>[];
+
+  @override
+  Stream<Branding> watchBranding(String ws, {required bool includeSeals}) {
+    asked.add(includeSeals);
+    return const Stream.empty();
+  }
+}
+
+void webRule() {
+  test('lecture du profil pour un PDF : sur le web, includeSeals est faux', () {
+    final spy = _Spy();
+    watchBrandingForPdf(spy, 'w', isWeb: true);
+    watchBrandingForPdf(spy, 'w', isWeb: false);
+    watchBrandingForPdf(spy, 'w');
+    expect(spy.asked, [false, true, !kIsWeb]);
   });
 }

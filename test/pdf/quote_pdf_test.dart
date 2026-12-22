@@ -164,7 +164,6 @@ void main() {
         final p = inv.bigDoc(DocType.proforma, n: 3);
         expect((await viaDocument(p)).length, (await inv.build(p)).length);
       },
-      skip: false,
     );
 
     test(
@@ -184,6 +183,69 @@ void main() {
   });
 
   group('texte du devis', skip: inv.skipText, () {
+    test('buildDocumentPdf : le titre du bon type est imprimé', () async {
+      Future<String> text(Document d) async => inv
+          .pageTexts(
+            await buildDocumentPdf(
+              doc: d,
+              org: inv.org,
+              branding: const Branding(),
+              settings: DocSettings.defaults,
+              embedSeals: true,
+            ),
+          )
+          .first;
+      expect(await text(quote()), contains('ÉTAT DE BESOIN N° 0007/DEV/2026'));
+      expect(
+        await text(inv.modelInvoice()),
+        contains('Facture N° 145/DR-RTCMALI/2026'),
+      );
+      expect(
+        await text(inv.bigDoc(DocType.proforma, n: 3)),
+        contains('Facture pro forma N° 0012/PF/2026'),
+      );
+    });
+
+    test('nom de rubrique vide ou blanc : pas d’intitulé, lignes et sous-total gardés', () async {
+      for (final name in ['', '   ']) {
+        final base = quote(sections: 1, items: 2);
+        final d = base.copyWith(
+          sections: [
+            QuoteSection(name: name, items: base.sections.single.items),
+          ],
+        );
+        final t = inv.pageTexts(await buildQ(d)).single;
+        expect(t, isNot(contains(RegExp(r'A\.(\s|$)'))), reason: "'$name'");
+        expect(t, contains('Article 0.1'));
+        expect(t, contains('Article 0.2'));
+        expect(
+          t,
+          contains('Sous-total A 1 000 USD'.replaceAll('1 000', '625')),
+        );
+      }
+    });
+
+    test('rubriques sans nom sur plusieurs pages : pagination tenue', () async {
+      final d = quote(sections: 2, items: 17);
+      final unnamed = d.copyWith(
+        sections: [
+          for (final s in d.sections) QuoteSection(name: ' ', items: s.items),
+        ],
+      );
+      final b = await buildQ(unnamed);
+      final pages = inv.pageTexts(b);
+      expect(pages.length, inv.pageCount(b));
+      expect(pages.length, greaterThanOrEqualTo(2));
+      for (final (i, p) in pages.indexed) {
+        expect(p, contains(RegExp(r'Article \d\.\d+')), reason: 'p=$i');
+        expect(p.contains('TOTAL GÉNÉRAL'), i == pages.length - 1);
+        expect(p, isNot(contains(RegExp(r'[AB]\. '))));
+      }
+      final all = pages.join(' ');
+      expect(all, contains('Sous-total A'));
+      expect(all, contains('Sous-total B'));
+    });
+
     test('titre par défaut, objet, introduction, rubriques, totaux', () async {
       final t = inv
           .pageTexts(await buildQ(quote(validUntilMs: day(2027, 1, 31))))

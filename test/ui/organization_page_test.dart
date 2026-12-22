@@ -29,7 +29,7 @@ class _CtlRepo extends OrganizationRepository {
   Stream<Organization> watch(String ws) => org ?? super.watch(ws);
 
   @override
-  Stream<Branding> watchBranding(String ws, {bool includeSeals = true}) =>
+  Stream<Branding> watchBranding(String ws, {required bool includeSeals}) =>
       brand ?? super.watchBranding(ws, includeSeals: includeSeals);
 }
 
@@ -171,7 +171,7 @@ void main() {
         .map((d) => d.id)
         .toSet();
     expect(ids, {'logo', 'stamp', 'signature0'});
-    final b = await repo.watchBranding(_ws).first;
+    final b = await repo.watchBranding(_ws, includeSeals: true).first;
     expect(b.logo, _bytes(20, 1));
     expect(b.stamp, _bytes(21, 2));
     expect(b.signatures, [_bytes(22, 3)]);
@@ -345,7 +345,7 @@ void main() {
     expect(byId.keys.toSet(), {'logo', 'stamp', 'signature0'});
     expect(byId['logo']!['updatedAt'], 111);
     expect(byId['signature0']!['updatedAt'], 222);
-    final b = await repo.watchBranding(_ws).first;
+    final b = await repo.watchBranding(_ws, includeSeals: true).first;
     expect(b.stamp, _bytes(8, 8));
     expect(b.logo, _bytes(5, 1));
   });
