@@ -18,6 +18,16 @@ class ScriptedFirestore implements FirebaseFirestore {
   JsonMap? getData;
   bool getPending = false;
 
+  /// Les lectures simples ne répondent jamais (réseau qui traîne).
+  bool getHangs = false;
+
+  /// Lots remis, sans réponse du serveur : chemins écrits par chacun.
+  final commits = <List<String>>[];
+  int _ids = 0;
+
+  @override
+  WriteBatch batch() => _Batch(this);
+
   StreamController<Object> _at(String path) =>
       _streams.putIfAbsent(path, StreamController<Object>.new);
 
@@ -51,7 +61,8 @@ class _Col implements CollectionReference<JsonMap> {
   final String _path;
 
   @override
-  DocumentReference<JsonMap> doc([String? path]) => _Doc(_db, '$_path/$path');
+  DocumentReference<JsonMap> doc([String? path]) =>
+      _Doc(_db, '$_path/${path ?? 'auto${_db._ids++}'}');
 
   @override
   Stream<QuerySnapshot<JsonMap>> snapshots({
@@ -76,12 +87,16 @@ class _Doc implements DocumentReference<JsonMap> {
   final String _path;
 
   @override
+  String get id => _path.split('/').last;
+
+  @override
   CollectionReference<JsonMap> collection(String collectionPath) =>
       _Col(_db, '$_path/$collectionPath');
 
   @override
   Future<DocumentSnapshot<JsonMap>> get([GetOptions? options]) async {
     _db.gets.add((_path, options?.source));
+    if (_db.getHangs) await Completer<void>().future;
     return _DocSnap(
       _path.split('/').last,
       _db.getData,
@@ -98,6 +113,30 @@ class _Doc implements DocumentReference<JsonMap> {
     if (!includeMetadataChanges) throw StateError('includeMetadataChanges');
     return _db._at(_path).stream.cast<DocumentSnapshot<JsonMap>>();
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Batch implements WriteBatch {
+  _Batch(this._db);
+
+  final ScriptedFirestore _db;
+  final _paths = <String>[];
+
+  @override
+  Future<void> commit() {
+    _db.commits.add(_paths);
+    return Completer<void>().future;
+  }
+
+  @override
+  void set<T>(DocumentReference<T> document, T data, [SetOptions? options]) =>
+      _paths.add((document as _Doc)._path);
+
+  @override
+  void update<T>(DocumentReference<T> document, T data) =>
+      _paths.add((document as _Doc)._path);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

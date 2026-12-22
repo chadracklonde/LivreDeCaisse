@@ -63,6 +63,9 @@ class _RecordingOps extends OperationRepository {
   _RecordingOps(super.db, super.audit);
 
   final calls = <_Call>[];
+
+  /// Le lot est remis aussitôt à Firestore.
+  bool handsOver = true;
   Future<void> Function() result = () => Completer<void>().future;
 
   @override
@@ -78,7 +81,9 @@ class _RecordingOps extends OperationRepository {
     required DateTime date,
     String note = '',
     String? bookName,
+    void Function()? onSent,
   }) async {
+    if (handsOver) onSent?.call();
     calls.add(
       _Call({
         #ws: ws,
@@ -499,5 +504,16 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     expect(k('ex-no-rate'), findsOneWidget);
+  });
+
+  testWidgets('rien n\'est annoncé avant la remise à Firestore', (
+    tester,
+  ) async {
+    ops.handsOver = false;
+    await openForm(tester);
+    await enter(tester, '10', '28000');
+    await tapKey(tester, 'ex-save');
+    expect(ops.calls, hasLength(1));
+    expect(find.byType(SnackBar), findsNothing);
   });
 }

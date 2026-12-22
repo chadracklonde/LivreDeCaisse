@@ -22,6 +22,8 @@ import 'package:livre_de_caisse/ui/book_form.dart';
 import 'package:livre_de_caisse/ui/books_page.dart';
 import 'package:livre_de_caisse/ui/offline_notice.dart';
 
+import '../helpers/scripted_firestore.dart';
+
 const _ws = 'w1';
 
 Member _m(String uid, Role role, {List<String> bookIds = const []}) => Member(
@@ -468,6 +470,43 @@ void main() {
       expect(total(tester, 'in-transit-usd'), formatMoney(1250, Currency.usd));
       await pumpPage(tester, _m('cai', Role.caissier));
       expect(k('in-transit-card'), findsNothing);
+    });
+
+    testWidgets('cache vide : inconnu, pas « aucun »', (tester) async {
+      final scripted = ScriptedFirestore();
+      transfers = TransferRepository(
+        scripted,
+        AuditLog(scripted),
+        PendingWrites(),
+        null,
+      );
+      scripted.emitQuery('workspaces/$_ws/transfers', {}, cache: true);
+      await pumpPage(tester, _dir);
+      expect(k('in-transit-card'), findsOneWidget);
+      expect(k('in-transit-unknown'), findsOneWidget);
+      expect(find.text(msgNotReceived), findsOneWidget);
+      scripted.emitQuery('workspaces/$_ws/transfers', {});
+      await tester.pumpAndSettle();
+      expect(k('in-transit-card'), findsNothing);
+    });
+
+    testWidgets('archiver un livre d\'où part un transfert : averti', (
+      tester,
+    ) async {
+      await transfer('t1');
+      await pumpPage(tester, _dir);
+      for (final (id, warned) in [('b1', true), ('b2', false)]) {
+        await tester.ensureVisible(k('edit-$id'));
+        await tester.tap(k('edit-$id'));
+        await tester.pumpAndSettle();
+        expect(k('archive-transfers'), findsNothing);
+        await tester.ensureVisible(k('book-archived'));
+        await tester.tap(k('book-archived'));
+        await tester.pumpAndSettle();
+        expect(k('archive-transfers'), warned ? findsOneWidget : findsNothing);
+        await tester.tap(find.text('Annuler'));
+        await tester.pumpAndSettle();
+      }
     });
 
     testWidgets('transfert illisible : « total partiel »', (tester) async {

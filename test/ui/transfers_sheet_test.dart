@@ -69,10 +69,19 @@ class _Transfers extends TransferRepository {
     required Book to,
     required int rateX100,
     required DateTime date,
+    void Function()? onSent,
   }) {
     received++;
     return answer?.call() ??
-        super.receive(ws, by, t, to: to, rateX100: rateX100, date: date);
+        super.receive(
+          ws,
+          by,
+          t,
+          to: to,
+          rateX100: rateX100,
+          date: date,
+          onSent: onSent,
+        );
   }
 
   @override
@@ -83,10 +92,19 @@ class _Transfers extends TransferRepository {
     required Book from,
     required int rateX100,
     required DateTime date,
+    void Function()? onSent,
   }) {
     cancelled++;
     return answer?.call() ??
-        super.cancel(ws, by, t, from: from, rateX100: rateX100, date: date);
+        super.cancel(
+          ws,
+          by,
+          t,
+          from: from,
+          rateX100: rateX100,
+          date: date,
+          onSent: onSent,
+        );
   }
 }
 
@@ -225,6 +243,7 @@ void main() {
     await tapKey(tester, 'transfer-confirm');
     expect(transfers.received, 1);
     expect(await usd('b2'), 11000);
+    expect(find.textContaining('Transfert reçu'), findsOneWidget);
     expect(k('transfer-$id'), findsNothing);
     expect(
       find.text('Aucun transfert en transit pour ce livre.'),
@@ -241,6 +260,7 @@ void main() {
     await tapKey(tester, 'transfer-confirm');
     expect(transfers.cancelled, 1);
     expect(await usd('b1'), 10000);
+    expect(find.textContaining('Transfert annulé'), findsOneWidget);
     expect(k('transfer-$id'), findsNothing);
   });
 
@@ -256,6 +276,8 @@ void main() {
     expect(find.byType(AlertDialog), findsOneWidget);
     await tapKey(tester, 'transfer-confirm');
     expect(transfers.received, 1);
+    // Pas encore remis à Firestore : rien n'est annoncé.
+    expect(find.byType(SnackBar), findsNothing);
     expect(tester.widget<FilledButton>(k('receive-$id')).onPressed, isNull);
     answer.completeError(
       FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied'),
@@ -293,10 +315,19 @@ void main() {
   });
 
   testWidgets('aucun débordement à 360×640, texte ×1,5', (tester) async {
-    for (final book in [_b1, _b2]) {
+    final long = 'Caisse des émissions du soir '.padRight(60, 'x');
+    await db.doc('workspaces/$_ws/transfers/$id').update({
+      'fromBookName': long,
+      'toBookName': long,
+      'currency': 'CDF',
+      'amountCents': maxAmountCents,
+      'sentByName': 'x' * 60,
+      'note': 'Cachets des techniciens et des invités. ' * 12,
+    });
+    for (final book in [_book('b1', long), _book('b2', long)]) {
       await open(tester, book: book, size: const Size(360, 640), scale: 1.5);
       expect(tester.takeException(), isNull);
-      final key = book == _b1 ? 'cancel-$id' : 'receive-$id';
+      final key = book.id == 'b1' ? 'cancel-$id' : 'receive-$id';
       expect(tester.getSize(k(key)).height, greaterThanOrEqualTo(48));
       await tapKey(tester, key);
       expect(tester.takeException(), isNull);

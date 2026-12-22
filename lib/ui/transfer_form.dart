@@ -78,12 +78,13 @@ Future<void> showTransferForm(
     rateX100: rateX100,
     date: draft.date,
     note: draft.note,
-  );
-  showOperationConfirmation(
-    messenger,
-    'Transfert enregistré : ${formatMoney(draft.amountCents, draft.currency)} '
-    'de « ${from.name} » vers « ${draft.to.name} » '
-    '(daté du ${formatDay(draft.date)}).',
+    onSent: () => showOperationConfirmation(
+      messenger,
+      'Transfert enregistré : '
+      '${formatMoney(draft.amountCents, draft.currency)} '
+      'de « ${from.name} » vers « ${draft.to.name} » '
+      '(daté du ${formatDay(draft.date)}).',
+    ),
   );
   reportOperationFailure(
     done.sent,

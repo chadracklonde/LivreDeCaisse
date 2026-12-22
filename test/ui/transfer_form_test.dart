@@ -64,6 +64,7 @@ class _Transfers extends TransferRepository {
     : super(db, audit, PendingWrites(), null);
 
   int calls = 0;
+  bool handsOver = true;
   Future<void> Function()? sent, received;
 
   @override
@@ -78,6 +79,7 @@ class _Transfers extends TransferRepository {
     required int rateX100,
     required DateTime date,
     String note = '',
+    void Function()? onSent,
   }) {
     calls++;
     final real = super.sendAndReceive(
@@ -90,6 +92,7 @@ class _Transfers extends TransferRepository {
       rateX100: rateX100,
       date: date,
       note: note,
+      onSent: handsOver ? onSent : null,
     );
     return (
       transfer: real.transfer,
@@ -334,6 +337,7 @@ void main() {
       code: 'permission-denied',
     );
     transfers.received = () async => throw denied;
+    transfers.handsOver = false;
     await openForm(tester);
     await choose(tester, 'Studio');
     await amount(tester, '10');
@@ -348,6 +352,18 @@ void main() {
         .map((t) => _plain(t.data!))
         .join('\n');
     expect(shown, contains('Transfert depuis « Caisse principale » de 10 FC'));
+  });
+
+  testWidgets('rien n\'est annoncé avant la remise à Firestore', (
+    tester,
+  ) async {
+    transfers.handsOver = false;
+    await openForm(tester);
+    await choose(tester, 'Studio');
+    await amount(tester, '10');
+    await tapKey(tester, 'tr-save');
+    expect(transfers.calls, 1);
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets('aucun débordement à 360×640, texte ×1,5', (tester) async {

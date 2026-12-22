@@ -368,6 +368,9 @@ void main() {
       // Le second écran montre encore le transfert en attente.
       await expectLater(receive(t, by: _cai), _refused('déjà été reçu'));
       await expectLater(cancel(t), _refused('déjà été reçu'));
+      // Rien n'est parti : ces refus ne restent pas en file.
+      expect(box.pending, isEmpty);
+      expect(box.refused, isEmpty);
       expect(await balances(), [9000, 20000, 11000, 20000]);
       await expectLater(receive(await stored(t.id)), _refused('déjà été reçu'));
     });
@@ -506,7 +509,10 @@ void main() {
 
     test('réception refusée : l\'argent reste en transit', () async {
       final done = both();
-      final check = expectLater(done.received, _refused());
+      final check = expectLater(
+        done.received,
+        _refused('L\'argent a quitté le livre « Caisse » et reste en transit'),
+      );
       await _settle();
       queue.commits[0].complete();
       await done.sent;

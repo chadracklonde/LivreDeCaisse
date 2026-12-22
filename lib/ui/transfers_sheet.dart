@@ -117,7 +117,7 @@ class _TransfersSheetState extends State<_TransfersSheet> {
     required String label,
     required String done,
     required bool Function(Transfer) allowed,
-    required Future<void> Function(Transfer) step,
+    required Future<void> Function(Transfer, void Function() onSent) step,
   }) async {
     if (_asking) return;
     _asking = true;
@@ -134,11 +134,11 @@ class _TransfersSheetState extends State<_TransfersSheet> {
     // Le droit a pu être retiré pendant la question.
     if (confirmed != true || !mounted || !allowed(t)) return;
     setState(() => _handled.add(t.id));
-    final pending = step(t);
-    showOperationConfirmation(widget.messenger, done);
+    final messenger = widget.messenger;
+    final pending = step(t, () => showOperationConfirmation(messenger, done));
     reportOperationFailure(
       pending,
-      widget.messenger,
+      messenger,
       label: label,
       done: 'enregistrée',
     );
@@ -164,13 +164,14 @@ class _TransfersSheetState extends State<_TransfersSheet> {
       label: t.receiveLabel,
       done: 'Transfert reçu : $amount ajoutés à « ${widget.book.name} ».',
       allowed: _canReceive,
-      step: (t) => widget.transfers.receive(
+      step: (t, onSent) => widget.transfers.receive(
         widget.workspaceId,
         widget.me,
         t,
         to: widget.book,
         rateX100: widget.rateX100,
         date: widget.now().toLocal(),
+        onSent: onSent,
       ),
     );
   }
@@ -188,13 +189,14 @@ class _TransfersSheetState extends State<_TransfersSheet> {
       label: t.cancelLabel,
       done: 'Transfert annulé : $amount rendus à « ${widget.book.name} ».',
       allowed: _canCancel,
-      step: (t) => widget.transfers.cancel(
+      step: (t, onSent) => widget.transfers.cancel(
         widget.workspaceId,
         widget.me,
         t,
         from: widget.book,
         rateX100: widget.rateX100,
         date: widget.now().toLocal(),
+        onSent: onSent,
       ),
     );
   }

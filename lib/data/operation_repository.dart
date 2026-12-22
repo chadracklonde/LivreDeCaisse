@@ -189,6 +189,8 @@ class OperationRepository {
   /// [bookName] nomme le livre si la saisie est refusée plus tard ; sans lui,
   /// le nom est relu dans le livre. Mêmes erreurs que [record], et
   /// [OperationException] aussi si le livre est archivé ou fermé à [by].
+  /// [onSent] est appelé quand le change est en file et remis à Firestore :
+  /// avant, l'écran n'annonce rien.
   Future<String> recordExchange(
     String ws,
     Member by, {
@@ -201,6 +203,7 @@ class OperationRepository {
     required DateTime date,
     String note = '',
     String? bookName,
+    void Function()? onSent,
   }) async {
     final now = DateTime.now();
     if (!by.can(Permission.transfers, now)) {
@@ -242,31 +245,6 @@ class OperationRepository {
       toAmountCents: toAmountCents,
     );
     checkValues(op);
-    // L'écran annonce déjà le change : la lecture du livre compte aussi.
-    return _pending.track(_commitExchange(ws, op, bookName));
-  }
-
-  Future<String> _commitExchange(
-    String ws,
-    Operation op,
-    String? bookName,
-  ) async {
-    String? name;
-    try {
-      final snap = await _book(ws, op.bookId).get();
-      final data = snap.data();
-      if (data == null) {
-        throw const OperationException('Ce livre est introuvable.');
-      }
-      if (data['archived'] == true) {
-        throw const OperationException(
-          'Ce livre est archivé : on ne peut plus y enregistrer d\'opération.',
-        );
-      }
-      name = data['name'] as String?;
-    } on FirebaseException {
-      // Livre illisible (réseau absent, cache vide) : les règles tranchent.
-    }
     final batch = _db.batch();
     batch.set(_operations(ws, op.bookId).doc(op.id), op.toMap());
     batch.update(_book(ws, op.bookId), {
@@ -274,9 +252,40 @@ class OperationRepository {
         balanceKey(c): FieldValue.increment(op.effectCents(c)),
       'lastOpId': op.id,
     });
-    await commitCreation(batch, ws, op, bookName ?? name ?? op.bookId);
+    await _pending.track(
+      commitCreation(
+        batch,
+        ws,
+        op,
+        bookName,
+        localCheck: () => _openBookName(ws, op.bookId),
+        onSent: onSent,
+      ),
+    );
     return op.id;
   }
+
+  /// Nom du livre, d'après cet appareil ; [OperationException] s'il est
+  /// archivé ou introuvable.
+  Future<String?> _openBookName(String ws, String bookId) async {
+    final snap = await _book(
+      ws,
+      bookId,
+    ).get(const GetOptions(source: Source.cache));
+    final data = snap.data();
+    if (data == null) {
+      throw const OperationException('Ce livre est introuvable.');
+    }
+    if (data['archived'] == true) {
+      throw const OperationException(
+        'Ce livre est archivé : on ne peut plus y enregistrer d\'opération.',
+      );
+    }
+    return data['name'] as String?;
+  }
+
+  /// Au-delà, on se passe de la vérification locale : les règles tranchent.
+  static const _localCheckLimit = Duration(milliseconds: 500);
 
   /// Codes d'échec sans réponse du serveur : inutile de l'interroger aussitôt.
   static const _undecided = {'unavailable', 'deadline-exceeded', 'cancelled'};
@@ -287,21 +296,27 @@ class OperationRepository {
   /// Sert aussi aux jambes de transfert (`TransferRepository`) : [label] y
   /// remplace le libellé tiré de l'opération, et [onSent] est appelé dès que le
   /// lot est remis à Firestore, qui envoie les lots dans l'ordre reçu.
+  ///
+  /// [localCheck] lit le cache de l'appareil, une fois la saisie en file : une
+  /// [OperationException] l'en retire sans rien envoyer ; toute autre erreur,
+  /// ou un cache trop lent, laisse les règles décider. Il peut rendre le nom du
+  /// livre, utilisé si [bookName] manque.
   Future<void> commitCreation(
     WriteBatch batch,
     String ws,
     Operation op,
-    String bookName, {
+    String? bookName, {
     String? label,
+    Future<String?> Function()? localCheck,
     void Function()? onSent,
   }) async {
     final outbox = _outbox;
-    if (outbox != null) {
-      await outbox.add(
+    Future<void> enqueue(String name) async {
+      await outbox?.add(
         OutboxEntry(
           opId: op.id,
           bookId: op.bookId,
-          bookName: bookName,
+          bookName: name,
           label:
               label ??
               operationLabel(
@@ -317,6 +332,21 @@ class OperationRepository {
           byUid: op.createdByUid,
         ),
       );
+    }
+
+    await enqueue(bookName ?? op.bookId);
+    if (localCheck != null) {
+      String? name;
+      try {
+        name = await localCheck().timeout(_localCheckLimit);
+      } on OperationException {
+        // Rien n'est parti : la saisie quitte la file, l'écran dit pourquoi.
+        await outbox?.acknowledge(op.id);
+        rethrow;
+      } catch (_) {
+        // Cache vide, illisible ou trop lent.
+      }
+      if (bookName == null && name != null) await enqueue(name);
     }
     try {
       final sent = batch.commit();

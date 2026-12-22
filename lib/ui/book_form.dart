@@ -24,6 +24,9 @@ const int maxBookNameLength = 60;
 const _msgNameRequired = 'Saisissez le nom du livre.';
 const _msgNameTooLong = 'Le nom ne peut pas dépasser 60 caractères.';
 const _msgAmountInvalid = 'Montant invalide.';
+const _msgTransfersInTransit =
+    'Des transferts sont en transit depuis ce livre : ils ne pourront plus '
+    "être annulés tant qu'il est archivé.";
 const _msgOpeningFinal =
     "Les soldes d'ouverture ne peuvent plus être modifiés après la création "
     'du livre.';
@@ -72,17 +75,24 @@ class _BookDraft {
 /// L'enregistrement ne bloque pas : hors ligne, le dépôt ne répond qu'au
 /// retour du réseau. Le formulaire se ferme dès la validation ; si l'envoi
 /// échoue plus tard, un message s'affiche sur l'écran qui l'a ouvert.
+///
+/// [hasOutgoingTransfers] : de l'argent envoyé depuis [existing] n'est pas
+/// encore reçu ; l'archivage en avertit.
 Future<void> showBookForm(
   BuildContext context, {
   Book? existing,
   required BookRepository books,
   required String workspaceId,
   required Member me,
+  bool hasOutgoingTransfers = false,
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final draft = await showDialog<_BookDraft>(
     context: context,
-    builder: (_) => _BookFormDialog(existing: existing),
+    builder: (_) => _BookFormDialog(
+      existing: existing,
+      hasOutgoingTransfers: hasOutgoingTransfers,
+    ),
   );
   if (draft == null) return;
 
@@ -124,9 +134,13 @@ Future<void> showBookForm(
 }
 
 class _BookFormDialog extends StatefulWidget {
-  const _BookFormDialog({this.existing});
+  const _BookFormDialog({
+    required this.existing,
+    required this.hasOutgoingTransfers,
+  });
 
   final Book? existing;
+  final bool hasOutgoingTransfers;
 
   @override
   State<_BookFormDialog> createState() => _BookFormDialogState();
@@ -267,7 +281,7 @@ class _BookFormDialogState extends State<_BookFormDialog> {
                       ),
                   ],
                 ),
-                if (_editing)
+                if (_editing) ...[
                   SwitchListTile(
                     key: const Key('book-archived'),
                     contentPadding: EdgeInsets.zero,
@@ -278,6 +292,18 @@ class _BookFormDialogState extends State<_BookFormDialog> {
                     value: _archived,
                     onChanged: (v) => setState(() => _archived = v),
                   ),
+                  if (_archived && widget.hasOutgoingTransfers)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _msgTransfersInTransit,
+                        key: const Key('archive-transfers'),
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                ],
               ],
             ),
           ),

@@ -21,6 +21,7 @@ import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/domain/transfer.dart';
 import 'package:livre_de_caisse/ui/book_page.dart';
 import 'package:livre_de_caisse/ui/offline_notice.dart';
 
@@ -167,6 +168,16 @@ class _RecordingOps extends OperationRepository {
   @override
   Future<Uint8List?> loadPhoto(String ws, String bookId, String opId) =>
       photo?.call() ?? super.loadPhoto(ws, bookId, opId);
+}
+
+/// Cache vide, serveur muet.
+class _CachedTransfers extends TransferRepository {
+  _CachedTransfers(FirebaseFirestore db, AuditLog audit)
+    : super(db, audit, PendingWrites(), null);
+
+  @override
+  Stream<Loaded<List<Transfer>>> watchForBook(String ws, String bookId) =>
+      Stream.value(const Loaded([], fromCache: true));
 }
 
 class _Rates extends RateRepository {
@@ -1049,6 +1060,14 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await pumpPage(tester);
       expect(k('add-transfer'), findsNothing);
+    });
+
+    testWidgets('cache vide : « en attente du réseau », pas masqué', (
+      tester,
+    ) async {
+      transfers = _CachedTransfers(db, ops.audit);
+      await pumpPage(tester);
+      expect(find.text('En transit : en attente du réseau…'), findsOneWidget);
     });
 
     testWidgets('« En transit (n) » compte départs et arrivées', (

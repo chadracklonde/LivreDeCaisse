@@ -72,6 +72,9 @@ Future<void> showExchangeForm(
     ),
   );
   if (draft == null) return;
+  final amounts =
+      '${formatMoney(draft.fromCents, draft.from)} → '
+      '${formatMoney(draft.toCents, draft.to)}';
   final pending = operations.recordExchange(
     workspaceId,
     me,
@@ -84,13 +87,10 @@ Future<void> showExchangeForm(
     rateX100: draft.rateX100,
     date: draft.date,
     note: draft.note,
-  );
-  final amounts =
-      '${formatMoney(draft.fromCents, draft.from)} → '
-      '${formatMoney(draft.toCents, draft.to)}';
-  showOperationConfirmation(
-    messenger,
-    'Change enregistré : $amounts (daté du ${formatDay(draft.date)}).',
+    onSent: () => showOperationConfirmation(
+      messenger,
+      'Change enregistré : $amounts (daté du ${formatDay(draft.date)}).',
+    ),
   );
   reportOperationFailure(
     pending,

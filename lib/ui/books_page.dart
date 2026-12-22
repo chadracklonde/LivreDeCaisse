@@ -223,6 +223,11 @@ class _BooksPageState extends State<BooksPage> {
                   ? () => showBookForm(
                       context,
                       existing: b,
+                      hasOutgoingTransfers:
+                          transit.data?.value.any(
+                            (t) => t.fromBookId == b.id,
+                          ) ??
+                          false,
                       books: widget.books,
                       workspaceId: widget.workspaceId,
                       me: widget.me,
@@ -399,7 +404,9 @@ class _InTransit extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final partial = partialTransfersNotice(loaded);
-    if (loaded.value.isEmpty && partial == null) return const SizedBox.shrink();
+    // Rien dans le cache ne veut pas dire « aucun transfert ».
+    final unknown = loaded.value.isEmpty && partial == null;
+    if (unknown && !loaded.fromCache) return const SizedBox.shrink();
     return Card(
       key: const Key('in-transit-card'),
       child: Padding(
@@ -419,7 +426,10 @@ class _InTransit extends StatelessWidget {
                   style: theme.textTheme.titleLarge,
                 ),
             Text(
-              'Envoyé, pas encore reçu : non compté dans les soldes.',
+              unknown
+                  ? msgNotReceived
+                  : 'Envoyé, pas encore reçu : non compté dans les soldes.',
+              key: unknown ? const Key('in-transit-unknown') : null,
               style: theme.textTheme.bodySmall,
             ),
             if (partial != null)

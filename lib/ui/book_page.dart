@@ -658,7 +658,7 @@ class _BookBalance extends StatelessWidget {
 }
 
 /// « En transit (2) » : ouvre les transferts en attente du livre. Absent s'il
-/// n'y en a aucun ; sans nombre si la liste n'a pas pu être lue.
+/// n'y en a aucun ; sans nombre si la liste n'a pas pu être lue ou reçue.
 class _InTransitButton extends StatelessWidget {
   const _InTransitButton({required this.snap, required this.onPressed});
 
@@ -677,8 +677,14 @@ class _InTransitButton extends StatelessWidget {
     } else {
       final n = loaded.value.length;
       final partial = loaded.skipped > 0 || loaded.incomplete;
-      if (n == 0 && !partial) return const SizedBox.shrink();
-      label = partial ? 'En transit ($n, liste partielle)' : 'En transit ($n)';
+      // Rien dans le cache ne veut pas dire « aucun transfert ».
+      final unknown = loaded.fromCache;
+      if (n == 0 && !partial && !unknown) return const SizedBox.shrink();
+      label = n == 0 && !partial
+          ? 'En transit : en attente du réseau…'
+          : partial
+          ? 'En transit ($n, liste partielle)'
+          : 'En transit ($n)';
     }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),

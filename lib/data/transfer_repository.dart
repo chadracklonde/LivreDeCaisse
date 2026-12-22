@@ -185,7 +185,8 @@ class TransferRepository {
   /// ligne. Si le second échoue, l'argent reste en transit.
   ///
   /// Un refus avant toute écriture sort par `sent`. `received` ne signale pas
-  /// d'échec quand l'envoi a lui-même échoué : `sent` l'a déjà fait.
+  /// d'échec quand l'envoi a lui-même échoué : `sent` l'a déjà fait. [onSent]
+  /// est appelé quand les deux lots sont en file et remis à Firestore.
   ({Transfer transfer, Future<void> sent, Future<void> received})
   sendAndReceive(
     String ws,
@@ -197,6 +198,7 @@ class TransferRepository {
     required int rateX100,
     required DateTime date,
     String note = '',
+    void Function()? onSent,
   }) {
     final t = _draft(ws, by, from, to, currency, amountCents, note);
     final handedOver = Completer<void>();
@@ -218,15 +220,31 @@ class TransferRepository {
       await Future.any([handedOver.future, sendFailed]);
       if (!handedOver.isCompleted) return;
       try {
-        await _receive(ws, by, t, to, rateX100: rateX100, date: date);
-      } catch (_) {
-        if (!await sendFailed) rethrow;
+        await _receive(
+          ws,
+          by,
+          t,
+          to,
+          rateX100: rateX100,
+          date: date,
+          onSent: onSent,
+        );
+      } catch (e) {
+        if (await sendFailed) return;
+        if (e is OperationUnconfirmedException) rethrow;
+        throw OperationException(
+          'L\'argent a quitté le livre « ${from.name} » et reste en transit : '
+          'sa réception dans « ${to.name} » n\'a pas abouti. Ouvrez « En '
+          'transit » pour le recevoir ou faire annuler le transfert.',
+        );
       }
     }();
     return (transfer: t, sent: sent, received: _pending.track(received));
   }
 
   /// Reçoit [t] dans [to] : le livre destination monte du même montant.
+  /// [onSent] est appelé quand la réception est en file et remise à Firestore :
+  /// avant, l'écran n'annonce rien.
   Future<void> receive(
     String ws,
     Member by,
@@ -234,6 +252,7 @@ class TransferRepository {
     required Book to,
     required int rateX100,
     required DateTime date,
+    void Function()? onSent,
   }) async {
     _checkWaiting(t.status);
     if (to.id != t.toBookId) {
@@ -242,15 +261,23 @@ class TransferRepository {
       );
     }
     _checkAccess(by, to);
-    // L'écran annonce déjà la réception : la relecture compte aussi.
-    await _pending.track(() async {
-      await _checkStillWaiting(ws, t);
-      await _receive(ws, by, t, to, rateX100: rateX100, date: date);
-    }());
+    await _pending.track(
+      _receive(
+        ws,
+        by,
+        t,
+        to,
+        rateX100: rateX100,
+        date: date,
+        localCheck: () => _checkStillWaiting(ws, t),
+        onSent: onSent,
+      ),
+    );
   }
 
   /// Annule [t], pas encore reçu : le montant revient dans [from], avec une
-  /// entrée au journal. Directeur et Chargé des finances seulement.
+  /// entrée au journal. Directeur et Chargé des finances seulement. [onSent]
+  /// comme pour [receive].
   Future<void> cancel(
     String ws,
     Member by,
@@ -258,6 +285,7 @@ class TransferRepository {
     required Book from,
     required int rateX100,
     required DateTime date,
+    void Function()? onSent,
   }) async {
     _checkWaiting(t.status);
     if (!by.can(Permission.editOrDeleteCash, DateTime.now())) {
@@ -272,10 +300,9 @@ class TransferRepository {
       );
     }
     _checkAccess(by, from);
-    await _pending.track(() async {
-      await _checkStillWaiting(ws, t);
-      await _cancel(ws, by, t, from, rateX100: rateX100, date: date);
-    }());
+    await _pending.track(
+      _cancel(ws, by, t, from, rateX100: rateX100, date: date, onSent: onSent),
+    );
   }
 
   Transfer _draft(
@@ -342,6 +369,8 @@ class TransferRepository {
     Book to, {
     required int rateX100,
     required DateTime date,
+    Future<String?> Function()? localCheck,
+    void Function()? onSent,
   }) async {
     final op = _leg(
       by,
@@ -361,7 +390,17 @@ class TransferRepository {
         'receivedByName': by.displayName,
         'receivedAtMs': op.createdAt.millisecondsSinceEpoch,
       });
-    await _explained(_commitLeg(batch, ws, op, to, label: t.receiveLabel));
+    await _explained(
+      _commitLeg(
+        batch,
+        ws,
+        op,
+        to,
+        label: t.receiveLabel,
+        localCheck: localCheck,
+        onSent: onSent,
+      ),
+    );
   }
 
   Future<void> _cancel(
@@ -371,6 +410,7 @@ class TransferRepository {
     Book from, {
     required int rateX100,
     required DateTime date,
+    void Function()? onSent,
   }) async {
     final op = _leg(
       by,
@@ -407,7 +447,17 @@ class TransferRepository {
             'envoyé par ${t.sentByName}',
       ),
     );
-    await _explained(_commitLeg(batch, ws, op, from, label: t.cancelLabel));
+    await _explained(
+      _commitLeg(
+        batch,
+        ws,
+        op,
+        from,
+        label: t.cancelLabel,
+        localCheck: () => _checkStillWaiting(ws, t),
+        onSent: onSent,
+      ),
+    );
   }
 
   /// Opération d'une étape de [t] : les règles exigent qu'elle le reprenne tel
@@ -458,6 +508,7 @@ class TransferRepository {
     Operation op,
     Book book, {
     required String label,
+    Future<String?> Function()? localCheck,
     void Function()? onSent,
   }) {
     batch
@@ -474,6 +525,7 @@ class TransferRepository {
       op,
       book.name,
       label: label,
+      localCheck: localCheck,
       onSent: onSent,
     );
   }
@@ -520,18 +572,17 @@ class TransferRepository {
     }
   }
 
-  /// Relit le statut, pour un message clair plutôt qu'un refus. Transfert
-  /// absent ou illisible (réseau, cache vide) : les règles tranchent.
-  Future<void> _checkStillWaiting(String ws, Transfer t) async {
-    final Object? status;
-    try {
-      status = (await _transfers(ws).doc(t.id).get()).data()?['status'];
-    } on FirebaseException {
-      return;
-    }
+  /// Relit le statut sur cet appareil, pour un message clair plutôt qu'un
+  /// refus. Le serveur n'est pas attendu : les règles tranchent.
+  Future<String?> _checkStillWaiting(String ws, Transfer t) async {
+    final snap = await _transfers(ws)
+        .doc(t.id)
+        .get(const GetOptions(source: Source.cache));
+    final status = snap.data()?['status'];
     for (final s in TransferStatus.values) {
       if (s.name == status) _checkWaiting(s);
     }
+    return null;
   }
 
   /// Une autre personne a pu recevoir ou annuler le transfert entre-temps : un
