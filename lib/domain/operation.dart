@@ -73,6 +73,9 @@ class Operation {
   /// Un change se supprime mais ne se modifie pas ; une opération liée à un
   /// transfert ne se modifie ni ne se supprime seule (`isOperationEdit`).
   bool get canEdit => canDelete && kind != OpKind.change;
+
+  /// Déplacer supprime l'originale : ni change, ni jambe de transfert.
+  bool get canMove => canDelete && kind != OpKind.change;
   bool get canDelete => status == OpStatus.active && transferId == null;
 
   /// Montant sans signe ; pour un change, les deux : `10,00 $ → 28 000 FC`.

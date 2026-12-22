@@ -17,6 +17,7 @@ import '../domain/permission.dart';
 import '../domain/transfer.dart';
 import 'offline_notice.dart';
 import 'exchange_form.dart';
+import 'move_copy_sheet.dart';
 import 'operation_form.dart';
 import 'organization_page.dart' show PickImage;
 import 'team_page.dart' show PickDate;
@@ -336,6 +337,19 @@ class _BookPageState extends State<BookPage> {
     ),
   );
 
+  Future<void> _moveOrCopy(Operation op) => _open(
+    Permission.editOrDeleteCash,
+    () => showMoveCopySheet(
+      context,
+      op: op,
+      from: widget.book,
+      me: widget.me,
+      workspaceId: widget.workspaceId,
+      books: widget.books,
+      operations: widget.operations,
+    ),
+  );
+
   Future<void> _delete(Operation op) =>
       _open(Permission.editOrDeleteCash, () async {
         final messenger = ScaffoldMessenger.maybeOf(context);
@@ -548,6 +562,7 @@ class _BookPageState extends State<BookPage> {
           op: op,
           onPhoto: op.hasAttachment ? () => _showPhoto(op) : null,
           onEdit: canChange && op.canEdit ? () => _edit(op) : null,
+          onMove: canChange && op.canMove ? () => _moveOrCopy(op) : null,
           onDelete: canChange && op.canDelete ? () => _delete(op) : null,
         );
       },
@@ -775,11 +790,12 @@ class _OperationTile extends StatelessWidget {
     required this.op,
     required this.onPhoto,
     required this.onEdit,
+    required this.onMove,
     required this.onDelete,
   }) : super(key: Key('op-${op.id}'));
 
   final Operation op;
-  final VoidCallback? onPhoto, onEdit, onDelete;
+  final VoidCallback? onPhoto, onEdit, onMove, onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -807,7 +823,7 @@ class _OperationTile extends StatelessWidget {
       if (to != null) signedMoney(op.toAmountCents ?? 0, to),
     ].join(' → ');
     final strike = deleted ? TextDecoration.lineThrough : null;
-    final edit = onEdit, delete = onDelete;
+    final edit = onEdit, move = onMove, delete = onDelete;
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
@@ -861,7 +877,7 @@ class _OperationTile extends StatelessWidget {
                 icon: const Icon(Icons.attach_file),
                 onPressed: onPhoto,
               ),
-            if (edit != null || delete != null)
+            if (edit != null || move != null || delete != null)
               SizedBox(
                 key: Key('menu-${op.id}'),
                 width: 48,
@@ -872,6 +888,11 @@ class _OperationTile extends StatelessWidget {
                   itemBuilder: (_) => [
                     if (edit != null)
                       PopupMenuItem(value: edit, child: const Text('Modifier')),
+                    if (move != null)
+                      PopupMenuItem(
+                        value: move,
+                        child: const Text('Déplacer ou copier'),
+                      ),
                     if (delete != null)
                       PopupMenuItem(
                         value: delete,

@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
 import '../domain/audit_entry.dart';
+import '../domain/book.dart';
 import '../domain/categories.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
@@ -170,14 +171,9 @@ class OperationRepository {
     checkValues(op);
     _checkPhoto(photo);
 
-    final batch = _db.batch();
-    batch.set(ref, op.toMap());
-    batch.update(_book(ws, bookId), {
-      balanceKey(currency): FieldValue.increment(op.effectCents(currency)),
-      'lastOpId': ref.id,
-    });
-    if (photo != null) _addPhoto(batch, ws, bookId, ref.id, photo);
-    await _pending.track(commitCreation(batch, ws, op, bookName));
+    await _pending.track(
+      commitCreation(_creation(ws, op, photo), ws, op, bookName),
+    );
     return ref.id;
   }
 
@@ -486,8 +482,17 @@ class OperationRepository {
     await _pending.track(_commitDelete(ws, by, op));
   }
 
-  Future<void> _commitDelete(String ws, Member by, Operation op) async {
+  /// [movedTo] : livre où l'opération vient d'être copiée, nommé au journal.
+  Future<void> _commitDelete(
+    String ws,
+    Member by,
+    Operation op, {
+    Book? movedTo,
+  }) async {
     final current = await _current(ws, op);
+    final what = movedTo == null
+        ? 'Opération supprimée'
+        : 'Déplacée vers « ${movedTo.name} »';
     final batch = _db.batch();
     _addTracedChange(
       batch,
@@ -498,11 +503,239 @@ class OperationRepository {
       effectAfter: (_) => 0,
       action: AuditAction.operationDeleted,
       detail:
-          'Opération supprimée : « ${current.title} » '
+          '$what : « ${current.title} » '
           '(${_kindFr(current.kind)}, '
           '${current.amountText})',
     );
     await batch.commit();
+  }
+
+  // ------------------------------------------------------ Copie, déplacement
+
+  /// Au-delà, la photo est tenue pour illisible : rien n'est encore parti.
+  static const _photoReadLimit = Duration(seconds: 15);
+
+  /// Opérations en cours de déplacement : hors ligne, l'originale reste à
+  /// l'écran, et un second déplacement en ferait une seconde copie.
+  final _moving = <String>{};
+
+  /// Copie [op] dans [target] comme une nouvelle opération de [by], photo
+  /// comprise ; l'originale ne change pas. Renvoie l'id de la copie.
+  ///
+  /// [sourceName] nomme le livre d'origine dans la note ; sans lui, le nom est
+  /// relu. Mêmes erreurs que [record]. [onSent] est appelé quand la copie est
+  /// en file et remise à Firestore : avant, l'écran n'annonce rien.
+  Future<String> copyTo(
+    String ws,
+    Member by,
+    Operation op, {
+    required Book target,
+    String? sourceName,
+    void Function()? onSent,
+  }) async {
+    _checkCanMove(by, op, target);
+    return _pending.track(
+      _copy(ws, by, op, target, 'Copie', sourceName, onSent),
+    );
+  }
+
+  /// Copie [op] dans [target], puis supprime l'originale en le traçant.
+  ///
+  /// Les deux lots ne sont pas atomiques. La suppression n'est lancée qu'une
+  /// fois la copie acceptée par le serveur : hors ligne, le futur attend, et si
+  /// l'application se ferme entre-temps l'originale reste. Au pire l'opération
+  /// est en double, jamais perdue.
+  ///
+  /// Tout échec est une [OperationException] qui dit où en est l'opération,
+  /// y compris quand la copie existe et que l'originale n'a pas été supprimée.
+  /// [sourceName] et [onSent] (pour la copie) comme pour [copyTo].
+  Future<void> moveTo(
+    String ws,
+    Member by,
+    Operation op, {
+    required Book target,
+    String? sourceName,
+    void Function()? onSent,
+  }) async {
+    _checkCanMove(by, op, target);
+    final key = _operations(ws, op.bookId).doc(op.id).path;
+    if (!_moving.add(key)) {
+      throw const OperationException(
+        'Cette opération est déjà en cours de déplacement. Attendez la réponse '
+        'du serveur.',
+      );
+    }
+    try {
+      await _pending.track(_move(ws, by, op, target, sourceName, onSent));
+    } finally {
+      _moving.remove(key);
+    }
+  }
+
+  Future<void> _move(
+    String ws,
+    Member by,
+    Operation op,
+    Book target,
+    String? sourceName,
+    void Function()? onSent,
+  ) async {
+    try {
+      // Rend la main seulement quand le serveur a la copie.
+      await _copy(
+        ws,
+        by,
+        op,
+        target,
+        'Déplacement (originale conservée)',
+        sourceName,
+        onSent,
+      );
+    } on OperationException {
+      rethrow;
+    } on OperationUnconfirmedException {
+      throw OperationException(
+        'La copie dans « ${target.name} » n\'a pas pu être confirmée. '
+        'L\'originale n\'a pas été supprimée. Vérifiez « ${target.name} » avant '
+        'de refaire le déplacement.',
+      );
+    } catch (_) {
+      throw OperationException(
+        'La copie dans « ${target.name} » a été refusée. L\'opération n\'a pas '
+        'été déplacée : l\'originale est intacte.',
+      );
+    }
+    try {
+      await _commitDelete(ws, by, op, movedTo: target);
+    } catch (e) {
+      final deleted = await _isDeletedOnServer(ws, op, e);
+      if (deleted == true) return;
+      final problem = deleted == false
+          ? 'l\'originale n\'a pas pu être supprimée'
+          : 'la suppression de l\'originale n\'a pas pu être confirmée';
+      throw OperationException(
+        'L\'opération a été copiée, mais $problem. '
+        'Elle est peut-être comptée deux fois : vérifiez les deux livres et '
+        'supprimez celle qui est en trop, sans refaire le déplacement.',
+      );
+    }
+  }
+
+  /// Après l'échec [error] d'une suppression : l'opération est-elle quand même
+  /// supprimée ? `null` si on ne peut pas le savoir. Comme pour une création,
+  /// un refus peut suivre une confirmation perdue.
+  Future<bool?> _isDeletedOnServer(
+    String ws,
+    Operation op,
+    Object error,
+  ) async {
+    if (error is OperationException) return false;
+    if (error is FirebaseException && _undecided.contains(error.code)) {
+      return null;
+    }
+    try {
+      final snap = await _operations(
+        ws,
+        op.bookId,
+      ).doc(op.id).get(const GetOptions(source: Source.server));
+      if (snap.metadata.hasPendingWrites) return null;
+      return snap.data()?['status'] == OpStatus.deleted.name;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Contrôles d'après cet appareil, lecture de la photo, puis envoi de la
+  /// copie. [action] ouvre le libellé montré si la copie est refusée plus tard.
+  Future<String> _copy(
+    String ws,
+    Member by,
+    Operation op,
+    Book target,
+    String action,
+    String? sourceName,
+    void Function()? onSent,
+  ) async {
+    await _fromCache(() => _openBookName(ws, target.id));
+    final cachedName = await _fromCache(() => _openBookName(ws, op.bookId));
+    // Une ligne périmée à l'écran serait copiée avec l'ancien montant.
+    await _fromCache(() => _current(ws, op, source: Source.cache));
+    final from = sourceName ?? cachedName;
+    if (from == null) {
+      throw const OperationException(
+        'Le livre d\'origine n\'a pas pu être lu. Rien n\'a été copié.',
+      );
+    }
+    final photo = op.hasAttachment ? await _photoToCopy(ws, op) : null;
+
+    final ref = _operations(ws, target.id).doc();
+    final copy = Operation(
+      id: ref.id,
+      bookId: target.id,
+      kind: op.kind,
+      title: op.title,
+      currency: op.currency,
+      amountCents: op.amountCents,
+      rateX100: op.rateX100,
+      date: op.date,
+      categoryId: op.categoryId,
+      note: 'Copie de « ${op.title} » (livre $from, ${formatDay(op.date)})',
+      status: OpStatus.active,
+      createdByUid: by.uid,
+      createdByName: by.displayName,
+      createdAt: DateTime.now(),
+      createdAsInterim: by.role == Role.caissierInterim,
+      updatedAt: null,
+      lastAuditId: null,
+      hasAttachment: photo != null,
+      rev: 1,
+      transferId: null,
+      toCurrency: null,
+      toAmountCents: null,
+    );
+    checkValues(copy);
+    _checkPhoto(photo);
+    final label = operationLabel(
+      copy.kind,
+      copy.title,
+      copy.amountCents,
+      copy.currency,
+    );
+    await commitCreation(
+      _creation(ws, copy, photo),
+      ws,
+      copy,
+      target.name,
+      label: '$action : $label',
+      onSent: onSent,
+    );
+    return ref.id;
+  }
+
+  Future<Uint8List> _photoToCopy(String ws, Operation op) async {
+    Uint8List? photo;
+    try {
+      photo = await loadPhoto(ws, op.bookId, op.id).timeout(_photoReadLimit);
+    } catch (_) {
+      // Hors ligne et jamais ouverte ici, ou réseau trop lent.
+    }
+    if (photo != null) return photo;
+    throw const OperationException(
+      'La photo de cette opération n\'a pas pu être lue. Rien n\'a été copié : '
+      'réessayez avec une bonne connexion.',
+    );
+  }
+
+  /// Contrôle [read] du cache : une [OperationException] passe ; un cache vide,
+  /// illisible ou trop lent rend `null`, et les règles tranchent.
+  static Future<T?> _fromCache<T>(Future<T> Function() read) async {
+    try {
+      return await read().timeout(_localCheckLimit);
+    } on OperationException {
+      rethrow;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Photo d'une opération, ou `null` si elle n'en a pas.
@@ -513,6 +746,20 @@ class OperationRepository {
   }
 
   // ------------------------------------------------------------------ Lots
+
+  /// Lot d'une entrée ou d'une sortie : l'opération, le solde et la photo.
+  WriteBatch _creation(String ws, Operation op, Uint8List? photo) {
+    final batch = _db.batch();
+    batch.set(_operations(ws, op.bookId).doc(op.id), op.toMap());
+    batch.update(_book(ws, op.bookId), {
+      balanceKey(op.currency): FieldValue.increment(
+        op.effectCents(op.currency),
+      ),
+      'lastOpId': op.id,
+    });
+    if (photo != null) _addPhoto(batch, ws, op.bookId, op.id, photo);
+    return batch;
+  }
 
   /// Ajoute au lot l'opération avancée d'une révision, l'écart de solde et
   /// l'entrée d'audit.
@@ -580,8 +827,15 @@ class OperationRepository {
 
   /// Relit l'opération : l'écart de solde se calcule sur ce qui est stocké,
   /// et une version périmée est refusée plutôt que d'écraser l'autre.
-  Future<Operation> _current(String ws, Operation seen) async {
-    final snap = await _operations(ws, seen.bookId).doc(seen.id).get();
+  Future<Operation> _current(
+    String ws,
+    Operation seen, {
+    Source source = Source.serverAndCache,
+  }) async {
+    final snap = await _operations(
+      ws,
+      seen.bookId,
+    ).doc(seen.id).get(GetOptions(source: source));
     final data = snap.data();
     if (data == null) {
       throw const OperationException('Cette opération est introuvable.');
@@ -602,6 +856,38 @@ class OperationRepository {
       throw const OperationException(
         'Seuls le Directeur et le Chargé des finances peuvent modifier ou '
         'supprimer une opération.',
+      );
+    }
+  }
+
+  static void _checkCanMove(Member by, Operation op, Book target) {
+    if (!by.can(Permission.editOrDeleteCash, DateTime.now())) {
+      throw const OperationException(
+        'Seuls le Directeur et le Chargé des finances peuvent déplacer ou '
+        'copier une opération.',
+      );
+    }
+    if (op.status == OpStatus.deleted) throw _alreadyDeleted;
+    if (op.transferId != null) {
+      throw const OperationException(
+        'Cette opération fait partie d\'un transfert : elle ne se déplace ni ne '
+        'se copie.',
+      );
+    }
+    if (op.kind == OpKind.change) {
+      throw const OperationException('Un change ne se déplace ni ne se copie.');
+    }
+    if (target.id == op.bookId) {
+      throw const OperationException('Choisissez un autre livre.');
+    }
+    if (by.role != Role.directeur &&
+        !(by.bookIds.contains(op.bookId) && by.bookIds.contains(target.id))) {
+      throw const OperationException('Vous n\'avez pas accès aux deux livres.');
+    }
+    if (target.archived) {
+      throw OperationException(
+        'Le livre « ${target.name} » est archivé : on ne peut plus y '
+        'enregistrer d\'opération.',
       );
     }
   }

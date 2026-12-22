@@ -138,7 +138,15 @@ void _showNextFailure(ScaffoldMessengerState messenger, _Bars bars) {
   final text = bars.unread.first;
   final shown = messenger.showSnackBar(
     SnackBar(
-      content: Text(text),
+      // Un long message défile : « Fermer » reste toujours à l'écran.
+      content: Builder(
+        builder: (context) => ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.45,
+          ),
+          child: SingleChildScrollView(child: Text(text)),
+        ),
+      ),
       behavior: SnackBarBehavior.floating,
       margin: _aboveButtons,
       // De l'argent n'a pas été enregistré : le message reste jusqu'à ce
