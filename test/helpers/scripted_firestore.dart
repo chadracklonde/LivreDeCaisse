@@ -21,6 +21,12 @@ class ScriptedFirestore implements FirebaseFirestore {
   /// Les lectures simples ne répondent jamais (réseau qui traîne).
   bool getHangs = false;
 
+  /// Provenances dont les lectures simples ne répondent jamais.
+  final hangingSources = <Source>{};
+
+  /// Documents rendus par les lectures simples de collection.
+  Map<String, JsonMap> queryDocs = {};
+
   /// Lots remis, sans réponse du serveur : chemins écrits par chacun.
   final commits = <List<String>>[];
   int _ids = 0;
@@ -71,6 +77,19 @@ class _Col implements CollectionReference<JsonMap> {
   }) {
     if (!includeMetadataChanges) throw StateError('includeMetadataChanges');
     return _db._at(_path).stream.cast<QuerySnapshot<JsonMap>>();
+  }
+
+  @override
+  Future<QuerySnapshot<JsonMap>> get([GetOptions? options]) async {
+    final source = options?.source;
+    _db.gets.add((_path, source));
+    if (_db.getHangs || _db.hangingSources.contains(source)) {
+      await Completer<void>().future;
+    }
+    final cache = source == Source.cache;
+    return _QuerySnap([
+      for (final e in _db.queryDocs.entries) _QueryDoc(e.key, e.value, cache),
+    ], _Meta(cache));
   }
 
   @override

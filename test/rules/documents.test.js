@@ -765,3 +765,35 @@ it('numérotation : les trois types, et aucun autre', async () => {
 it('réglages : le seul document est « main »', async () => {
   await assertFails(as('dir').doc(`${WS}/docSettings/autre`).set(SETTINGS));
 });
+
+// Lots exacts de DocumentRepository, dans l'ordre : devis créé, modifié,
+// transformé en facture, facture payée, recopiée, copie annulée. Le même
+// fichier est comparé à ce que le code Dart écrit
+// (test/data/document_repository_test.dart).
+it('les lots du dépôt Dart passent, chacun en entier', async () => {
+  const batches = JSON.parse(
+    readFileSync(path.join(__dirname, 'document_batches.json'), 'utf8'),
+  );
+  assert.deepEqual(batches.map((writes) => writes.length), [2, 2, 4, 2, 2, 2]);
+  const send = (writes) => {
+    const db = as('fin');
+    const batch = db.batch();
+    for (const { op, path: target, data } of writes) {
+      const value = data.at === '@serverTimestamp'
+        ? { ...data, at: FieldValue.serverTimestamp() }
+        : data;
+      batch[op](db.doc(target), value);
+    }
+    return batch.commit();
+  };
+  for (const writes of batches) {
+    // Sans sa dernière entrée d'audit, le lot est refusé.
+    await assertFails(send(writes.slice(0, -1)));
+    await assertSucceeds(send(writes));
+  }
+  const status = async (id) =>
+    (await as('fin').doc(docPath(id)).get()).data().status;
+  assert.equal(await status('documents1'), 'accepted');
+  assert.equal(await status('documents2'), 'paid');
+  assert.equal(await status('documents3'), 'cancelled');
+});

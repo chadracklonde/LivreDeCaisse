@@ -107,6 +107,8 @@ void main() {
       transfers: real.transfers,
       closures: real.closures,
       rates: rates,
+      directory: real.directory,
+      documents: real.documents,
       audit: real.audit,
       pendingWrites: real.pendingWrites,
     );

@@ -265,6 +265,8 @@ void main() {
         transfers: real.transfers,
         closures: real.closures,
         rates: real.rates,
+        directory: real.directory,
+        documents: real.documents,
         audit: real.audit,
         pendingWrites: real.pendingWrites,
         outbox: box,

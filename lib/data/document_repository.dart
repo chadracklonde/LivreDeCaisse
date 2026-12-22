@@ -1,0 +1,744 @@
+import 'dart:convert';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
+
+import '../domain/audit_entry.dart';
+import '../domain/document.dart';
+import '../domain/document_math.dart';
+import '../domain/document_ops.dart' as ops;
+import '../domain/member.dart';
+import '../domain/money.dart';
+import '../domain/month_labels.dart';
+import '../domain/numbering.dart';
+import '../domain/operation.dart' show dayStart, formatDay;
+import '../domain/permission.dart';
+import '../domain/role.dart';
+import 'audit_log.dart';
+import 'directory_repository.dart';
+import 'loaded.dart';
+import 'operation_repository.dart';
+import 'pending_writes.dart';
+
+export '../domain/numbering.dart' show duplicateIds;
+
+/// Refus côté client, avant toute écriture d'un document.
+class DocumentException extends OperationException {
+  const DocumentException(super.messageFr);
+}
+
+/// Le document ne peut pas être enregistré ; [issue] dit pourquoi. Un document
+/// annulé, définitivement figé, donne [DocumentIssue.badStatus].
+class DocumentInvalid extends DocumentException {
+  DocumentInvalid(this.issue) : super(_message(issue));
+
+  final DocumentIssue issue;
+
+  static String _message(DocumentIssue issue) => switch (issue) {
+    DocumentIssue.noLine => 'Ajoutez au moins une ligne.',
+    DocumentIssue.tooManyLines => 'Le document a trop de lignes.',
+    DocumentIssue.badQuantity => 'Une quantité est nulle.',
+    DocumentIssue.badPrice => 'Un prix unitaire est nul.',
+    DocumentIssue.lineTooBig => 'Le montant d\'une ligne est trop grand.',
+    DocumentIssue.discountTooBig => 'La remise est trop grande.',
+    DocumentIssue.depositTooBig => 'L\'acompte est trop grand.',
+    DocumentIssue.totalTooBig => 'Le total est trop grand.',
+    DocumentIssue.totalMismatch =>
+      'Le total ne correspond pas aux lignes du document.',
+    DocumentIssue.noClient => 'Indiquez le client.',
+    DocumentIssue.textTooLong => 'Un texte est trop long.',
+    DocumentIssue.badStatus =>
+      'Le statut du document ne permet pas cette action.',
+  };
+}
+
+/// Un autre document du même type, annulé ou non, porte déjà ce numéro.
+class NumberTaken extends DocumentException {
+  NumberTaken(this.type, this.number)
+    : super(
+        'Ce numéro est déjà utilisé pour '
+        '${switch (type) {
+          DocType.invoice => 'une facture',
+          DocType.proforma => 'une facture pro forma',
+          DocType.quote => 'un devis',
+        }}.',
+      );
+
+  final DocType type;
+  final String number;
+}
+
+/// Numéro vide, ou aucun numéro à proposer : l'utilisateur doit le saisir.
+class NumberMissing extends DocumentException {
+  const NumberMissing() : super('Saisissez le premier numéro.');
+}
+
+/// Factures, factures pro forma et devis (`workspaces/{ws}/documents`).
+///
+/// Chaque écriture part dans un seul lot avec son entrée d'audit, que le
+/// document nomme dans `lastAuditId` : les règles refusent l'un sans l'autre.
+///
+/// Comme pour les opérations, le futur d'une écriture se termine à la réponse
+/// du serveur, donc reste en suspens hors ligne ; `onSent` est appelé dès que
+/// le lot est remis à Firestore, et l'écran n'annonce rien avant. Aucune
+/// lecture préalable ne retient une écriture plus de quelques secondes.
+class DocumentRepository {
+  DocumentRepository(
+    this._db,
+    this._audit,
+    this._directory, {
+    PendingWrites? pending,
+    DateTime Function()? now,
+  }) : _pending = pending ?? PendingWrites(),
+       _now = now ?? DateTime.now;
+
+  final FirebaseFirestore _db;
+  final AuditLog _audit;
+  final DirectoryRepository _directory;
+  final PendingWrites _pending;
+  final DateTime Function() _now;
+
+  /// Attentes maximales : serveur, cache de l'appareil, numéro de départ, et
+  /// client à retrouver ou créer.
+  static const _serverLimit = Duration(seconds: 1);
+  static const _cacheLimit = Duration(milliseconds: 500);
+  static const _seedLimit = Duration(seconds: 2);
+  static const _clientLimit = Duration(seconds: 3);
+
+  /// Borne (exclue) des dates acceptées par les règles : 1er janvier 2100 UTC.
+  static const _maxDateMs = 4102444800000;
+
+  /// Jamais réécrits après la création.
+  static const _frozen = {
+    'type',
+    'createdByUid',
+    'createdByName',
+    'createdAsInterim',
+    'createdAt',
+    'sourceDocId',
+  };
+
+  /// Posés par le dépôt à chaque écriture.
+  static const _stamps = {'updatedAt', 'lastAuditId', 'rev'};
+
+  CollectionReference<Map<String, dynamic>> _documents(String ws) =>
+      _db.collection('workspaces').doc(ws).collection('documents');
+
+  // --------------------------------------------------------------- Lectures
+
+  /// Les [limit] documents les plus récents par date (puis par création),
+  /// annulés compris. Un document illisible est ignoré et compté.
+  Stream<Loaded<List<Document>>> watch(String ws, {int limit = 150}) =>
+      _documents(ws)
+          .orderBy('dateMs', descending: true)
+          .orderBy('createdAt', descending: true)
+          .limit(limit)
+          .snapshots(includeMetadataChanges: true)
+          .map((snap) {
+            final list = [
+              for (final d in snap.docs) ?_readable(d.id, d.data()),
+            ];
+            return Loaded(
+              list,
+              fromCache: snap.metadata.isFromCache,
+              skipped: snap.docs.length - list.length,
+            );
+          });
+
+  static Document _document(String id, Map<String, dynamic> data) =>
+      Document.fromMap(id, Map<String, Object?>.from(data));
+
+  static Document? _readable(String id, Map<String, dynamic> data) {
+    try {
+      return _document(id, data);
+    } on ArgumentError catch (_) {
+    } on StateError catch (_) {
+    } on TypeError catch (_) {
+    } on FormatException catch (_) {}
+    debugPrint('Document illisible ignoré : $id');
+    return null;
+  }
+
+  /// Réponse du serveur s'il répond vite, sinon celle du cache ; `null` si
+  /// aucun des deux ne répond. Les écritures en attente y sont comprises.
+  static Future<QuerySnapshot<Map<String, dynamic>>?> _serverThenCache(
+    Query<Map<String, dynamic>> query,
+  ) async {
+    for (final (source, limit) in [
+      (Source.server, _serverLimit),
+      (Source.cache, _cacheLimit),
+    ]) {
+      try {
+        return await query.get(GetOptions(source: source)).timeout(limit);
+      } catch (_) {
+        // Hors ligne, trop lent ou refusé : source suivante.
+      }
+    }
+    return null;
+  }
+
+  /// Numéro à proposer pour un document [t] daté de [dateMs] : la suite du
+  /// dernier **créé** de ce type, même annulé ; sans aucun document, la suite
+  /// du numéro de départ. `null` si rien n'est exploitable ou n'a pu être lu :
+  /// c'est à l'utilisateur de saisir le numéro, jamais « 1 » par défaut.
+  Future<String?> suggestNumber(String ws, DocType t, int dateMs) async {
+    final snap = await _serverThenCache(
+      _documents(ws)
+          .where('type', isEqualTo: t.code)
+          .orderBy('createdAt', descending: true)
+          .limit(1),
+    );
+    if (snap == null) return null;
+    if (snap.docs.isNotEmpty) {
+      final previous = snap.docs.first.data()['number'];
+      return previous is String ? nextNumber(previous, dateMs) : null;
+    }
+    // `Stream.timeout` libère aussi l'abonnement si rien n'arrive.
+    final seed = await _directory
+        .watchSeed(ws, t)
+        .timeout(
+          _seedLimit,
+          onTimeout: (sink) => sink
+            ..add(null)
+            ..close(),
+        )
+        .first;
+    return nextNumber(seed, dateMs);
+  }
+
+  /// Vrai si un document [t] autre que [exceptId] porte déjà [number], à la
+  /// casse et aux espaces près. Faux si rien n'a pu être lu : un doublon créé
+  /// hors ligne est signalé après coup ([duplicateIds]), pas empêché.
+  ///
+  /// Le numéro normalisé n'est pas stocké : tous les documents du type sont lus.
+  Future<bool> isNumberTaken(
+    String ws,
+    DocType t,
+    String number, {
+    String? exceptId,
+  }) async {
+    final wanted = normalizeNumber(number);
+    final snap = await _serverThenCache(
+      _documents(ws).where('type', isEqualTo: t.code),
+    );
+    return snap != null &&
+        snap.docs.any((d) {
+          final n = d.data()['number'];
+          return d.id != exceptId &&
+              n is String &&
+              normalizeNumber(n) == wanted;
+        });
+  }
+
+  // --------------------------------------------------------------- Écritures
+
+  /// Enregistre [draft] sous un nouvel identifiant, qu'il renvoie. L'auteur est
+  /// toujours [by] et la création maintenant, quoi que dise le brouillon. Un
+  /// client nouveau est ajouté au répertoire.
+  ///
+  /// Lève [DocumentInvalid], [NumberMissing] ou [NumberTaken] sans rien
+  /// écrire, et [OperationUnconfirmedException] si l'issue de l'envoi est
+  /// inconnue ; toute autre erreur veut dire que rien n'est enregistré.
+  Future<String> create(
+    String ws,
+    Member by,
+    Document draft, {
+    void Function()? onSent,
+  }) async {
+    _checkRights(by);
+    final d = _checked(draft);
+    return _pending.track(_create(ws, by, d, onSent: onSent));
+  }
+
+  /// Remplace le contenu de [before] par celui de [after] ; le type, l'auteur,
+  /// la création et l'origine ne changent jamais. Sans aucun changement, rien
+  /// n'est écrit et [onSent] n'est pas appelé.
+  ///
+  /// L'unicité n'est contrôlée que si le numéro change : un doublon né hors
+  /// ligne reste modifiable.
+  Future<void> update(
+    String ws,
+    Member by,
+    Document before,
+    Document after, {
+    void Function()? onSent,
+  }) async {
+    _checkRights(by);
+    _checkAlive(before);
+    if (after.id != before.id || after.type != before.type) {
+      throw const DocumentException(
+        'Un document ne peut pas être remplacé par un autre.',
+      );
+    }
+    final d = _checked(after);
+    await _pending.track(_update(ws, by, before, d, onSent));
+  }
+
+  Future<void> _update(
+    String ws,
+    Member by,
+    Document before,
+    Document after,
+    void Function()? onSent,
+  ) async {
+    if (normalizeNumber(after.number) != normalizeNumber(before.number)) {
+      await _checkNumber(ws, after, exceptId: before.id);
+    }
+    final current = await _cachedOr(ws, before);
+    final old = current.toMap();
+    final changes = {
+      for (final e in after.toMap().entries)
+        if (!_frozen.contains(e.key) &&
+            !_stamps.contains(e.key) &&
+            // Les lignes et les rubriques sont des listes d'objets.
+            jsonEncode(old[e.key]) != jsonEncode(e.value))
+          e.key: e.value,
+    };
+    if (changes.isEmpty) return;
+    await _commitStep(
+      ws,
+      by,
+      current,
+      changes: changes,
+      action: AuditAction.documentEdited,
+      detail: _editDetail(current, after, changes.keys.toSet()),
+      onSent: onSent,
+    );
+  }
+
+  /// Bascule manuelle du statut ([DocStatus.toggled]) ; toute autre valeur
+  /// lève [DocumentInvalid]. L'annulation passe par [cancel].
+  Future<void> setStatus(
+    String ws,
+    Member by,
+    Document d,
+    DocStatus s, {
+    void Function()? onSent,
+  }) async {
+    _checkRights(by);
+    if (d.status.toggled != s) throw DocumentInvalid(DocumentIssue.badStatus);
+    await _pending.track(() async {
+      await _commitStep(
+        ws,
+        by,
+        await _cachedOr(ws, d),
+        changes: {'status': s.code},
+        action: AuditAction.documentEdited,
+        detail: 'Statut : ${s.labelFor(d.type)}',
+        onSent: onSent,
+      );
+    }());
+  }
+
+  /// Annulation définitive : le document reste, garde son numéro et se fige.
+  Future<void> cancel(
+    String ws,
+    Member by,
+    Document d, {
+    void Function()? onSent,
+  }) async {
+    _checkRights(by);
+    _checkAlive(d);
+    await _pending.track(() async {
+      final current = await _cachedOr(ws, d);
+      await _commitStep(
+        ws,
+        by,
+        current,
+        changes: {'status': DocStatus.cancelled.code},
+        action: AuditAction.documentCancelled,
+        detail: _summary(current),
+        onSent: onSent,
+      );
+    }());
+  }
+
+  /// Tire de [source] une facture ou une pro forma datée d'aujourd'hui, et
+  /// marque [source] « Accepté » dans le même lot ; déjà acceptée, elle n'est
+  /// pas réécrite. Renvoie l'identifiant du nouveau document.
+  ///
+  /// Le numéro est [number], sinon celui de [suggestNumber] ; sans l'un ni
+  /// l'autre, [NumberMissing]. Mêmes erreurs que [create] pour le reste.
+  Future<String> transform(
+    String ws,
+    Member by,
+    Document source,
+    DocType target, {
+    String? number,
+    void Function()? onSent,
+  }) async {
+    _checkRights(by);
+    _checkAlive(source);
+    final allowed = switch (source.type) {
+      DocType.quote => target != DocType.quote,
+      DocType.proforma => target == DocType.invoice,
+      DocType.invoice => false,
+    };
+    if (!allowed) {
+      throw const DocumentException(
+        'Un devis se transforme en facture pro forma ou en facture, une '
+        'facture pro forma en facture.',
+      );
+    }
+    final today = _todayMs();
+    return _pending.track(
+      _derive(
+        ws,
+        by,
+        source,
+        target,
+        today,
+        number,
+        (d, n) => ops.draftFrom(d, target, number: n, todayMs: today),
+        accept: true,
+        onSent: onSent,
+      ),
+    );
+  }
+
+  /// Copie [source] à la date d'aujourd'hui ; numéro et erreurs comme pour
+  /// [transform]. Renvoie l'identifiant de la copie.
+  Future<String> duplicate(
+    String ws,
+    Member by,
+    Document source, {
+    String? number,
+    void Function()? onSent,
+  }) async {
+    _checkRights(by);
+    _checkAlive(source);
+    final today = _todayMs();
+    return _pending.track(
+      _derive(
+        ws,
+        by,
+        source,
+        source.type,
+        today,
+        number,
+        (d, n) => ops.duplicateOf(d, number: n, dateMs: today),
+        onSent: onSent,
+      ),
+    );
+  }
+
+  /// Copie [source] un mois plus tard, mois des désignations avancés ; numéro
+  /// et erreurs comme pour [transform]. Renvoie l'identifiant de la copie.
+  Future<String> duplicateForNextMonth(
+    String ws,
+    Member by,
+    Document source, {
+    String? number,
+    void Function()? onSent,
+  }) async {
+    _checkRights(by);
+    _checkAlive(source);
+    return _pending.track(
+      _derive(
+        ws,
+        by,
+        source,
+        source.type,
+        addMonthsUtc(source.dateMs, 1),
+        number,
+        (d, n) => ops.duplicateForNextMonth(d, number: n),
+        onSent: onSent,
+      ),
+    );
+  }
+
+  /// Crée le document que [build] tire de [source], numéroté pour [dateMs].
+  Future<String> _derive(
+    String ws,
+    Member by,
+    Document source,
+    DocType type,
+    int dateMs,
+    String? number,
+    Document Function(Document source, String number) build, {
+    bool accept = false,
+    void Function()? onSent,
+  }) async {
+    final current = await _cachedOr(ws, source);
+    final n = number ?? await suggestNumber(ws, type, dateMs);
+    if (n == null) throw const NumberMissing();
+    return _create(
+      ws,
+      by,
+      _checked(build(current, n)),
+      accepting: accept ? current : null,
+      onSent: onSent,
+    );
+  }
+
+  /// [accepting] : document d'origine, à marquer accepté dans le même lot.
+  Future<String> _create(
+    String ws,
+    Member by,
+    Document d, {
+    Document? accepting,
+    void Function()? onSent,
+  }) async {
+    await _checkNumber(ws, d);
+    final clientId = d.clientId ?? await _clientId(ws, d.clientName);
+    // Relue au dernier moment : les attentes ci-dessus ont pu la périmer.
+    final source = accepting == null ? null : await _cachedOr(ws, accepting);
+
+    final ref = _documents(ws).doc();
+    final auditId = _audit.newId(ws);
+    final batch = _db.batch();
+    batch.set(ref, {
+      ...d.toMap(),
+      'clientId': clientId,
+      'createdByUid': by.uid,
+      'createdByName': by.displayName,
+      'createdAsInterim': by.role == Role.caissierInterim,
+      'createdAt': dateToMs(_now()),
+      'updatedAt': null,
+      'lastAuditId': auditId,
+      'rev': 1,
+    });
+    _audit.addTo(
+      batch,
+      ws,
+      auditId,
+      _audit.entryMap(
+        by: by,
+        action: AuditAction.documentCreated,
+        targetId: ref.id,
+        detail:
+            '${_summary(d)}'
+            '${source == null ? '' : ' (depuis ${_label(source)})'}',
+      ),
+    );
+    if (source != null && source.status != DocStatus.accepted) {
+      _addStep(
+        batch,
+        ws,
+        by,
+        source,
+        changes: {'status': DocStatus.accepted.code},
+        action: AuditAction.documentEdited,
+        detail:
+            'Statut : ${DocStatus.accepted.labelFor(source.type)} '
+            '(transformation : ${_label(d)})',
+      );
+    }
+    await commitQueued(
+      null,
+      ref.id,
+      commit: () => _send(batch, onSent),
+      existsOnServer: () => _existsOnServer(ref),
+    );
+    return ref.id;
+  }
+
+  /// Vrai si le serveur a le document, jamais d'après le cache.
+  static Future<bool> _existsOnServer(
+    DocumentReference<Map<String, dynamic>> ref,
+  ) async {
+    final snap = await ref.get(const GetOptions(source: Source.server));
+    if (snap.metadata.hasPendingWrites) {
+      throw StateError('Document pas encore confirmé : ${ref.id}');
+    }
+    return snap.exists;
+  }
+
+  // -------------------------------------------------------------------- Lots
+
+  static Future<void> _send(WriteBatch batch, void Function()? onSent) {
+    final sent = batch.commit();
+    onSent?.call();
+    return sent;
+  }
+
+  Future<void> _commitStep(
+    String ws,
+    Member by,
+    Document current, {
+    required Map<String, Object?> changes,
+    required AuditAction action,
+    required String detail,
+    void Function()? onSent,
+  }) {
+    final batch = _db.batch();
+    _addStep(
+      batch,
+      ws,
+      by,
+      current,
+      changes: changes,
+      action: action,
+      detail: detail,
+    );
+    return _send(batch, onSent);
+  }
+
+  /// Ajoute au lot la révision suivante de [current] et son entrée d'audit.
+  void _addStep(
+    WriteBatch batch,
+    String ws,
+    Member by,
+    Document current, {
+    required Map<String, Object?> changes,
+    required AuditAction action,
+    required String detail,
+  }) {
+    final auditId = _audit.newId(ws);
+    batch.update(_documents(ws).doc(current.id), {
+      ...changes,
+      'updatedAt': dateToMs(_now()),
+      'lastAuditId': auditId,
+      'rev': current.rev + 1,
+    });
+    _audit.addTo(
+      batch,
+      ws,
+      auditId,
+      _audit.entryMap(
+        by: by,
+        action: action,
+        targetId: current.id,
+        detail: detail,
+      ),
+    );
+  }
+
+  // --------------------------------------------------------------- Contrôles
+
+  void _checkRights(Member by) {
+    if (!by.can(Permission.manageDocuments, _now())) {
+      throw const DocumentException(
+        'Seuls le Directeur et le Chargé des finances peuvent créer ou '
+        'modifier un document.',
+      );
+    }
+  }
+
+  static void _checkAlive(Document d) {
+    if (d.status == DocStatus.cancelled) {
+      throw DocumentInvalid(DocumentIssue.badStatus);
+    }
+  }
+
+  /// [d] tel qu'il sera écrit (jours à minuit UTC, numéro et client sans
+  /// espaces autour), ou l'erreur qui empêche de l'enregistrer vivant.
+  static Document _checked(Document d) {
+    final until = d.validUntilMs;
+    final clean = d.copyWith(
+      number: d.number.trim(),
+      clientName: d.clientName.trim(),
+      dateMs: _midnight(d.dateMs),
+      validUntilMs: until == null ? null : _midnight(until),
+    );
+    _checkAlive(clean);
+    final issue = validate(clean);
+    if (issue != null) throw DocumentInvalid(issue);
+    if (clean.number.isEmpty) throw const NumberMissing();
+    for (final ms in [clean.dateMs, ?clean.validUntilMs]) {
+      if (ms <= 0 || ms >= _maxDateMs) {
+        throw const DocumentException('Une date du document est hors limites.');
+      }
+    }
+    return clean;
+  }
+
+  static int _midnight(int ms) =>
+      dayStart(dateFromMs(ms)!).millisecondsSinceEpoch;
+
+  /// Jour civil de l'appareil, à minuit UTC.
+  int _todayMs() => dayStart(_now().toLocal()).millisecondsSinceEpoch;
+
+  Future<void> _checkNumber(String ws, Document d, {String? exceptId}) async {
+    if (await isNumberTaken(ws, d.type, d.number, exceptId: exceptId)) {
+      throw NumberTaken(d.type, d.number);
+    }
+  }
+
+  /// Client du répertoire portant [name], créé au besoin. `null` si le nom est
+  /// vide ou si le répertoire ne répond pas : le document porte déjà le nom.
+  Future<String?> _clientId(String ws, String name) async {
+    if (name.isEmpty) return null;
+    try {
+      return await _directory.ensureClient(ws, name).timeout(_clientLimit);
+    } catch (e) {
+      debugPrint('Client non rattaché : $e');
+      return null;
+    }
+  }
+
+  /// [seen] relu dans le cache, ou tel quel si le cache est vide, illisible ou
+  /// trop lent : les règles tranchent alors. Un document annulé, disparu ou
+  /// modifié entre-temps est refusé ici.
+  Future<Document> _cachedOr(String ws, Document seen) async {
+    try {
+      final snap = await _documents(ws)
+          .doc(seen.id)
+          .get(const GetOptions(source: Source.cache))
+          .timeout(_cacheLimit);
+      final data = snap.data();
+      if (data == null) {
+        throw const DocumentException('Ce document est introuvable.');
+      }
+      final current = _document(seen.id, data);
+      _checkAlive(current);
+      if (current.rev != seen.rev) {
+        throw const DocumentException(
+          'Ce document a été modifié entre-temps. Rouvrez-le et recommencez.',
+        );
+      }
+      return current;
+    } on DocumentException {
+      rethrow;
+    } catch (_) {
+      return seen;
+    }
+  }
+
+  // ------------------------------------------------------- Détails de l'audit
+
+  static String _label(Document d) => '${d.type.label} n° ${d.number}';
+
+  static String _summary(Document d) => [
+    _label(d),
+    if (d.clientName.isNotEmpty) d.clientName,
+    formatMoney(d.totalCents, d.currency),
+  ].join(' — ');
+
+  static String _editDetail(Document old, Document now, Set<String> changed) {
+    String date(Document d) => formatDay(dateFromMs(d.dateMs)!);
+    final parts = [
+      if (changed.contains('number')) 'numéro : ${old.number} → ${now.number}',
+      if (changed.contains('totalCents') || changed.contains('currency'))
+        'total : ${formatMoney(old.totalCents, old.currency)} → '
+            '${formatMoney(now.totalCents, now.currency)}',
+      if (changed.contains('status'))
+        'statut : ${old.status.labelFor(old.type)} → '
+            '${now.status.labelFor(now.type)}',
+      if (changed.contains('dateMs')) 'date : ${date(old)} → ${date(now)}',
+      if (changed.contains('depositCents'))
+        'acompte : ${formatMoney(old.depositCents, old.currency)} → '
+            '${formatMoney(now.depositCents, now.currency)}',
+      if (changed.contains('discountCents'))
+        'remise : ${formatMoney(old.discountCents, old.currency)} → '
+            '${formatMoney(now.discountCents, now.currency)}',
+      if (changed.contains('clientName'))
+        'client : ${old.clientName} → ${now.clientName}',
+      if (changed.contains('lines') || changed.contains('sections')) 'lignes',
+      if (changed.any(
+        const {
+          'clientId',
+          'title',
+          'subject',
+          'intro',
+          'validUntilMs',
+          'showWords',
+          'footnote',
+        }.contains,
+      ))
+        'présentation',
+    ];
+    final name = changed.contains('number') ? old.type.label : _label(old);
+    return '$name (${parts.join(', ')})';
+  }
+}

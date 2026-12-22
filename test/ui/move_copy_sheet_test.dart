@@ -331,6 +331,8 @@ void main() {
       transfers: cash.transfers,
       closures: cash.closures,
       rates: cash.rates,
+      directory: cash.directory,
+      documents: cash.documents,
       audit: cash.audit,
       pendingWrites: cash.pendingWrites,
     );
@@ -414,6 +416,8 @@ void main() {
       transfers: cash.transfers,
       closures: cash.closures,
       rates: cash.rates,
+      directory: cash.directory,
+      documents: cash.documents,
       audit: cash.audit,
       pendingWrites: cash.pendingWrites,
     );
