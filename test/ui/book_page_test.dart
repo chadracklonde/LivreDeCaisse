@@ -128,6 +128,7 @@ class _RecordingOps extends OperationRepository {
     String ws,
     Member by, {
     required String bookId,
+    required String bookName,
     required OpKind kind,
     required String title,
     required Currency currency,
@@ -332,6 +333,7 @@ void main() {
         _ws,
         _cai,
         bookId: 'b1',
+        bookName: 'Caisse',
         kind: OpKind.entree,
         title: 'Premier',
         currency: Currency.usd,

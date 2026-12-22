@@ -121,6 +121,19 @@ String formatDay(DateTime day) {
   return '${two(day.day)}/${two(day.month)}/${day.year}';
 }
 
+String _kindLabel(OpKind kind) => switch (kind) {
+  OpKind.entree => 'Entrée',
+  OpKind.sortie => 'Sortie',
+};
+
+/// Nomme une opération dans un message : `Entrée « Loyer » de 120,00 $`.
+String operationLabel(
+  OpKind kind,
+  String title,
+  int amountCents,
+  Currency currency,
+) => '${_kindLabel(kind)} « $title » de ${formatMoney(amountCents, currency)}';
+
 /// Bornes d'un mois (minuit UTC), `to` exclu.
 ({DateTime from, DateTime to}) monthRange(int year, int month) =>
     (from: DateTime.utc(year, month), to: DateTime.utc(year, month + 1));

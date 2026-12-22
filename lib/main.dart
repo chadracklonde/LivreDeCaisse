@@ -3,12 +3,14 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
 import 'data/auth_service.dart';
 import 'data/cash_services.dart';
 import 'data/member_session.dart';
 import 'data/organization_repository.dart';
+import 'data/outbox.dart';
 import 'data/team_repository.dart';
 import 'data/workspace_repository.dart';
 import 'firebase_options.dart';
@@ -46,7 +48,15 @@ Future<void> main() async {
     webPersistentTabManager: kIsWeb ? WebPersistentMultipleTabManager() : null,
   );
 
-  final cash = CashServices.fromFirestore(db);
+  Outbox? outbox;
+  try {
+    outbox = Outbox(await SharedPreferences.getInstance());
+  } catch (_) {
+    // Appareil sans mémoire durable : la caisse marche, sans suivi des refus
+    // après un redémarrage.
+  }
+
+  final cash = CashServices.fromFirestore(db, outbox: outbox);
   runApp(
     LivreDeCaisseApp(
       home: AppRoot(

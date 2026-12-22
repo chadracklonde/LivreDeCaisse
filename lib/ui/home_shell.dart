@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/cash_services.dart';
 import '../data/loaded.dart';
 import '../data/organization_repository.dart';
+import '../data/outbox.dart';
 import '../data/rate_repository.dart';
 import '../data/team_repository.dart';
 import '../data/workspace_repository.dart';
@@ -23,6 +24,7 @@ import 'brand_logo.dart';
 import 'connection_banner.dart';
 import 'organization_page.dart';
 import 'rate_sheet.dart';
+import 'refused_entries_page.dart';
 import 'team_page.dart';
 
 enum _Dest {
@@ -106,6 +108,33 @@ class _HomeShellState extends State<HomeShell> {
           // Lecture impossible : le logo intégré reste affiché.
           onError: (Object _) {},
         );
+    _outboxLinkSub = widget.link().listen((state) {
+      if (state == LinkState.online) unawaited(_reconcileOutbox());
+    }, onError: (Object _) {});
+  }
+
+  StreamSubscription<LinkState>? _outboxLinkSub;
+  bool _reconciling = false;
+
+  /// Vérifie les saisies d'avant un redémarrage. Une fois jugées, il n'en
+  /// reste plus : seul un essai manqué est repris au retour du réseau.
+  Future<void> _reconcileOutbox() async {
+    final outbox = widget.cash.outbox;
+    if (outbox == null || _reconciling) return;
+    _reconciling = true;
+    try {
+      await outbox.reconcile(
+        waitForPendingWrites: widget.waitForPendingWrites,
+        existsOnServer: (bookId, opId) => widget.cash.operations.existsOnServer(
+          widget.workspaceId,
+          bookId,
+          opId,
+        ),
+        byUid: widget.me.uid,
+      );
+    } finally {
+      _reconciling = false;
+    }
   }
 
   /// Fiche à jour du membre, pour la page d'un livre : elle est posée sur le
@@ -143,6 +172,7 @@ class _HomeShellState extends State<HomeShell> {
       }
     });
     unawaited(_brandingSub?.cancel());
+    unawaited(_outboxLinkSub?.cancel());
     _me.dispose();
     super.dispose();
   }
@@ -164,6 +194,18 @@ class _HomeShellState extends State<HomeShell> {
             pickDate: widget.pickDate,
             now: widget.now,
           ),
+        ),
+      ),
+    );
+  }
+
+  void _openRefused(Outbox outbox) {
+    if (!(_route?.isCurrent ?? true)) return;
+    unawaited(
+      _navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              RefusedEntriesPage(outbox: outbox, uid: widget.me.uid),
         ),
       ),
     );
@@ -285,6 +327,12 @@ class _HomeShellState extends State<HomeShell> {
           body: Column(
             children: [
               ConnectionBanner(link: _link, pendingWrites: _pending),
+              if (widget.cash.outbox case final outbox?)
+                RefusedEntriesBanner(
+                  outbox: outbox,
+                  uid: widget.me.uid,
+                  onOpen: () => _openRefused(outbox),
+                ),
               Expanded(
                 child: wide
                     ? Row(

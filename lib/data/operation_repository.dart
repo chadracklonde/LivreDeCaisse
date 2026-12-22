@@ -10,6 +10,7 @@ import '../domain/permission.dart';
 import '../domain/role.dart';
 import 'audit_log.dart';
 import 'loaded.dart';
+import 'outbox.dart';
 import 'pending_writes.dart';
 
 /// Taille maximale d'une photo acceptée par les règles, en octets.
@@ -31,12 +32,19 @@ class OperationException implements Exception {
 /// livre et `lastOpId` : les règles refusent l'un sans l'autre. Le lot le plus
 /// lourd atteint déjà leur plafond de lectures : ne pas y ajouter de document.
 class OperationRepository {
-  OperationRepository(this._db, this._audit, {PendingWrites? pending})
-    : _pending = pending ?? PendingWrites();
+  OperationRepository(
+    this._db,
+    this._audit, {
+    PendingWrites? pending,
+    this._outbox,
+  }) : _pending = pending ?? PendingWrites();
 
   final FirebaseFirestore _db;
   final AuditLog _audit;
   final PendingWrites _pending;
+
+  /// File durable des créations ; `null` si l'appareil ne mémorise rien.
+  final Outbox? _outbox;
 
   static const int _maxTitleLength = 120;
   static const int _maxNoteLength = 500;
@@ -97,10 +105,12 @@ class OperationRepository {
   }
 
   /// Enregistre une opération et le mouvement du solde. Renvoie son id.
+  /// [bookName] nomme le livre si la saisie est refusée plus tard.
   Future<String> record(
     String ws,
     Member by, {
     required String bookId,
+    required String bookName,
     required OpKind kind,
     required String title,
     required Currency currency,
@@ -149,8 +159,54 @@ class OperationRepository {
       'lastOpId': ref.id,
     });
     if (photo != null) _addPhoto(batch, ws, bookId, ref.id, photo);
-    await _pending.track(batch.commit());
+    await _pending.track(_commitCreation(batch, op, bookName));
     return ref.id;
+  }
+
+  /// Codes d'échec qui ne disent pas que le serveur a refusé.
+  static const _undecided = {'unavailable', 'deadline-exceeded', 'cancelled'};
+
+  /// Envoie la création de [op] en la gardant dans la file durable jusqu'à la
+  /// réponse du serveur. Hors ligne, l'envoi reste en suspens, donc en file.
+  Future<void> _commitCreation(
+    WriteBatch batch,
+    Operation op,
+    String bookName,
+  ) async {
+    final outbox = _outbox;
+    if (outbox == null) return batch.commit();
+    await outbox.add(
+      OutboxEntry(
+        opId: op.id,
+        bookId: op.bookId,
+        bookName: bookName,
+        label: operationLabel(op.kind, op.title, op.amountCents, op.currency),
+        dateLabel: formatDay(op.date),
+        firedAtMs: op.createdAt.millisecondsSinceEpoch,
+        byUid: op.createdByUid,
+      ),
+    );
+    try {
+      await batch.commit();
+    } catch (e) {
+      // Sans réponse claire, la saisie reste en file : elle sera vérifiée
+      // auprès du serveur à la prochaine ouverture.
+      if (e is! FirebaseException || !_undecided.contains(e.code)) {
+        await outbox.refuse(op.id);
+      }
+      rethrow;
+    }
+    await outbox.acknowledge(op.id);
+  }
+
+  /// Vrai si le serveur a l'opération, jamais d'après le cache. Lève une
+  /// erreur s'il ne répond pas ou refuse la lecture.
+  Future<bool> existsOnServer(String ws, String bookId, String opId) async {
+    final snap = await _operations(
+      ws,
+      bookId,
+    ).doc(opId).get(const GetOptions(source: Source.server));
+    return snap.exists;
   }
 
   /// Remplace [before] par [after] (montant, titre, date…), corrige le solde

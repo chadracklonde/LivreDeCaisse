@@ -140,6 +140,7 @@ void main() {
     _ws,
     by ?? cai,
     bookId: 'b1',
+    bookName: 'Caisse',
     kind: kind,
     title: title,
     currency: currency,

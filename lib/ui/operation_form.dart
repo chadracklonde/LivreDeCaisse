@@ -82,19 +82,6 @@ String operationErrorMessage(Object error, {required String done}) {
   return '$notDone Réessayez.';
 }
 
-String _kindLabel(OpKind kind) => switch (kind) {
-  OpKind.entree => 'Entrée',
-  OpKind.sortie => 'Sortie',
-};
-
-/// Nomme une opération dans un message : `Entrée « Loyer » de 120,00 $`.
-String operationLabel(
-  OpKind kind,
-  String title,
-  int amountCents,
-  Currency currency,
-) => '${_kindLabel(kind)} « $title » de ${formatMoney(amountCents, currency)}';
-
 /// Marge d'un message : il laisse libres « Entrée » et « Sortie », en bas de la
 /// page du livre.
 const _aboveButtons = EdgeInsets.fromLTRB(16, 0, 16, 72);
@@ -230,6 +217,7 @@ Future<void> showOperationForm(
       workspaceId,
       me,
       bookId: book.id,
+      bookName: book.name,
       kind: kind,
       title: draft.title,
       currency: draft.currency,

@@ -12,6 +12,9 @@ typedef JsonMap = Map<String, dynamic>;
 class ScriptedFirestore implements FirebaseFirestore {
   final _streams = <String, StreamController<Object>>{};
 
+  /// Lectures simples demandées, avec leur provenance ; toutes sans document.
+  final gets = <(String path, Source? source)>[];
+
   StreamController<Object> _at(String path) =>
       _streams.putIfAbsent(path, StreamController<Object>.new);
 
@@ -72,6 +75,12 @@ class _Doc implements DocumentReference<JsonMap> {
   @override
   CollectionReference<JsonMap> collection(String collectionPath) =>
       _Col(_db, '$_path/$collectionPath');
+
+  @override
+  Future<DocumentSnapshot<JsonMap>> get([GetOptions? options]) async {
+    _db.gets.add((_path, options?.source));
+    return _DocSnap(_path.split('/').last, null, false);
+  }
 
   @override
   Stream<DocumentSnapshot<JsonMap>> snapshots({

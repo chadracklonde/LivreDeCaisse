@@ -1,0 +1,376 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:livre_de_caisse/app.dart';
+import 'package:livre_de_caisse/data/auth_service.dart';
+import 'package:livre_de_caisse/data/cash_services.dart';
+import 'package:livre_de_caisse/data/member_session.dart';
+import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/data/outbox.dart';
+import 'package:livre_de_caisse/data/team_repository.dart';
+import 'package:livre_de_caisse/data/workspace_repository.dart';
+import 'package:livre_de_caisse/domain/link_state.dart';
+import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/money.dart';
+import 'package:livre_de_caisse/domain/operation.dart';
+import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/ui/app_root.dart';
+import 'package:livre_de_caisse/ui/home_shell.dart';
+import 'package:livre_de_caisse/ui/refused_entries_page.dart';
+
+import '../helpers/fake_auth_service.dart';
+import '../helpers/gated_firestore.dart';
+
+const _dir = AuthUser(uid: 'dir', email: 'directeur@radio.cd');
+const _director = Member(
+  uid: 'dir',
+  displayName: 'Awa',
+  email: 'directeur@radio.cd',
+  role: Role.directeur,
+);
+const _one = "1 saisie n'a pas été acceptée";
+const _two = "2 saisies n'ont pas été acceptées";
+const _empty = 'Aucune saisie refusée';
+
+class _FakeWipe implements LocalWipe {
+  @override
+  Future<void> wipe() async {}
+}
+
+OutboxEntry _entry(
+  String id, {
+  int at = 1,
+  String by = 'dir',
+  String bookName = 'Caisse principale',
+  String? label,
+}) => OutboxEntry(
+  opId: id,
+  bookId: 'b1',
+  bookName: bookName,
+  label: label ?? 'Entrée « $id » de 10,00 \$',
+  dateLabel: '2$at/12/2026',
+  firedAtMs: at,
+  byUid: by,
+);
+
+void main() {
+  late SharedPreferences prefs;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+  });
+
+  /// File relue après un redémarrage.
+  Future<Outbox> restarted({
+    List<OutboxEntry> pending = const [],
+    List<OutboxEntry> refused = const [],
+  }) async {
+    final old = Outbox(prefs);
+    for (final e in [...pending, ...refused]) {
+      await old.add(e);
+    }
+    for (final e in refused) {
+      await old.refuse(e.opId);
+    }
+    return Outbox(prefs);
+  }
+
+  void setView(WidgetTester tester, Size size, double textScale) {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  }
+
+  group('page', () {
+    Future<void> pumpPage(
+      WidgetTester tester,
+      Outbox box, {
+      Size size = const Size(1000, 900),
+      double textScale = 1,
+    }) async {
+      setView(tester, size, textScale);
+      await tester.pumpWidget(
+        LivreDeCaisseApp(
+          home: RefusedEntriesPage(outbox: box, uid: 'dir'),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('livre, libellé, date ; « Fermer » retire la ligne', (
+      tester,
+    ) async {
+      final box = await restarted(
+        pending: [_entry('attente', at: 3)],
+        refused: [
+          _entry('a'),
+          _entry('b', at: 2, bookName: 'Projets'),
+          _entry('autre', by: 'x'),
+        ],
+      );
+      await pumpPage(tester, box);
+      expect(find.text('Entrée « a » de 10,00 \$'), findsOneWidget);
+      expect(find.text('Caisse principale'), findsOneWidget);
+      expect(find.textContaining('21/12/2026'), findsOneWidget);
+      expect(find.text('Projets'), findsOneWidget);
+      expect(find.textContaining('22/12/2026'), findsOneWidget);
+      // Ni les saisies en attente, ni celles d'une autre personne.
+      expect(find.text('Fermer'), findsNWidgets(2));
+      expect(find.text(_empty), findsNothing);
+
+      await tester.tap(find.byKey(const Key('refused-close-a')));
+      await tester.pumpAndSettle();
+      expect(find.text('Entrée « a » de 10,00 \$'), findsNothing);
+      expect(find.text('Entrée « b » de 10,00 \$'), findsOneWidget);
+      await tester.tap(find.text('Fermer'));
+      await tester.pumpAndSettle();
+      expect(find.text(_empty), findsOneWidget);
+      expect([for (final e in Outbox(prefs).refused) e.opId], ['autre']);
+    });
+
+    testWidgets('vide : « Aucune saisie refusée »', (tester) async {
+      await pumpPage(tester, Outbox(prefs));
+      expect(find.text(_empty), findsOneWidget);
+      expect(find.text('Fermer'), findsNothing);
+    });
+
+    testWidgets('360×640, texte ×1,5 : rien ne déborde', (tester) async {
+      final box = await restarted(
+        refused: [
+          for (var i = 1; i <= 4; i++)
+            _entry(
+              'op$i',
+              at: i,
+              bookName: 'Caisse des projets et des partenaires ' * 2,
+              label: 'Sortie « ${'M' * 120} » de 1 000 000 000 FC',
+            ),
+        ],
+      );
+      await pumpPage(tester, box, size: const Size(360, 640), textScale: 1.5);
+      expect(tester.takeException(), isNull);
+      final close = find.byKey(const Key('refused-close-op4'));
+      await tester.scrollUntilVisible(close, 200);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(close).height, greaterThanOrEqualTo(48));
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(box.refused, hasLength(3));
+    });
+  });
+
+  group('bandeau de la coquille', () {
+    late GatedFirestore db;
+    late FakeAuthService auth;
+    late CashServices cash;
+    late String ws;
+    late StreamController<LinkState> links;
+    late Future<void> Function() waitForServer;
+
+    setUp(() async {
+      db = GatedFirestore();
+      auth = FakeAuthService()..signedInUser = _dir;
+      waitForServer = () async {};
+      links = StreamController<LinkState>.broadcast();
+      addTearDown(links.close);
+      ws = await WorkspaceRepository(db)
+          .createWorkspace(director: _dir, name: 'Radio', displayName: 'Awa');
+    });
+
+    Future<void> pumpApp(
+      WidgetTester tester,
+      Outbox? box, {
+      LinkState link = LinkState.online,
+      Size size = const Size(1000, 900),
+      double textScale = 1,
+    }) async {
+      cash = CashServices.fromFirestore(db, outbox: box);
+      setView(tester, size, textScale);
+      await tester.pumpWidget(
+        LivreDeCaisseApp(
+          home: AppRoot(
+            services: AppServices(
+              auth: auth,
+              workspaces: WorkspaceRepository(db),
+              session: FirestoreMemberSession(db),
+              wipe: _FakeWipe(),
+              organizations: OrganizationRepository(db),
+              team: TeamRepository(db),
+              cash: cash,
+              link: () => Stream.multi((l) {
+                l.add(link);
+                final sub = links.stream.listen(l.add);
+                l.onCancel = sub.cancel;
+              }),
+              pendingWrites: () => cash.pendingWrites.count,
+              waitForPendingWrites: () => waitForServer(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeShell), findsOneWidget);
+    }
+
+    testWidgets('sans refus, ou sans file : pas de bandeau', (tester) async {
+      await pumpApp(tester, Outbox(prefs));
+      expect(find.textContaining('accepté'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await pumpApp(tester, null);
+      expect(find.textContaining('accepté'), findsNothing);
+    });
+
+    testWidgets("ouvre la page ; reste jusqu'à la dernière ligne fermée", (
+      tester,
+    ) async {
+      final box = await restarted(
+        refused: [
+          _entry('a'),
+          _entry('b', at: 2),
+          _entry('autre', by: 'x'),
+        ],
+      );
+      await pumpApp(tester, box);
+      expect(find.text(_two), findsOneWidget);
+      await tester.tap(find.text(_two));
+      await tester.pumpAndSettle();
+      expect(find.byType(RefusedEntriesPage), findsOneWidget);
+      await tester.tap(find.byKey(const Key('refused-close-a')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text(_one), findsOneWidget);
+      // Visible aussi hors de l'accueil.
+      await tester.tap(find.text('Journal').first);
+      await tester.pumpAndSettle();
+      expect(find.text(_one), findsOneWidget);
+      await box.dismiss('b');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('accepté'), findsNothing);
+    });
+
+    testWidgets('après un redémarrage : absente signalée, présente retirée', (
+      tester,
+    ) async {
+      await db.doc('workspaces/$ws/books/b1/operations/la').set({'x': 1});
+      final box = await restarted(
+        pending: [
+          _entry('la'),
+          _entry('perdue', at: 2),
+          _entry('autre', by: 'x'),
+        ],
+      );
+      await pumpApp(tester, box);
+      expect(find.text(_one), findsOneWidget);
+      expect([for (final e in box.refused) e.opId], ['perdue']);
+      expect([for (final e in box.pending) e.opId], ['autre']);
+    });
+
+    testWidgets('hors ligne : jugé seulement au retour du réseau', (
+      tester,
+    ) async {
+      var waits = 0;
+      waitForServer = () async => waits++;
+      final box = await restarted(pending: [_entry('a')]);
+      await pumpApp(tester, box, link: LinkState.offline);
+      expect(waits, 0);
+      expect(find.textContaining('accepté'), findsNothing);
+      links.add(LinkState.online);
+      await tester.pumpAndSettle();
+      expect(waits, 1);
+      expect(find.text(_one), findsOneWidget);
+      // Une seule fois : plus rien à juger au retour suivant.
+      links
+        ..add(LinkState.offline)
+        ..add(LinkState.online);
+      await tester.pumpAndSettle();
+      expect(waits, 1);
+    });
+
+    testWidgets("vérification manquée : reprise au retour du réseau", (
+      tester,
+    ) async {
+      waitForServer = () async => throw StateError('coupure');
+      final box = await restarted(pending: [_entry('a')]);
+      await pumpApp(tester, box);
+      expect(find.textContaining('accepté'), findsNothing);
+      waitForServer = () async {};
+      links.add(LinkState.online);
+      await tester.pumpAndSettle();
+      expect(find.text(_one), findsOneWidget);
+    });
+
+    testWidgets('refus reçu en direct : bandeau aussitôt', (tester) async {
+      await pumpApp(tester, Outbox(prefs));
+      final gate = db.gate = Completer<void>();
+      unawaited(
+        cash.operations
+            .record(
+              ws,
+              _director,
+              bookId: 'b1',
+              bookName: 'Caisse',
+              kind: OpKind.entree,
+              title: 'Don',
+              currency: Currency.usd,
+              amountCents: 1000,
+              rateX100: 280000,
+              date: DateTime(2026, 12, 21),
+              categoryId: 'autre',
+            )
+            .then<void>((_) {}, onError: (Object _) {}),
+      );
+      // Un retour du réseau pendant l'envoi ne la juge pas.
+      links.add(LinkState.online);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('accepté'), findsNothing);
+      gate.completeError(
+        FirebaseException(plugin: 'firestore', code: 'permission-denied'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(_one), findsOneWidget);
+    });
+
+    testWidgets('déconnexion : gardées ; révocation : effacées', (
+      tester,
+    ) async {
+      final box = await restarted(refused: [_entry('a')]);
+      await pumpApp(tester, box);
+      await tester.tap(find.text('Se déconnecter'));
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeShell), findsNothing);
+      expect(Outbox(prefs).refused, hasLength(1));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      auth.signedInUser = _dir;
+      await pumpApp(tester, box);
+      await db.doc('workspaces/$ws/members/dir').update({'status': 'revoked'});
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeShell), findsNothing);
+      expect(Outbox(prefs).refused, isEmpty);
+    });
+
+    testWidgets('360×640, texte ×1,5 : le bandeau ne déborde pas', (
+      tester,
+    ) async {
+      final box = await restarted(
+        refused: [for (var i = 1; i <= 12; i++) _entry('op$i', at: i)],
+      );
+      await pumpApp(tester, box, size: const Size(360, 640), textScale: 1.5);
+      expect(tester.takeException(), isNull);
+      final banner = find.byKey(const Key('refused-banner'));
+      expect(tester.getSize(banner).height, greaterThanOrEqualTo(48));
+      await tester.tap(find.text("12 saisies n'ont pas été acceptées"));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(RefusedEntriesPage), findsOneWidget);
+    });
+  });
+}

@@ -82,6 +82,7 @@ void main() {
       _ws,
       _dir,
       bookId: bookId,
+      bookName: 'Caisse',
       kind: OpKind.entree,
       title: 'Don',
       currency: Currency.usd,
