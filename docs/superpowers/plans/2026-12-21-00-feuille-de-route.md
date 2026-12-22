@@ -1,6 +1,6 @@
 # Livre de Caisse — feuille de route des plans
 
-Le cahier des charges (`docs/cahier-des-charges.md`) couvre sept sous-projets. Chaque plan ci-dessous produit un logiciel **testable seul** ; on les exécute dans l'ordre, chacun après validation du précédent. Les plans 1, 2, 2b et 3 sont terminés (non déployés : le déploiement, règles et index d'abord puis hébergement, attend l'accord du propriétaire) ; le plan 4 est le suivant. Les autres sont rédigés quand le précédent est terminé, avec ce qu'on aura appris.
+Le cahier des charges (`docs/cahier-des-charges.md`) couvre sept sous-projets. Chaque plan ci-dessous produit un logiciel **testable seul** ; on les exécute dans l'ordre, chacun après validation du précédent. Les plans 1, 2, 2b et 3 sont terminés. Le plan 1 est en ligne depuis le 21 décembre 2026 (https://livredecaissertcmali.web.app) ; les plans 2, 2b et 3 sont construits mais **non déployés** (leur déploiement, règles et index d'abord puis hébergement, attend l'accord du propriétaire) ; le plan 4 est le suivant. Les autres sont rédigés quand le précédent est terminé, avec ce qu'on aura appris.
 
 | # | Plan | Contenu (sections du cahier) | Dépend de | Livrable testable |
 |---|------|------------------------------|-----------|-------------------|

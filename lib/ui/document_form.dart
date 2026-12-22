@@ -213,6 +213,9 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
   late final SectionsController _sections;
 
   late Currency _currency;
+
+  /// La devise a été changée alors que des prix étaient saisis.
+  bool _currencySwitched = false;
   late int _dateMs;
   int? _validUntilMs;
   String? _clientId;
@@ -253,7 +256,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     // Le profil et les réglages se lisent dès l'ouverture : l'aperçu dit s'ils manquent.
     _source.start();
     final b = _base;
-    _currency = b?.currency ?? Currency.usd;
+    _currency = b?.currency ?? Currency.cdf;
     _dateMs = b?.dateMs ?? _todayMs();
     _validUntilMs = b?.validUntilMs;
     _clientId = b?.clientId;
@@ -623,6 +626,13 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
       return 'La mention ne peut pas dépasser $maxFootnoteLength caractères.';
     }
     return null;
+  }
+
+  bool get _hasPrices {
+    final lines = _isQuote
+        ? _sections.sections.expand((s) => s.lines.drafts)
+        : _lines.drafts;
+    return lines.any((l) => l.price.text.trim().isNotEmpty);
   }
 
   String? _linesError() {
@@ -1004,12 +1014,27 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
                     onSelectionChanged: en
                         ? (s) => setState(() {
                             _currency = s.first;
+                            _currencySwitched = _hasPrices;
                             _dirty = true;
                           })
                         : null,
                   ),
                 ],
               ),
+              if (_currencySwitched && _hasPrices) ...[
+                const SizedBox(height: 8),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    'Les prix saisis ne sont pas convertis : ils sont '
+                    'maintenant en ${_currency.code}.',
+                    key: const Key('doc-currency-notice'),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              ],
               _gap(),
               TypeaheadField<Client>(
                 key: const Key('doc-client'),

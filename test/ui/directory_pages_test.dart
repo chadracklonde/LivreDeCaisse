@@ -294,7 +294,7 @@ void main() {
       String designation = 'Spot radio',
       String unit = '',
       String price = '12,50',
-      bool usd = true,
+      bool usd = false,
     }) async {
       await tester.tap(find.byKey(const Key('add-articles')));
       await tester.pumpAndSettle();
@@ -304,10 +304,10 @@ void main() {
       );
       await tester.enterText(find.byKey(const Key('article-unit')), unit);
       await tester.enterText(find.byKey(const Key('article-price')), price);
-      if (!usd) {
+      if (usd) {
         await tester.tap(find.byKey(const Key('article-currency')));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('CDF (FC)').last);
+        await tester.tap(find.text(r'USD ($)').last);
         await tester.pumpAndSettle();
       }
       await tester.tap(find.byKey(const Key('article-save')));
@@ -323,7 +323,7 @@ void main() {
     testWidgets('désignation, unité, prix (virgule) et devise', (tester) async {
       await pump(tester);
       await openArticles(tester);
-      await fillArticle(tester, unit: 'spot', price: '1 250,5');
+      await fillArticle(tester, unit: 'spot', price: '1 250,5', usd: true);
 
       expect(await onlyArticle(), {
         'designation': 'Spot radio',
@@ -338,12 +338,14 @@ void main() {
       );
     });
 
-    testWidgets('devise francs congolais', (tester) async {
+    testWidgets('devise par défaut : le franc congolais', (tester) async {
       await pump(tester);
       await openArticles(tester);
-      await fillArticle(tester, price: '5000', usd: false);
+      await fillArticle(tester, price: '5000');
 
-      expect((await onlyArticle())['currency'], 'CDF');
+      final saved = await onlyArticle();
+      expect(saved['currency'], 'CDF');
+      expect(saved['unitPriceCents'], 500000);
     });
 
     testWidgets('désignation et unité enregistrées rognées', (tester) async {

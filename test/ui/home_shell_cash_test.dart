@@ -1220,7 +1220,11 @@ void main() {
       // Dans la liste : numéro, client, total.
       expect(find.text('Facture n° 1/DR/2026'), findsOneWidget);
       expect(find.text('WCS/PNKB'), findsOneWidget);
-      expect(find.textContaining('180,00'), findsWidgets);
+      // Devise par défaut : le franc congolais.
+      expect(
+        find.textContaining(formatMoney(18000, Currency.cdf)),
+        findsWidgets,
+      );
 
       await tester.tap(find.text('Facture n° 1/DR/2026'));
       await flow();

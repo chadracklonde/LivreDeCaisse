@@ -536,7 +536,7 @@ class _ArticleDialogState extends State<_ArticleDialog> {
         ? ''
         : plainAmount(widget.existing!.unitPriceCents),
   );
-  late Currency _currency = widget.existing?.currency ?? Currency.usd;
+  late Currency _currency = widget.existing?.currency ?? Currency.cdf;
 
   @override
   void dispose() {

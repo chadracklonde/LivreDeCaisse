@@ -4,7 +4,7 @@ Ces étapes se font une seule fois, avec le compte Google de la radio, avant de 
 
 ## 1. Préparer le projet Firebase
 
-1. Créer un projet Firebase dédié (nom suggéré : `livre-de-caisse-rml`) sur l'offre gratuite **Spark**. **Ne lier aucun compte de facturation.**
+1. Créer un projet Firebase dédié (celui de la radio : `livredecaissertcmali`) sur l'offre gratuite **Spark**. **Ne lier aucun compte de facturation.**
 2. *Authentication* : activer **E-mail/Mot de passe**, et rien d'autre.
 3. *Firestore Database* : créer la base en **mode production** et choisir un emplacement européen proche. L'emplacement ne peut plus être changé ensuite.
 4. Enregistrer les applications dans le projet, avec exactement ces identifiants :
@@ -16,14 +16,14 @@ Ces étapes se font une seule fois, avec le compte Google de la radio, avant de 
 
    ```
    firebase login
-   flutterfire configure --project=livre-de-caisse-rml --platforms=android,macos,web,windows
+   flutterfire configure --project=livredecaissertcmali --platforms=android,macos,web,windows
    ```
 
    `flutterfire configure` génère `lib/firebase_options.dart`, qui remplace le fichier provisoire. Tant que ce fichier n'est pas généré, l'application affiche seulement « Application non configurée ».
 6. Déployer les règles de sécurité **et les index** depuis le dossier du projet :
 
    ```
-   firebase deploy --only firestore:rules,firestore:indexes
+   firebase deploy --only firestore:rules,firestore:indexes --project livredecaissertcmali
    ```
 
    Les index servent à la liste des documents (factures, pro forma, devis) et à la proposition du numéro suivant. Leur construction peut prendre quelques minutes : dans la console, *Firestore Database*, onglet *Index*, attendre que les deux index de `documents` soient marqués « Activé » avant d'ouvrir l'onglet « Documents » de l'application.

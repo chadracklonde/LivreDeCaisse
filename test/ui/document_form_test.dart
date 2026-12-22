@@ -565,15 +565,15 @@ void main() {
     ) async {
       await open(tester);
       await fillLine(tester, 0, '2,5 m', 'Câble', '10,10');
-      expect(textOf(tester, 'line-total-0'), formatMoney(2525, Currency.usd));
-      expect(textOf(tester, 'total-total'), formatMoney(2525, Currency.usd));
+      expect(textOf(tester, 'line-total-0'), formatMoney(2525, Currency.cdf));
+      expect(textOf(tester, 'total-total'), formatMoney(2525, Currency.cdf));
       expect(
         textOf(tester, 'bar-total'),
-        'Total : ${formatMoney(2525, Currency.usd)}',
+        'Total : ${formatMoney(2525, Currency.cdf)}',
       );
       await tapVisible(tester, 'line-add');
       await fillLine(tester, 1, '1', 'Prise', '3,33');
-      expect(textOf(tester, 'total-subtotal'), formatMoney(2858, Currency.usd));
+      expect(textOf(tester, 'total-subtotal'), formatMoney(2858, Currency.cdf));
     });
 
     testWidgets('remise et acompte masqués tant qu\'ils ne sont pas activés', (
@@ -600,13 +600,13 @@ void main() {
       await tapVisible(tester, 'doc-deposit-switch');
       await tester.enterText(field('doc-deposit'), '7');
       await tester.pump();
-      expect(textOf(tester, 'total-subtotal'), formatMoney(2000, Currency.usd));
-      expect(textOf(tester, 'total-discount'), formatMoney(-250, Currency.usd));
-      expect(textOf(tester, 'total-total'), formatMoney(1750, Currency.usd));
-      expect(textOf(tester, 'total-deposit'), formatMoney(-700, Currency.usd));
+      expect(textOf(tester, 'total-subtotal'), formatMoney(2000, Currency.cdf));
+      expect(textOf(tester, 'total-discount'), formatMoney(-250, Currency.cdf));
+      expect(textOf(tester, 'total-total'), formatMoney(1750, Currency.cdf));
+      expect(textOf(tester, 'total-deposit'), formatMoney(-700, Currency.cdf));
       expect(
         textOf(tester, 'total-remaining'),
-        formatMoney(1050, Currency.usd),
+        formatMoney(1050, Currency.cdf),
       );
       await save(tester);
       final saved = (await stored()).single;
@@ -774,15 +774,74 @@ void main() {
       },
     );
 
+    testWidgets('devise par défaut : le franc congolais, à l\'écran et '
+        'enregistré', (tester) async {
+      await open(tester);
+      await setClient(tester, 'Étoile ONG');
+      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await fillLine(tester, 0, '1', 'Spot', '280000');
+      expect(find.text('Prix unitaire (CDF)'), findsOneWidget);
+      await save(tester);
+      final saved = (await stored()).single;
+      expect(saved.currency, Currency.cdf);
+      expect(saved.totalCents, 28000000);
+    });
+
     testWidgets('devise : le prix et le total suivent le choix', (
       tester,
     ) async {
       await open(tester);
       await fillValidInvoice(tester);
-      await tester.tap(find.text('CDF'));
+      await tester.tap(find.text('USD'));
       await tester.pumpAndSettle();
-      expect(textOf(tester, 'total-total'), formatMoney(2000, Currency.cdf));
-      expect(find.text('Prix unitaire (CDF)'), findsOneWidget);
+      expect(textOf(tester, 'total-total'), formatMoney(2000, Currency.usd));
+      expect(find.text('Prix unitaire (USD)'), findsOneWidget);
+      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await save(tester);
+      expect((await stored()).single.currency, Currency.usd);
+    });
+
+    testWidgets('changer de devise prévient que les prix ne sont pas '
+        'convertis', (tester) async {
+      final notice = find.byKey(const Key('doc-currency-notice'));
+      Future<void> pick(String code) async {
+        await tester.ensureVisible(find.text(code));
+        await tester.tap(find.text(code));
+        await tester.pumpAndSettle();
+      }
+
+      await open(tester, scale: 1.6);
+      // Aucun prix saisi : rien à dire.
+      await pick('USD');
+      expect(notice, findsNothing);
+      await pick('CDF');
+      await fillLine(tester, 0, '1', 'Spot', '95');
+      expect(notice, findsNothing);
+      await pick('USD');
+      expect(
+        tester.widget<Text>(notice).data,
+        'Les prix saisis ne sont pas convertis : ils sont maintenant en USD.',
+      );
+      expect(fieldText(tester, 'line-price-0'), '95');
+      await pick('CDF');
+      expect(tester.widget<Text>(notice).data, contains('maintenant en CDF'));
+      expect(tester.takeException(), isNull);
+      // Plus de prix : l'avis n'a plus d'objet.
+      await tester.enterText(field('line-price-0'), '');
+      await tester.pumpAndSettle();
+      expect(notice, findsNothing);
+    });
+
+    testWidgets('changer de devise prévient aussi dans un devis', (
+      tester,
+    ) async {
+      await open(tester, type: DocType.quote);
+      await tester.enterText(field('s0-line-price-0'), '50');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('USD'));
+      await tester.tap(find.text('USD'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('doc-currency-notice')), findsOneWidget);
     });
   });
 
@@ -951,7 +1010,7 @@ void main() {
       expect(canSave(tester), isTrue);
       expect(
         textOf(tester, 'quote-grand-total'),
-        formatMoney(10000, Currency.usd),
+        formatMoney(10000, Currency.cdf),
       );
       await save(tester);
       final saved = (await stored()).single;

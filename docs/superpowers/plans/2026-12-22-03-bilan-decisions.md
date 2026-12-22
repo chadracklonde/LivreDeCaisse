@@ -1,6 +1,6 @@
 # Plan 3 — bilan des décisions et des points reportés
 
-> Bilan du plan 3 « Documents », écrit le 22 décembre 2026. Il dit ce qui est construit, les décisions prises à votre place (et comment revenir dessus), ce qui reste à surveiller, et ce qu'il faut vérifier avant la mise en service. **Rien n'est encore publié.** À relire avant la mise en service, avec les bilans des plans 2 et 2b.
+> Bilan du plan 3 « Documents », écrit le 22 décembre 2026. Il dit ce qui est construit, les décisions prises à votre place (et comment revenir dessus), ce qui reste à surveiller, et ce qu'il faut vérifier avant la mise en service. **Rien du plan 3 n'est encore publié** ; seule une version du plan 1 est en ligne (voir partie 4). À relire avant la mise en service, avec les bilans des plans 2 et 2b.
 
 ## 1. Ce que le plan 3 apporte
 
@@ -15,7 +15,7 @@
 9. Le **travail hors ligne**, avec une copie gardée sur l'appareil : un document refusé par le serveur se retrouve dans « Documents refusés ».
 10. La **version web sort les PDF sans cachet ni signatures**.
 
-**Vérifications faites** : 1 497 tests automatiques de l'application et 1 171 tests des règles de sécurité passent, et la version web se construit. Tout cela a été fait sur une base simulée ou un serveur d'essai, jamais sur le vrai projet ni sur un vrai téléphone.
+**Vérifications faites** : 1 500 tests automatiques de l'application et 1 171 tests des règles de sécurité passent, et la version web se construit. Tout cela a été fait sur une base simulée ou un serveur d'essai, jamais sur le vrai projet ni sur un vrai téléphone.
 
 ## 2. Décisions prises à votre place
 
@@ -36,7 +36,7 @@ D10 vous a été soumise et vous avez délégué le choix. Les neuf autres vous 
 | D9 | Trois réglages communs à toute la radio (montant en lettres, trait de clôture, mention de signature) ; PDF en A4 alors que votre modèle est au format Letter | Un seul endroit à régler ; A4 est le format prévu au cahier | Les PDF n'ont pas exactement les proportions de l'original | Réglages modifiables dans l'application ; format de page à changer dans le programme |
 | D10 | Un document non confirmé est gardé en entier sur l'appareil, et montré s'il est refusé | Une facture faite hors ligne ne doit pas disparaître sans bruit | Du travail en plus, sans effet sur le reste | Retirer la page « Documents refusés » |
 
-### Décisions prises pendant la construction (R1 à R29)
+### Décisions prises pendant la construction (R1 à R31)
 
 | N° | Ce qui a été décidé | Pourquoi | Ce que coûte une erreur | Comment revenir en arrière |
 |---|---|---|---|---|
@@ -69,6 +69,8 @@ D10 vous a été soumise et vous avez délégué le choix. Les neuf autres vous 
 | R27 | Si l'appareil ne peut pas garder de copie (mémoire pleine, par exemple), l'application prévient et conseille d'exporter le PDF | Ne pas annoncer comme gardé ce qui ne l'est pas | Un avertissement de plus | Retirer l'avertissement |
 | R28 | Une personne dont l'accès est retiré voit combien de documents restent sur l'appareil, mais ne peut pas les lire | Retirer un accès doit vraiment le retirer | Ces documents ne servent que si l'accès est rendu | Ajouter une page de lecture (contraire au retrait d'accès) |
 | R29 | Trois petites corrections finales n'ont pas eu de relecture séparée ; la relecture d'ensemble du plan doit les couvrir | Elles ne changeaient surtout que des phrases | Une formulation maladroite | Sans objet |
+| R30 | La tâche 12 (documentation seule) n'a pas eu de relecture séparée ; la relecture finale de la branche l'a couverte | Aucun code n'y changeait | Une inexactitude de documentation trouvée une étape plus tard | Sans objet |
+| R31 | Une seule vague de corrections après la relecture finale, puis une seule relecture ciblée | Ne pas enchaîner les relectures sans fin | Un défaut résiduel vous serait signalé à la fin | Demander une relecture de plus |
 
 ## 3. Ce qui reste à décider ou à surveiller
 
@@ -84,6 +86,7 @@ D10 vous a été soumise et vous avez délégué le choix. Les neuf autres vous 
 - **Longueur des règles** : le serveur s'arrête après 1 000 opérations de calcul. Il reste de la place pour environ 35 conditions simples sur les documents, d'après une mesure sur le serveur d'essai. Ce message (« maximum of 1000 expressions ») apparaît dans son journal pour certaines écritures de toute façon refusées. À mesurer de nouveau si le plan 4 ajoute des conditions.
 - **Version web** : elle se construit, mais n'a pas été essayée dans un navigateur. L'aperçu du PDF y charge un composant depuis un site extérieur (unpkg) : sans connexion, l'aperçu est indisponible et les montants restent affichés.
 - **Copies gardées sur l'appareil** : effacer les données du navigateur ou de l'application les efface aussi. Sur le web, deux onglets ouverts ne voient pas la même file avant rechargement.
+- **Ordinateur partagé** : se déconnecter efface la base locale, mais pas les copies des documents que le serveur n'a pas confirmés ou a refusés. Ces documents de la radio restent sur l'appareil, navigateur compris, jusqu'à la confirmation du serveur ou jusqu'à ce que leur auteur les ferme. L'application ne les montre qu'au même membre, une fois reconnecté ; mais ils ne sont pas chiffrés, et une personne qui sait fouiller les données du navigateur pourrait les lire. La liste des opérations de caisse non confirmées ou refusées (livre, libellé, montant, date) reste de la même façon. Sur un ordinateur partagé, attendre la confirmation avant de se déconnecter.
 - **Chargé des finances** : si sa modification est recouverte par celle d'un autre avant la réponse du serveur, elle peut rester « en attente de confirmation » jusqu'à ce qu'il la ferme, car seul le Directeur lit le journal qui permettrait de trancher.
 - **Photos de pièces justificatives** (plan 2b) : elles ne sont jamais supprimées et l'espace gratuit est de 1 Go.
 - **Répertoire** : rien n'empêche d'y ajouter deux fois le même nom de client.
@@ -91,6 +94,8 @@ D10 vous a été soumise et vous avez délégué le choix. Les neuf autres vous 
 ## 4. Avant de déployer
 
 Rien du plan 3 n'est publié, et **rien ne le sera sans votre accord explicite**.
+
+**Une version du plan 1 est déjà en ligne** depuis le 21 décembre 2026, à l'adresse https://livredecaissertcmali.web.app : connexion, équipe et profil de la radio, sans la caisse (plans 2 et 2b) ni les documents (plan 3). **À confirmer par vous dans la console Firebase** (Firestore Database) : le document `config/app` existe, et le seul Directeur dans `members` est bien vous. Une vérification rapide suffit : une fois l'espace de la radio créé, plus personne ne peut refaire la première installation. Si `config/app` n'existe pas, faites cette installation sans attendre (`docs/premiere-installation.md`, partie 2).
 
 1. **Votre accord**, sur ce bilan et sur les vérifications en attente des plans 2 et 2b (jamais publiés non plus).
 2. **Règles et index d'abord** : `firebase deploy --only firestore:rules,firestore:indexes --project livredecaissertcmali`.
