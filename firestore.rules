@@ -97,8 +97,9 @@ service cloud.firestore {
       return s in ['active', 'revoked'];
     }
 
-    function isOptInt(v) {
-      return v == null || v is int;
+    // Date absente ou valide (isDateMs : 1970 à 2099, lisible par l'appli).
+    function isOptDateMs(v) {
+      return v == null || isDateMs(v);
     }
 
     // Période d'intérim (fiche ou invitation) : absente ou en entiers.
@@ -108,8 +109,8 @@ service cloud.firestore {
     // et `==` ne voient pas un entier réécrit à virgule, et l'application ne
     // sait pas le relire. Preuve : test/rules/doubles.test.js.
     function isInterimInt(d) {
-      return isOptInt(d.get('interimFrom', null))
-        && isOptInt(d.get('interimUntil', null));
+      return isOptDateMs(d.get('interimFrom', null))
+        && isOptDateMs(d.get('interimUntil', null));
     }
 
     function memberKeys() {
@@ -131,8 +132,8 @@ service cloud.firestore {
         && d.email is string
         && (d.phone == null || (d.phone is string && d.phone.size() <= 32))
         && d.bookIds is list
-        && isOptInt(d.interimFrom)
-        && isOptInt(d.interimUntil);
+        && isOptDateMs(d.interimFrom)
+        && isOptDateMs(d.interimUntil);
     }
 
     function inviteKeys() {
@@ -151,8 +152,8 @@ service cloud.firestore {
         && isGrantableRole(d.role)
         && d.status in ['pending', 'used']
         && d.bookIds is list
-        && isOptInt(d.interimFrom)
-        && isOptInt(d.interimUntil)
+        && isOptDateMs(d.interimFrom)
+        && isOptDateMs(d.interimUntil)
         && (d.role != 'caissierInterim'
             || (d.interimFrom is int && d.interimUntil is int
                 && d.interimUntil > d.interimFrom))
@@ -353,6 +354,7 @@ service cloud.firestore {
         && d.type in ['caisseBanque', 'reserveEpargne',
                       'caisseEspeces', 'capitalProjets']
         && isBookInt(d)
+        && isDateMs(d.createdAt)
         && d.balanceUsdCents == d.openingUsdCents
         && d.balanceCdfCents == d.openingCdfCents;
     }

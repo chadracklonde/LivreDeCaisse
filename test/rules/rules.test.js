@@ -3376,3 +3376,112 @@ describe('13. Opérations', () => {
     }
   });
 });
+
+// --- 16. Dates bornées (intérim et création de livre) ------------------------
+//
+// Une date hors de 1970–2099 ferait lever DateTime.fromMillisecondsSinceEpoch
+// dans l'application : les règles la refusent comme isDateMs partout ailleurs.
+
+describe('16. Dates d\'intérim et de création de livre bornées', () => {
+  beforeEach(seed);
+
+  // Entier sûr pour le SDK de test (au-delà de 2^53 il part en flottant) et déjà
+  // hors des bornes de DateTime (8,64e15).
+  const ABSURD = 9000000000000000;
+  const newInvite = (over = {}) =>
+    invite({ email: 'neuf@radio.cd', role: 'caissier', bookIds: ['b1'], ...over });
+
+  it('dates valides acceptées : fiche (Directeur) et invitation', async () => {
+    const now = Date.now();
+    await assertSucceeds(
+      as('dir').doc(memberPath('cai')).update({
+        role: 'caissierInterim',
+        interimFrom: now,
+        interimUntil: now + 7 * 24 * HOUR,
+      }),
+    );
+    await assertSucceeds(
+      as('dir').doc(invitePath('DATESOK001')).set(
+        newInvite({
+          role: 'caissierInterim',
+          interimFrom: now,
+          interimUntil: now + 7 * 24 * HOUR,
+        }),
+      ),
+    );
+  });
+
+  it('Directeur : une date d\'intérim absurde sur une fiche est refusée', async () => {
+    const now = Date.now();
+    for (const over of [
+      { interimFrom: now, interimUntil: ABSURD },
+      { interimFrom: ABSURD, interimUntil: ABSURD + 1 },
+      { interimFrom: -1, interimUntil: now },
+      { interimFrom: 0, interimUntil: now },
+      { interimFrom: now, interimUntil: 4102444800000 },
+    ]) {
+      await assertFails(
+        as('dir').doc(memberPath('cai')).update({ role: 'caissierInterim', ...over }),
+      );
+      await assertFails(as('dir').doc(memberPath('intPast')).update(over));
+    }
+  });
+
+  it('une date d\'intérim absurde sur une invitation est refusée', async () => {
+    const now = Date.now();
+    await assertFails(
+      as('dir').doc(invitePath('DATESKO001')).set(
+        newInvite({ role: 'caissierInterim', interimFrom: now, interimUntil: ABSURD }),
+      ),
+    );
+    await assertFails(
+      as('dir').doc(invitePath('DATESKO002')).set(
+        newInvite({ role: 'caissierInterim', interimFrom: ABSURD, interimUntil: ABSURD + 1 }),
+      ),
+    );
+  });
+
+  it('adhésion : une fiche aux dates absurdes est refusée', async () => {
+    const now = Date.now();
+    await testEnv.withSecurityRulesDisabled((ctx) =>
+      ctx.firestore().doc(invitePath('CODEABSURD')).set(
+        invite({
+          email: 'zoe@radio.cd',
+          role: 'caissierInterim',
+          bookIds: ['b1'],
+          interimFrom: now,
+          interimUntil: ABSURD,
+        }),
+      ),
+    );
+    await assertFails(
+      claimBatch(as('u9', 'zoe@radio.cd'), {
+        uid: 'u9',
+        code: 'CODEABSURD',
+        memberData: member({
+          displayName: 'Zoé',
+          email: 'zoe@radio.cd',
+          role: 'caissierInterim',
+          bookIds: ['b1'],
+          interimFrom: now,
+          interimUntil: ABSURD,
+        }),
+      }).commit(),
+    );
+  });
+
+  it('livre : createdAt valide accepté, absurde refusé', async () => {
+    const batchBook = (createdAt) => {
+      const db = as('dir');
+      return db
+        .batch()
+        .set(db.doc(bookPath('bNew')), book({ createdAt }))
+        .set(db.doc(auditPath('aNew')), audit('dir'))
+        .commit();
+    };
+    await assertFails(batchBook(ABSURD));
+    await assertFails(batchBook(4102444800000));
+    await assertFails(batchBook(0));
+    await assertSucceeds(batchBook(Date.now()));
+  });
+});
