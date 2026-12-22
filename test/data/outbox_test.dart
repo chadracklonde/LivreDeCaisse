@@ -463,13 +463,7 @@ void main() {
         final gate = db.gate = Completer<void>();
         final failure = expectLater(
           record(),
-          throwsA(
-            isA<FirebaseException>().having(
-              (e) => e.code,
-              'code',
-              'permission-denied',
-            ),
-          ),
+          throwsA(isA<OperationUnconfirmedException>()),
         );
         await pumpEventQueue();
         gate.completeError(
@@ -487,6 +481,44 @@ void main() {
         expect(box.refused, hasLength(1));
       });
     }
+
+    group('autre erreur : le serveur est interrogé avant de conclure', () {
+      for (final error in <Object>[
+        FirebaseException(plugin: 'firestore', code: 'aborted'),
+        StateError('boom'),
+      ]) {
+        Future<Object?> fail(
+          Future<bool> Function(String, String) check,
+        ) async {
+          ops.check = check;
+          final gate = db.gate = Completer<void>();
+          final result = record().then<Object?>(
+            (_) => null,
+            onError: (Object e) => e,
+          );
+          await pumpEventQueue();
+          gate.completeError(error);
+          return result;
+        }
+
+        test('$error', () async {
+          // Présente : enregistrée.
+          expect(await fail((_, _) async => true), isNull);
+          expect(prefs.getKeys(), isEmpty);
+          // Vérification impossible : on ne sait pas.
+          expect(
+            await fail((_, _) async => throw StateError('coupure')),
+            isA<OperationUnconfirmedException>(),
+          );
+          expect(box.pending, hasLength(1));
+          expect(box.refused, isEmpty);
+          // Absente : refusée, avec l'erreur d'origine.
+          expect(await fail(absent), same(error));
+          expect(box.pending, hasLength(1));
+          expect(box.refused, hasLength(1));
+        });
+      }
+    });
 
     test('refus du serveur : passe aussitôt en refusé', () async {
       final gate = db.gate = Completer<void>();
@@ -508,7 +540,7 @@ void main() {
         final gate = db.gate = Completer<void>();
         final failure = expectLater(
           record(),
-          throwsA(isA<FirebaseException>()),
+          throwsA(isA<OperationUnconfirmedException>()),
         );
         await pumpEventQueue();
         gate.completeError(

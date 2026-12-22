@@ -490,16 +490,29 @@ void main() {
       );
     });
 
-    testWidgets('réseau : dit que rien n\'est enregistré', (tester) async {
-      await failWith(tester, fb('unavailable'));
-      expect(
-        find.text(
-          "${label}connexion indisponible : l'opération n'a pas été enregistrée. "
-          'Réessayez au retour du réseau.',
-        ),
-        findsOneWidget,
-      );
-    });
+    for (final (name, error) in <(String, Object)>[
+      (
+        'refus non vérifié',
+        OperationUnconfirmedException(fb('permission-denied')),
+      ),
+      ('réseau', OperationUnconfirmedException(fb('unavailable'))),
+      ('réseau, erreur brute', fb('unavailable')),
+    ]) {
+      testWidgets('issue inconnue ($name) : ne dit pas de refaire', (
+        tester,
+      ) async {
+        await failWith(tester, error);
+        expect(
+          find.text(
+            "${label}l'enregistrement n'a pas pu être confirmé. Vérifiez dans "
+            'le livre avant de refaire cette saisie.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining("n'a pas été enregistrée"), findsNothing);
+        expect(find.textContaining('Réessayez'), findsNothing);
+      });
+    }
 
     testWidgets('autre erreur : message général', (tester) async {
       await failWith(tester, StateError('boom'));

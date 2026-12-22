@@ -27,6 +27,9 @@ const _msgAmountDecimals = 'Deux décimales au maximum.';
 const _msgAmountInvalid = 'Montant invalide. Exemple : 1 250,50.';
 const _msgCategoryRequired = 'Choisissez une catégorie.';
 const _msgDateTooLate = 'La date ne peut pas dépasser demain.';
+const _msgUnconfirmed =
+    "L'enregistrement n'a pas pu être confirmé. Vérifiez dans le livre avant "
+    'de refaire cette saisie.';
 const _msgPickFailed = "Impossible d'ouvrir cette image.";
 
 /// Réduit une photo ; lève [ReceiptPhotoException] si elle est illisible.
@@ -60,8 +63,11 @@ String? amountError(String input, Currency? currency) {
 /// été fait (« enregistrée », « modifiée », « supprimée »).
 ///
 /// Une écriture en attente de réseau ne passe pas par ici : son futur reste
-/// simplement en suspens. Une erreur signifie toujours que rien n'est envoyé.
+/// simplement en suspens. Une erreur ne prouve pas toujours que rien n'est
+/// enregistré : si l'issue d'une saisie est inconnue, le message ne propose pas
+/// de la refaire, elle serait comptée deux fois.
 String operationErrorMessage(Object error, {required String done}) {
+  if (error is OperationUnconfirmedException) return _msgUnconfirmed;
   final notDone = "L'opération n'a pas été $done.";
   if (error is OperationException) {
     // À la modification et à la suppression, le motif suffit : « déjà
@@ -75,6 +81,7 @@ String operationErrorMessage(Object error, {required String done}) {
       case 'permission-denied':
         return 'Action refusée. Vérifiez vos droits sur ce livre. $notDone';
       case 'unavailable':
+        if (done == 'enregistrée') return _msgUnconfirmed;
         return "Connexion indisponible : l'opération n'a pas été $done. "
             'Réessayez au retour du réseau.';
     }

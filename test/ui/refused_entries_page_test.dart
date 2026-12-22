@@ -364,8 +364,8 @@ void main() {
       expect(find.text(_one), findsOneWidget);
     });
 
-    testWidgets('refus reçu en direct : bandeau aussitôt', (tester) async {
-      await pumpApp(tester, Outbox(prefs));
+    /// Lance une saisie dont le test dicte la réponse.
+    Completer<void> startRecord() {
       final gate = db.gate = Completer<void>();
       unawaited(
         cash.operations
@@ -384,6 +384,17 @@ void main() {
             )
             .then<void>((_) {}, onError: (Object _) {}),
       );
+      return gate;
+    }
+
+    final denied = FirebaseException(
+      plugin: 'firestore',
+      code: 'permission-denied',
+    );
+
+    testWidgets('refus reçu en direct : bandeau aussitôt', (tester) async {
+      await pumpApp(tester, Outbox(prefs));
+      final gate = startRecord();
       // Un retour du réseau pendant l'envoi ne la juge pas.
       links.add(LinkState.online);
       await tester.pumpAndSettle();
@@ -477,6 +488,55 @@ void main() {
       await tester.tap(find.text('1 saisie à vérifier'));
       await tester.pumpAndSettle();
       expect(find.text(_toVerify), findsOneWidget);
+    });
+
+    testWidgets('livre retiré pendant un envoi : bandeau sans nouvel événement '
+        'réseau', (tester) async {
+      await pumpApp(tester, Outbox(prefs), check: (_, _) async => throw denied);
+      final gate = startRecord();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('à vérifier'), findsNothing);
+      gate.completeError(denied);
+      await tester.pumpAndSettle();
+      expect(find.text('1 saisie à vérifier'), findsOneWidget);
+    });
+
+    testWidgets('issue inconnue pendant une vérification : reprise ensuite', (
+      tester,
+    ) async {
+      final slow = Completer<bool>();
+      final box = await restarted(pending: [_entry('vieille')]);
+      await pumpApp(
+        tester,
+        box,
+        check: (_, o) =>
+            o == 'vieille' ? slow.future : Future<bool>.error(denied),
+      );
+      final gate = startRecord();
+      await tester.pumpAndSettle();
+      gate.completeError(denied);
+      await tester.pumpAndSettle();
+      expect(box.pending, hasLength(2));
+      slow.complete(true);
+      await tester.pumpAndSettle();
+      expect(box.pending, isEmpty);
+      expect(find.text('1 saisie à vérifier'), findsOneWidget);
+    });
+
+    testWidgets('déconnexion pendant la vérification : rien de signalé', (
+      tester,
+    ) async {
+      final slow = Completer<bool>();
+      final box = await restarted(pending: [_entry('a')]);
+      await pumpApp(tester, box, check: (_, _) => slow.future);
+      await tester.tap(find.text('Se déconnecter'));
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeShell), findsNothing);
+      // Refusée parce que plus personne n'est connecté.
+      slow.completeError(denied);
+      await tester.pumpAndSettle();
+      expect([for (final e in box.pending) e.opId], ['a']);
+      expect(box.refused, isEmpty);
     });
 
     testWidgets('bandeau : plusieurs à vérifier, puis liste mêlée', (

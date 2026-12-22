@@ -111,16 +111,32 @@ class _HomeShellState extends State<HomeShell> {
     _outboxLinkSub = widget.link().listen((state) {
       if (state == LinkState.online) unawaited(_reconcileOutbox());
     }, onError: (Object _) {});
+    // Un envoi à l'issue inconnue peut être jugé dès qu'il est fini, même si le
+    // réseau ne change plus.
+    var before = 0;
+    _outboxPendingSub = widget.pendingWrites().listen((count) {
+      if (before > 0 && count == 0) unawaited(_reconcileOutbox());
+      before = count;
+    }, onError: (Object _) {});
   }
 
   StreamSubscription<LinkState>? _outboxLinkSub;
+  StreamSubscription<int>? _outboxPendingSub;
   bool _reconciling = false;
 
-  /// Vérifie les saisies d'avant un redémarrage. Une fois jugées, il n'en
-  /// reste plus : seul un essai manqué est repris au retour du réseau.
+  /// Vérification demandée pendant une autre, à refaire une fois après elle.
+  bool _reconcileAgain = false;
+
+  /// Vérifie les saisies sans réponse : celles d'avant un redémarrage et
+  /// celles dont l'envoi a échoué sans réponse claire. Une fois jugées, il n'en
+  /// reste plus, et un nouvel appel ne lit rien.
   Future<void> _reconcileOutbox() async {
     final outbox = widget.cash.outbox;
-    if (outbox == null || _reconciling) return;
+    if (outbox == null) return;
+    if (_reconciling) {
+      _reconcileAgain = true;
+      return;
+    }
     _reconciling = true;
     final uid = widget.me.uid;
     try {
@@ -136,6 +152,10 @@ class _HomeShellState extends State<HomeShell> {
       );
     } finally {
       _reconciling = false;
+    }
+    if (_reconcileAgain && mounted) {
+      _reconcileAgain = false;
+      await _reconcileOutbox();
     }
   }
 
@@ -175,6 +195,7 @@ class _HomeShellState extends State<HomeShell> {
     });
     unawaited(_brandingSub?.cancel());
     unawaited(_outboxLinkSub?.cancel());
+    unawaited(_outboxPendingSub?.cancel());
     _me.dispose();
     super.dispose();
   }

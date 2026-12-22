@@ -26,6 +26,18 @@ class OperationException implements Exception {
   String toString() => messageFr;
 }
 
+/// L'envoi d'une création a échoué sans qu'on sache si le serveur l'a : ni
+/// enregistrée, ni refusée. La refaire pourrait la compter deux fois.
+class OperationUnconfirmedException implements Exception {
+  const OperationUnconfirmedException(this.cause);
+
+  /// Erreur de l'envoi.
+  final Object cause;
+
+  @override
+  String toString() => 'Opération non confirmée : $cause';
+}
+
 /// Opérations (`books/{b}/operations`) et photos (`books/{b}/attachments`).
 ///
 /// Chaque écriture part dans un seul lot avec le mouvement exact du solde du
@@ -106,6 +118,9 @@ class OperationRepository {
 
   /// Enregistre une opération et le mouvement du solde. Renvoie son id.
   /// [bookName] nomme le livre si la saisie est refusée plus tard.
+  ///
+  /// Lève [OperationUnconfirmedException] si l'issue de l'envoi est inconnue ;
+  /// toute autre erreur veut dire que l'opération n'est pas enregistrée.
   Future<String> record(
     String ws,
     Member by, {
@@ -163,7 +178,7 @@ class OperationRepository {
     return ref.id;
   }
 
-  /// Codes d'échec qui ne disent pas que le serveur a refusé.
+  /// Codes d'échec sans réponse du serveur : inutile de l'interroger aussitôt.
   static const _undecided = {'unavailable', 'deadline-exceeded', 'cancelled'};
 
   /// Envoie la création de [op] en la gardant dans la file durable jusqu'à la
@@ -190,7 +205,7 @@ class OperationRepository {
     }
     try {
       await batch.commit();
-    } catch (e) {
+    } catch (e, stack) {
       switch (await _isOnServer(ws, op, e)) {
         case true:
           break;
@@ -199,9 +214,9 @@ class OperationRepository {
           rethrow;
         case null:
           // Sans réponse claire, la saisie reste en file : elle sera vérifiée
-          // au prochain retour du réseau ou à la prochaine ouverture.
+          // dès que plus rien n'est en cours d'envoi.
           outbox?.release(op.id);
-          rethrow;
+          Error.throwWithStackTrace(OperationUnconfirmedException(e), stack);
       }
     }
     await outbox?.acknowledge(op.id);
@@ -210,12 +225,13 @@ class OperationRepository {
   /// Après l'échec [error] d'une création : le serveur a-t-il l'opération ?
   /// `null` si on ne peut pas le savoir.
   ///
-  /// « permission-denied » ne prouve rien seul : si la confirmation s'est
-  /// perdue, le lot est renvoyé et refusé parce que l'opération existe déjà.
+  /// Un échec ne prouve rien seul, « permission-denied » compris : si la
+  /// confirmation s'est perdue, le lot est renvoyé et refusé parce que
+  /// l'opération existe déjà.
   Future<bool?> _isOnServer(String ws, Operation op, Object error) async {
-    if (error is! FirebaseException) return false;
-    if (_undecided.contains(error.code)) return null;
-    if (error.code != 'permission-denied') return false;
+    if (error is FirebaseException && _undecided.contains(error.code)) {
+      return null;
+    }
     try {
       return await existsOnServer(ws, op.bookId, op.id);
     } catch (_) {
