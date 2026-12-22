@@ -103,6 +103,7 @@ Future<void> showClosureForm(
     messenger,
     label: 'Clôture de « ${book.name} », $amounts comptés',
     done: 'soumise',
+    subject: 'La clôture',
   );
 }
 

@@ -19,6 +19,7 @@ import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/closures_page.dart';
 import 'package:livre_de_caisse/ui/offline_notice.dart';
+import 'package:livre_de_caisse/ui/operation_form.dart';
 
 const _ws = 'w1';
 const _bookPath = 'workspaces/$_ws/books/b1';
@@ -66,16 +67,9 @@ class _Closures extends ClosureRepository {
   }) => list?.call() ?? super.watchForBook(ws, bookId, limit: limit);
 
   @override
-  Future<void> validate(
-    String ws,
-    Member by,
-    Closure c, {
-    required Book book,
-    void Function()? onSent,
-  }) {
+  Future<void> validate(String ws, Member by, Closure c, {required Book book}) {
     validated++;
-    return answer?.call() ??
-        super.validate(ws, by, c, book: book, onSent: onSent);
+    return answer?.call() ?? super.validate(ws, by, c, book: book);
   }
 }
 
@@ -305,10 +299,38 @@ void main() {
         tester.widget<FilledButton>(k('closure-validate-c1')).enabled;
     expect(enabled(), isFalse);
     expect(closures.validated, 1);
+    // Sans réponse du serveur, rien ne dit que c'est validé.
+    expect(find.text('Clôture validée.'), findsNothing);
+    await tester.pump(acknowledgementGrace);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Validation enregistrée, en attente du réseau.'),
+      findsOneWidget,
+    );
+    expect(find.text('Clôture validée.'), findsNothing);
     reply.completeError(const OperationException('Validation refusée : test.'));
     await tester.pumpAndSettle();
     expect(enabled(), isTrue);
     expect(find.textContaining('validation refusée : test.'), findsOneWidget);
+  });
+
+  testWidgets('échec sans motif : le message parle de la clôture', (
+    tester,
+  ) async {
+    for (final (code, text) in [
+      ('unavailable', "la clôture n'a pas été validée. Réessayez au retour"),
+      ('internal', "la clôture n'a pas été validée. Réessayez."),
+    ]) {
+      closures.answer = () async =>
+          throw FirebaseException(plugin: 'cloud_firestore', code: code);
+      await put('c1');
+      await open(tester, _fin);
+      await tapKey(tester, 'closure-validate-c1');
+      await tapKey(tester, 'closure-confirm');
+      expect(find.textContaining(text), findsOneWidget);
+      expect(find.textContaining("L'opération"), findsNothing);
+      expect(find.textContaining('en attente du réseau'), findsNothing);
+    }
   });
 
   testWidgets('compter la caisse depuis la liste', (tester) async {

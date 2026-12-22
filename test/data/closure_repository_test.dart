@@ -223,7 +223,10 @@ void main() {
       );
       expect(
         _plain(entry['detail'] as String),
-        allOf(contains('95,00 \$'), contains('+ 5,00 \$ (excédent) et aucun')),
+        'Clôture validée : 95,00 \$ et 250 FC comptés ; '
+        'attendu déclaré : 100,00 \$ et 200 FC ; '
+        'écart avec le solde : + 5,00 \$ (excédent) et aucun ; '
+        'soumise par Nom cai',
       );
     });
 

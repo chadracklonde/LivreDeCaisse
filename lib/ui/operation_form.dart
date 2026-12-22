@@ -30,6 +30,7 @@ const _msgDateTooLate = 'La date ne peut pas dépasser demain.';
 const _msgUnconfirmed =
     "L'enregistrement n'a pas pu être confirmé. Vérifiez dans le livre avant "
     'de refaire cette saisie.';
+const _operation = "L'opération";
 const _msgPickFailed = "Impossible d'ouvrir cette image.";
 
 /// Réduit une photo ; lève [ReceiptPhotoException] si elle est illisible.
@@ -58,16 +59,20 @@ String? amountError(String input, Currency currency) {
   return _msgAmountInvalid;
 }
 
-/// Message français pour l'échec d'une écriture ; [done] dit ce qui n'a pas
-/// été fait (« enregistrée », « modifiée », « supprimée »).
+/// Message français pour l'échec d'une écriture ; [subject] n'a pas été [done]
+/// (« enregistrée », « modifiée », « supprimée »).
 ///
 /// Une écriture en attente de réseau ne passe pas par ici : son futur reste
 /// simplement en suspens. Une erreur ne prouve pas toujours que rien n'est
 /// enregistré : si l'issue d'une saisie est inconnue, le message ne propose pas
 /// de la refaire, elle serait comptée deux fois.
-String operationErrorMessage(Object error, {required String done}) {
+String operationErrorMessage(
+  Object error, {
+  required String done,
+  String subject = _operation,
+}) {
   if (error is OperationUnconfirmedException) return _msgUnconfirmed;
-  final notDone = "L'opération n'a pas été $done.";
+  final notDone = "$subject n'a pas été $done.";
   if (error is OperationException) {
     // À la modification et à la suppression, le motif suffit : « déjà
     // supprimée… n'a pas été supprimée » se contredirait.
@@ -81,7 +86,8 @@ String operationErrorMessage(Object error, {required String done}) {
         return 'Action refusée. Vérifiez vos droits sur ce livre. $notDone';
       case 'unavailable':
         if (done == 'enregistrée') return _msgUnconfirmed;
-        return "Connexion indisponible : l'opération n'a pas été $done. "
+        return 'Connexion indisponible : '
+            '${notDone[0].toLowerCase()}${notDone.substring(1)} '
             'Réessayez au retour du réseau.';
     }
   }
@@ -186,12 +192,14 @@ void _showNextFailure(ScaffoldMessengerState messenger, _Bars bars) {
 
 /// Laisse partir une écriture sans l'attendre (hors ligne, elle ne répond
 /// qu'au retour du réseau) et signale un échec tardif par [messenger], en
-/// nommant l'opération ([label]).
+/// nommant l'opération ([label]). [subject] comme pour
+/// [operationErrorMessage].
 void reportOperationFailure(
   Future<void> pending,
   ScaffoldMessengerState? messenger, {
   required String label,
   required String done,
+  String subject = _operation,
 }) {
   unawaited(
     pending.then<void>(
@@ -199,7 +207,11 @@ void reportOperationFailure(
       onError: (Object error) {
         if (messenger == null || !messenger.mounted) return;
         final bars = _bars[messenger] ??= _Bars();
-        final reason = operationErrorMessage(error, done: done);
+        final reason = operationErrorMessage(
+          error,
+          done: done,
+          subject: subject,
+        );
         // Chaque échec est lu, l'un après l'autre : au retour du réseau,
         // plusieurs refus arrivent ensemble.
         bars.unread.add(
@@ -244,6 +256,36 @@ void showOperationConfirmation(ScaffoldMessengerState? messenger, String text) {
     }),
   );
 }
+
+/// Confirme [pending] sans annoncer trop tôt que c'est fait : [confirmed] si le
+/// serveur répond tout de suite, sinon [queued] (en attente du réseau). Rien en
+/// cas d'échec : [reportOperationFailure] s'en charge. Rien non plus après
+/// [discardOperationBars], pour ne pas parler au compte suivant.
+void confirmWhenAcknowledged(
+  Future<void> pending,
+  ScaffoldMessengerState? messenger, {
+  required String confirmed,
+  required String queued,
+}) {
+  if (messenger == null) return;
+  final bars = _bars[messenger] ??= _Bars();
+  final epoch = bars.epoch;
+  void show(String text) {
+    if (bars.epoch == epoch) showOperationConfirmation(messenger, text);
+  }
+
+  final timer = Timer(acknowledgementGrace, () => show(queued));
+  unawaited(
+    pending.then<void>((_) {
+      if (!timer.isActive) return;
+      timer.cancel();
+      show(confirmed);
+    }, onError: (Object _) => timer.cancel()),
+  );
+}
+
+/// Délai laissé au serveur avant de dire qu'une écriture attend le réseau.
+const acknowledgementGrace = Duration(seconds: 1);
 
 class _Draft {
   const _Draft({

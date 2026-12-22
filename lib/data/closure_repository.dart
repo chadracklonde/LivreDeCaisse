@@ -178,13 +178,12 @@ class ClosureRepository {
 
   /// Valide [c] en notant le solde de [book], celui que [by] a sous les yeux,
   /// et le trace. Les règles le comparent au solde réel : s'il a bougé
-  /// entre-temps, la validation est refusée. [onSent] comme pour [submit].
+  /// entre-temps, la validation est refusée.
   Future<void> validate(
     String ws,
     Member by,
     Closure c, {
     required Book book,
-    void Function()? onSent,
   }) async {
     final now = DateTime.now();
     _checkStep(by, c, now);
@@ -215,24 +214,22 @@ class ClosureRepository {
         'validatedBalanceCdfCents': book.balanceCdfCents,
       },
       detail:
-          'Clôture validée : ${_amounts(c)}, soumise par ${c.submittedByName} ; '
-          'écart avec le solde : ${gap(Currency.usd)} et ${gap(Currency.cdf)}',
+          // Le nom en dernier : c'est lui qu'un détail trop long couperait.
+          'Clôture validée : ${_amounts(c)} ; attendu déclaré : '
+          '${formatMoney(c.expectedUsdCents, Currency.usd)} et '
+          '${formatMoney(c.expectedCdfCents, Currency.cdf)} ; '
+          'écart avec le solde : ${gap(Currency.usd)} et '
+          '${gap(Currency.cdf)} ; soumise par ${c.submittedByName}',
       refused:
           'Validation refusée : le solde du livre a bougé, la clôture a déjà '
           'été validée ou supprimée, ou vos droits ont changé. Relisez-la avant '
           'de recommencer.',
-      onSent: onSent,
     );
   }
 
   /// Supprime [c], pas encore validée, et le trace. Le document reste, avec le
-  /// statut « supprimée ». [onSent] comme pour [submit].
-  Future<void> delete(
-    String ws,
-    Member by,
-    Closure c, {
-    void Function()? onSent,
-  }) async {
+  /// statut « supprimée ».
+  Future<void> delete(String ws, Member by, Closure c) async {
     _checkStep(by, c, DateTime.now());
     await _step(
       ws,
@@ -246,7 +243,6 @@ class ClosureRepository {
       refused:
           'Suppression refusée : la clôture a déjà été validée ou supprimée, '
           'ou vos droits ont changé.',
-      onSent: onSent,
     );
   }
 
@@ -259,7 +255,6 @@ class ClosureRepository {
     required Map<String, Object?> changes,
     required String detail,
     required String refused,
-    required void Function()? onSent,
   }) {
     final auditId = _audit.newId(ws);
     final batch = _db.batch()
@@ -280,9 +275,7 @@ class ClosureRepository {
         detail: detail,
       ),
     );
-    final sent = _pending.track(batch.commit());
-    onSent?.call();
-    return _explained(sent, refused);
+    return _explained(_pending.track(batch.commit()), refused);
   }
 
   static String _amounts(Closure c) =>

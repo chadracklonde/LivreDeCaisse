@@ -150,21 +150,32 @@ class _ClosuresPageState extends State<ClosuresPage> {
     required ClosureDialog question,
     required bool Function() allowed,
     required String done,
-    required String confirmation,
-    required Future<void> Function(void Function() onSent) step,
+    required String confirmed,
+    required String queued,
+    required Future<void> Function() step,
   }) => _once(() async {
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final confirmed = await showDialog<bool>(
+    final accepted = await showDialog<bool>(
       context: context,
       builder: (_) => question,
     );
-    if (confirmed != true || !mounted) return;
+    if (accepted != true || !mounted) return;
     if (!allowed()) return;
     setState(() => _handled.add(c.id));
-    final pending = step(
-      () => showOperationConfirmation(messenger, confirmation),
+    final pending = step();
+    confirmWhenAcknowledged(
+      pending,
+      messenger,
+      confirmed: confirmed,
+      queued: queued,
     );
-    reportOperationFailure(pending, messenger, label: c.label, done: done);
+    reportOperationFailure(
+      pending,
+      messenger,
+      label: c.label,
+      done: done,
+      subject: 'La clôture',
+    );
     // Refusée, l'étape peut être refaite si la clôture attend toujours.
     unawaited(
       pending.then<void>(
@@ -217,13 +228,13 @@ class _ClosuresPageState extends State<ClosuresPage> {
         return c.validatableBy(widget.me, widget.now());
       },
       done: 'validée',
-      confirmation: 'Clôture validée.',
-      step: (onSent) => widget.closures.validate(
+      confirmed: 'Clôture validée.',
+      queued: 'Validation enregistrée, en attente du réseau.',
+      step: () => widget.closures.validate(
         widget.workspaceId,
         widget.me,
         c,
         book: shown,
-        onSent: onSent,
       ),
     );
   }
@@ -242,13 +253,9 @@ class _ClosuresPageState extends State<ClosuresPage> {
     ),
     allowed: () => c.deletableBy(widget.me, widget.now()),
     done: 'supprimée',
-    confirmation: 'Clôture supprimée.',
-    step: (onSent) => widget.closures.delete(
-      widget.workspaceId,
-      widget.me,
-      c,
-      onSent: onSent,
-    ),
+    confirmed: 'Clôture supprimée.',
+    queued: 'Suppression enregistrée, en attente du réseau.',
+    step: () => widget.closures.delete(widget.workspaceId, widget.me, c),
   );
 
   @override
