@@ -61,6 +61,10 @@ class _AppRootState extends State<AppRoot> {
   /// connexion reste inaccessible.
   String? _endMessage;
 
+  /// Documents restés sur l'appareil au nom de la personne dont l'accès est
+  /// retiré. Seul leur nombre est dit : elle ne voit plus rien de la radio.
+  int _leftDocuments = 0;
+
   /// Vrai si l'effacement en cours vient de « Se déconnecter ».
   bool _voluntary = false;
 
@@ -71,6 +75,17 @@ class _AppRootState extends State<AppRoot> {
       setState(() => _endMessage = _voluntary ? _msgSignedOut : _msgRevoked);
     }
   });
+
+  /// L'effacement de la garde de session : [uid] n'a plus accès à
+  /// [workspaceId].
+  LocalWipe _revokedWipe(String uid, String workspaceId) =>
+      _NotifyingWipe(_wipe, () {
+        if (!mounted || _voluntary) return;
+        setState(
+          () => _leftDocuments = widget.services.cash.documents.outbox
+              .keptCount(uid, workspaceId: workspaceId),
+        );
+      });
 
   /// Déconnexion volontaire : efface les données locales, puis déconnecte.
   Future<void> _signOut() async {
@@ -155,6 +170,20 @@ class _AppRootState extends State<AppRoot> {
                 const BrandLogo(size: 72),
                 const SizedBox(height: 16),
                 Text(end, textAlign: TextAlign.center),
+                if (_leftDocuments > 0) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    _leftDocuments == 1
+                        ? '1 document reste sur cet appareil (refusé, en '
+                              'attente ou illisible). Vous le retrouverez si '
+                              'votre accès est rendu.'
+                        : '$_leftDocuments documents restent sur cet appareil '
+                              '(refusés, en attente ou illisibles). Vous les '
+                              'retrouverez si votre accès est rendu.',
+                    key: const Key('revoked-documents'),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
               ],
             ),
           ),
@@ -179,7 +208,7 @@ class _AppRootState extends State<AppRoot> {
               key: ValueKey(user.uid),
               user: user,
               services: s,
-              wipe: _wipe,
+              revokedWipe: _revokedWipe,
               onSignOut: _signOut,
               onClaim: _openClaim,
             ),
@@ -192,7 +221,7 @@ class _SignedIn extends StatefulWidget {
   const _SignedIn({
     required this.user,
     required this.services,
-    required this.wipe,
+    required this.revokedWipe,
     required this.onSignOut,
     required this.onClaim,
     super.key,
@@ -200,7 +229,7 @@ class _SignedIn extends StatefulWidget {
 
   final AuthUser user;
   final AppServices services;
-  final LocalWipe wipe;
+  final LocalWipe Function(String uid, String workspaceId) revokedWipe;
   final VoidCallback onSignOut;
   final void Function(AuthUser user, String workspaceId) onClaim;
 
@@ -261,7 +290,7 @@ class _SignedInState extends State<_SignedIn> {
           body: SessionGuard(
             session: s.session,
             auth: s.auth,
-            wipe: widget.wipe,
+            wipe: widget.revokedWipe(widget.user.uid, ws),
             workspaceId: ws,
             user: widget.user,
             onClaimInvite: () => widget.onClaim(widget.user, ws),

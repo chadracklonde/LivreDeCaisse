@@ -14,6 +14,7 @@ import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
 import 'package:livre_de_caisse/data/document_outbox.dart';
 import 'package:livre_de_caisse/data/document_repository.dart';
+import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/member_session.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/team_repository.dart';
@@ -21,6 +22,7 @@ import 'package:livre_de_caisse/data/workspace_repository.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
 import 'package:livre_de_caisse/ui/app_root.dart';
@@ -31,6 +33,7 @@ import 'package:livre_de_caisse/ui/refused_documents_page.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../helpers/fake_auth_service.dart';
+import '../helpers/flaky_prefs.dart';
 import '../helpers/gated_firestore.dart';
 
 const _reason = "Action refusée : vous n'avez pas le droit.";
@@ -59,6 +62,18 @@ class _Platform implements PdfPlatform {
     return true;
   }
 }
+
+/// Profil de la radio illisible.
+class _DownOrgs extends OrganizationRepository {
+  _DownOrgs(super.db);
+
+  @override
+  Stream<Loaded<Organization?>> watchLoaded(String ws) => Stream.error(
+    FirebaseException(plugin: 'cloud_firestore', code: 'unavailable'),
+  );
+}
+
+const _notKept = "n'est pas gardé sur l'appareil";
 
 class _FakeWipe implements LocalWipe {
   @override
@@ -92,7 +107,9 @@ void main() {
     String by = 'dir',
     String action = 'create',
     int at = 1,
+    bool toVerify = false,
   }) => DocumentOutboxEntry(
+    toVerify: toVerify,
     workspaceId: ws,
     docId: d.id,
     byUid: by,
@@ -120,6 +137,12 @@ void main() {
   }
 
   Finder key(String k) => find.byKey(Key(k));
+
+  /// Deux copies abîmées sur l'appareil : JSON coupé, et champs manquants.
+  Future<void> damage({String by = 'dir'}) async {
+    await prefs.setString('docOutbox.$ws.$by.brise.a1', '{"docId":"bri');
+    await prefs.setString('docOutbox.$ws.$by.vide.a2', '{"docId":"vide"}');
+  }
 
   void setView(WidgetTester tester, Size size, double scale) {
     tester.view.physicalSize = size;
@@ -153,6 +176,7 @@ void main() {
       Member me = _dir,
       Size size = const Size(400, 2400),
       double scale = 1,
+      OrganizationRepository? orgs,
     }) async {
       platform = _Platform();
       setView(tester, size, scale);
@@ -171,7 +195,7 @@ void main() {
               outbox: box,
             ),
             directory: directory,
-            organizations: OrganizationRepository(db),
+            organizations: orgs ?? OrganizationRepository(db),
             previewBuilder: _fakeView,
             platform: platform,
             now: () => _noon,
@@ -355,6 +379,222 @@ void main() {
       expect(key('refused-close'), findsOneWidget);
     });
 
+    testWidgets('copie abîmée : montrée « illisible », fermée à la main '
+        'seulement', (tester) async {
+      await damage();
+      await damage(by: 'fin');
+      await restarted();
+      await box.reconcile(
+        uid: 'dir',
+        workspaceId: ws,
+        waitForPendingWrites: () async {},
+        stillSignedIn: () => true,
+        readServer: (_) async => DocServerState.absent,
+      );
+      const raw = '{"docId":"bri';
+      expect(prefs.getString('docOutbox.$ws.dir.brise.a1'), raw);
+      await pump(tester);
+      expect(find.text('Document illisible'), findsNWidgets(2));
+      expect(find.text('Aucun document refusé'), findsNothing);
+
+      await tester.tap(key('refused-document-brise-a1'));
+      await tester.pumpAndSettle();
+      expect(key('refused-unreadable'), findsOneWidget);
+      expect(find.textContaining('brise'), findsOneWidget);
+      expect(key('refused-copy'), findsNothing);
+      expect(key('refused-save'), findsNothing);
+      expect(find.textContaining('01/01/1970'), findsNothing);
+      await tester.tap(key('refused-close'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('refused-close-no'));
+      await tester.pumpAndSettle();
+      expect(prefs.getString('docOutbox.$ws.dir.brise.a1'), raw);
+      await tester.tap(key('refused-close'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('refused-close-yes'));
+      await tester.pumpAndSettle();
+      expect(find.text('Document illisible'), findsOneWidget);
+      expect(prefs.containsKey('docOutbox.$ws.dir.brise.a1'), isFalse);
+      expect(prefs.containsKey('docOutbox.$ws.dir.vide.a2'), isTrue);
+      expect(prefs.containsKey('docOutbox.$ws.fin.brise.a1'), isTrue);
+    });
+
+    testWidgets('invérifiable : se ferme à la main', (tester) async {
+      await restarted(pending: [entry(lost, action: 'update', toVerify: true)]);
+      await pump(tester);
+      await open(tester, 'Facture n° 146/DR/2026');
+      expect(find.textContaining('rien ne dit si'), findsWidgets);
+      await tester.tap(key('refused-close'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('refused-close-yes'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RefusedDocumentPage), findsNothing);
+      expect(DocumentOutbox(prefs).pendingFor('dir', workspaceId: ws), isEmpty);
+    });
+
+    testWidgets('la note du PDF dit ce que l\'on sait', (tester) async {
+      await restarted(
+        refused: [entry(lost)],
+        pending: [
+          entry(doc(id: 'p', number: '7/P'), at: 3),
+          entry(
+            doc(id: 'v', number: '8/V'),
+            at: 4,
+            action: 'update',
+            toVerify: true,
+          ),
+        ],
+      );
+      await pump(tester);
+      for (final (title, words) in [
+        ('Facture n° 146/DR/2026', "n'est pas enregistré"),
+        ('Facture n° 7/P', "n'a pas encore confirmé"),
+        ('Facture n° 8/V', 'on ne sait pas'),
+      ]) {
+        await open(tester, title);
+        final note = tester.widget<Text>(key('refused-pdf-note')).data!;
+        expect(note, contains('BROUILLON'));
+        expect(note, contains(words));
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('PDF incomplet : demandé aussi depuis un refus', (
+      tester,
+    ) async {
+      await restarted(refused: [entry(lost)]);
+      await pump(tester, orgs: _DownOrgs(db));
+      await open(tester, 'Facture n° 146/DR/2026');
+      Future<void> press(String k) async {
+        await tester.runAsync(() async {
+          await tester.tap(key(k));
+          await Future<void>.delayed(const Duration(milliseconds: 900));
+        });
+        await tester.pumpAndSettle();
+      }
+
+      await press('refused-save');
+      expect(key('pdf-incomplete-dialog'), findsOneWidget);
+      await press('pdf-incomplete-cancel');
+      expect(platform.out, isEmpty);
+      await press('refused-save');
+      await press('pdf-anyway');
+      expect(platform.out.single.$1, 'save');
+    });
+
+    testWidgets('transformation refusée : le devis renvoie à sa facture', (
+      tester,
+    ) async {
+      final quote = doc(
+        id: 'q',
+        type: DocType.quote,
+        number: '9/Q/2026',
+        sections: [
+          QuoteSection(name: 'Studio', items: [line(100, 5000, 'Micro')]),
+        ],
+      );
+      await db.doc('workspaces/$ws/documents/q').set(quote.toMap());
+      await restarted();
+      db.gate = Completer<void>()
+        ..future.ignore()
+        ..completeError(
+          FirebaseException(plugin: 'firestore', code: 'permission-denied'),
+        );
+      await expectLater(
+        DocumentRepository(
+          db,
+          AuditLog(db),
+          DirectoryRepository(db),
+          now: () => _noon,
+          outbox: box,
+        ).transform(ws, _dir, quote, DocType.invoice, number: '4/X'),
+        throwsA(isA<FirebaseException>()),
+      );
+      box = DocumentOutbox(prefs);
+      await pump(tester);
+      expect(find.text('Refusé avec la facture n° 4/X'), findsOneWidget);
+      await open(tester, 'Devis n° 9/Q/2026');
+      expect(find.text('Refusé avec la facture n° 4/X'), findsOneWidget);
+    });
+
+    testWidgets('copie hors ligne : « en file d\'envoi », puis enregistrée ou '
+        'refusée', (tester) async {
+      await restarted(refused: [entry(lost)]);
+      await pump(tester);
+      await open(tester, 'Facture n° 146/DR/2026');
+      Future<Completer<void>> copy() async {
+        final gate = db.gate = Completer<void>();
+        await tester.tap(key('refused-copy'));
+        await tester.pumpAndSettle();
+        await settle(tester);
+        await tester.enterText(key('doc-number'), '147/DR/2026');
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(key('doc-save'));
+        await tester.pumpAndSettle();
+        await tester.tap(key('doc-save'));
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+        expect(find.byType(DocumentFormPage), findsNothing);
+        return gate;
+      }
+
+      String note() => tester.widget<Text>(key('refused-copied')).data!;
+      final first = await copy();
+      expect(note(), contains("file d'envoi"));
+      expect(note(), isNot(contains('enregistrée sous')));
+      first.completeError(
+        FirebaseException(plugin: 'firestore', code: 'permission-denied'),
+      );
+      await tester.pumpAndSettle();
+      expect(note(), contains("n'a pas été enregistrée"));
+
+      final second = await copy();
+      second.complete();
+      await tester.pumpAndSettle();
+      expect(note(), contains('a été enregistrée sous un nouveau numéro'));
+    });
+
+    for (final width in [400.0, 1000.0]) {
+      for (final scale in [1.0, 1.6]) {
+        testWidgets('longue liste, ${width.toInt()}×800, texte ×$scale', (
+          tester,
+        ) async {
+          final name = 'Organisation des partenaires du Maniema ' * 4;
+          await damage();
+          await restarted(
+            refused: [
+              for (var i = 1; i <= 24; i++)
+                entry(
+                  doc(
+                    id: 'd$i',
+                    number: '$i/DR-RTCMALI/${'9' * 40}',
+                    clientName: name,
+                  ),
+                  at: i,
+                ),
+            ],
+            pending: [
+              for (var i = 25; i <= 30; i++)
+                entry(
+                  doc(id: 'd$i', number: '$i/P', clientName: name),
+                  at: i,
+                ),
+            ],
+          );
+          await pump(tester, size: Size(width, 800), scale: scale);
+          await tester.scrollUntilVisible(
+            key('refused-document-d30-aud-d30-30'),
+            400,
+            maxScrolls: 200,
+            scrollable: find.byType(Scrollable).first,
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+
     testWidgets('en attente : lisible, sans copie ni fermeture ; suit la '
         'réponse', (tester) async {
       await restarted(pending: [entry(lost)]);
@@ -472,8 +712,12 @@ void main() {
       LinkState link = LinkState.online,
       Size size = const Size(1000, 900),
       double scale = 1,
+      bool memory = true,
     }) async {
-      cash = CashServices.fromFirestore(db, documentOutbox: box);
+      cash = CashServices.fromFirestore(
+        db,
+        documentOutbox: memory ? box : null,
+      );
       setView(tester, size, scale);
       await tester.pumpWidget(
         LivreDeCaisseApp(
@@ -504,6 +748,220 @@ void main() {
     int badge(WidgetTester tester) {
       final b = tester.widget<Badge>(key('refused-documents-badge').first);
       return b.isLabelVisible ? int.parse((b.label! as Text).data!) : 0;
+    }
+
+    testWidgets('copies abîmées : bandeau et badge, pour leur auteur seul', (
+      tester,
+    ) async {
+      await damage();
+      await damage(by: 'fin');
+      await restarted();
+      await pumpApp(tester);
+      expect(
+        find.text("2 documents illisibles sur cet appareil"),
+        findsOneWidget,
+      );
+      expect(badge(tester), 2);
+      expect(prefs.containsKey('docOutbox.$ws.dir.brise.a1'), isTrue);
+
+      await db
+          .doc('workspaces/$ws/members/cai')
+          .set(
+            const Member(
+              uid: 'cai',
+              displayName: 'Bob',
+              email: 'caissier@radio.cd',
+              role: Role.caissier,
+            ).toMap(),
+          );
+      await tester.pumpWidget(const SizedBox.shrink());
+      auth.signedInUser = const AuthUser(
+        uid: 'cai',
+        email: 'caissier@radio.cd',
+      );
+      await pumpApp(tester);
+      expect(key('refused-documents-banner'), findsNothing);
+      expect(badge(tester), 0);
+    });
+
+    testWidgets('le bandeau compte refus, illisibles et attentes', (
+      tester,
+    ) async {
+      await prefs.setString('docOutbox.$ws.dir.brise.a1', '{');
+      await restarted(
+        refused: [entry(lost)],
+        pending: [
+          entry(doc(id: 'p'), at: 2),
+          entry(doc(id: 'r'), at: 3),
+        ],
+      );
+      await pumpApp(tester, link: LinkState.offline);
+      expect(
+        find.text(
+          '1 document a été refusé, 1 illisible, 2 en attente de confirmation',
+        ),
+        findsOneWidget,
+      );
+      expect(badge(tester), 2);
+    });
+
+    group('appareil qui ne garde rien', () {
+      /// Lance une création que le serveur ne confirme pas encore.
+      Future<Completer<void>> send(WidgetTester tester, String id) async {
+        final gate = db.gate = Completer<void>();
+        unawaited(
+          cash.documents
+              .create(ws, _dir, lost.copyWith(number: '$id/N'))
+              .then<void>((_) {}, onError: (Object _) {}),
+        );
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+        return gate;
+      }
+
+      for (final (name, set) in <(String, void Function(FlakyPrefs, bool))>[
+        ('répond non', (p, v) => p.refuses = v),
+        ('lève une erreur', (p, v) => p.throws = v),
+      ]) {
+        testWidgets('écriture qui $name : averti, puis rétabli', (
+          tester,
+        ) async {
+          final flaky = FlakyPrefs();
+          box = DocumentOutbox(flaky);
+          await pumpApp(tester);
+          final warning = key('volatile-documents-banner');
+          expect(warning, findsNothing);
+          set(flaky, true);
+          await send(tester, '1');
+          expect(flaky.device, isEmpty);
+          expect(warning, findsOneWidget);
+          expect(find.textContaining(_notKept), findsOneWidget);
+
+          // L'espace revient : la prochaine écriture range aussi la première.
+          set(flaky, false);
+          await send(tester, '2');
+          expect(warning, findsNothing);
+          expect(flaky.device, hasLength(2));
+          await flaky.reload();
+          expect(
+            DocumentOutbox(flaky).pendingFor('dir', workspaceId: ws),
+            hasLength(2),
+          );
+        });
+      }
+
+      testWidgets('confirmé par le serveur : l\'avertissement part', (
+        tester,
+      ) async {
+        box = DocumentOutbox(FlakyPrefs()..refuses = true);
+        await pumpApp(tester);
+        final gate = await send(tester, '1');
+        expect(key('volatile-documents-banner'), findsOneWidget);
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(key('volatile-documents-banner'), findsNothing);
+      });
+
+      testWidgets('sans mémoire du tout : averti, et le refus est montré', (
+        tester,
+      ) async {
+        await pumpApp(tester, memory: false);
+        final gate = await send(tester, '1');
+        expect(find.textContaining(_notKept), findsOneWidget);
+        gate.completeError(
+          FirebaseException(plugin: 'firestore', code: 'permission-denied'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('1 document a été refusé'), findsOneWidget);
+        expect(badge(tester), 1);
+        // Plus rien à envoyer : seul le PDF peut le sauver.
+        expect(
+          find.textContaining("exportez son PDF avant de fermer l'application"),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('déconnexion : dit que le document sera perdu', (
+        tester,
+      ) async {
+        box = DocumentOutbox(FlakyPrefs()..refuses = true);
+        await pumpApp(tester);
+        await send(tester, '1');
+        await tester.tap(find.text('Se déconnecter'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(
+          find.textContaining("1 document n'est pas gardé sur l'appareil"),
+          findsOneWidget,
+        );
+      });
+    });
+
+    testWidgets('déconnexion : la copie des documents reste', (tester) async {
+      await restarted();
+      await pumpApp(tester);
+      db.gate = Completer<void>();
+      unawaited(
+        cash.documents
+            .create(ws, _dir, lost)
+            .then<void>((_) {}, onError: (Object _) {}),
+      );
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Se déconnecter'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('les opérations non envoyées seront perdues'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('sa copie reste sur cet appareil'),
+        findsOneWidget,
+      );
+    });
+
+    for (final (count, words) in [
+      (0, null),
+      (1, '1 document reste sur cet appareil'),
+      (3, '3 documents restent sur cet appareil'),
+    ]) {
+      testWidgets('accès retiré, $count document(s) gardé(s)', (tester) async {
+        // Les restes d'un autre ne sont jamais comptés.
+        await damage(by: 'fin');
+        if (count == 3) {
+          await prefs.setString('docOutbox.$ws.dir.brise.a1', '{');
+        }
+        await restarted(
+          refused: [
+            if (count > 0) entry(lost),
+            entry(doc(id: 'x'), by: 'fin'),
+          ],
+          pending: [if (count == 3) entry(doc(id: 'p', number: '7/P'), at: 2)],
+        );
+        await pumpApp(tester, link: LinkState.offline);
+        await db.doc('workspaces/$ws/members/dir').update({
+          'status': 'revoked',
+        });
+        await tester.pumpAndSettle();
+        expect(find.byType(HomeShell), findsNothing);
+        expect(
+          find.text(
+            "Votre accès a été retiré. Fermez puis rouvrez l'application.",
+          ),
+          findsOneWidget,
+        );
+        expect(
+          key('revoked-documents'),
+          words == null ? findsNothing : findsOneWidget,
+        );
+        if (words != null) {
+          expect(find.textContaining(words), findsOneWidget);
+          expect(find.textContaining('si votre accès est rendu'), findsOne);
+        }
+        // Rien du contenu n'est montré.
+        expect(find.textContaining('146/DR'), findsNothing);
+        expect(find.byType(OutlinedButton), findsNothing);
+      });
     }
 
     testWidgets('sans refus : ni bandeau ni badge', (tester) async {
@@ -689,5 +1147,82 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('« Documents refusés »'), findsOneWidget);
     expect(key('detail-edit'), findsNothing);
+  });
+
+  group('confirmation d\'enregistrement', () {
+    Future<void> pumpDetail(WidgetTester tester, DocumentOutbox? outbox) async {
+      await db.doc('workspaces/$ws/documents/a').set(lost.toMap());
+      setView(tester, const Size(400, 2400), 1);
+      final directory = DirectoryRepository(db);
+      await tester.pumpWidget(
+        LivreDeCaisseApp(
+          home: DocumentDetailPage(
+            document: lost,
+            member: ValueNotifier(_dir),
+            workspaceId: ws,
+            documents: DocumentRepository(
+              db,
+              AuditLog(db),
+              directory,
+              now: () => _noon,
+              outbox: outbox,
+            ),
+            directory: directory,
+            organizations: OrganizationRepository(db),
+            previewBuilder: _fakeView,
+            now: () => _noon,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await settle(tester);
+      db.gate = Completer<void>();
+    }
+
+    Future<void> press(WidgetTester tester, String k) async {
+      await tester.ensureVisible(key(k));
+      await tester.pumpAndSettle();
+      await tester.tap(key(k));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    for (final (name, make, warned)
+        in <(String, DocumentOutbox? Function(), bool)>[
+          ('gardé', () => DocumentOutbox(FlakyPrefs()), false),
+          ('refusé', () => DocumentOutbox(FlakyPrefs()..refuses = true), true),
+          (
+            'en erreur',
+            () => DocumentOutbox(FlakyPrefs()..throws = true),
+            true,
+          ),
+          ('sans mémoire', () => null, true),
+        ]) {
+      final matcher = warned ? findsOneWidget : findsNothing;
+      Finder inBar(String text) => find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.textContaining(text),
+      );
+
+      testWidgets('statut, $name', (tester) async {
+        await pumpDetail(tester, make());
+        await press(tester, 'detail-toggle');
+        expect(inBar('marquée'), findsOneWidget);
+        expect(inBar(_notKept), matcher);
+      });
+
+      testWidgets('formulaire, $name', (tester) async {
+        await pumpDetail(tester, make());
+        await press(tester, 'detail-edit');
+        await settle(tester);
+        await tester.enterText(key('doc-number'), '200/DR/2026');
+        await tester.pumpAndSettle();
+        await press(tester, 'doc-save');
+        expect(find.byType(DocumentFormPage), findsNothing);
+        expect(inBar('modifiée'), findsOneWidget);
+        expect(inBar(_notKept), matcher);
+      });
+    }
   });
 }

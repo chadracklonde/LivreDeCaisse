@@ -39,9 +39,28 @@ class DocumentOutboxEntry {
     required this.label,
     required this.firedAtMs,
     this.changed = const [],
+    this.sentWith,
     this.refusedReason,
     this.toVerify = false,
-  });
+  }) : unreadable = false;
+
+  /// Copie abîmée : son contenu ne se lit plus, mais sa clé dit encore à qui
+  /// elle est et de quel document il s'agit.
+  DocumentOutboxEntry._unreadable({
+    required this.workspaceId,
+    required this.byUid,
+    required this.docId,
+    required String auditId,
+  }) : byName = '',
+       action = '',
+       snapshot = {'lastAuditId': auditId},
+       label = 'Document illisible',
+       firedAtMs = 0,
+       changed = const [],
+       sentWith = null,
+       refusedReason = null,
+       toVerify = false,
+       unreadable = true;
 
   // Un champ ajouté plus tard doit rester facultatif ici : une entrée d'une
   // version précédente serait sinon ignorée comme illisible.
@@ -56,6 +75,7 @@ class DocumentOutboxEntry {
         label: m['label']! as String,
         firedAtMs: m['firedAtMs']! as int,
         changed: [...?(m['changed'] as List?)?.cast<String>()],
+        sentWith: m['sentWith'] as String?,
         refusedReason: m['refusedReason'] as String?,
         toVerify: m['toVerify'] == true,
       );
@@ -85,12 +105,20 @@ class DocumentOutboxEntry {
   /// Champs du contenu que l'écriture a changés ; vide pour une création.
   final List<String> changed;
 
+  /// Document créé par le même envoi (`facture n° 4/X`) : le devis accepté
+  /// l'est, ou ne l'est pas, avec lui.
+  final String? sentWith;
+
   /// Raison du refus, en clair ; `null` tant que l'écriture n'est pas refusée.
   final String? refusedReason;
 
   /// Ni confirmée ni refusée, et l'auteur ne peut pas le savoir
   /// ([DocServerState.unprovable]).
   final bool toVerify;
+
+  /// La copie est abîmée. Elle n'est jamais jugée ni réécrite, seulement
+  /// montrée, jusqu'à ce que son auteur la ferme.
+  final bool unreadable;
 
   /// Entrée d'audit réservée à cette écriture, unique : elle distingue deux
   /// écritures du même document, même à la même révision.
@@ -120,6 +148,7 @@ class DocumentOutboxEntry {
         label: label,
         firedAtMs: firedAtMs,
         changed: changed,
+        sentWith: sentWith,
         refusedReason: refusedReason,
         toVerify: toVerify,
       );
@@ -134,6 +163,7 @@ class DocumentOutboxEntry {
     'label': label,
     'firedAtMs': firedAtMs,
     if (changed.isNotEmpty) 'changed': changed,
+    'sentWith': ?sentWith,
     'refusedReason': ?refusedReason,
     if (toVerify) 'toVerify': true,
   };
@@ -157,9 +187,13 @@ String _lateReason(DocumentOutboxEntry e) =>
 ///
 /// Un même document peut avoir plusieurs écritures en file. Quand `auditId`
 /// n'est pas donné, les méthodes visent la plus ancienne, jamais toutes.
+///
+/// Sans mémoire ([SharedPreferences] `null`), ou si l'appareil refuse
+/// d'écrire, elle marche jusqu'à la fermeture de l'application : [volatileFor]
+/// dit quelles écritures seraient alors perdues, et l'écran avertit.
 class DocumentOutbox extends ChangeNotifier {
   DocumentOutbox(this._prefs) {
-    for (final key in _prefs.getKeys()) {
+    for (final key in _prefs?.getKeys() ?? const <String>{}) {
       if (key.startsWith(_prefix)) _read(key);
     }
   }
@@ -167,8 +201,14 @@ class DocumentOutbox extends ChangeNotifier {
   // Surtout pas « outbox. », le préfixe de la file des opérations.
   static const _prefix = 'docOutbox.';
 
-  final SharedPreferences _prefs;
+  final SharedPreferences? _prefs;
   final _entries = <String, DocumentOutboxEntry>{};
+
+  /// Écritures dont l'appareil garde bien une copie.
+  final _stored = <String>{};
+
+  /// Écritures dont le dernier état n'a pas pu être rangé, à réessayer.
+  final _unsaved = <String>{};
 
   /// Écritures lancées par cette instance : leur propre envoi donnera la
   /// réponse, [reconcile] ne les juge jamais.
@@ -178,6 +218,45 @@ class DocumentOutbox extends ChangeNotifier {
   final _checked = <String>{};
 
   static bool _isRefused(DocumentOutboxEntry e) => e.refusedReason != null;
+  static bool _isPending(DocumentOutboxEntry e) =>
+      !_isRefused(e) && !e.unreadable;
+
+  /// Tout ce que la file garde de [uid].
+  List<DocumentOutboxEntry> entriesFor(
+    String uid, {
+    required String workspaceId,
+  }) => _where(uid, workspaceId, (_) => true);
+
+  /// Copies abîmées de [uid].
+  List<DocumentOutboxEntry> unreadableFor(
+    String uid, {
+    required String workspaceId,
+  }) => _where(uid, workspaceId, (e) => e.unreadable);
+
+  /// Écritures de [uid] que l'appareil n'a pas pu garder : fermer
+  /// l'application les perdrait.
+  List<DocumentOutboxEntry> volatileFor(
+    String uid, {
+    required String workspaceId,
+  }) => _where(uid, workspaceId, (e) => !isKept(e));
+
+  /// Faux si l'appareil a refusé de garder [e] : un redémarrage la perdrait.
+  /// Vrai pendant qu'il la range, pour ne pas alarmer un instant à chaque envoi.
+  bool isKept(DocumentOutboxEntry e) =>
+      _stored.contains(e._key) || !_unsaved.contains(e._key);
+
+  /// Faux si une écriture en file du document [docId] n'est pas gardée sur
+  /// l'appareil.
+  bool keeps(String docId) =>
+      _entries.values.every((e) => e.docId != docId || isKept(e));
+
+  /// Nombre de documents de [uid] gardés sur l'appareil, chacun compté une
+  /// fois.
+  int keptCount(String uid, {required String workspaceId}) => _where(
+    uid,
+    workspaceId,
+    (e) => _stored.contains(e._key),
+  ).map((e) => e.docId).toSet().length;
 
   List<DocumentOutboxEntry> _where(
     String uid,
@@ -193,18 +272,15 @@ class DocumentOutbox extends ChangeNotifier {
   List<DocumentOutboxEntry> pendingFor(
     String uid, {
     required String workspaceId,
-  }) => _where(uid, workspaceId, (e) => !_isRefused(e));
+  }) => _where(uid, workspaceId, _isPending);
 
   /// Celles de [pendingFor] qu'aucun envoi en cours ne suit plus : laissées par
   /// une exécution précédente, ou dont l'envoi a échoué sans réponse claire.
   List<DocumentOutboxEntry> stalledFor(
     String uid, {
     required String workspaceId,
-  }) => _where(
-    uid,
-    workspaceId,
-    (e) => !_isRefused(e) && !_live.contains(e._key),
-  );
+  }) =>
+      _where(uid, workspaceId, (e) => _isPending(e) && !_live.contains(e._key));
 
   /// Écritures refusées de [uid], pas encore fermées.
   List<DocumentOutboxEntry> refusedFor(
@@ -212,10 +288,15 @@ class DocumentOutbox extends ChangeNotifier {
     required String workspaceId,
   }) => _where(uid, workspaceId, _isRefused);
 
-  /// Nombre de refus de [uid], puis chaque changement de ce nombre.
+  /// Nombre de refus et de copies abîmées de [uid], puis chaque changement de
+  /// ce nombre.
   Stream<int> watchRefusedCount(String uid, {required String workspaceId}) =>
       Stream.multi((listener) {
-        int count() => refusedFor(uid, workspaceId: workspaceId).length;
+        int count() => _where(
+          uid,
+          workspaceId,
+          (e) => _isRefused(e) || e.unreadable,
+        ).length;
         var last = count();
         listener.add(last);
         void changed() {
@@ -236,14 +317,14 @@ class DocumentOutbox extends ChangeNotifier {
 
   /// Le serveur a l'écriture : elle sort de la file.
   Future<void> acknowledge(String docId, {String? auditId}) async {
-    final e = _find(docId, auditId, (e) => !_isRefused(e));
+    final e = _find(docId, auditId, _isPending);
     if (e != null) await _remove(e);
   }
 
   /// Le serveur a refusé l'écriture, pour la raison [reason]. Faux si elle
   /// n'était pas en attente.
   Future<bool> refuse(String docId, String reason, {String? auditId}) async {
-    final e = _find(docId, auditId, (e) => !_isRefused(e));
+    final e = _find(docId, auditId, _isPending);
     if (e == null) return false;
     _live.remove(e._key);
     await _put(e._with(refusedReason: reason));
@@ -259,10 +340,15 @@ class DocumentOutbox extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// L'utilisateur ferme un refus, ou une écriture invérifiable. Une attente
-  /// ordinaire n'est jamais retirée : elle peut encore être refusée.
+  /// L'utilisateur ferme un refus, une écriture invérifiable ou une copie
+  /// abîmée. Une attente ordinaire n'est jamais retirée : elle peut encore être
+  /// refusée.
   Future<void> dismiss(String docId, {String? auditId}) async {
-    final e = _find(docId, auditId, (e) => _isRefused(e) || e.toVerify);
+    final e = _find(
+      docId,
+      auditId,
+      (e) => _isRefused(e) || e.toVerify || e.unreadable,
+    );
     if (e != null) await _remove(e);
   }
 
@@ -281,6 +367,7 @@ class DocumentOutbox extends ChangeNotifier {
     required bool Function() stillSignedIn,
     required Future<DocServerState> Function(DocumentOutboxEntry e) readServer,
   }) async {
+    await _retryUnsaved();
     final left = [
       for (final e in stalledFor(uid, workspaceId: workspaceId))
         if (!_checked.contains(e._key)) e,
@@ -336,35 +423,89 @@ class DocumentOutbox extends ChangeNotifier {
   void _read(String key) {
     try {
       final e = DocumentOutboxEntry._fromMap(
-        jsonDecode(_prefs.getString(key)!) as Map<String, Object?>,
+        jsonDecode(_prefs!.getString(key)!) as Map<String, Object?>,
       );
-      _entries[e._key] = e;
-    } catch (_) {
-      // La clé reste sur l'appareil : une version suivante saura la lire.
-      debugPrint('Document en file illisible ignoré : $key');
+      if ('$_prefix${e._key}' == key) {
+        _entries[e._key] = e;
+        _stored.add(e._key);
+        return;
+      }
+    } catch (_) {}
+    // La clé et son contenu restent tels quels : une version suivante saura
+    // peut-être les lire.
+    final parts = key.substring(_prefix.length).split('.');
+    if (parts.length < 4) {
+      // Pas une clé de cette file : on ne saurait à qui la montrer.
+      debugPrint('Clé inconnue dans la file des documents : $key');
+      return;
     }
+    final e = DocumentOutboxEntry._unreadable(
+      workspaceId: parts[0],
+      byUid: parts[1],
+      docId: parts.sublist(2, parts.length - 1).join('.'),
+      auditId: parts.last,
+    );
+    _entries[e._key] = e;
+    _stored.add(e._key);
   }
 
   // Un appareil qui ne peut plus mémoriser ne doit pas empêcher d'émettre un
-  // document : la file reste valable jusqu'à la fermeture de l'application.
+  // document : la file reste valable jusqu'à la fermeture de l'application, et
+  // [volatileFor] permet d'avertir.
 
   Future<void> _put(DocumentOutboxEntry e) async {
     _entries[e._key] = e;
     notifyListeners();
+    if (await _store(e._key)) await _retryUnsaved();
+  }
+
+  /// Range l'état actuel de l'écriture [key]. Faux si l'appareil refuse.
+  Future<bool> _store(String key) async {
+    final e = _entries[key];
+    if (e == null || e.unreadable) return true;
+    var ok = false;
     try {
-      if (await _prefs.setString('$_prefix${e._key}', jsonEncode(e._toMap()))) {
-        return;
-      }
+      ok =
+          await _prefs?.setString('$_prefix$key', jsonEncode(e._toMap())) ??
+          false;
     } catch (_) {}
-    debugPrint('File des documents : écriture impossible');
+    if (!_entries.containsKey(key)) {
+      // Confirmée ou fermée pendant l'écriture : elle ne doit pas revenir.
+      await _erase(key);
+      return ok;
+    }
+    if (ok) {
+      _stored.add(key);
+      _unsaved.remove(key);
+    } else {
+      _unsaved.add(key);
+      debugPrint('File des documents : écriture impossible');
+    }
+    notifyListeners();
+    return ok;
+  }
+
+  /// Réessaie ce que l'appareil a refusé de garder, jusqu'au premier échec.
+  Future<void> _retryUnsaved() async {
+    for (final key in [..._unsaved]) {
+      if (!await _store(key)) return;
+    }
   }
 
   Future<void> _remove(DocumentOutboxEntry e) async {
     _live.remove(e._key);
     _entries.remove(e._key);
+    _stored.remove(e._key);
+    _unsaved.remove(e._key);
     notifyListeners();
+    await _erase(e._key);
+  }
+
+  Future<void> _erase(String key) async {
+    final prefs = _prefs;
+    if (prefs == null) return;
     try {
-      if (await _prefs.remove('$_prefix${e._key}')) return;
+      if (await prefs.remove('$_prefix$key')) return;
     } catch (_) {}
     debugPrint('File des documents : effacement impossible');
   }

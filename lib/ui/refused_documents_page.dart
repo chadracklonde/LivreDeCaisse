@@ -27,21 +27,22 @@ import 'pdf_preview_pane.dart';
 import 'team_page.dart' show PickDate;
 
 const _msgPdfFailed = "Le PDF n'a pas pu être préparé. Réessayez.";
-const _msgKept =
-    "Ce document n'est pas sur le serveur. Cette copie reste sur cet appareil "
-    "jusqu'à ce que vous la fermiez.";
+const _msgKept = "Ce document n'est pas sur le serveur.";
 const _msgKeptChange =
     "Cette modification n'est pas sur le serveur. Le document y est peut-être "
     'resté dans sa version précédente : cherchez-le dans la liste avant de le '
-    "recopier. Cette copie reste sur cet appareil jusqu'à ce que vous la "
-    'fermiez.';
+    'recopier.';
 const _msgKeptStatus =
     "Ce changement n'est pas sur le serveur. Si le document est dans la liste, "
-    "refaites-y l'action. Cette copie reste sur cet appareil jusqu'à ce que "
-    'vous la fermiez.';
+    "refaites-y l'action.";
+const _msgStays =
+    "Cette copie reste sur cet appareil jusqu'à ce que vous la fermiez.";
+const _msgNotKept =
+    "Cette copie n'est pas gardée sur l'appareil : exportez le PDF avant de "
+    "fermer l'application.";
 const _msgWaiting =
-    "Le serveur n'a pas encore répondu. Le document reste gardé sur cet "
-    "appareil ; il n'est ni confirmé ni refusé. Ne le refaites pas.";
+    "Le serveur n'a pas encore répondu : le document n'est ni confirmé ni "
+    'refusé. Ne le refaites pas.';
 const _msgToVerify =
     "Le document a changé depuis sur le serveur, et rien ne dit si cette "
     'modification y est passée. Comparez avec le document de la liste, puis '
@@ -49,6 +50,14 @@ const _msgToVerify =
 const _msgUnreadable =
     'La copie gardée sur cet appareil est illisible : son contenu ne peut pas '
     'être affiché.';
+const _msgDamaged =
+    'La copie de ce document est abîmée, ou écrite par une autre version de '
+    "l'application. Elle reste telle quelle sur cet appareil. Cherchez le "
+    'document dans la liste, et ne la fermez que si vous n\'en avez plus '
+    'besoin.';
+const _msgCopyQueued =
+    "Une copie est en file d'envoi sous un nouveau numéro. Attendez qu'elle "
+    'soit enregistrée avant de fermer ce document refusé.';
 const _msgCopied =
     'Une copie a été enregistrée sous un nouveau numéro. Vous pouvez fermer ce '
     'document refusé.';
@@ -85,9 +94,14 @@ String _date(int ms) => formatDay(dateFromMs(ms)!);
 String _client(Document d) =>
     d.clientName.isEmpty ? 'Sans client' : d.clientName;
 
-/// Bandeau de la coquille : « N documents ont été refusés », ou « N documents
-/// en attente de confirmation » s'il ne reste que des écritures sans réponse
-/// qu'aucun envoi en cours ne suit. Un appui ouvre la liste.
+/// « Refusé avec la facture n° … » : une transformation refusée laisse deux
+/// écritures pour une seule action.
+String? _sentWithLabel(DocumentOutboxEntry e) => e.sentWith == null
+    ? null
+    : '${e.refusedReason == null ? 'Envoyé' : 'Refusé'} avec la ${e.sentWith}';
+
+/// Bandeau de la coquille : documents refusés, copies illisibles, et écritures
+/// sans réponse qu'aucun envoi en cours ne suit. Un appui ouvre la liste.
 class RefusedDocumentsBanner extends StatelessWidget {
   const RefusedDocumentsBanner({
     required this.outbox,
@@ -106,52 +120,135 @@ class RefusedDocumentsBanner extends StatelessWidget {
     listenable: outbox,
     builder: (context, _) {
       final refused = outbox.refusedFor(uid, workspaceId: workspaceId).length;
+      final damaged = outbox
+          .unreadableFor(uid, workspaceId: workspaceId)
+          .length;
       final stalled = outbox.stalledFor(uid, workspaceId: workspaceId).length;
-      if (refused + stalled == 0) return const SizedBox.shrink();
+      if (refused + damaged + stalled == 0) return const SizedBox.shrink();
       final colors = Theme.of(context).colorScheme;
-      final (bg, fg) = refused > 0
-          ? (colors.errorContainer, colors.onErrorContainer)
-          : (colors.surfaceContainerHighest, colors.onSurfaceVariant);
-      return Material(
+      final alarm = refused + damaged > 0;
+      return _Banner(
         key: const Key('refused-documents-banner'),
-        color: bg,
-        child: Semantics(
-          button: true,
-          liveRegion: true,
-          child: InkWell(
-            onTap: onOpen,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
+        icon: alarm ? Icons.error_outline : Icons.schedule,
+        background: alarm
+            ? colors.errorContainer
+            : colors.surfaceContainerHighest,
+        foreground: alarm ? colors.onErrorContainer : colors.onSurfaceVariant,
+        text: _bannerText(refused, damaged, stalled),
+        onOpen: onOpen,
+      );
+    },
+  );
+}
+
+String _bannerText(int refused, int damaged, int stalled) {
+  String documents(int n) => '$n document${n == 1 ? '' : 's'}';
+  final illegible = 'illisible${damaged == 1 ? '' : 's'}';
+  if (refused == 0 && damaged > 0 && stalled == 0) {
+    return '${documents(damaged)} $illegible sur cet appareil';
+  }
+  return [
+    if (refused > 0)
+      refused == 1
+          ? '1 document a été refusé'
+          : '$refused documents ont été refusés',
+    if (damaged > 0)
+      '${refused > 0 ? '$damaged' : documents(damaged)} $illegible',
+    if (stalled > 0)
+      '${refused + damaged > 0 ? '$stalled' : documents(stalled)} '
+          'en attente de confirmation',
+  ].join(', ');
+}
+
+/// Avertit que des documents seraient perdus si l'application se fermait :
+/// l'appareil n'a pas pu en garder la copie. Un appui ouvre la liste, d'où
+/// leur PDF s'exporte.
+class VolatileDocumentsBanner extends StatelessWidget {
+  const VolatileDocumentsBanner({
+    required this.outbox,
+    required this.uid,
+    required this.workspaceId,
+    required this.onOpen,
+    super.key,
+  });
+
+  final DocumentOutbox outbox;
+  final String uid, workspaceId;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: outbox,
+    builder: (context, _) {
+      final all = outbox.volatileFor(uid, workspaceId: workspaceId);
+      if (all.isEmpty) return const SizedBox.shrink();
+      final colors = Theme.of(context).colorScheme;
+      // Un refus ne partira plus : attendre l'envoi ne sauve rien.
+      final waiting = all.any((e) => e.refusedReason == null);
+      return _Banner(
+        key: const Key('volatile-documents-banner'),
+        icon: Icons.warning_amber,
+        background: colors.errorContainer,
+        foreground: colors.onErrorContainer,
+        text: switch ((all.length, waiting)) {
+          (1, true) => msgDocumentNotKept,
+          (1, false) =>
+            "Ce document refusé n'est pas gardé sur l'appareil : exportez son "
+                "PDF avant de fermer l'application.",
+          (final n, true) =>
+            "$n documents ne sont pas gardés sur l'appareil : ne fermez pas "
+                "l'application avant l'envoi, ou exportez leur PDF.",
+          (final n, false) =>
+            "$n documents refusés ne sont pas gardés sur l'appareil : exportez "
+                "leur PDF avant de fermer l'application.",
+        },
+        onOpen: onOpen,
+      );
+    },
+  );
+}
+
+class _Banner extends StatelessWidget {
+  const _Banner({
+    required this.icon,
+    required this.background,
+    required this.foreground,
+    required this.text,
+    required this.onOpen,
+    super.key,
+  });
+
+  final IconData icon;
+  final Color background, foreground;
+  final String text;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: background,
+    child: Semantics(
+      button: true,
+      liveRegion: true,
+      child: InkWell(
+        onTap: onOpen,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                Icon(icon, color: foreground),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(text, style: TextStyle(color: foreground)),
                 ),
-                child: Row(
-                  children: [
-                    Icon(
-                      refused > 0 ? Icons.error_outline : Icons.schedule,
-                      color: fg,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(switch ((refused, stalled)) {
-                        (0, 1) => '1 document en attente de confirmation',
-                        (0, final n) =>
-                          '$n documents en attente de confirmation',
-                        (1, _) => '1 document a été refusé',
-                        (final n, _) => '$n documents ont été refusés',
-                      }, style: TextStyle(color: fg)),
-                    ),
-                    Icon(Icons.chevron_right, color: fg),
-                  ],
-                ),
-              ),
+                Icon(Icons.chevron_right, color: foreground),
+              ],
             ),
           ),
         ),
-      );
-    },
+      ),
+    ),
   );
 }
 
@@ -203,6 +300,7 @@ class RefusedDocumentsPage extends StatelessWidget {
     builder: (context, _) {
       final uid = member.value.uid;
       final refused = outbox.refusedFor(uid, workspaceId: workspaceId);
+      final damaged = outbox.unreadableFor(uid, workspaceId: workspaceId);
       final pending = outbox.pendingFor(uid, workspaceId: workspaceId);
       final text = Theme.of(context).textTheme;
       return Scaffold(
@@ -211,7 +309,7 @@ class RefusedDocumentsPage extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              if (refused.isEmpty)
+              if (refused.isEmpty && damaged.isEmpty)
                 const Padding(
                   padding: EdgeInsets.all(24),
                   child: Text(
@@ -220,6 +318,7 @@ class RefusedDocumentsPage extends StatelessWidget {
                   ),
                 ),
               for (final e in refused) _card(context, e),
+              for (final e in damaged) _card(context, e),
               if (pending.isNotEmpty) ...[
                 const SizedBox(height: 16),
                 Semantics(
@@ -266,13 +365,24 @@ class RefusedDocumentsPage extends StatelessWidget {
                           '${_date(d.dateMs)}',
                         ),
                       ],
-                      Text(_actionLabel(e), style: theme.textTheme.bodySmall),
+                      if (e.unreadable)
+                        Text(
+                          'Référence : ${e.docId}',
+                          style: theme.textTheme.bodySmall,
+                        )
+                      else
+                        Text(_actionLabel(e), style: theme.textTheme.bodySmall),
+                      if (_sentWithLabel(e) case final with_?) Text(with_),
                       const SizedBox(height: 4),
                       Text(
                         e.refusedReason ??
-                            (e.toVerify ? _msgToVerify : _msgWaiting),
+                            (e.unreadable
+                                ? _msgDamaged
+                                : e.toVerify
+                                ? _msgToVerify
+                                : _msgWaiting),
                         style: TextStyle(
-                          color: e.refusedReason == null
+                          color: e.refusedReason == null && !e.unreadable
                               ? null
                               : theme.colorScheme.error,
                         ),
@@ -317,7 +427,11 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
     directory: _page.directory,
     workspaceId: _page.workspaceId,
   );
-  bool _pdfBusy = false, _copied = false, _gone = false, _closing = false;
+  bool _pdfBusy = false, _gone = false, _closing = false;
+
+  /// Ce qu'est devenue la dernière copie demandée ; `null` sans copie.
+  String? _copyNote;
+  int _copies = 0;
 
   @override
   void initState() {
@@ -346,12 +460,11 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
   /// Une attente peut être confirmée ou refusée pendant l'affichage.
   void _refresh() {
     if (!mounted || _closing) return;
-    final uid = _entry.byUid, ws = _page.workspaceId;
     DocumentOutboxEntry? now;
-    for (final e in [
-      ..._page.outbox.refusedFor(uid, workspaceId: ws),
-      ..._page.outbox.pendingFor(uid, workspaceId: ws),
-    ]) {
+    for (final e in _page.outbox.entriesFor(
+      _entry.byUid,
+      workspaceId: _page.workspaceId,
+    )) {
       if (e.docId == _entry.docId && e.auditId == _entry.auditId) now = e;
     }
     setState(() {
@@ -408,7 +521,7 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
   /// depuis : le formulaire en propose un et le contrôle à l'enregistrement.
   Future<void> _copy(Document d) async {
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
-    final id = await showDocumentForm(
+    await showDocumentForm(
       context,
       type: d.type,
       template: duplicateOf(
@@ -424,8 +537,26 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
       pickDate: _page.pickDate,
       previewBuilder: _page.previewBuilder,
       now: _page.now,
+      onWritten: _followCopy,
     );
-    if (id != null && mounted) setState(() => _copied = true);
+  }
+
+  /// La copie n'est « enregistrée » qu'à la réponse du serveur : fermer le
+  /// refus plus tôt perdrait peut-être les deux.
+  void _followCopy(Future<String> written) {
+    final copy = ++_copies;
+    void say(String text) {
+      if (mounted && copy == _copies) setState(() => _copyNote = text);
+    }
+
+    say(_msgCopyQueued);
+    unawaited(
+      written.then<void>(
+        (_) => say(_msgCopied),
+        onError: (Object e) =>
+            say("La copie n'a pas été enregistrée. ${documentErrorMessage(e)}"),
+      ),
+    );
   }
 
   Future<void> _close() async {
@@ -436,8 +567,11 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
         title: const Text('Fermer ce document ?'),
         content: Text(
           'La copie de « ${_title(_entry)} » gardée sur cet appareil sera '
-          'effacée définitivement. Exportez le PDF ou recopiez le document '
-          "d'abord si vous en avez encore besoin.",
+          'effacée définitivement. '
+          '${_entry.unreadable ? 'Une autre version de l\'application '
+                    'aurait peut-être pu la lire.' : 'Exportez le PDF ou '
+                    'recopiez le document d\'abord si vous en avez encore '
+                    'besoin.'}',
         ),
         actions: [
           TextButton(
@@ -530,11 +664,26 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
     );
   }
 
+  /// Pourquoi le PDF n'est qu'un brouillon.
+  String _draftReason(DocumentOutboxEntry e) {
+    if (_gone) {
+      return 'pour le document officiel, ouvrez-le depuis la liste.';
+    }
+    if (e.toVerify) return 'on ne sait pas si cette version est enregistrée.';
+    if (e.refusedReason == null) {
+      return "le serveur n'a pas encore confirmé ce document.";
+    }
+    return e.action == DocumentOutboxEntry.create
+        ? "ce document n'est pas enregistré."
+        : "cette version n'est pas enregistrée.";
+  }
+
   List<Widget> _info(BuildContext context, Document? d) {
     final e = _entry;
     final theme = Theme.of(context);
     final reason = e.refusedReason;
-    final closable = !_gone && (reason != null || e.toVerify);
+    final closable = !_gone && (reason != null || e.toVerify || e.unreadable);
+    final stays = _page.outbox.isKept(e) ? _msgStays : _msgNotKept;
     // Refaire un simple changement de statut par une copie créerait un second
     // document : seul un contenu perdu se recopie.
     final hasContent =
@@ -605,23 +754,36 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
     return [
       Text(_title(e), style: theme.textTheme.headlineSmall),
       const SizedBox(height: 4),
-      Text('${_actionLabel(e)}. ${_sentLabel(e)}.'),
+      Text(
+        e.unreadable
+            ? 'Référence : ${e.docId}'
+            : '${_actionLabel(e)}. ${_sentLabel(e)}.',
+      ),
+      if (_sentWithLabel(e) case final with_?) Text(with_),
       const SizedBox(height: 12),
       if (_gone)
         note('refused-gone', 'Le serveur a confirmé ce document.')
+      else if (e.unreadable)
+        note('refused-unreadable', _msgDamaged, warning: true)
       else if (reason != null) ...[
         note('refused-reason', reason, warning: true),
-        note('refused-kept', switch (e.action) {
-          DocumentOutboxEntry.create => _msgKept,
-          DocumentOutboxEntry.update => _msgKeptChange,
-          _ => _msgKeptStatus,
-        }),
+        note(
+          'refused-kept',
+          '${switch (e.action) {
+            DocumentOutboxEntry.create => _msgKept,
+            DocumentOutboxEntry.update => _msgKeptChange,
+            _ => _msgKeptStatus,
+          }} $stays',
+        ),
       ] else
-        note('refused-waiting', e.toVerify ? _msgToVerify : _msgWaiting),
-      if (_copied) note('refused-copied', _msgCopied),
-      if (d == null)
-        note('refused-unreadable', _msgUnreadable, warning: true)
-      else ...[
+        note(
+          'refused-waiting',
+          '${e.toVerify ? _msgToVerify : _msgWaiting} $stays',
+        ),
+      if (_copyNote case final text?) note('refused-copied', text),
+      if (d == null && !e.unreadable)
+        note('refused-unreadable', _msgUnreadable, warning: true),
+      if (d != null) ...[
         fact('Client', _client(d)),
         fact('Date', _date(d.dateMs)),
         if (d.validUntilMs case final until?)
@@ -675,9 +837,9 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
           child: Text('PDF', style: theme.textTheme.titleMedium),
         ),
         const SizedBox(height: 4),
-        const Text(
-          'Il porte la mention « BROUILLON » : ce document n\'est pas '
-          'enregistré.',
+        Text(
+          'Il porte la mention « BROUILLON » : ${_draftReason(e)}',
+          key: const Key('refused-pdf-note'),
         ),
         const SizedBox(height: 8),
         Wrap(

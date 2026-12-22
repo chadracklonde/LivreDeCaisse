@@ -17,6 +17,7 @@ import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 
 import '../domain/doc_fixtures.dart';
+import '../helpers/flaky_prefs.dart';
 import '../helpers/gated_firestore.dart';
 import '../helpers/scripted_firestore.dart';
 
@@ -275,6 +276,75 @@ void main() {
       }, signedIn: () => here);
       expect(refused(box), isEmpty);
       expect(ids(pending(await restart())), ['a']);
+    });
+
+    test(
+      'écriture normale : jamais dite « non gardée », même un instant',
+      () async {
+        final box = DocumentOutbox(FlakyPrefs());
+        final seen = <int>{};
+        box.addListener(
+          () => seen.add(box.volatileFor('fin', workspaceId: _ws).length),
+        );
+        await box.add(_entry('a'));
+        await box.refuse('a', 'non');
+        expect(seen, {0});
+      },
+    );
+
+    test('raison du refus non rangée : la copie, elle, est gardée', () async {
+      final flaky = FlakyPrefs();
+      final box = DocumentOutbox(flaky);
+      await box.add(_entry('a'));
+      flaky.refuses = true;
+      await box.refuse('a', 'non');
+      expect(box.volatileFor('fin', workspaceId: _ws), isEmpty);
+      expect(ids(refused(box)), ['a']);
+      await flaky.reload();
+      // Perdue au redémarrage, la réponse sera redemandée au serveur.
+      expect(ids(pending(DocumentOutbox(flaky))), ['a']);
+
+      // Rangée à la prochaine vérification, dès que l'appareil l'accepte.
+      flaky.refuses = false;
+      await judge(box, (_) => fail('rien à juger'));
+      expect(ids(refused(DocumentOutbox(flaky))), ['a']);
+    });
+
+    test('confirmée pendant une panne : ne revient pas ensuite', () async {
+      final flaky = FlakyPrefs()..refuses = true;
+      final box = DocumentOutbox(flaky);
+      await box.add(_entry('a'));
+      expect(box.keeps('a'), isFalse);
+      await box.acknowledge('a');
+      expect(box.keeps('a'), isTrue);
+      flaky.refuses = false;
+      await box.add(_entry('b'));
+      expect(flaky.device.keys, ['docOutbox.w1.fin.b.a1']);
+    });
+
+    test('keptCount : chaque document une fois, sans les non gardés', () async {
+      final flaky = FlakyPrefs()
+        ..device['docOutbox.$_ws.fin.x.a1'] = '{'
+        ..device['docOutbox.$_ws.dir.y.a1'] = '{';
+      await flaky.reload();
+      final box = DocumentOutbox(flaky);
+      await box.add(_entry('a'));
+      await box.add(_entry('a', action: 'update', rev: 2, audit: 'a2'));
+      flaky.throws = true;
+      await box.add(_entry('b'));
+      expect(box.keptCount('fin', workspaceId: _ws), 2);
+      expect(box.keptCount('dir', workspaceId: _ws), 1);
+      expect(box.keptCount('cai', workspaceId: _ws), 0);
+    });
+
+    test('contenu d\'un autre sous une clé : illisible, pas mélangé', () async {
+      await DocumentOutbox(prefs).add(_entry('a'));
+      final raw = prefs.getString('docOutbox.w1.fin.a.a1')!;
+      await prefs.setString('docOutbox.w1.dir.a.a1', raw);
+      final box = await restart();
+      expect(ids(pending(box)), ['a']);
+      expect(ids(box.unreadableFor('dir', workspaceId: _ws)), ['a']);
+      expect(pending(box, 'dir'), isEmpty);
     });
 
     test('watchRefusedCount suit les refus de la personne', () async {

@@ -132,10 +132,10 @@ class _HomeShellState extends State<HomeShell> {
   /// Vérification demandée pendant une autre, à refaire une fois après elle.
   bool _reconcileAgain = false;
 
-  DocumentOutbox? get _docOutbox => widget.cash.documents.outbox;
+  DocumentOutbox get _docOutbox => widget.cash.documents.outbox;
 
-  /// Documents refusés, pour le badge de l'onglet.
-  late final Stream<int>? _refusedDocuments = _docOutbox?.watchRefusedCount(
+  /// Documents refusés ou illisibles, pour le badge de l'onglet.
+  late final Stream<int> _refusedDocuments = _docOutbox.watchRefusedCount(
     widget.me.uid,
     workspaceId: widget.workspaceId,
   );
@@ -162,7 +162,7 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _reconcileDocuments() async {
     final uid = widget.me.uid;
-    await _docOutbox?.reconcile(
+    await _docOutbox.reconcile(
       uid: uid,
       stillSignedIn: () => mounted && widget.me.uid == uid,
       workspaceId: widget.workspaceId,
@@ -280,13 +280,13 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  void _openRefusedDocuments(DocumentOutbox outbox) {
+  void _openRefusedDocuments() {
     if (!(_route?.isCurrent ?? true)) return;
     unawaited(
       _navigator.push(
         MaterialPageRoute<void>(
           builder: (_) => RefusedDocumentsPage(
-            outbox: outbox,
+            outbox: _docOutbox,
             member: _me,
             workspaceId: widget.workspaceId,
             documents: widget.cash.documents,
@@ -312,8 +312,9 @@ class _HomeShellState extends State<HomeShell> {
               isLabelVisible: n > 0,
               label: Text(
                 '$n',
-                semanticsLabel:
-                    '$n ${n == 1 ? 'document refusé' : 'documents refusés'}',
+                semanticsLabel: n == 1
+                    ? '1 document refusé ou illisible'
+                    : '$n documents refusés ou illisibles',
               ),
               child: Icon(icon),
             );
@@ -333,10 +334,20 @@ class _HomeShellState extends State<HomeShell> {
         widget.waitForPendingWrites,
       );
       if (!mounted) return;
-      if (atRisk) {
+      final uid = widget.me.uid, ws = widget.workspaceId;
+      final lost = _docOutbox.volatileFor(uid, workspaceId: ws).length;
+      final kept = _docOutbox
+          .pendingFor(uid, workspaceId: ws)
+          .where(_docOutbox.isKept)
+          .length;
+      if (atRisk || lost > 0) {
         final leave = await showDialog<bool>(
           context: context,
-          builder: (_) => const _SignOutDialog(),
+          builder: (_) => _SignOutDialog(
+            unsent: atRisk,
+            keptDocuments: kept,
+            lostDocuments: lost,
+          ),
         );
         if (leave != true || !mounted) return;
       }
@@ -456,13 +467,18 @@ class _HomeShellState extends State<HomeShell> {
                   uid: widget.me.uid,
                   onOpen: () => _openRefused(outbox),
                 ),
-              if (_docOutbox case final outbox?)
-                RefusedDocumentsBanner(
-                  outbox: outbox,
-                  uid: widget.me.uid,
-                  workspaceId: widget.workspaceId,
-                  onOpen: () => _openRefusedDocuments(outbox),
-                ),
+              VolatileDocumentsBanner(
+                outbox: _docOutbox,
+                uid: widget.me.uid,
+                workspaceId: widget.workspaceId,
+                onOpen: _openRefusedDocuments,
+              ),
+              RefusedDocumentsBanner(
+                outbox: _docOutbox,
+                uid: widget.me.uid,
+                workspaceId: widget.workspaceId,
+                onOpen: _openRefusedDocuments,
+              ),
               Expanded(
                 child: wide
                     ? Row(
@@ -518,7 +534,44 @@ class _HomeShellState extends State<HomeShell> {
 }
 
 class _SignOutDialog extends StatelessWidget {
-  const _SignOutDialog();
+  const _SignOutDialog({
+    required this.unsent,
+    required this.keptDocuments,
+    required this.lostDocuments,
+  });
+
+  /// Des écritures peuvent n'être encore que sur cet appareil.
+  final bool unsent;
+
+  /// Documents sans réponse du serveur dont la copie survit à la déconnexion.
+  final int keptDocuments;
+
+  /// Documents dont l'appareil n'a pas pu garder de copie.
+  final int lostDocuments;
+
+  String get _text => [
+    if (unsent)
+      keptDocuments + lostDocuments == 0
+          ? "Des opérations n'ont pas encore été envoyées. Si vous vous "
+                'déconnectez maintenant, elles seront perdues définitivement.'
+          : "Des écritures n'ont pas encore été envoyées. Si vous vous "
+                'déconnectez maintenant, les opérations non envoyées seront '
+                'perdues définitivement.',
+    if (keptDocuments == 1)
+      '1 document sans réponse du serveur risque de ne pas partir, mais sa '
+          'copie reste sur cet appareil : vous la retrouverez à votre '
+          'prochaine connexion.',
+    if (keptDocuments > 1)
+      '$keptDocuments documents sans réponse du serveur risquent de ne pas '
+          'partir, mais leur copie reste sur cet appareil : vous la '
+          'retrouverez à votre prochaine connexion.',
+    if (lostDocuments == 1)
+      "1 document n'est pas gardé sur l'appareil et sera perdu : exportez "
+          "son PDF avant de vous déconnecter.",
+    if (lostDocuments > 1)
+      "$lostDocuments documents ne sont pas gardés sur l'appareil et seront "
+          'perdus : exportez leur PDF avant de vous déconnecter.',
+  ].join('\n\n');
 
   @override
   Widget build(BuildContext context) {
@@ -528,10 +581,7 @@ class _SignOutDialog extends StatelessWidget {
     return AlertDialog(
       scrollable: true,
       title: const Text('Se déconnecter ?'),
-      content: const Text(
-        "Des opérations n'ont pas encore été envoyées. Si vous vous "
-        'déconnectez maintenant, elles seront perdues définitivement.',
-      ),
+      content: Text(_text),
       actions: [
         TextButton(
           style: style,

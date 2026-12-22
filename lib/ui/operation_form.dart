@@ -231,7 +231,11 @@ void reportOperationFailure(
 /// nommée : l'opération peut tomber hors du mois affiché, et une saisie qui
 /// semble perdue serait refaite. Passe devant un échec resté affiché, qui
 /// revient ensuite. Ne vide pas la file : les messages d'autres écrans restent.
-void showOperationConfirmation(ScaffoldMessengerState? messenger, String text) {
+void showOperationConfirmation(
+  ScaffoldMessengerState? messenger,
+  String text, {
+  Duration duration = const Duration(seconds: 3),
+}) {
   if (messenger == null || !messenger.mounted) return;
   final bars = _bars[messenger] ??= _Bars();
   final epoch = bars.epoch;
@@ -245,7 +249,7 @@ void showOperationConfirmation(ScaffoldMessengerState? messenger, String text) {
       content: Text(text),
       behavior: SnackBarBehavior.floating,
       margin: _aboveButtons,
-      duration: const Duration(seconds: 3),
+      duration: duration,
     ),
   );
   unawaited(

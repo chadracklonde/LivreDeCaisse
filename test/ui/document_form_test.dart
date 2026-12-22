@@ -9,6 +9,7 @@ import 'package:pdf/pdf.dart';
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
+import 'package:livre_de_caisse/data/document_outbox.dart';
 import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
@@ -22,6 +23,7 @@ import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/document_form.dart';
 import 'package:livre_de_caisse/ui/team_page.dart' show PickDate;
 
+import '../helpers/flaky_prefs.dart';
 import '../domain/doc_fixtures.dart';
 
 const _ws = 'w1';
@@ -137,7 +139,13 @@ void main() {
   setUp(() {
     db = FakeFirebaseFirestore();
     directory = _CountingDirectory(db);
-    docs = DocumentRepository(db, AuditLog(db), directory, now: () => _noon);
+    docs = DocumentRepository(
+      db,
+      AuditLog(db),
+      directory,
+      now: () => _noon,
+      outbox: DocumentOutbox(FlakyPrefs()),
+    );
     orgs = OrganizationRepository(db);
     builds = [];
     result = null;

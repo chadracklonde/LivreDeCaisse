@@ -23,8 +23,7 @@ import 'connection_banner.dart';
 import 'documents_page.dart';
 import 'document_form.dart';
 import 'offline_notice.dart';
-import 'operation_form.dart'
-    show reportOperationFailure, showOperationConfirmation;
+import 'operation_form.dart' show reportOperationFailure;
 import 'pdf_export.dart';
 import 'pdf_preview_pane.dart';
 import 'team_page.dart' show PickDate;
@@ -153,7 +152,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   void initState() {
     super.initState();
     widget.member.addListener(_onMember);
-    widget.documents.outbox?.addListener(_onInputs);
+    widget.documents.outbox.addListener(_onInputs);
     // Le document lui-même est suivi seul : il reste vivant même s'il sort de
     // la fenêtre de la liste. La liste ne sert qu'à repérer les doublons.
     _oneSub = widget.documents
@@ -172,11 +171,9 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   }
 
   /// Absent du serveur parce qu'il l'a refusé : l'auteur en garde la copie.
-  bool get _refusedHere =>
-      widget.documents.outbox
-          ?.refusedFor(_me.uid, workspaceId: widget.workspaceId)
-          .any((e) => e.docId == _doc.id) ??
-      false;
+  bool get _refusedHere => widget.documents.outbox
+      .refusedFor(_me.uid, workspaceId: widget.workspaceId)
+      .any((e) => e.docId == _doc.id);
 
   void _onOne(Loaded<Document?> l) {
     if (!mounted) return;
@@ -196,7 +193,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   @override
   void dispose() {
     widget.member.removeListener(_onMember);
-    widget.documents.outbox?.removeListener(_onInputs);
+    widget.documents.outbox.removeListener(_onInputs);
     unawaited(_sub?.cancel());
     unawaited(_oneSub?.cancel());
     _source
@@ -360,8 +357,10 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         onSent: onSent,
       ),
     );
-    showOperationConfirmation(
+    confirmDocument(
       messenger,
+      widget.documents,
+      d.id,
       '${documentTitle(d)} marqué${_feminine(d.type) ? 'e' : ''} '
       '${next.labelFor(d.type).toLowerCase()}.',
     );
@@ -413,8 +412,10 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         (onSent) =>
             widget.documents.cancel(widget.workspaceId, _me, d, onSent: onSent),
       );
-      showOperationConfirmation(
+      confirmDocument(
         messenger,
+        widget.documents,
+        d.id,
         '${documentTitle(d)} annulé${fem ? 'e' : ''}.',
       );
       reportOperationFailure(
@@ -474,8 +475,10 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
           ),
         );
         final source = _theLabel(d.type);
-        showOperationConfirmation(
+        confirmDocument(
           messenger,
+          widget.documents,
+          newId,
           '${target.label} créé${_feminine(target) ? 'e' : ''} à partir '
           '${d.type == DocType.quote ? 'du devis' : 'de la facture pro forma'} '
           'n° ${d.number}. $source est marqué${_feminine(d.type) ? 'e' : ''} '

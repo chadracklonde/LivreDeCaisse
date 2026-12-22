@@ -114,8 +114,9 @@ class DocumentRepository {
     this._directory, {
     PendingWrites? pending,
     DateTime Function()? now,
-    this.outbox,
-  }) : _pending = pending ?? PendingWrites(),
+    DocumentOutbox? outbox,
+  }) : outbox = outbox ?? DocumentOutbox(null),
+       _pending = pending ?? PendingWrites(),
        _now = now ?? DateTime.now;
 
   final FirebaseFirestore _db;
@@ -124,8 +125,9 @@ class DocumentRepository {
   final PendingWrites _pending;
   final DateTime Function() _now;
 
-  /// File durable des écritures ; `null` si l'appareil ne mémorise rien.
-  final DocumentOutbox? outbox;
+  /// File durable des écritures. Si l'appareil n'a pas de mémoire, elle ne
+  /// dure que jusqu'à la fermeture de l'application, et le dit.
+  final DocumentOutbox outbox;
 
   /// Attentes maximales : serveur, cache de l'appareil, numéro de départ, et
   /// client à retrouver ou créer.
@@ -610,6 +612,7 @@ class DocumentRepository {
           detail:
               'Statut : ${DocStatus.accepted.labelFor(source.type)} '
               '(transformation : ${_label(d)})',
+          sentWith: '${d.type.label.toLowerCase()} n° ${d.number}',
         ),
       );
     }
@@ -704,11 +707,8 @@ class DocumentRepository {
     void Function()? onSent, [
     void Function()? onCreated,
   ]) async {
-    final outbox = this.outbox;
-    if (outbox != null) {
-      for (final e in entries) {
-        await outbox.add(e);
-      }
+    for (final e in entries) {
+      await outbox.add(e);
     }
     try {
       await commitQueued(
@@ -724,18 +724,18 @@ class DocumentRepository {
       );
     } on OperationUnconfirmedException {
       for (final e in entries) {
-        outbox?.release(e.docId, auditId: e.auditId);
+        outbox.release(e.docId, auditId: e.auditId);
       }
       rethrow;
     } catch (error) {
       final reason = documentErrorMessage(error);
       for (final e in entries) {
-        await outbox?.refuse(e.docId, reason, auditId: e.auditId);
+        await outbox.refuse(e.docId, reason, auditId: e.auditId);
       }
       rethrow;
     }
     for (final e in entries) {
-      await outbox?.acknowledge(e.docId, auditId: e.auditId);
+      await outbox.acknowledge(e.docId, auditId: e.auditId);
     }
   }
 
@@ -746,7 +746,9 @@ class DocumentRepository {
     String kind,
     Map<String, Object?> snapshot, {
     Iterable<String> changed = const [],
+    String? sentWith,
   }) => DocumentOutboxEntry(
+    sentWith: sentWith,
     workspaceId: ws,
     docId: docId,
     byUid: by.uid,
@@ -795,6 +797,7 @@ class DocumentRepository {
     required String kind,
     required AuditAction action,
     required String detail,
+    String? sentWith,
   }) {
     final auditId = _audit.newId(ws);
     final written = {
@@ -815,10 +818,15 @@ class DocumentRepository {
         detail: detail,
       ),
     );
-    return _entry(ws, by, current.id, kind, {
-      ...current.toMap(),
-      ...written,
-    }, changed: changes.keys);
+    return _entry(
+      ws,
+      by,
+      current.id,
+      kind,
+      {...current.toMap(), ...written},
+      changed: changes.keys,
+      sentWith: sentWith,
+    );
   }
 
   // --------------------------------------------------------------- Contrôles

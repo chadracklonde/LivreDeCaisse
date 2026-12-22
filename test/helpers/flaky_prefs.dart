@@ -1,0 +1,42 @@
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Mémoire de l'appareil qui peut refuser d'écrire. Comme la vraie, elle garde
+/// la valeur en mémoire même refusée : seul [device] survit au redémarrage.
+class FlakyPrefs implements SharedPreferences {
+  final Map<String, Object> device = {};
+  late Map<String, Object> _cache = {...device};
+
+  /// Vrai : l'écriture répond « non ».
+  bool refuses = false;
+
+  /// Vrai : l'écriture lève une erreur (quota du navigateur).
+  bool throws = false;
+
+  @override
+  Future<bool> setString(String key, String value) async {
+    _cache[key] = value;
+    if (throws) throw StateError('QuotaExceededError');
+    if (refuses) return false;
+    device[key] = value;
+    return true;
+  }
+
+  @override
+  Future<bool> remove(String key) async {
+    _cache.remove(key);
+    device.remove(key);
+    return true;
+  }
+
+  @override
+  Future<void> reload() async => _cache = {...device};
+
+  @override
+  Set<String> getKeys() => _cache.keys.toSet();
+
+  @override
+  String? getString(String key) => _cache[key] as String?;
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

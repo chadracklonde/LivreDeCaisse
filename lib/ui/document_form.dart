@@ -59,6 +59,30 @@ class _Saved {
   final bool changed;
 }
 
+/// Annonce un document confié à Firestore. Si l'appareil n'en garde pas de
+/// copie ([DocumentOutbox.keeps]), le message le dit et reste plus longtemps :
+/// fermer l'application pourrait le perdre.
+void confirmDocument(
+  ScaffoldMessengerState? messenger,
+  DocumentRepository documents,
+  String? docId,
+  String text,
+) {
+  if (docId == null || documents.outbox.keeps(docId)) {
+    showOperationConfirmation(messenger, text);
+    return;
+  }
+  showOperationConfirmation(
+    messenger,
+    '$text $msgDocumentNotKept',
+    duration: const Duration(seconds: 10),
+  );
+}
+
+const msgDocumentNotKept =
+    "Ce document n'est pas gardé sur l'appareil : ne fermez pas l'application "
+    "avant l'envoi, ou exportez le PDF.";
+
 /// Ouvre le formulaire d'un document : création, ou modification si [editing],
 /// ou création préremplie par [template] (transformation, copie).
 ///
@@ -109,8 +133,10 @@ Future<String?> showDocumentForm(
   if (saved.changed) {
     final feminine = (editing?.type ?? type) != DocType.quote;
     final done = editing == null ? 'enregistré' : 'modifié';
-    showOperationConfirmation(
+    confirmDocument(
       messenger,
+      documents,
+      editing?.id ?? saved.id,
       '${saved.label} $done${feminine ? 'e' : ''}.',
     );
     reportOperationFailure(

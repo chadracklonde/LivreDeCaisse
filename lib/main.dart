@@ -57,7 +57,7 @@ Future<void> main() async {
     documentOutbox = DocumentOutbox(prefs);
   } catch (_) {
     // Appareil sans mémoire durable : la caisse marche, sans suivi des refus
-    // après un redémarrage.
+    // après un redémarrage. Pour les documents, l'écran avertit.
   }
 
   final cash = CashServices.fromFirestore(
