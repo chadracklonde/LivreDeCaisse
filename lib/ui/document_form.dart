@@ -1,13 +1,11 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/directory_repository.dart';
 import '../data/document_repository.dart';
 import '../data/loaded.dart';
-import '../data/operation_repository.dart';
 import '../data/organization_repository.dart';
 import '../domain/article.dart';
 import '../domain/client.dart';
@@ -41,25 +39,6 @@ const _msgNumberFirst = 'Saisissez le premier numéro.';
 const _msgNumber = 'Saisissez le numéro.';
 const _msgNumberPending = 'Le numéro est en cours de proposition.';
 const _msgClientRequired = 'Indiquez le client.';
-
-/// Message français d'un échec d'enregistrement.
-String documentErrorMessage(Object error) {
-  if (error is OperationUnconfirmedException) {
-    return "L'enregistrement n'a pas pu être confirmé. Vérifiez dans la liste "
-        'des documents avant de le refaire.';
-  }
-  if (error is OperationException) return error.messageFr;
-  if (error is FirebaseException) {
-    switch (error.code) {
-      case 'permission-denied':
-        return "Action refusée : vous n'avez pas le droit d'enregistrer ce "
-            'document.';
-      case 'unavailable':
-        return 'Connexion indisponible. Réessayez au retour du réseau.';
-    }
-  }
-  return "Le document n'a pas été enregistré. Réessayez.";
-}
 
 /// Résultat d'un formulaire fermé par l'envoi : la fin de l'écriture (qui, hors
 /// ligne, n'arrive qu'au retour du réseau) et, quand le serveur a déjà

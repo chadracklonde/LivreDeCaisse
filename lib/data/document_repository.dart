@@ -17,6 +17,7 @@ import '../domain/permission.dart';
 import '../domain/role.dart';
 import 'audit_log.dart';
 import 'directory_repository.dart';
+import 'document_outbox.dart';
 import 'loaded.dart';
 import 'operation_repository.dart';
 import 'pending_writes.dart';
@@ -74,6 +75,25 @@ class NumberMissing extends DocumentException {
   const NumberMissing() : super('Saisissez le premier numéro.');
 }
 
+/// Message français d'un échec d'enregistrement.
+String documentErrorMessage(Object error) {
+  if (error is OperationUnconfirmedException) {
+    return "L'enregistrement n'a pas pu être confirmé. Vérifiez dans la liste "
+        'des documents avant de le refaire.';
+  }
+  if (error is OperationException) return error.messageFr;
+  if (error is FirebaseException) {
+    switch (error.code) {
+      case 'permission-denied':
+        return "Action refusée : vous n'avez pas le droit d'enregistrer ce "
+            'document.';
+      case 'unavailable':
+        return 'Connexion indisponible. Réessayez au retour du réseau.';
+    }
+  }
+  return "Le document n'a pas été enregistré. Réessayez.";
+}
+
 /// Factures, factures pro forma et devis (`workspaces/{ws}/documents`).
 ///
 /// Chaque écriture part dans un seul lot avec son entrée d'audit, que le
@@ -83,6 +103,10 @@ class NumberMissing extends DocumentException {
 /// du serveur, donc reste en suspens hors ligne ; `onSent` est appelé dès que
 /// le lot est remis à Firestore, et l'écran n'annonce rien avant. Aucune
 /// lecture préalable ne retient une écriture plus de quelques secondes.
+///
+/// Avant sa remise à Firestore, chaque écriture entre, avec le document
+/// complet, dans la file durable ([DocumentOutbox]) ; elle n'en sort que
+/// confirmée par le serveur.
 class DocumentRepository {
   DocumentRepository(
     this._db,
@@ -90,6 +114,7 @@ class DocumentRepository {
     this._directory, {
     PendingWrites? pending,
     DateTime Function()? now,
+    this.outbox,
   }) : _pending = pending ?? PendingWrites(),
        _now = now ?? DateTime.now;
 
@@ -98,6 +123,9 @@ class DocumentRepository {
   final DirectoryRepository _directory;
   final PendingWrites _pending;
   final DateTime Function() _now;
+
+  /// File durable des écritures ; `null` si l'appareil ne mémorise rien.
+  final DocumentOutbox? outbox;
 
   /// Attentes maximales : serveur, cache de l'appareil, numéro de départ, et
   /// client à retrouver ou créer.
@@ -344,6 +372,7 @@ class DocumentRepository {
       by,
       current,
       changes: changes,
+      kind: DocumentOutboxEntry.update,
       action: AuditAction.documentEdited,
       detail: _editDetail(current, after, changes.keys.toSet()),
       onSent: onSent,
@@ -367,6 +396,7 @@ class DocumentRepository {
         by,
         await _cachedOr(ws, d),
         changes: {'status': s.code},
+        kind: DocumentOutboxEntry.status,
         action: AuditAction.documentEdited,
         detail: 'Statut : ${s.labelFor(d.type)}',
         onSent: onSent,
@@ -390,6 +420,7 @@ class DocumentRepository {
         by,
         current,
         changes: {'status': DocStatus.cancelled.code},
+        kind: DocumentOutboxEntry.cancel,
         action: AuditAction.documentCancelled,
         detail: _summary(current),
         onSent: onSent,
@@ -540,7 +571,7 @@ class DocumentRepository {
     final ref = _documents(ws).doc();
     final auditId = _audit.newId(ws);
     final batch = _db.batch();
-    batch.set(ref, {
+    final data = {
       ...d.toMap(),
       'clientId': clientId,
       'createdByUid': by.uid,
@@ -550,7 +581,8 @@ class DocumentRepository {
       'updatedAt': null,
       'lastAuditId': auditId,
       'rev': 1,
-    });
+    };
+    batch.set(ref, data);
     _audit.addTo(
       batch,
       ws,
@@ -564,41 +596,89 @@ class DocumentRepository {
             '${source == null ? '' : ' (depuis ${_label(source)})'}',
       ),
     );
+    final entries = [_entry(ws, by, ref.id, DocumentOutboxEntry.create, data)];
     if (source != null && source.status != DocStatus.accepted) {
-      _addStep(
-        batch,
-        ws,
-        by,
-        source,
-        changes: {'status': DocStatus.accepted.code},
-        action: AuditAction.documentEdited,
-        detail:
-            'Statut : ${DocStatus.accepted.labelFor(source.type)} '
-            '(transformation : ${_label(d)})',
+      entries.add(
+        _addStep(
+          batch,
+          ws,
+          by,
+          source,
+          changes: {'status': DocStatus.accepted.code},
+          kind: DocumentOutboxEntry.status,
+          action: AuditAction.documentEdited,
+          detail:
+              'Statut : ${DocStatus.accepted.labelFor(source.type)} '
+              '(transformation : ${_label(d)})',
+        ),
       );
     }
-    await commitQueued(
-      null,
-      ref.id,
-      commit: () => _send(
-        batch,
-        onSent,
-        onCreated == null ? null : () => onCreated(ref.id),
-      ),
-      existsOnServer: () => _existsOnServer(ref),
+    await _commitQueued(
+      ws,
+      batch,
+      entries,
+      onSent,
+      onCreated == null ? null : () => onCreated(ref.id),
     );
     return ref.id;
   }
 
-  /// Vrai si le serveur a le document, jamais d'après le cache.
-  static Future<bool> _existsOnServer(
-    DocumentReference<Map<String, dynamic>> ref,
-  ) async {
-    final snap = await ref.get(const GetOptions(source: Source.server));
-    if (snap.metadata.hasPendingWrites) {
-      throw StateError('Document pas encore confirmé : ${ref.id}');
+  /// Ce que le serveur, jamais le cache, sait de l'écriture [e]. Une lecture,
+  /// deux si le document a changé depuis.
+  ///
+  /// Le numéro de révision ne suffit pas : un autre appareil a pu prendre la
+  /// même. L'entrée d'audit du lot, elle, est propre à cette écriture.
+  Future<DocServerState> serverState(String ws, DocumentOutboxEntry e) async {
+    const fromServer = GetOptions(source: Source.server);
+    final Map<String, dynamic>? data;
+    try {
+      final snap = await _documents(ws).doc(e.docId).get(fromServer);
+      // Il porte encore une écriture de cet appareil : il ne prouve rien.
+      if (snap.metadata.hasPendingWrites) return DocServerState.unreadable;
+      data = snap.data();
+    } catch (_) {
+      return DocServerState.unreadable;
     }
-    return snap.exists;
+    if (data == null) return DocServerState.absent;
+    if (e.action == DocumentOutboxEntry.create) {
+      // L'identifiant est tiré au hasard : existant, c'est ce document.
+      return data['createdByUid'] == e.byUid
+          ? DocServerState.present
+          : DocServerState.absent;
+    }
+    if (data['lastAuditId'] == e.auditId) return DocServerState.present;
+    final rev = data['rev'];
+    if (rev is! int) return DocServerState.unreadable;
+    if (rev <= e.rev) return DocServerState.behind;
+    // D'autres révisions ont suivi. Le contenu est là : rien n'est perdu.
+    if (_hasContent(data, e)) return DocServerState.present;
+    try {
+      return await _audit.existsOnServer(ws, e.auditId)
+          ? DocServerState.present
+          : DocServerState.behind;
+    } on FirebaseException catch (error) {
+      // Seul le Directeur lit le journal.
+      return error.code == 'permission-denied'
+          ? DocServerState.unprovable
+          : DocServerState.unreadable;
+    } catch (_) {
+      return DocServerState.unreadable;
+    }
+  }
+
+  /// Vrai si [data] porte tout ce que [e] a changé. Les deux passent par
+  /// [Document] : Firestore ne garantit pas l'ordre des clés.
+  static bool _hasContent(Map<String, dynamic> data, DocumentOutboxEntry e) {
+    final sent = e.document?.toMap();
+    if (sent == null || e.changed.isEmpty) return false;
+    try {
+      final there = Document.fromMap(e.docId, data).toMap();
+      return e.changed.every(
+        (k) => jsonEncode(there[k]) == jsonEncode(sent[k]),
+      );
+    } catch (_) {
+      return false;
+    }
   }
 
   // -------------------------------------------------------------------- Lots
@@ -614,45 +694,116 @@ class DocumentRepository {
     return sent;
   }
 
+  /// Envoie [batch], dont [entries] décrit les écritures (toutes acceptées ou
+  /// toutes refusées), en les gardant dans la file durable jusqu'à la réponse
+  /// du serveur. [commitQueued] distingue un refus d'une réponse perdue.
+  Future<void> _commitQueued(
+    String ws,
+    WriteBatch batch,
+    List<DocumentOutboxEntry> entries,
+    void Function()? onSent, [
+    void Function()? onCreated,
+  ]) async {
+    final outbox = this.outbox;
+    if (outbox != null) {
+      for (final e in entries) {
+        await outbox.add(e);
+      }
+    }
+    try {
+      await commitQueued(
+        null,
+        entries.first.docId,
+        commit: () => _send(batch, onSent, onCreated),
+        existsOnServer: () async =>
+            switch (await serverState(ws, entries.first)) {
+              DocServerState.present => true,
+              DocServerState.absent || DocServerState.behind => false,
+              _ => throw StateError('Écriture invérifiable'),
+            },
+      );
+    } on OperationUnconfirmedException {
+      for (final e in entries) {
+        outbox?.release(e.docId, auditId: e.auditId);
+      }
+      rethrow;
+    } catch (error) {
+      final reason = documentErrorMessage(error);
+      for (final e in entries) {
+        await outbox?.refuse(e.docId, reason, auditId: e.auditId);
+      }
+      rethrow;
+    }
+    for (final e in entries) {
+      await outbox?.acknowledge(e.docId, auditId: e.auditId);
+    }
+  }
+
+  DocumentOutboxEntry _entry(
+    String ws,
+    Member by,
+    String docId,
+    String kind,
+    Map<String, Object?> snapshot, {
+    Iterable<String> changed = const [],
+  }) => DocumentOutboxEntry(
+    workspaceId: ws,
+    docId: docId,
+    byUid: by.uid,
+    byName: by.displayName,
+    action: kind,
+    snapshot: snapshot,
+    label:
+        '${DocType.fromCode(snapshot['type']! as String).label} '
+        '${snapshot['number']}',
+    firedAtMs: _now().millisecondsSinceEpoch,
+    changed: [...changed],
+  );
+
   Future<void> _commitStep(
     String ws,
     Member by,
     Document current, {
     required Map<String, Object?> changes,
+    required String kind,
     required AuditAction action,
     required String detail,
     void Function()? onSent,
   }) {
     final batch = _db.batch();
-    _addStep(
+    final entry = _addStep(
       batch,
       ws,
       by,
       current,
       changes: changes,
+      kind: kind,
       action: action,
       detail: detail,
     );
-    return _send(batch, onSent);
+    return _commitQueued(ws, batch, [entry], onSent);
   }
 
-  /// Ajoute au lot la révision suivante de [current] et son entrée d'audit.
-  void _addStep(
+  /// Ajoute au lot la révision suivante de [current] et son entrée d'audit ;
+  /// renvoie de quoi la mettre en file.
+  DocumentOutboxEntry _addStep(
     WriteBatch batch,
     String ws,
     Member by,
     Document current, {
     required Map<String, Object?> changes,
+    required String kind,
     required AuditAction action,
     required String detail,
   }) {
     final auditId = _audit.newId(ws);
-    batch.update(_documents(ws).doc(current.id), {
+    final written = {
       ...changes,
       'updatedAt': dateToMs(_now()),
       'lastAuditId': auditId,
       'rev': current.rev + 1,
-    });
+    };
+    batch.update(_documents(ws).doc(current.id), written);
     _audit.addTo(
       batch,
       ws,
@@ -664,6 +815,10 @@ class DocumentRepository {
         detail: detail,
       ),
     );
+    return _entry(ws, by, current.id, kind, {
+      ...current.toMap(),
+      ...written,
+    }, changed: changes.keys);
   }
 
   // --------------------------------------------------------------- Contrôles

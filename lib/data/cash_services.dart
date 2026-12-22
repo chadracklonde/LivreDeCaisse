@@ -4,6 +4,7 @@ import 'audit_log.dart';
 import 'book_repository.dart';
 import 'closure_repository.dart';
 import 'directory_repository.dart';
+import 'document_outbox.dart';
 import 'document_repository.dart';
 import 'operation_repository.dart';
 import 'outbox.dart';
@@ -27,7 +28,11 @@ class CashServices {
     this.outbox,
   });
 
-  factory CashServices.fromFirestore(FirebaseFirestore db, {Outbox? outbox}) {
+  factory CashServices.fromFirestore(
+    FirebaseFirestore db, {
+    Outbox? outbox,
+    DocumentOutbox? documentOutbox,
+  }) {
     final audit = AuditLog(db);
     final pending = PendingWrites();
     final operations = OperationRepository(
@@ -50,7 +55,13 @@ class CashServices {
       closures: ClosureRepository(db, audit, pending, outbox),
       rates: RateRepository(db, audit, pending: pending),
       directory: directory,
-      documents: DocumentRepository(db, audit, directory, pending: pending),
+      documents: DocumentRepository(
+        db,
+        audit,
+        directory,
+        pending: pending,
+        outbox: documentOutbox,
+      ),
       audit: audit,
       pendingWrites: pending,
       outbox: outbox,
@@ -67,7 +78,8 @@ class CashServices {
   final AuditLog audit;
   final PendingWrites pendingWrites;
 
-  /// Saisies en attente ou refusées ; `null` si l'appareil ne peut rien
+  /// Saisies en attente ou refusées (celles des documents sont dans
+  /// `documents.outbox`) ; `null` si l'appareil ne peut rien
   /// mémoriser (l'application reste utilisable).
   final Outbox? outbox;
 }

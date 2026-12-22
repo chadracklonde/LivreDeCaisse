@@ -25,14 +25,11 @@ import 'document_form.dart';
 import 'offline_notice.dart';
 import 'operation_form.dart'
     show reportOperationFailure, showOperationConfirmation;
+import 'pdf_export.dart';
 import 'pdf_preview_pane.dart';
 import 'team_page.dart' show PickDate;
 
 const _msgPdfFailed = "Le PDF n'a pas pu être préparé. Réessayez.";
-const _msgIncomplete =
-    "Une partie du profil de la radio ou des réglages n'a pas pu être lue "
-    '(adresse, signataires, cachet, mention de signature…). Le PDF risque '
-    "d'en manquer. Réessayez, ou exportez-le tel quel.";
 const _msgPreviewIncomplete =
     "Aperçu provisoire : une partie du profil ou des réglages n'a pas pu être "
     'lue. Le PDF final peut différer.';
@@ -40,6 +37,9 @@ const _msgNoSeals =
     'Vos droits ne permettent pas de lire le logo, le cachet ni les '
     'signatures : le PDF sera produit sans eux.';
 const _msgGone = "Ce document n'existe plus.";
+const _msgRefusedHere =
+    'Le serveur a refusé ce document. Votre copie complète est dans '
+    "« Documents refusés », accessible depuis le bandeau de l'accueil.";
 const _msgCancelledNote =
     'Ce document est annulé. Il garde son numéro et reste consultable et '
     'exportable en PDF, mais ne peut plus être modifié, transformé ni copié.';
@@ -75,8 +75,6 @@ Future<Future<T>> _handOff<T>(
   await Future.any<void>([sent.future, written]);
   return written;
 }
-
-enum _Export { cancel, anyway, retry }
 
 /// Détail d'un document : aperçu du PDF, puis les actions permises. Tout
 /// membre non révoqué le lit et exporte le PDF ; seuls ceux qui gèrent les
@@ -155,6 +153,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   void initState() {
     super.initState();
     widget.member.addListener(_onMember);
+    widget.documents.outbox?.addListener(_onInputs);
     // Le document lui-même est suivi seul : il reste vivant même s'il sort de
     // la fenêtre de la liste. La liste ne sert qu'à repérer les doublons.
     _oneSub = widget.documents
@@ -171,6 +170,13 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   void _onInputs() {
     if (mounted) setState(() {});
   }
+
+  /// Absent du serveur parce qu'il l'a refusé : l'auteur en garde la copie.
+  bool get _refusedHere =>
+      widget.documents.outbox
+          ?.refusedFor(_me.uid, workspaceId: widget.workspaceId)
+          .any((e) => e.docId == _doc.id) ??
+      false;
 
   void _onOne(Loaded<Document?> l) {
     if (!mounted) return;
@@ -190,6 +196,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   @override
   void dispose() {
     widget.member.removeListener(_onMember);
+    widget.documents.outbox?.removeListener(_onInputs);
     unawaited(_sub?.cancel());
     unawaited(_oneSub?.cancel());
     _source
@@ -248,54 +255,6 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     );
   }
 
-  /// Les données du PDF, ou `null` si l'utilisateur renonce : quand une
-  /// lecture manque, il choisit entre « Réessayer » et « Exporter quand même ».
-  Future<PdfInputs?> _inputsForExport() async {
-    var inputs = await _source.current();
-    while (!inputs.complete) {
-      if (!mounted) return null;
-      final choice = await showDialog<_Export>(
-        context: context,
-        builder: (context) => AlertDialog(
-          key: const Key('pdf-incomplete-dialog'),
-          title: const Text('PDF incomplet'),
-          content: const Text(_msgIncomplete),
-          actions: [
-            TextButton(
-              key: const Key('pdf-incomplete-cancel'),
-              style: _minButton,
-              onPressed: () => Navigator.of(context).pop(_Export.cancel),
-              child: const Text('Annuler'),
-            ),
-            TextButton(
-              key: const Key('pdf-anyway'),
-              style: _minButton,
-              onPressed: () => Navigator.of(context).pop(_Export.anyway),
-              child: const Text('Exporter quand même'),
-            ),
-            FilledButton(
-              key: const Key('pdf-retry'),
-              style: _minButton,
-              onPressed: () => Navigator.of(context).pop(_Export.retry),
-              child: const Text('Réessayer'),
-            ),
-          ],
-        ),
-      );
-      switch (choice) {
-        case _Export.anyway:
-          // Ce que l'on sait à l'instant de la confirmation : le profil a pu
-          // arriver pendant que le dialogue était ouvert.
-          return _source.snapshot;
-        case _Export.retry:
-          inputs = await _source.current(retry: true);
-        case _Export.cancel || null:
-          return null;
-      }
-    }
-    return inputs;
-  }
-
   Future<void> _pdf(
     Future<Object?> Function(Uint8List bytes, String fileName) act,
   ) async {
@@ -303,7 +262,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _pdfBusy = true);
     try {
-      final inputs = await _inputsForExport();
+      final inputs = await pdfInputsForExport(context, _source);
       if (inputs == null) return;
       final d = _doc;
       final bytes = await buildDocumentPdf(
@@ -751,7 +710,12 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       ),
       const SizedBox(height: 12),
       if (_fromCache) const OfflineNotice(),
-      if (_gone) note(const Key('detail-gone-note'), _msgGone, warning: true),
+      if (_gone)
+        note(
+          const Key('detail-gone-note'),
+          _refusedHere ? _msgRefusedHere : _msgGone,
+          warning: true,
+        ),
       if (_cancelled)
         note(const Key('detail-cancelled-note'), _msgCancelledNote),
       if (!inputs.complete)

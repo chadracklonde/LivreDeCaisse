@@ -24,6 +24,18 @@ class AuditLog {
   /// Nouvel identifiant d'entrée (aucune lecture, aucune écriture).
   String newId(String ws) => _col(ws).doc().id;
 
+  /// Vrai si le serveur a l'entrée [id], jamais d'après le cache. Lève une
+  /// erreur s'il ne répond pas, ou refuse la lecture (réservée au Directeur).
+  Future<bool> existsOnServer(String ws, String id) async {
+    final snap = await _col(ws)
+        .doc(id)
+        .get(const GetOptions(source: Source.server));
+    if (snap.metadata.hasPendingWrites) {
+      throw StateError('Entrée pas encore confirmée : $id');
+    }
+    return snap.exists;
+  }
+
   /// Contenu d'une entrée, avec exactement les clés que les règles attendent.
   Map<String, Object?> entryMap({
     required Member by,

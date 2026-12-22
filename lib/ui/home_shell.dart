@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/cash_services.dart';
+import '../data/document_outbox.dart';
 import '../data/loaded.dart';
 import '../data/organization_repository.dart';
 import '../data/outbox.dart';
@@ -26,6 +27,7 @@ import 'documents_page.dart';
 import 'operation_form.dart' show discardOperationBars;
 import 'organization_page.dart';
 import 'rate_sheet.dart';
+import 'refused_documents_page.dart';
 import 'refused_entries_page.dart';
 import 'team_page.dart';
 
@@ -130,33 +132,25 @@ class _HomeShellState extends State<HomeShell> {
   /// Vérification demandée pendant une autre, à refaire une fois après elle.
   bool _reconcileAgain = false;
 
-  /// Vérifie les saisies sans réponse : celles d'avant un redémarrage et
-  /// celles dont l'envoi a échoué sans réponse claire. Une fois jugées, il n'en
-  /// reste plus, et un nouvel appel ne lit rien.
+  DocumentOutbox? get _docOutbox => widget.cash.documents.outbox;
+
+  /// Documents refusés, pour le badge de l'onglet.
+  late final Stream<int>? _refusedDocuments = _docOutbox?.watchRefusedCount(
+    widget.me.uid,
+    workspaceId: widget.workspaceId,
+  );
+
+  /// Vérifie les écritures (saisies et documents) sans réponse : celles d'avant
+  /// un redémarrage et celles dont l'envoi a échoué sans réponse claire. Une
+  /// fois jugées, il n'en reste plus, et un nouvel appel ne lit rien.
   Future<void> _reconcileOutbox() async {
-    final outbox = widget.cash.outbox;
-    if (outbox == null) return;
     if (_reconciling) {
       _reconcileAgain = true;
       return;
     }
     _reconciling = true;
-    final uid = widget.me.uid;
     try {
-      await outbox.reconcile(
-        waitForPendingWrites: widget.waitForPendingWrites,
-        existsOnServer: (bookId, opId) => widget.cash.operations.existsOnServer(
-          widget.workspaceId,
-          bookId,
-          opId,
-        ),
-        byUid: uid,
-        stillSignedIn: () => mounted && widget.me.uid == uid,
-        moveNotice: (e) =>
-            widget.cash.operations.moveNotice(widget.workspaceId, e),
-        closureExistsOnServer: (bookId, id) =>
-            widget.cash.closures.existsOnServer(widget.workspaceId, bookId, id),
-      );
+      await Future.wait([_reconcileOperations(), _reconcileDocuments()]);
     } finally {
       _reconciling = false;
     }
@@ -164,6 +158,36 @@ class _HomeShellState extends State<HomeShell> {
       _reconcileAgain = false;
       await _reconcileOutbox();
     }
+  }
+
+  Future<void> _reconcileDocuments() async {
+    final uid = widget.me.uid;
+    await _docOutbox?.reconcile(
+      uid: uid,
+      stillSignedIn: () => mounted && widget.me.uid == uid,
+      workspaceId: widget.workspaceId,
+      waitForPendingWrites: widget.waitForPendingWrites,
+      readServer: (e) =>
+          widget.cash.documents.serverState(widget.workspaceId, e),
+    );
+  }
+
+  Future<void> _reconcileOperations() async {
+    final uid = widget.me.uid;
+    await widget.cash.outbox?.reconcile(
+      waitForPendingWrites: widget.waitForPendingWrites,
+      existsOnServer: (bookId, opId) => widget.cash.operations.existsOnServer(
+        widget.workspaceId,
+        bookId,
+        opId,
+      ),
+      byUid: uid,
+      stillSignedIn: () => mounted && widget.me.uid == uid,
+      moveNotice: (e) =>
+          widget.cash.operations.moveNotice(widget.workspaceId, e),
+      closureExistsOnServer: (bookId, id) =>
+          widget.cash.closures.existsOnServer(widget.workspaceId, bookId, id),
+    );
   }
 
   /// Fiche à jour du membre, pour la page d'un livre : elle est posée sur le
@@ -255,6 +279,46 @@ class _HomeShellState extends State<HomeShell> {
       ),
     );
   }
+
+  void _openRefusedDocuments(DocumentOutbox outbox) {
+    if (!(_route?.isCurrent ?? true)) return;
+    unawaited(
+      _navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => RefusedDocumentsPage(
+            outbox: outbox,
+            member: _me,
+            workspaceId: widget.workspaceId,
+            documents: widget.cash.documents,
+            directory: widget.cash.directory,
+            organizations: widget.organizations,
+            pickDate: widget.pickDate,
+            now: widget.now,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Icône d'une entrée ; celle des documents porte le nombre de refus.
+  Widget _icon(_Dest d, IconData icon) => d != _Dest.documents
+      ? Icon(icon)
+      : StreamBuilder<int>(
+          stream: _refusedDocuments,
+          builder: (context, snap) {
+            final n = snap.data ?? 0;
+            return Badge(
+              key: const Key('refused-documents-badge'),
+              isLabelVisible: n > 0,
+              label: Text(
+                '$n',
+                semanticsLabel:
+                    '$n ${n == 1 ? 'document refusé' : 'documents refusés'}',
+              ),
+              child: Icon(icon),
+            );
+          },
+        );
 
   /// Vrai du premier appui sur « Se déconnecter » jusqu'à la décision.
   bool _signingOut = false;
@@ -392,6 +456,13 @@ class _HomeShellState extends State<HomeShell> {
                   uid: widget.me.uid,
                   onOpen: () => _openRefused(outbox),
                 ),
+              if (_docOutbox case final outbox?)
+                RefusedDocumentsBanner(
+                  outbox: outbox,
+                  uid: widget.me.uid,
+                  workspaceId: widget.workspaceId,
+                  onOpen: () => _openRefusedDocuments(outbox),
+                ),
               Expanded(
                 child: wide
                     ? Row(
@@ -412,8 +483,8 @@ class _HomeShellState extends State<HomeShell> {
                             destinations: [
                               for (final d in destinations)
                                 NavigationRailDestination(
-                                  icon: Icon(d.icon),
-                                  selectedIcon: Icon(d.selectedIcon),
+                                  icon: _icon(d, d.icon),
+                                  selectedIcon: _icon(d, d.selectedIcon),
                                   label: Text(d.label),
                                 ),
                             ],
@@ -434,8 +505,8 @@ class _HomeShellState extends State<HomeShell> {
                   destinations: [
                     for (final d in destinations)
                       NavigationDestination(
-                        icon: Icon(d.icon),
-                        selectedIcon: Icon(d.selectedIcon),
+                        icon: _icon(d, d.icon),
+                        selectedIcon: _icon(d, d.selectedIcon),
                         label: d.label,
                       ),
                   ],

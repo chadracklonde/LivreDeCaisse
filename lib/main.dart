@@ -10,6 +10,7 @@ import 'data/auth_service.dart';
 import 'data/cash_services.dart';
 import 'data/member_session.dart';
 import 'data/organization_repository.dart';
+import 'data/document_outbox.dart';
 import 'data/outbox.dart';
 import 'data/team_repository.dart';
 import 'data/workspace_repository.dart';
@@ -49,14 +50,21 @@ Future<void> main() async {
   );
 
   Outbox? outbox;
+  DocumentOutbox? documentOutbox;
   try {
-    outbox = Outbox(await SharedPreferences.getInstance());
+    final prefs = await SharedPreferences.getInstance();
+    outbox = Outbox(prefs);
+    documentOutbox = DocumentOutbox(prefs);
   } catch (_) {
     // Appareil sans mémoire durable : la caisse marche, sans suivi des refus
     // après un redémarrage.
   }
 
-  final cash = CashServices.fromFirestore(db, outbox: outbox);
+  final cash = CashServices.fromFirestore(
+    db,
+    outbox: outbox,
+    documentOutbox: documentOutbox,
+  );
   runApp(
     LivreDeCaisseApp(
       home: AppRoot(
