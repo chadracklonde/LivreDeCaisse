@@ -256,6 +256,7 @@ describe('Clôtures : soumission', () => {
     'détail qui n\'est pas une table': { billsUsd: [] },
     'note trop longue': { note: 'x'.repeat(501) },
     'note absente': { note: null },
+    'note en liste': { note: ['x'] },
     'déjà validée': VALIDATED,
     'statut « validated » seul': { status: 'validated' },
     'statut « deleted »': { status: 'deleted' },
@@ -278,6 +279,24 @@ describe('Clôtures : soumission', () => {
   };
   for (const [name, over] of Object.entries(REFUSED)) {
     it(`refusée : ${name}`, () => assertFails(submit('cai', over)));
+  }
+
+  // Total juste et positif : seul le nombre négatif est en faute.
+  for (const [currency, values] of [
+    ['Usd', [100, 50, 20, 10, 5, 1]],
+    ['Cdf', [20000, 10000, 5000, 1000, 500, 200, 100, 50]],
+  ]) {
+    for (const v of values) {
+      const other = v === values[0] ? values[1] : values[0];
+      const detail = (n) => ({
+        [`bills${currency}`]: { [other]: 3, [v]: n },
+        [`counted${currency}Cents`]: 100 * (3 * other + n * v),
+      });
+      it(`refusée : −1 billet de ${v} (${currency})`, async () => {
+        await assertFails(submit('cai', detail(-1)));
+        await assertSucceeds(submit('cai', detail(1)));
+      });
+    }
   }
 
   it('refusée : champ manquant', async () => {
@@ -413,6 +432,11 @@ describe('Clôtures : suppression', () => {
   };
   for (const [name, options] of Object.entries(REFUSED)) {
     it(`refusée : ${name}`, () => assertFails(remove('fin', options)));
+  }
+
+  for (const status of ['validated', 'submitted', 'autre']) {
+    it(`refusée : statut « ${status} » avec l'audit d'une suppression`, () =>
+      assertFails(remove('fin', { c: { status } })));
   }
 
   it('jamais de suppression physique', async () => {
