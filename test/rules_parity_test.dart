@@ -6,6 +6,7 @@ import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/categories.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
+import 'package:livre_de_caisse/domain/transfer.dart';
 
 /// Les règles Firestore recopient des listes du domaine Dart : ce test échoue
 /// dès que l'une change sans l'autre. Les commentaires des règles sont ôtés
@@ -53,8 +54,8 @@ void main() {
     });
   });
 
-  test('les 6 actions d\'audit sont celles des règles', () {
-    expect(AuditAction.values, hasLength(6));
+  test('les 7 actions d\'audit sont celles des règles', () {
+    expect(AuditAction.values, hasLength(7));
     expect(_allowed('isAuditCreate', 'd.action'), {
       for (final a in AuditAction.values) a.name,
     });
@@ -109,6 +110,50 @@ void main() {
       toAmountCents: null,
     );
     expect(operation.toMap().keys.toSet(), _strings(_body('opKeys')));
+  });
+
+  test('Transfer : clés, devises, états, plafond et titres des règles', () {
+    const transfer = Transfer(
+      id: 't',
+      fromBookId: 'b1',
+      fromBookName: 'Caisse',
+      toBookId: 'b2',
+      toBookName: 'Studio',
+      currency: Currency.usd,
+      amountCents: 1,
+      note: '',
+      status: TransferStatus.sent,
+      sentByUid: 'uid',
+      sentByName: 'Nom',
+      sentAtMs: 1,
+      sendOpId: 'op',
+    );
+    expect(transfer.toMap().keys.toSet(), _strings(_body('transferKeys')));
+    final create = _body('isTransferCreate');
+    expect(_allowed('isTransferCreate', 'd.currency'), {
+      for (final c in Currency.values) c.code,
+    });
+    expect(create, contains('d.amountCents <= $maxAmountCents\n'));
+    for (final (status, function) in [
+      (TransferStatus.sent, 'isTransferCreate'),
+      (TransferStatus.received, 'isTransferReceive'),
+      (TransferStatus.cancelled, 'isTransferCancel'),
+    ]) {
+      expect(_body(function), contains("d.status == '${status.name}'"));
+    }
+    expect(TransferStatus.values, hasLength(3));
+    final send = _body('isSendLeg'), close = _body('isClosingLeg');
+    String prefix(String title, String book) =>
+        "'${title.substring(0, title.length - book.length)}' + t.";
+    expect(send, contains('${prefix(transfer.sendTitle, 'Studio')}toBookName'));
+    expect(
+      close,
+      contains('${prefix(transfer.receiveTitle, 'Caisse')}fromBookName'),
+    );
+    expect(
+      close,
+      contains('${prefix(transfer.cancelTitle, 'Studio')}toBookName'),
+    );
   });
 
   test('Book.toCreateMap a exactement les clés des règles', () {

@@ -12,12 +12,14 @@ rules_version = '2';
 //   - livre et taux : lot {books/{b} ou rates/{id}, audit/{id} créé avec}
 //   - opération : lot {books/{b}/operations/{op}, books/{b} (solde)}, plus
 //     audit/{id} à la modification et books/{b}/attachments/{op} s'il y a photo
+//   - transfert : un lot par étape {transfers/{id}, opération et solde d'un
+//     seul livre}, plus audit/{id} à l'annulation
 //
 // Données : rôles 'directeur' | 'chargeFinances' | 'caissier' |
 // 'caissierInterim' ; statuts 'active' | 'revoked' ; interimFrom et
 // interimUntil en millisecondes UTC (entiers) ; adresses en minuscules.
 //
-// Tests : test/rules/rules.test.js et budget.test.js (émulateur Firestore).
+// Tests : test/rules/ (rules, transfers et budget ; émulateur Firestore).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -399,7 +401,8 @@ service cloud.firestore {
         && isDisplayName(d.name)
         && d.role == memberRole(ws)
         && d.asInterim == (memberRole(ws) == 'caissierInterim')
-        && (d.action in ['rateSet', 'operationEdited', 'operationDeleted']
+        && (d.action in ['rateSet', 'operationEdited', 'operationDeleted',
+                         'transferCancelled']
             || (d.action in ['bookCreated', 'bookUpdated', 'bookAccessChanged']
                 && isDirector(ws)))
         && (d.bookId == null || d.bookId is string)
@@ -420,9 +423,9 @@ service cloud.firestore {
     //
     // Lectures de documents (limites : 10 par écriture, 20 par lot). Compte
     // au pire, un même chemin étant relu à chaque écriture du lot et exists,
-    // get et getAfter comptant chacun : Directeur, modification avec audit et
-    // photo = opération 6, livre 4, audit 2, photo 4, soit 16. Un lot doit
-    // rester à 18 au plus (marge de deux). L'émulateur, plus indulgent, ne le
+    // get et getAfter comptant chacun : annulation d'un transfert = opération
+    // 6, livre 4, transfert 6, audit 2, soit 18. Un lot doit rester à 18 au
+    // plus (marge de deux) : celui-là ne peut plus rien lire de plus. L'émulateur, plus indulgent, ne le
     // prouve pas : test/rules/budget.test.js refait ce compte, mais seulement
     // pour les lots de sa liste BATCHES. Tout nouveau genre de lot s'y ajoute.
 
@@ -522,8 +525,9 @@ service cloud.firestore {
         && after.balanceCdfCents == before.balanceCdfCents + cdf;
     }
 
-    // Aucune saisie ne porte de transferId : une opération liée ne se corrige
-    // ni ne se supprime seule, un lien inventé la rendrait donc intouchable.
+    // Un transferId n'est accepté que sur la jambe exacte d'un transfert écrit
+    // par ce lot même : une opération liée ne se corrige ni ne se supprime
+    // seule, un lien inventé la rendrait donc intouchable.
     function isOperationCreate(ws, b, op) {
       let d = request.resource.data;
       return canRecordIn(ws, b)
@@ -534,7 +538,8 @@ service cloud.firestore {
         && d.rev == 1
         && d.updatedAt == null
         && d.lastAuditId == null
-        && d.transferId == null
+        && (d.transferId == null
+            || (isDocId(d.transferId) && isTransferLeg(ws, b, op, d)))
         && bookMovedBy(ws, b, op, opEffect(d, 'USD'), opEffect(d, 'CDF'));
     }
 
@@ -607,6 +612,162 @@ service cloud.firestore {
         && opWrittenWith(ws, b, op)
         && getAfter(opPath(ws, b, op)).data.status == 'active'
         && getAfter(opPath(ws, b, op)).data.hasAttachment == true;
+    }
+
+    // -------------------------------------------------------- Transferts
+    //
+    // Deux étapes, un lot chacune, qui ne touche qu'un livre :
+    //   - envoi : transfert créé 'sent' + sortie dans le livre source ;
+    //   - réception : 'sent' -> 'received' + entrée dans le livre destination ;
+    //   - ou annulation : 'sent' -> 'cancelled' + entrée qui revient au livre
+    //     source, avec audit, par le Directeur ou le Chargé des finances.
+    // Le transfert et sa jambe se tiennent l'un l'autre : le transfert exige
+    // une opération créée par ce lot et qui le nomme (transferId), l'opération
+    // exige que ce lot fasse passer le transfert à l'étape qui la nomme, avec
+    // le même montant. Un transfert reçu ou annulé ne change plus jamais.
+
+    function transferPath(ws, id) {
+      return /databases/$(database)/documents/workspaces/$(ws)/transfers/$(id);
+    }
+
+    // Identifiant de document, sans rien qui puisse changer un chemin.
+    function isDocId(v) {
+      return v is string && v.matches('^[A-Za-z0-9_-]{1,128}$');
+    }
+
+    function isBookName(n) {
+      return n is string && n.size() > 0 && n.size() <= 60;
+    }
+
+    function transferKeys() {
+      return ['fromBookId', 'fromBookName', 'toBookId', 'toBookName',
+              'currency', 'amountCents', 'note', 'status',
+              'sentByUid', 'sentByName', 'sentAtMs', 'sendOpId',
+              'receiveOpId', 'receivedByUid', 'receivedByName', 'receivedAtMs',
+              'cancelOpId', 'cancelledByUid', 'cancelledByName',
+              'cancelledAtMs'];
+    }
+
+    // --- Côté opération (à n'appeler qu'avec un transferId vérifié).
+
+    // La jambe reprend le transfert tel quel, sans pièce jointe.
+    function legMatches(d, t, kind, title) {
+      return d.kind == kind
+        && d.title == title
+        && d.categoryId == 'autre'
+        && d.currency == t.currency
+        && d.amountCents == t.amountCents
+        && d.note == t.note
+        && d.hasAttachment == false;
+    }
+
+    // Une seule des deux branches est évaluée : deux lectures au plus.
+    function isTransferLeg(ws, b, op, d) {
+      return getAfter(transferPath(ws, d.transferId)).data.status == 'sent'
+        ? isSendLeg(ws, b, op, d)
+        : isClosingLeg(ws, b, op, d);
+    }
+
+    function isSendLeg(ws, b, op, d) {
+      let t = getAfter(transferPath(ws, d.transferId)).data;
+      return !exists(transferPath(ws, d.transferId))
+        && b == t.fromBookId
+        && op == t.sendOpId
+        && legMatches(d, t, 'out', 'Transfert vers ' + t.toBookName);
+    }
+
+    function isClosingLeg(ws, b, op, d) {
+      let t = getAfter(transferPath(ws, d.transferId)).data;
+      return get(transferPath(ws, d.transferId)).data.status == 'sent'
+        && ((t.status == 'received'
+             && b == t.toBookId
+             && op == t.receiveOpId
+             && legMatches(d, t, 'in', 'Transfert depuis ' + t.fromBookName))
+            || (t.status == 'cancelled'
+                && b == t.fromBookId
+                && op == t.cancelOpId
+                && legMatches(d, t, 'in',
+                     'Annulation du transfert vers ' + t.toBookName)));
+    }
+
+    // --- Côté transfert.
+
+    // L'opération est créée par ce lot et nomme ce transfert : elle a donc
+    // passé isOperationCreate et isTransferLeg.
+    function legWrittenWith(ws, b, op, id) {
+      return isDocId(op)
+        && !exists(opPath(ws, b, op))
+        && getAfter(opPath(ws, b, op)).data.transferId == id;
+    }
+
+    // L'expéditeur n'a pas besoin d'accéder au livre destination, mais ce livre
+    // doit exister et ne pas être archivé.
+    function isTransferCreate(ws, id) {
+      let d = request.resource.data;
+      return isDocId(id)
+        && d.keys().hasAll(transferKeys())
+        && d.keys().hasOnly(transferKeys())
+        && isDocId(d.fromBookId)
+        && isDocId(d.toBookId)
+        && d.fromBookId != d.toBookId
+        && isBookName(d.fromBookName)
+        && isBookName(d.toBookName)
+        && d.currency in ['USD', 'CDF']
+        && d.amountCents is int
+        && d.amountCents >= 1
+        && d.amountCents <= 100000000000
+        && d.note is string
+        && d.note.size() <= 500
+        && d.status == 'sent'
+        && d.sentByUid == request.auth.uid
+        && isDisplayName(d.sentByName)
+        && isDateMs(d.sentAtMs)
+        && d.receiveOpId == null
+        && d.receivedByUid == null
+        && d.receivedByName == null
+        && d.receivedAtMs == null
+        && d.cancelOpId == null
+        && d.cancelledByUid == null
+        && d.cancelledByName == null
+        && d.cancelledAtMs == null
+        && canRecordIn(ws, d.fromBookId)
+        && get(bookPath(ws, d.toBookId)).data.archived == false
+        && legWrittenWith(ws, d.fromBookId, d.sendOpId, id);
+    }
+
+    function isTransferReceive(ws, id) {
+      let d = request.resource.data;
+      let old = resource.data;
+      return canRecordIn(ws, old.toBookId)
+        && old.status == 'sent'
+        && d.diff(old).affectedKeys()
+             .hasOnly(['status', 'receiveOpId', 'receivedByUid',
+                       'receivedByName', 'receivedAtMs'])
+        && d.status == 'received'
+        && d.receivedByUid == request.auth.uid
+        && isDisplayName(d.receivedByName)
+        && isDateMs(d.receivedAtMs)
+        && legWrittenWith(ws, old.toBookId, d.receiveOpId, id);
+    }
+
+    // L'entrée d'audit porte l'identifiant de l'opération d'annulation.
+    function isTransferCancel(ws, id) {
+      let d = request.resource.data;
+      let old = resource.data;
+      return isFinanceManager(ws)
+        && canRecordIn(ws, old.fromBookId)
+        && old.status == 'sent'
+        && d.diff(old).affectedKeys()
+             .hasOnly(['status', 'cancelOpId', 'cancelledByUid',
+                       'cancelledByName', 'cancelledAtMs'])
+        && d.status == 'cancelled'
+        && d.cancelledByUid == request.auth.uid
+        && isDisplayName(d.cancelledByName)
+        && isDateMs(d.cancelledAtMs)
+        && legWrittenWith(ws, old.fromBookId, d.cancelOpId, id)
+        && auditCreatedWith(ws, d.cancelOpId, id)
+        && auditActionIs(ws, d.cancelOpId, 'transferCancelled')
+        && getAfter(auditPath(ws, d.cancelOpId)).data.bookId == old.fromBookId;
     }
 
     // -------------------------------------------------------------- Chemins
@@ -695,6 +856,21 @@ service cloud.firestore {
           allow update: if isFinanceManager(ws) && isPhotoWrite(ws, b, op);
           allow delete: if false;
         }
+      }
+
+      // Transfert entre deux livres : visible de qui voit l'un des deux. Une
+      // liste doit filtrer par fromBookId ou par toBookId, sauf celle du
+      // Directeur.
+      match /transfers/{id} {
+        allow read: if isDirector(ws)
+          || canReadBook(ws, resource.data.fromBookId)
+          || canReadBook(ws, resource.data.toBookId);
+        allow create: if isTransferCreate(ws, id);
+        // Une annulation sort de isTransferReceive avant d'y lire la jambe.
+        // Pas de condition `? :` sur le nouveau statut : l'émulateur s'arrête
+        // en erreur interne si le lot crée puis modifie le même transfert.
+        allow update: if isTransferReceive(ws, id) || isTransferCancel(ws, id);
+        allow delete: if false;
       }
 
       // Historique des taux : on ajoute, on ne corrige ni n'efface.

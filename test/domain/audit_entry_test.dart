@@ -47,6 +47,7 @@ void main() {
       'rateSet',
       'operationEdited',
       'operationDeleted',
+      'transferCancelled',
     ]);
   });
 

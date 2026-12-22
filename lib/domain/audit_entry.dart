@@ -11,6 +11,7 @@ enum AuditAction {
   rateSet,
   operationEdited,
   operationDeleted,
+  transferCancelled,
 }
 
 /// Lit un horodatage serveur : `Timestamp`, millisecondes entières, ou `null`

@@ -3166,7 +3166,7 @@ describe('13. Opérations', () => {
   });
 
   describe('lien de transfert', () => {
-    // L'envoi et la réception d'un transfert ouvriront leur propre chemin.
+    // Seule exception : une jambe, avec son transfert (transfers.test.js).
     it('une saisie ne porte pas de transferId', async () => {
       for (const transferId of ['t1', '', 1]) {
         await assertFails(recordWith({ transferId }));

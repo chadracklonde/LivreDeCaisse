@@ -23,6 +23,7 @@ String auditActionSentence(AuditAction action) => switch (action) {
   AuditAction.rateSet => 'a fixé le taux du jour',
   AuditAction.operationEdited => 'a modifié une opération',
   AuditAction.operationDeleted => 'a supprimé une opération',
+  AuditAction.transferCancelled => 'a annulé un transfert',
 };
 
 /// Journal d'audit : du plus récent au plus ancien, 100 entrées à la fois.

@@ -308,6 +308,64 @@ const exchangeWithPhoto = (uid) => (db) =>
     })
     .set(db.doc(`${BOOK}/attachments/opNew`), photo());
 
+/** Livre destination des transferts ; `tSent` est en attente, de b1 vers b2. */
+const BOOK2 = `${WS}/books/b2`;
+
+const transfer = (uid, over = {}) => ({
+  fromBookId: 'b1', fromBookName: 'Caisse', toBookId: 'b2',
+  toBookName: 'Studio', currency: 'USD', amountCents: 500, note: '',
+  status: 'sent', sentByUid: uid, sentByName: 'Nom', sentAtMs: 1700000000000,
+  sendOpId: 'opSend', receiveOpId: null, receivedByUid: null,
+  receivedByName: null, receivedAtMs: null, cancelOpId: null,
+  cancelledByUid: null, cancelledByName: null, cancelledAtMs: null, ...over,
+});
+
+const leg = (uid, over) => ({
+  ...operation(uid), categoryId: 'autre', hasAttachment: false, ...over,
+});
+
+const sendTransfer = (uid) => (db) =>
+  db
+    .batch()
+    .set(db.doc(`${WS}/transfers/tNew`), transfer(uid, { sendOpId: 'opNew' }))
+    .set(db.doc(`${BOOK}/operations/opNew`), leg(uid, {
+      kind: 'out', title: 'Transfert vers Studio', transferId: 'tNew',
+    }))
+    .update(db.doc(BOOK), {
+      balanceUsdCents: FieldValue.increment(-500), lastOpId: 'opNew',
+    });
+
+const receiveTransfer = (uid) => (db) =>
+  db
+    .batch()
+    .update(db.doc(`${WS}/transfers/tSent`), {
+      status: 'received', receiveOpId: 'opNew', receivedByUid: uid,
+      receivedByName: 'Nom', receivedAtMs: 1700000000002,
+    })
+    .set(db.doc(`${BOOK2}/operations/opNew`), leg(uid, {
+      title: 'Transfert depuis Caisse', transferId: 'tSent',
+    }))
+    .update(db.doc(BOOK2), {
+      balanceUsdCents: FieldValue.increment(500), lastOpId: 'opNew',
+    });
+
+const cancelTransfer = (uid, role) => (db) =>
+  db
+    .batch()
+    .update(db.doc(`${WS}/transfers/tSent`), {
+      status: 'cancelled', cancelOpId: 'opNew', cancelledByUid: uid,
+      cancelledByName: 'Nom', cancelledAtMs: 1700000000002,
+    })
+    .set(db.doc(`${BOOK}/operations/opNew`), leg(uid, {
+      title: 'Annulation du transfert vers Studio', transferId: 'tSent',
+    }))
+    .update(db.doc(BOOK), {
+      balanceUsdCents: FieldValue.increment(500), lastOpId: 'opNew',
+    })
+    .set(db.doc(`${WS}/audit/opNew`), {
+      ...directorAudit('transferCancelled', 'tSent'), uid, role,
+    });
+
 /**
  * Mise à jour d'un livre : la règle s'arrête à la première branche vraie, donc
  * seule `evaluated` est comptée. `allow` recopie la ligne réelle : si elle
@@ -327,6 +385,33 @@ const CREATE_WRITES = [
   { match: 'operations', operation: 'create' },
   BALANCE_MOVE,
   { match: 'attachments', operation: 'create' },
+];
+
+const SEND_WRITES = [
+  { match: 'transfers', operation: 'create' },
+  { match: 'operations', operation: 'create' },
+  BALANCE_MOVE,
+];
+// Même principe que pour un livre : la réception s'arrête à la première
+// branche, l'annulation en sort après canRecordIn, sur les clés changées.
+const transferUpdate = (evaluated) => ({
+  match: 'transfers',
+  operation: 'update',
+  allow: 'isTransferReceive(ws, id) || isTransferCancel(ws, id)',
+  evaluated,
+});
+const RECEIVE_WRITES = [
+  transferUpdate('isTransferReceive(ws, id)'),
+  { match: 'operations', operation: 'create' },
+  BALANCE_MOVE,
+];
+const CANCEL_WRITES = [
+  transferUpdate(
+    'canRecordIn(ws, resource.data.toBookId) && isTransferCancel(ws, id)',
+  ),
+  { match: 'operations', operation: 'create' },
+  BALANCE_MOVE,
+  { match: 'audit', operation: 'create' },
 ];
 
 /**
@@ -412,6 +497,42 @@ const BATCHES = [
         .set(db.doc(AUDIT), directorAudit('bookUpdated', 'b1')),
     writes: [BOOK_EDIT, { match: 'audit', operation: 'create' }],
   },
+  {
+    name: 'le Caissier envoie un transfert',
+    uid: 'cai',
+    batch: sendTransfer('cai'),
+    writes: SEND_WRITES,
+  },
+  {
+    name: 'le Directeur envoie un transfert',
+    uid: 'dir',
+    batch: sendTransfer('dir'),
+    writes: SEND_WRITES,
+  },
+  {
+    name: 'le Caissier reçoit un transfert',
+    uid: 'cai',
+    batch: receiveTransfer('cai'),
+    writes: RECEIVE_WRITES,
+  },
+  {
+    name: 'le Directeur reçoit un transfert',
+    uid: 'dir',
+    batch: receiveTransfer('dir'),
+    writes: RECEIVE_WRITES,
+  },
+  {
+    name: 'le Chargé annule un transfert, avec audit',
+    uid: 'fin',
+    batch: cancelTransfer('fin', 'chargeFinances'),
+    writes: CANCEL_WRITES,
+  },
+  {
+    name: 'le Directeur annule un transfert, avec audit',
+    uid: 'dir',
+    batch: cancelTransfer('dir', 'directeur'),
+    writes: CANCEL_WRITES,
+  },
 ];
 
 // --- Tests ------------------------------------------------------------------
@@ -461,13 +582,18 @@ for (const [title, rules] of Object.entries(RULESETS)) {
         await db.doc('config/app').set({ workspaceId: 'wsA' });
         await db.doc(WS).set({ name: 'Radio', ownerId: 'dir' });
         await db.doc(`${WS}/members/dir`).set(member('directeur'));
-        await db.doc(`${WS}/members/cai`).set(member('caissier', ['b1']));
-        await db.doc(BOOK).set({
-          name: 'Caisse', type: 'caisseEspeces', color: 1, archived: false,
-          openingUsdCents: 1000, openingCdfCents: 0,
-          balanceUsdCents: 1000, balanceCdfCents: 0,
-          createdAt: 1700000000000, lastAuditId: 'aOld', lastOpId: 'opOther',
-        });
+        await db.doc(`${WS}/members/cai`).set(member('caissier', ['b1', 'b2']));
+        await db.doc(`${WS}/members/fin`)
+          .set(member('chargeFinances', ['b1']));
+        for (const path of [BOOK, BOOK2]) {
+          await db.doc(path).set({
+            name: 'Caisse', type: 'caisseEspeces', color: 1, archived: false,
+            openingUsdCents: 1000, openingCdfCents: 0,
+            balanceUsdCents: 1000, balanceCdfCents: 0,
+            createdAt: 1700000000000, lastAuditId: 'aOld', lastOpId: 'opOther',
+          });
+        }
+        await db.doc(`${WS}/transfers/tSent`).set(transfer('cai'));
         await db.doc(`${BOOK}/operations/op1`).set(operation('cai'));
         await db.doc(`${BOOK}/operations/opEx`).set(exchange('cai'));
         await db.doc(`${BOOK}/attachments/op1`).set(photo());
