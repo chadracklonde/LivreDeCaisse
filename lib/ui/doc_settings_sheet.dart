@@ -1,0 +1,255 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../data/directory_repository.dart';
+import '../domain/doc_settings.dart';
+import '../domain/member.dart';
+import '../domain/permission.dart';
+import 'directory_pages.dart' show directoryErrorMessage;
+
+const _msgNoAccess =
+    'Les réglages des documents sont réservés au Directeur et au Chargé des '
+    'finances.';
+const _msgLabelTooLong = 'La mention ne peut pas dépasser 60 caractères.';
+const _msgNotLoaded =
+    'Réglages non chargés : lecture impossible pour le moment. '
+    'Réessayez plus tard.';
+
+const _minButton = ButtonStyle(
+  minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+);
+
+/// Ouvre la feuille des réglages des documents en bas de l'écran.
+Future<void> showDocSettingsSheet(
+  BuildContext context, {
+  required Member me,
+  required String workspaceId,
+  required DirectoryRepository directory,
+  DateTime Function() now = DateTime.now,
+}) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  builder: (_) => DocSettingsSheet(
+    me: me,
+    workspaceId: workspaceId,
+    directory: directory,
+    now: now,
+  ),
+);
+
+/// Réglages des documents : montant en lettres par défaut, trait de clôture
+/// des lignes vides et mention de signature (60 caractères au plus).
+///
+/// Réservée à ceux qui gèrent les documents. L'enregistrement ne bloque pas :
+/// la feuille se ferme dès la validation, un refus plus tardif s'affiche en
+/// message.
+class DocSettingsSheet extends StatefulWidget {
+  const DocSettingsSheet({
+    required this.me,
+    required this.workspaceId,
+    required this.directory,
+    this.now = DateTime.now,
+    super.key,
+  });
+
+  final Member me;
+  final String workspaceId;
+  final DirectoryRepository directory;
+  final DateTime Function() now;
+
+  @override
+  State<DocSettingsSheet> createState() => _DocSettingsSheetState();
+}
+
+class _DocSettingsSheetState extends State<DocSettingsSheet> {
+  late final bool _allowed = widget.me.can(
+    Permission.manageDocuments,
+    widget.now(),
+  );
+  final _label = TextEditingController();
+  StreamSubscription<DocSettings>? _sub;
+  bool _loaded = false, _failed = false;
+  bool _words = DocSettings.defaults.showWordsDefault;
+  bool _strike = DocSettings.defaults.strikeEmptyRows;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_allowed) return;
+    _sub = widget.directory
+        .watchSettings(widget.workspaceId)
+        .listen(
+          (s) {
+            // Seule la première lecture remplit les champs : la suite ne doit
+            // pas écraser ce que la personne est en train de saisir.
+            if (!mounted || _loaded) return;
+            setState(() {
+              _loaded = true;
+              _words = s.showWordsDefault;
+              _strike = s.strikeEmptyRows;
+              _label.text = s.signOffLabel;
+            });
+          },
+          onError: (Object _) {
+            if (mounted && !_loaded) setState(() => _failed = true);
+          },
+        );
+  }
+
+  @override
+  void dispose() {
+    unawaited(_sub?.cancel());
+    _label.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final label = _label.text.trim();
+    if (label.length > 60) {
+      setState(() => _error = _msgLabelTooLong);
+      return;
+    }
+    final settings = DocSettings(
+      showWordsDefault: _words,
+      strikeEmptyRows: _strike,
+      signOffLabel: label,
+    );
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    Future<void> run;
+    try {
+      run = widget.directory.saveSettings(widget.workspaceId, settings);
+    } on Object catch (error) {
+      run = Future<void>.error(error);
+    }
+    unawaited(
+      run.then<void>(
+        (_) {},
+        onError: (Object error) {
+          if (messenger == null || !messenger.mounted) return;
+          messenger.showSnackBar(
+            SnackBar(content: Text(directoryErrorMessage(error))),
+          );
+        },
+      ),
+    );
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_allowed) {
+      return const SafeArea(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(_msgNoAccess, key: Key('settings-no-access')),
+        ),
+      );
+    }
+    final theme = Theme.of(context);
+    final Widget body;
+    if (_failed) {
+      body = const Padding(
+        padding: EdgeInsets.symmetric(vertical: 24),
+        child: Text(_msgNotLoaded, key: Key('settings-not-loaded')),
+      );
+    } else if (!_loaded) {
+      body = const Padding(
+        padding: EdgeInsets.symmetric(vertical: 24),
+        child: Center(
+          child: CircularProgressIndicator(
+            semanticsLabel: 'Chargement des réglages',
+          ),
+        ),
+      );
+    } else {
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SwitchListTile(
+            key: const Key('settings-words'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Montant en lettres par défaut'),
+            subtitle: const Text(
+              'Coché d’office sur chaque nouveau document ; modifiable '
+              'document par document.',
+            ),
+            value: _words,
+            onChanged: (v) => setState(() => _words = v),
+          ),
+          SwitchListTile(
+            key: const Key('settings-strike'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Barrer les lignes vides du tableau'),
+            subtitle: const Text(
+              'Un trait de clôture dans la partie vide du tableau.',
+            ),
+            value: _strike,
+            onChanged: (v) => setState(() => _strike = v),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('settings-label'),
+            controller: _label,
+            decoration: InputDecoration(
+              labelText: 'Mention de signature',
+              helperText: 'Au-dessus des signatures. 60 caractères au plus.',
+              helperMaxLines: 2,
+              errorText: _error,
+              errorMaxLines: 3,
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (_) => setState(() => _error = null),
+          ),
+        ],
+      );
+    }
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          16 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Réglages des documents',
+              style: theme.textTheme.titleLarge,
+              semanticsLabel: 'Réglages des documents',
+            ),
+            const SizedBox(height: 12),
+            body,
+            const SizedBox(height: 20),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  TextButton(
+                    style: _minButton,
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Fermer'),
+                  ),
+                  if (_loaded)
+                    FilledButton(
+                      key: const Key('settings-save'),
+                      style: _minButton,
+                      onPressed: _save,
+                      child: const Text('Enregistrer'),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

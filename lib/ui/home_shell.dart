@@ -22,6 +22,7 @@ import 'book_page.dart';
 import 'books_page.dart';
 import 'brand_logo.dart';
 import 'connection_banner.dart';
+import 'documents_page.dart';
 import 'operation_form.dart' show discardOperationBars;
 import 'organization_page.dart';
 import 'rate_sheet.dart';
@@ -30,6 +31,7 @@ import 'team_page.dart';
 
 enum _Dest {
   home('Accueil', Icons.home_outlined, Icons.home),
+  documents('Documents', Icons.description_outlined, Icons.description),
   team('Équipe', Icons.group_outlined, Icons.group),
   organization('Profil de la radio', Icons.radio_outlined, Icons.radio),
   audit('Journal', Icons.history_outlined, Icons.history);
@@ -285,6 +287,7 @@ class _HomeShellState extends State<HomeShell> {
     final now = widget.now();
     return [
       _Dest.home,
+      if (widget.me.can(Permission.viewBooks, now)) _Dest.documents,
       if (widget.me.can(Permission.manageTeam, now)) _Dest.team,
       if (widget.me.can(Permission.viewOrganization, now)) _Dest.organization,
       if (widget.me.can(Permission.viewAudit, now)) _Dest.audit,
@@ -299,6 +302,18 @@ class _HomeShellState extends State<HomeShell> {
           workspaceId: widget.workspaceId,
           cash: widget.cash,
           onOpenBook: _openBook,
+          now: widget.now,
+        );
+      case _Dest.documents:
+        return DocumentsPage(
+          me: widget.me,
+          workspaceId: widget.workspaceId,
+          documents: widget.cash.documents,
+          directory: widget.cash.directory,
+          organizations: widget.organizations,
+          pickDate: widget.pickDate,
+          link: widget.link,
+          pendingWrites: widget.pendingWrites,
           now: widget.now,
         );
       case _Dest.team:

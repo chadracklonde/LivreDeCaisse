@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -25,10 +26,13 @@ import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
+import 'package:livre_de_caisse/pdf/pdf_actions.dart';
 import 'package:livre_de_caisse/ui/app_root.dart';
 import 'package:livre_de_caisse/ui/audit_page.dart';
 import 'package:livre_de_caisse/ui/book_page.dart';
 import 'package:livre_de_caisse/ui/books_page.dart';
+import 'package:livre_de_caisse/ui/document_detail_page.dart';
+import 'package:livre_de_caisse/ui/documents_page.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/organization_page.dart';
 import 'package:livre_de_caisse/ui/refused_entries_page.dart';
@@ -81,6 +85,22 @@ class _Rates extends RateRepository {
     return super
         .watchCurrentLoaded(ws)
         .map((l) => Loaded(l.value, fromCache: fromCache));
+  }
+}
+
+class _SavedPdfs implements PdfPlatform {
+  final saved = <(Uint8List, String)>[];
+
+  @override
+  Future<void> share(Uint8List bytes, String fileName) async {}
+
+  @override
+  Future<void> print(Uint8List bytes, String fileName) async {}
+
+  @override
+  Future<bool> save(Uint8List bytes, String fileName) async {
+    saved.add((bytes, fileName));
+    return true;
   }
 }
 
@@ -264,6 +284,7 @@ void main() {
         expect(find.byType(nav), findsOneWidget);
         expect(destinations(tester), [
           'Accueil',
+          'Documents',
           'Équipe',
           'Profil de la radio',
           'Journal',
@@ -277,7 +298,11 @@ void main() {
         await putMember(Role.chargeFinances);
         await pumpApp(tester, user: _cai, size: size);
         expect(find.byType(nav), findsOneWidget);
-        expect(destinations(tester), ['Accueil', 'Profil de la radio']);
+        expect(destinations(tester), [
+          'Accueil',
+          'Documents',
+          'Profil de la radio',
+        ]);
         expect(find.byKey(const Key('new-book')), findsNothing);
         expect(find.byKey(const Key('rate-edit')), findsOneWidget);
       });
@@ -287,12 +312,13 @@ void main() {
         ('Intérim en période', Role.caissierInterim, yesterday, tomorrow),
         ('Intérim hors période', Role.caissierInterim, lastWeek, yesterday),
       ]) {
-        testWidgets('$label, $name : Accueil seul, sans barre', (tester) async {
+        testWidgets('$label, $name : Accueil et Documents seulement', (
+          tester,
+        ) async {
           await putMember(role, from: from, until: until);
           await pumpApp(tester, user: _cai, size: size);
-          expect(destinations(tester), isEmpty);
-          expect(find.byType(NavigationBar), findsNothing);
-          expect(find.byType(NavigationRail), findsNothing);
+          expect(destinations(tester), ['Accueil', 'Documents']);
+          expect(find.byType(nav), findsOneWidget);
           expect(find.byType(BooksPage), findsOneWidget);
           expect(find.text('Journal'), findsNothing);
           expect(find.byKey(const Key('new-book')), findsNothing);
@@ -331,7 +357,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(OrganizationPage), findsNothing);
       expect(find.byType(BooksPage), findsOneWidget);
-      expect(destinations(tester), isEmpty);
+      expect(destinations(tester), ['Accueil', 'Documents']);
     });
   });
 
@@ -1137,6 +1163,77 @@ void main() {
       expect(find.byType(RefusedEntriesPage), findsOneWidget);
       expect(find.textContaining('Carburant'), findsOneWidget);
       expect(find.text('Caisse principale'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'documents : créer une facture, la retrouver dans la liste, l\'ouvrir '
+    'et en produire le PDF',
+    (tester) async {
+      // L'aperçu réel du PDF s'anime sans fin : on laisse couler le temps.
+      Future<void> flow() async {
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      // Pas de moteur d'aperçu dans les tests : le plugin répond par un refus.
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('net.nfet.printing'),
+        (call) async => throw PlatformException(code: 'absent'),
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('net.nfet.printing'),
+          null,
+        ),
+      );
+      final platform = _SavedPdfs();
+      final old = pdfPlatform;
+      pdfPlatform = platform;
+      addTearDown(() => pdfPlatform = old);
+      await pumpApp(tester);
+      await go(tester, 'Documents');
+      expect(find.byType(DocumentsPage), findsOneWidget);
+      expect(find.byKey(const Key('documents-empty')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('new-document')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('new-invoice')));
+      await flow();
+      Finder field(String k) => find.byKey(Key(k));
+      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-client'), 'WCS/PNKB');
+      await tester.enterText(field('line-qty-0'), '3');
+      await tester.enterText(field('line-designation-0'), 'Spot radio');
+      await tester.enterText(field('line-price-0'), '60');
+      await tester.pump();
+      await tester.ensureVisible(field('doc-save'));
+      await flow();
+      await tester.tap(field('doc-save'));
+      await flow();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await flow();
+
+      // Dans la liste : numéro, client, total.
+      expect(find.text('Facture n° 1/DR/2026'), findsOneWidget);
+      expect(find.text('WCS/PNKB'), findsOneWidget);
+      expect(find.textContaining('180,00'), findsWidgets);
+
+      await tester.tap(find.text('Facture n° 1/DR/2026'));
+      await flow();
+      expect(find.byType(DocumentDetailPage), findsOneWidget);
+      await tester.ensureVisible(field('detail-save'));
+      await flow();
+      await tester.runAsync(() async {
+        await tester.tap(field('detail-save'));
+        await Future<void>.delayed(const Duration(seconds: 1));
+      });
+      await flow();
+      expect(platform.saved, hasLength(1));
+      expect(String.fromCharCodes(platform.saved.single.$1.take(4)), '%PDF');
     },
   );
 }

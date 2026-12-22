@@ -1,0 +1,1052 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pdf/pdf.dart';
+
+import 'package:livre_de_caisse/app.dart';
+import 'package:livre_de_caisse/data/audit_log.dart';
+import 'package:livre_de_caisse/data/directory_repository.dart';
+import 'package:livre_de_caisse/data/document_repository.dart';
+import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/domain/document.dart';
+import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/organization.dart';
+import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/pdf/pdf_actions.dart';
+import 'package:livre_de_caisse/ui/document_detail_page.dart';
+import 'package:livre_de_caisse/ui/document_form.dart';
+
+import '../domain/doc_fixtures.dart';
+
+const _ws = 'w1';
+final _noon = DateTime(2026, 12, 22, 12);
+
+Member _m(String uid, Role role, {DateTime? from, DateTime? until}) => Member(
+  uid: uid,
+  displayName: 'Nom $uid',
+  email: '$uid@radio.cd',
+  role: role,
+  interimFrom: from,
+  interimUntil: until,
+);
+
+final _dir = _m('dir', Role.directeur);
+final _fin = _m('fin', Role.chargeFinances);
+final _cai = _m('cai', Role.caissier);
+
+class _FakePlatform implements PdfPlatform {
+  final shared = <(Uint8List, String)>[];
+  final printed = <(Uint8List, String)>[];
+  final saved = <(Uint8List, String)>[];
+  bool saveResult = true;
+  Object? failWith;
+
+  @override
+  Future<void> share(Uint8List bytes, String fileName) async {
+    if (failWith != null) throw failWith!;
+    shared.add((bytes, fileName));
+  }
+
+  @override
+  Future<void> print(Uint8List bytes, String fileName) async {
+    printed.add((bytes, fileName));
+  }
+
+  @override
+  Future<bool> save(Uint8List bytes, String fileName) async {
+    saved.add((bytes, fileName));
+    return saveResult;
+  }
+}
+
+class _SpyOrgs extends OrganizationRepository {
+  _SpyOrgs(super.db);
+
+  final seals = <bool>[];
+
+  @override
+  Stream<Branding> watchBranding(String ws, {required bool includeSeals}) {
+    seals.add(includeSeals);
+    return super.watchBranding(ws, includeSeals: includeSeals);
+  }
+}
+
+/// Dépôt dont l'écriture se joue à la main : remise (`onSent`) et fin séparées.
+class _Docs extends DocumentRepository {
+  _Docs(super.db, super.audit, super.directory, {super.now});
+
+  /// Si présent, remplace le vrai `setStatus`.
+  Future<void> Function(void Function()? onSent)? statusScript;
+  Future<void> Function(void Function()? onSent)? cancelScript;
+  int transforms = 0, creates = 0;
+
+  @override
+  Future<void> setStatus(
+    String ws,
+    Member by,
+    Document d,
+    DocStatus s, {
+    void Function()? onSent,
+  }) => statusScript != null
+      ? statusScript!(onSent)
+      : super.setStatus(ws, by, d, s, onSent: onSent);
+
+  @override
+  Future<void> cancel(
+    String ws,
+    Member by,
+    Document d, {
+    void Function()? onSent,
+  }) => cancelScript != null
+      ? cancelScript!(onSent)
+      : super.cancel(ws, by, d, onSent: onSent);
+
+  @override
+  Future<String> transform(
+    String ws,
+    Member by,
+    Document source,
+    DocType target, {
+    String? number,
+    void Function()? onSent,
+    void Function(String id)? onCreated,
+  }) {
+    transforms++;
+    return super.transform(
+      ws,
+      by,
+      source,
+      target,
+      number: number,
+      onSent: onSent,
+      onCreated: onCreated,
+    );
+  }
+
+  @override
+  Future<String> create(
+    String ws,
+    Member by,
+    Document draft, {
+    void Function()? onSent,
+    void Function(String id)? onCreated,
+  }) {
+    creates++;
+    return super.create(ws, by, draft, onSent: onSent, onCreated: onCreated);
+  }
+}
+
+void main() {
+  late FakeFirebaseFirestore db;
+  late DirectoryRepository directory;
+  late _Docs docs;
+  late _SpyOrgs orgs;
+  late _FakePlatform platform;
+  var created = 0;
+
+  setUp(() {
+    db = FakeFirebaseFirestore();
+    directory = DirectoryRepository(db);
+    docs = _Docs(db, AuditLog(db), directory, now: () => _noon);
+    orgs = _SpyOrgs(db);
+    platform = _FakePlatform();
+    created = 0;
+    final old = pdfPlatform;
+    pdfPlatform = platform;
+    addTearDown(() => pdfPlatform = old);
+  });
+
+  Future<Document> put(Document d) async {
+    created++;
+    final withDate = d.copyWith(
+      createdAt: DateTime.utc(2026, 12, 1).add(Duration(minutes: created)),
+    );
+    await db.doc('workspaces/$_ws/documents/${d.id}').set(withDate.toMap());
+    return withDate;
+  }
+
+  Widget fakeView(
+    BuildContext context,
+    Future<Uint8List> Function(PdfPageFormat) build,
+  ) => const Center(child: Text('APERCU'));
+
+  final quoteSections = [
+    QuoteSection(name: 'Matériel', items: [line(200, 5000, 'Micro')]),
+  ];
+
+  Future<void> pump(
+    WidgetTester tester,
+    Document d, {
+    ValueListenable<Member>? member,
+    Member? me,
+    // Haut : tout ce qui est construit est visible.
+    Size size = const Size(400, 2400),
+    double scale = 1,
+    int listLimit = 150,
+    DocumentRepository? repo,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      LivreDeCaisseApp(
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  key: const Key('open'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => DocumentDetailPage(
+                        document: d,
+                        member: member ?? ValueNotifier(me ?? _dir),
+                        workspaceId: _ws,
+                        documents: repo ?? docs,
+                        directory: directory,
+                        organizations: orgs,
+                        listLimit: listLimit,
+                        previewBuilder: fakeView,
+                        now: () => _noon,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Ouvrir'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('open')));
+    await tester.pumpAndSettle();
+  }
+
+  Finder key(String k) => find.byKey(Key(k));
+
+  /// Laisse le flux de la base livrer ses changements, puis redessine.
+  Future<void> settleStreams(WidgetTester tester) async {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tapAction(WidgetTester tester, String k) async {
+    await tester.ensureVisible(key(k));
+    await tester.pumpAndSettle();
+    await tester.tap(key(k));
+    await tester.pumpAndSettle();
+    await settleStreams(tester);
+  }
+
+  const writeKeys = [
+    'detail-edit',
+    'detail-toggle',
+    'detail-transform-proforma',
+    'detail-transform-invoice',
+    'detail-duplicate',
+    'detail-next-month',
+    'detail-cancel',
+  ];
+  const readKeys = ['detail-share', 'detail-print', 'detail-save'];
+
+  Future<Map<String, dynamic>> raw(String id) async =>
+      (await db.doc('workspaces/$_ws/documents/$id').get()).data()!;
+
+  Future<List<Map<String, dynamic>>> audits() async => [
+    for (final d in (await db.collection('workspaces/$_ws/audit').get()).docs)
+      d.data(),
+  ];
+
+  group('droits', () {
+    for (final (label, me) in [
+      ('Caissier', _cai),
+      (
+        'Intérim hors période',
+        _m(
+          'i',
+          Role.caissierInterim,
+          from: DateTime.utc(2026, 11, 1),
+          until: DateTime.utc(2026, 11, 30),
+        ),
+      ),
+      (
+        'Intérim en période',
+        _m(
+          'i',
+          Role.caissierInterim,
+          from: DateTime.utc(2026, 12, 1),
+          until: DateTime.utc(2027, 1, 30),
+        ),
+      ),
+    ]) {
+      testWidgets('$label : lecture et PDF seulement', (tester) async {
+        final d = await put(
+          doc(
+            id: 'q',
+            type: DocType.quote,
+            number: '1/D',
+            sections: quoteSections,
+          ),
+        );
+        await pump(tester, d, me: me);
+        for (final k in writeKeys) {
+          expect(key(k), findsNothing, reason: k);
+        }
+        for (final k in readKeys) {
+          expect(key(k), findsOneWidget, reason: k);
+        }
+        expect(find.text('Devis n° 1/D'), findsWidgets);
+      });
+    }
+
+    for (final me in [_dir, _fin]) {
+      testWidgets('${me.role.name} : tous les boutons d\'une facture', (
+        tester,
+      ) async {
+        final d = await put(doc(id: 'a', number: '1/X'));
+        await pump(tester, d, me: me);
+        for (final k in [
+          'detail-edit',
+          'detail-toggle',
+          'detail-duplicate',
+          'detail-next-month',
+          'detail-cancel',
+          ...readKeys,
+        ]) {
+          expect(key(k), findsOneWidget, reason: k);
+        }
+        // Une facture ne se transforme pas.
+        expect(key('detail-transform-proforma'), findsNothing);
+        expect(key('detail-transform-invoice'), findsNothing);
+        expect(find.text('Marquer payée'), findsOneWidget);
+      });
+    }
+
+    testWidgets('un devis se transforme en pro forma ou en facture', (
+      tester,
+    ) async {
+      final d = await put(
+        doc(
+          id: 'q',
+          type: DocType.quote,
+          number: '1/D',
+          sections: quoteSections,
+        ),
+      );
+      await pump(tester, d);
+      expect(key('detail-transform-proforma'), findsOneWidget);
+      expect(key('detail-transform-invoice'), findsOneWidget);
+      expect(find.text('Marquer acceptée'), findsNothing);
+      expect(find.text('Marquer accepté'), findsOneWidget);
+    });
+
+    testWidgets('une pro forma se transforme en facture seulement', (
+      tester,
+    ) async {
+      final d = await put(doc(id: 'p', type: DocType.proforma, number: '1/P'));
+      await pump(tester, d);
+      expect(key('detail-transform-proforma'), findsNothing);
+      expect(key('detail-transform-invoice'), findsOneWidget);
+      expect(find.text('Marquer acceptée'), findsOneWidget);
+    });
+
+    testWidgets('un droit retiré pendant l\'affichage masque les boutons', (
+      tester,
+    ) async {
+      final d = await put(doc(id: 'a', number: '1/X'));
+      final notifier = ValueNotifier<Member>(_fin);
+      addTearDown(notifier.dispose);
+      await pump(tester, d, member: notifier);
+      expect(key('detail-edit'), findsOneWidget);
+      notifier.value = _cai;
+      await tester.pumpAndSettle();
+      for (final k in writeKeys) {
+        expect(key(k), findsNothing, reason: k);
+      }
+      expect(key('detail-share'), findsOneWidget);
+    });
+  });
+
+  group('document annulé', () {
+    testWidgets('gardé, figé : aucun bouton d\'écriture, PDF permis', (
+      tester,
+    ) async {
+      final d = await put(
+        doc(id: 'a', number: '9/X', status: DocStatus.cancelled),
+      );
+      await pump(tester, d, me: _fin);
+      for (final k in writeKeys) {
+        expect(key(k), findsNothing, reason: k);
+      }
+      for (final k in readKeys) {
+        expect(key(k), findsOneWidget, reason: k);
+      }
+      expect(key('detail-cancelled-note'), findsOneWidget);
+      expect(find.text('Annulée'), findsOneWidget);
+      expect(find.text('Facture n° 9/X'), findsWidgets);
+    });
+
+    testWidgets('un document annulé par un autre appareil se fige en direct', (
+      tester,
+    ) async {
+      final d = await put(doc(id: 'a', number: '9/X'));
+      await pump(tester, d, me: _fin);
+      expect(key('detail-edit'), findsOneWidget);
+      await db.doc('workspaces/$_ws/documents/a').update({
+        'status': 'cancelled',
+        'rev': 2,
+      });
+      await tester.pumpAndSettle();
+      expect(key('detail-edit'), findsNothing);
+      expect(key('detail-cancelled-note'), findsOneWidget);
+    });
+
+    testWidgets(
+      'annuler : confirmation, numéro gardé, détail en lecture seule',
+      (tester) async {
+        final d = await put(doc(id: 'a', number: '9/X'));
+        await pump(tester, d, me: _fin);
+        await tapAction(tester, 'detail-cancel');
+        // Rien n'est écrit avant la confirmation.
+        expect((await raw('a'))['status'], 'pending');
+        expect(find.textContaining('9/X'), findsWidgets);
+        await tester.tap(key('confirm-cancel-no'));
+        await tester.pumpAndSettle();
+        expect((await raw('a'))['status'], 'pending');
+        await tapAction(tester, 'detail-cancel');
+        await tester.tap(key('confirm-cancel-yes'));
+        await tester.pumpAndSettle();
+        final after = await raw('a');
+        expect(after['status'], 'cancelled');
+        expect(after['number'], '9/X');
+        expect(after['rev'], 2);
+        expect(
+          (await audits()).map((e) => e['action']),
+          contains('documentCancelled'),
+        );
+        expect(key('detail-edit'), findsNothing);
+        expect(key('detail-cancelled-note'), findsOneWidget);
+        expect(find.textContaining('annulée'), findsWidgets);
+      },
+    );
+
+    testWidgets('annulation sans remise : aucune confirmation annoncée', (
+      tester,
+    ) async {
+      final d = await put(doc(id: 'a', number: '9/X'));
+      docs.cancelScript = (onSent) => Completer<void>().future;
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-cancel');
+      await tester.tap(key('confirm-cancel-yes'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(SnackBar), findsNothing);
+      expect((await raw('a'))['status'], 'pending');
+    });
+  });
+
+  group('statut', () {
+    testWidgets('marquer payée change le statut et ajoute l\'audit', (
+      tester,
+    ) async {
+      final d = await put(doc(id: 'a', number: '1/X'));
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-toggle');
+      expect((await raw('a'))['status'], 'paid');
+      final entries = await audits();
+      expect(entries, hasLength(1));
+      expect(entries.single['action'], 'documentEdited');
+      expect(entries.single['targetId'], 'a');
+      expect(find.text('Marquer en attente'), findsOneWidget);
+      expect(find.text('Payée'), findsWidgets);
+      expect(
+        find.textContaining('Facture n° 1/X marquée payée'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('puis de nouveau en attente', (tester) async {
+      final d = await put(doc(id: 'a', number: '1/X', status: DocStatus.paid));
+      await pump(tester, d, me: _fin);
+      expect(find.text('Marquer en attente'), findsOneWidget);
+      await tapAction(tester, 'detail-toggle');
+      expect((await raw('a'))['status'], 'pending');
+    });
+
+    testWidgets('pas de confirmation avant la remise, puis elle vient', (
+      tester,
+    ) async {
+      final d = await put(doc(id: 'a', number: '1/X'));
+      void Function()? sent;
+      docs.statusScript = (onSent) {
+        sent = onSent;
+        return Completer<void>().future;
+      };
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-toggle');
+      expect(find.byType(SnackBar), findsNothing);
+      sent!();
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('marquée payée'), findsOneWidget);
+    });
+
+    testWidgets('un refus avant la remise s\'affiche, sans confirmation', (
+      tester,
+    ) async {
+      final d = await put(doc(id: 'a', number: '1/X'));
+      docs.statusScript = (_) =>
+          Future.error(const DocumentException('Ce document est introuvable.'));
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-toggle');
+      expect(find.text('Ce document est introuvable.'), findsOneWidget);
+      expect(find.textContaining('marquée'), findsNothing);
+    });
+
+    testWidgets('un refus tardif du serveur s\'affiche après la confirmation', (
+      tester,
+    ) async {
+      final d = await put(doc(id: 'a', number: '1/X'));
+      final end = Completer<void>();
+      docs.statusScript = (onSent) {
+        onSent?.call();
+        return end.future;
+      };
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-toggle');
+      expect(find.textContaining('marquée payée'), findsOneWidget);
+      end.completeError(
+        FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied'),
+      );
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('action refusée'), findsOneWidget);
+    });
+  });
+
+  group('transformer', () {
+    testWidgets('devis en facture : repository transform, devis accepté', (
+      tester,
+    ) async {
+      await db.doc('workspaces/$_ws/numbering/invoice').set({
+        'lastNumber': '145/DR-RTCMALI/2026',
+        'setByUid': 'x',
+        'setAt': 1,
+      });
+      final d = await put(
+        doc(
+          id: 'q',
+          type: DocType.quote,
+          number: '1/D',
+          clientName: 'WCS/PNKB',
+          sections: quoteSections,
+        ),
+      );
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-transform-invoice');
+      expect(docs.transforms, 1);
+      expect(docs.creates, 0, reason: 'jamais la création du formulaire');
+      final invoices =
+          (await db
+                  .collection('workspaces/$_ws/documents')
+                  .where('type', isEqualTo: 'invoice')
+                  .get())
+              .docs;
+      expect(invoices, hasLength(1));
+      final inv = invoices.single.data();
+      expect(inv['number'], '146/DR-RTCMALI/2026');
+      expect(inv['sourceDocId'], 'q');
+      expect(inv['clientName'], 'WCS/PNKB');
+      expect((await raw('q'))['status'], 'accepted');
+      // Le formulaire de la nouvelle facture s'ouvre, déjà rempli.
+      final form = tester.widget<DocumentFormPage>(
+        find.byType(DocumentFormPage),
+      );
+      expect(form.editing?.id, invoices.single.id);
+      expect(form.editing?.type, DocType.invoice);
+      expect(form.editing?.number, '146/DR-RTCMALI/2026');
+      expect(
+        find.textContaining('Facture créée à partir du devis n° 1/D'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('pro forma en facture', (tester) async {
+      await db.doc('workspaces/$_ws/numbering/invoice').set({
+        'lastNumber': '5',
+        'setByUid': 'x',
+        'setAt': 1,
+      });
+      final d = await put(
+        doc(id: 'p', type: DocType.proforma, number: '2/P', clientName: 'ONG'),
+      );
+      await pump(tester, d, me: _dir);
+      await tapAction(tester, 'detail-transform-invoice');
+      expect((await raw('p'))['status'], 'accepted');
+      final invoices = await db
+          .collection('workspaces/$_ws/documents')
+          .where('type', isEqualTo: 'invoice')
+          .get();
+      expect(invoices.docs.single.data()['number'], '6');
+    });
+
+    testWidgets('sans numéro de départ : on le demande, puis on continue', (
+      tester,
+    ) async {
+      final d = await put(
+        doc(
+          id: 'q',
+          type: DocType.quote,
+          number: '1/D',
+          clientName: 'ONG',
+          sections: quoteSections,
+        ),
+      );
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-transform-proforma');
+      expect(key('number-dialog'), findsOneWidget);
+      // Vide : refusé sur place.
+      await tester.tap(key('number-dialog-ok'));
+      await tester.pumpAndSettle();
+      expect(key('number-dialog'), findsOneWidget);
+      await tester.enterText(key('number-dialog-field'), ' 10/PF/2026 ');
+      await tester.tap(key('number-dialog-ok'));
+      await tester.pumpAndSettle();
+      final created = await db
+          .collection('workspaces/$_ws/documents')
+          .where('type', isEqualTo: 'proforma')
+          .get();
+      expect(created.docs.single.data()['number'], '10/PF/2026');
+      expect((await raw('q'))['status'], 'accepted');
+    });
+
+    testWidgets('un numéro déjà pris : on le dit et on redemande', (
+      tester,
+    ) async {
+      // Le dernier facture créée porte « 9 » : la suite proposée, « 10 »,
+      // est déjà celle d'une autre facture.
+      await put(doc(id: 'e1', number: '10/X/2026'));
+      await put(doc(id: 'e2', number: '9/X/2026'));
+      final d = await put(
+        doc(
+          id: 'q',
+          type: DocType.quote,
+          number: '1/D',
+          clientName: 'ONG',
+          sections: quoteSections,
+        ),
+      );
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-transform-invoice');
+      expect(key('number-dialog'), findsOneWidget);
+      expect(
+        find.text('Ce numéro est déjà utilisé pour une facture.'),
+        findsOneWidget,
+      );
+      await tester.enterText(key('number-dialog-field'), '10/X/2026');
+      await tester.tap(key('number-dialog-ok'));
+      await tester.pumpAndSettle();
+      // Toujours pris : le même message, la fenêtre reste.
+      expect(key('number-dialog'), findsOneWidget);
+      await tester.enterText(key('number-dialog-field'), '20/X/2026');
+      await tester.tap(key('number-dialog-ok'));
+      await tester.pumpAndSettle();
+      expect(key('number-dialog'), findsNothing);
+      final invoices = await db
+          .collection('workspaces/$_ws/documents')
+          .where('number', isEqualTo: '20/X/2026')
+          .get();
+      expect(invoices.docs.single.data()['sourceDocId'], 'q');
+      expect((await raw('q'))['status'], 'accepted');
+    });
+
+    testWidgets('renoncer au numéro ne crée rien', (tester) async {
+      final d = await put(
+        doc(
+          id: 'q',
+          type: DocType.quote,
+          number: '1/D',
+          clientName: 'ONG',
+          sections: quoteSections,
+        ),
+      );
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-transform-invoice');
+      await tester.tap(key('number-dialog-cancel'));
+      await tester.pumpAndSettle();
+      expect((await db.collection('workspaces/$_ws/documents').get()).size, 1);
+      expect((await raw('q'))['status'], 'sent');
+    });
+
+    testWidgets('devis sans client : on demande le client d\'abord', (
+      tester,
+    ) async {
+      await db.doc('workspaces/$_ws/numbering/invoice').set({
+        'lastNumber': '5',
+        'setByUid': 'x',
+        'setAt': 1,
+      });
+      final d = await put(
+        doc(
+          id: 'q',
+          type: DocType.quote,
+          number: '1/D',
+          clientName: '',
+          sections: quoteSections,
+        ),
+      );
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-transform-invoice');
+      expect(key('client-dialog'), findsOneWidget);
+      // Renoncer ne fait rien.
+      await tester.tap(key('client-dialog-cancel'));
+      await tester.pumpAndSettle();
+      expect(docs.transforms, 0);
+      expect((await raw('q'))['status'], 'sent');
+      await tapAction(tester, 'detail-transform-invoice');
+      // Un nom vide est refusé sur place.
+      await tester.tap(key('client-dialog-ok'));
+      await tester.pumpAndSettle();
+      expect(key('client-dialog'), findsOneWidget);
+      await tester.enterText(key('client-dialog-field'), '  WCS/PNKB ');
+      await tester.tap(key('client-dialog-ok'));
+      await tester.pumpAndSettle();
+      expect(docs.transforms, 1);
+      expect((await raw('q'))['clientName'], 'WCS/PNKB');
+      expect((await raw('q'))['status'], 'accepted');
+      final invoices = await db
+          .collection('workspaces/$_ws/documents')
+          .where('type', isEqualTo: 'invoice')
+          .get();
+      expect(invoices.docs.single.data()['clientName'], 'WCS/PNKB');
+    });
+
+    testWidgets('pas de transformation d\'un document annulé', (tester) async {
+      final d = await put(
+        doc(
+          id: 'q',
+          type: DocType.quote,
+          number: '1/D',
+          status: DocStatus.cancelled,
+          sections: quoteSections,
+        ),
+      );
+      await pump(tester, d, me: _fin);
+      expect(key('detail-transform-invoice'), findsNothing);
+      expect(docs.transforms, 0);
+    });
+  });
+
+  group('copies', () {
+    testWidgets('dupliquer ouvre le formulaire avec un modèle, sans écrire', (
+      tester,
+    ) async {
+      final d = await put(
+        doc(
+          id: 'a',
+          number: '7/X/2026',
+          clientName: 'ONG',
+          discountCents: 500,
+          lines: [line(100, 10000)],
+        ),
+      );
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-duplicate');
+      final form = tester.widget<DocumentFormPage>(
+        find.byType(DocumentFormPage),
+      );
+      expect(form.editing, isNull);
+      expect(form.type, DocType.invoice);
+      final t = form.template!;
+      expect(t.number, isEmpty, reason: 'le formulaire propose le numéro');
+      expect(t.clientName, 'ONG');
+      expect(t.status, DocStatus.pending);
+      expect(t.dateMs, day(2026, 12, 22));
+      expect(t.id, isEmpty);
+      expect(docs.creates, 0);
+      expect((await db.collection('workspaces/$_ws/documents').get()).size, 1);
+    });
+
+    testWidgets('pour le mois suivant : date et désignations avancées', (
+      tester,
+    ) async {
+      final d = await put(
+        doc(
+          id: 'a',
+          number: '7/X/2026',
+          dateMs: day(2026, 12, 15),
+          lines: [line(100, 10000, 'Abonnement décembre 2026')],
+          footnote: 'Période de décembre 2026',
+        ),
+      );
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-next-month');
+      final t = tester
+          .widget<DocumentFormPage>(find.byType(DocumentFormPage))
+          .template!;
+      expect(t.dateMs, day(2027, 1, 15));
+      expect(t.lines.single.designation, 'Abonnement janvier 2027');
+      expect(t.footnote, 'Période de janvier 2027');
+      expect(t.number, isEmpty);
+      expect(t.type, DocType.invoice);
+    });
+
+    testWidgets('un devis dupliqué reste un devis', (tester) async {
+      final d = await put(
+        doc(
+          id: 'q',
+          type: DocType.quote,
+          number: '1/D',
+          sections: quoteSections,
+        ),
+      );
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-duplicate');
+      final form = tester.widget<DocumentFormPage>(
+        find.byType(DocumentFormPage),
+      );
+      expect(form.type, DocType.quote);
+      expect(form.template!.type, DocType.quote);
+      expect(form.template!.sections.single.items.single.designation, 'Micro');
+    });
+  });
+
+  group('modifier', () {
+    testWidgets('ouvre le formulaire de modification', (tester) async {
+      final d = await put(doc(id: 'a', number: '1/X'));
+      await pump(tester, d, me: _fin);
+      await tapAction(tester, 'detail-edit');
+      final form = tester.widget<DocumentFormPage>(
+        find.byType(DocumentFormPage),
+      );
+      expect(form.editing?.id, 'a');
+    });
+  });
+
+  group('doublon', () {
+    testWidgets('pastille et chemin pour corriger le numéro', (tester) async {
+      await put(doc(id: 'a', number: '7/X/2026'));
+      final b = await put(doc(id: 'b', number: '7/x/2026'));
+      await pump(tester, b, me: _fin);
+      expect(key('duplicate-badge-b'), findsOneWidget);
+      expect(find.text('Doublon'), findsOneWidget);
+      expect(key('detail-duplicate-note'), findsOneWidget);
+      expect(find.textContaining('Modifier'), findsWidgets);
+      await tapAction(tester, 'detail-edit');
+      expect(find.byType(DocumentFormPage), findsOneWidget);
+    });
+
+    testWidgets('le caissier voit l\'alerte sans bouton de correction', (
+      tester,
+    ) async {
+      await put(doc(id: 'a', number: '7/X/2026'));
+      final b = await put(doc(id: 'b', number: '7/X/2026'));
+      await pump(tester, b, me: _cai);
+      expect(key('duplicate-badge-b'), findsOneWidget);
+      expect(key('detail-edit'), findsNothing);
+      expect(key('detail-duplicate-note'), findsOneWidget);
+    });
+
+    testWidgets('sans doublon : ni pastille ni alerte', (tester) async {
+      final a = await put(doc(id: 'a', number: '7/X/2026'));
+      await pump(tester, a, me: _fin);
+      expect(key('duplicate-badge-a'), findsNothing);
+      expect(key('detail-duplicate-note'), findsNothing);
+    });
+  });
+
+  group('PDF', () {
+    // Fabriquer le PDF lit des polices : il lui faut le vrai temps.
+    Future<void> press(WidgetTester tester, String k) async {
+      await tester.ensureVisible(key(k));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await tester.tap(key(k));
+        await Future<void>.delayed(const Duration(milliseconds: 900));
+      });
+      await tester.pumpAndSettle();
+    }
+
+    for (final (label, me) in [('Caissier', _cai), ('Chargé', _fin)]) {
+      testWidgets('$label : partager, imprimer, enregistrer', (tester) async {
+        final d = await put(
+          doc(
+            id: 'a',
+            number: '7/X/2026',
+            clientName: 'WCS/PNKB',
+            dateMs: day(2026, 12, 15),
+          ),
+        );
+        await pump(tester, d, me: me);
+        for (final k in readKeys) {
+          await press(tester, k);
+        }
+        const name = 'Facture_WCS_PNKB_décembre_2026.pdf';
+        for (final list in [
+          platform.shared,
+          platform.printed,
+          platform.saved,
+        ]) {
+          expect(list, hasLength(1));
+          expect(list.single.$2, name);
+          expect(String.fromCharCodes(list.single.$1.take(4)), '%PDF');
+        }
+      });
+    }
+
+    testWidgets('le profil se lit par watchBrandingForPdf', (tester) async {
+      final d = await put(doc(id: 'a', number: '7/X/2026'));
+      await pump(tester, d, me: _fin);
+      await press(tester, 'detail-share');
+      expect(orgs.seals, isNotEmpty);
+      // Hors web : les sceaux sont lus ; sur le web ils ne le seraient pas.
+      expect(
+        orgs.seals.every((s) => s == shouldEmbedSeals(isWeb: false)),
+        isTrue,
+      );
+    });
+
+    testWidgets('un document annulé s\'exporte aussi', (tester) async {
+      final d = await put(
+        doc(id: 'a', number: '7/X/2026', status: DocStatus.cancelled),
+      );
+      await pump(tester, d, me: _cai);
+      await press(tester, 'detail-save');
+      expect(platform.saved, hasLength(1));
+    });
+
+    testWidgets('un devis s\'exporte avec son nom de fichier', (tester) async {
+      final d = await put(
+        doc(
+          id: 'q',
+          type: DocType.quote,
+          number: '1/D',
+          clientName: 'ONG',
+          sections: quoteSections,
+          dateMs: day(2026, 12, 15),
+        ),
+      );
+      await pump(tester, d, me: _cai);
+      await press(tester, 'detail-share');
+      expect(platform.shared.single.$2, 'Devis_ONG_décembre_2026.pdf');
+    });
+
+    testWidgets('un échec de partage s\'affiche en français', (tester) async {
+      platform.failWith = StateError('boom');
+      final d = await put(doc(id: 'a', number: '7/X/2026'));
+      await pump(tester, d, me: _cai);
+      await press(tester, 'detail-share');
+      expect(
+        find.text('Le PDF n’a pas pu être partagé. Réessayez.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('enregistrement abandonné : aucun message d\'erreur', (
+      tester,
+    ) async {
+      platform.saveResult = false;
+      final d = await put(doc(id: 'a', number: '7/X/2026'));
+      await pump(tester, d, me: _cai);
+      await press(tester, 'detail-save');
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('l\'aperçu est affiché', (tester) async {
+      final d = await put(doc(id: 'a', number: '7/X/2026'));
+      await pump(tester, d, me: _cai);
+      expect(find.text('APERCU'), findsOneWidget);
+    });
+  });
+
+  group('lecture', () {
+    testWidgets('le document suit ses changements', (tester) async {
+      final d = await put(doc(id: 'a', number: '1/X', clientName: 'Ancien'));
+      await pump(tester, d, me: _fin);
+      expect(find.text('Ancien'), findsWidgets);
+      await db.doc('workspaces/$_ws/documents/a').update({
+        'clientName': 'Nouveau',
+        'rev': 2,
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('Nouveau'), findsWidgets);
+      expect(find.text('Ancien'), findsNothing);
+    });
+
+    testWidgets('hors de la liste lue : le dernier état connu reste affiché', (
+      tester,
+    ) async {
+      // La liste ne contient pas ce document (limite) : on garde celui reçu.
+      final d = doc(id: 'zz', number: '1/X', clientName: 'Hors liste');
+      await pump(tester, d, me: _cai);
+      expect(find.text('Hors liste'), findsWidgets);
+    });
+  });
+
+  group('mise en page', () {
+    for (final size in [const Size(400, 800), const Size(1000, 800)]) {
+      for (final scale in [1.0, 1.6]) {
+        testWidgets('$size, échelle $scale', (tester) async {
+          final long =
+              'Organisation non gouvernementale de très longue dénomination ' *
+              3;
+          final d = await put(
+            doc(
+              id: 'a',
+              number: '0001/DIRECTION/RTC-MALI/RADIO-KINDU/2026',
+              clientName: long.substring(0, 120),
+              depositCents: 1000,
+              discountCents: 500,
+              lines: [line(100, 99999999999, 'x' * 300)],
+            ),
+          );
+          await pump(tester, d, me: _fin, size: size, scale: scale);
+          expect(tester.takeException(), isNull);
+          await tester.drag(
+            find.byType(Scrollable).first,
+            const Offset(0, -2000),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          for (final k in ['detail-edit', 'detail-share']) {
+            await tester.ensureVisible(key(k));
+            expect(
+              tester.getSize(key(k)).height,
+              greaterThanOrEqualTo(48),
+              reason: k,
+            );
+          }
+        });
+      }
+    }
+
+    testWidgets('devis, statut annulé, doublon : rien ne déborde', (
+      tester,
+    ) async {
+      await put(
+        doc(id: 'x', type: DocType.quote, number: '1', sections: quoteSections),
+      );
+      final d = await put(
+        doc(
+          id: 'q',
+          type: DocType.quote,
+          number: '1',
+          status: DocStatus.cancelled,
+          sections: quoteSections,
+          validUntilMs: day(2026, 1, 1),
+        ),
+      );
+      await pump(tester, d, me: _fin, scale: 1.6);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
+import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/domain/article.dart';
 import 'package:livre_de_caisse/domain/client.dart';
 import 'package:livre_de_caisse/domain/doc_settings.dart';
@@ -10,6 +11,8 @@ import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/role.dart';
+
+import '../helpers/scripted_firestore.dart';
 
 const _ws = 'w1';
 
@@ -189,6 +192,56 @@ void main() {
         );
       }
       await repo.setSeed(_ws, DocType.proforma, 'x' * 60, fin);
+    });
+  });
+
+  group('numéro de départ lu avec sa provenance', () {
+    test('absent du serveur : pas défini ; présent : sa valeur', () async {
+      final absent = await repo.watchSeedLoaded(_ws, DocType.invoice).first;
+      expect(absent.value, isNull);
+      expect(absent.fromCache, isFalse);
+      expect(absent.incomplete, isFalse);
+      await repo.setSeed(_ws, DocType.invoice, '145/DR-RTCMALI/2026', fin);
+      final set = await repo.watchSeedLoaded(_ws, DocType.invoice).first;
+      expect(set.value, '145/DR-RTCMALI/2026');
+      expect(set.incomplete, isFalse);
+    });
+
+    test('absent du cache : inconnu, jamais « pas défini »', () async {
+      final scripted = ScriptedFirestore();
+      final r = DirectoryRepository(scripted);
+      final seen = <Loaded<String?>>[];
+      final sub = r.watchSeedLoaded(_ws, DocType.quote).listen(seen.add);
+      scripted.emitDoc('workspaces/$_ws/numbering/quote', null, cache: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(seen.single.value, isNull);
+      expect(seen.single.fromCache, isTrue);
+      scripted.emitDoc('workspaces/$_ws/numbering/quote', null);
+      await Future<void>.delayed(Duration.zero);
+      expect(seen.last.fromCache, isFalse);
+      await sub.cancel();
+    });
+
+    test('lecture refusée : incomplète, pas « pas défini »', () async {
+      final scripted = ScriptedFirestore();
+      final r = DirectoryRepository(scripted);
+      final seen = <Loaded<String?>>[];
+      final sub = r.watchSeedLoaded(_ws, DocType.quote).listen(seen.add);
+      scripted.emitDocError(
+        'workspaces/$_ws/numbering/quote',
+        StateError('permission-denied'),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(seen.single.value, isNull);
+      expect(seen.single.incomplete, isTrue);
+      await sub.cancel();
+    });
+
+    test('numéro illisible : incomplet', () async {
+      await db.doc('workspaces/$_ws/numbering/invoice').set({'lastNumber': 42});
+      final l = await repo.watchSeedLoaded(_ws, DocType.invoice).first;
+      expect(l.value, isNull);
+      expect(l.incomplete, isTrue);
     });
   });
 

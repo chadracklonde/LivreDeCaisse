@@ -228,13 +228,15 @@ void main() {
       ),
     };
     for (final entry in cases.entries) {
-      testWidgets('${entry.key} : « Accueil » seulement', (tester) async {
+      testWidgets('${entry.key} : « Accueil » et « Documents »', (
+        tester,
+      ) async {
         await entry.value(tester);
         expect(find.text('Accueil'), findsWidgets);
+        expect(find.text('Documents'), findsWidgets);
         expect(find.text('Équipe'), findsNothing);
         expect(find.text('Profil de la radio'), findsNothing);
-        expect(find.byType(NavigationRail), findsNothing);
-        expect(find.byType(NavigationBar), findsNothing);
+        expect(find.text('Journal'), findsNothing);
       });
     }
 

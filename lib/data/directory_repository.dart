@@ -271,6 +271,29 @@ class DirectoryRepository {
         ),
       );
 
+  /// Comme [watchSeed], mais dit ce que `null` veut dire : [Loaded.fromCache]
+  /// tant que le serveur n'a pas répondu (absent du cache = inconnu), et
+  /// [Loaded.incomplete] si la lecture est refusée ou si le numéro est
+  /// illisible. `null` sans l'un ni l'autre veut seulement dire « pas défini ».
+  Stream<Loaded<String?>> watchSeedLoaded(String ws, DocType t) => _seed(ws, t)
+      .snapshots(includeMetadataChanges: true)
+      .map((snap) {
+        final fromCache = snap.metadata.isFromCache;
+        if (!snap.exists) return Loaded<String?>(null, fromCache: fromCache);
+        final n = snap.data()?['lastNumber'];
+        if (n is String && n.isNotEmpty) {
+          return Loaded<String?>(n, fromCache: fromCache);
+        }
+        return Loaded<String?>(null, fromCache: fromCache, incomplete: true);
+      })
+      .transform(
+        StreamTransformer<Loaded<String?>, Loaded<String?>>.fromHandlers(
+          handleData: (v, sink) => sink.add(v),
+          handleError: (e, st, sink) =>
+              sink.add(const Loaded<String?>(null, incomplete: true)),
+        ),
+      );
+
   /// Enregistre le dernier numéro utilisé : le prochain document en prendra le
   /// suivant. Refuse un numéro vide ou de plus de 60 caractères.
   Future<void> setSeed(
