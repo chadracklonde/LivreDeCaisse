@@ -50,25 +50,6 @@ String directoryErrorMessage(Object error) {
   return "L'enregistrement a échoué. Réessayez.";
 }
 
-/// Lit un prix unitaire saisi (virgule ou point, espaces ignorés, deux
-/// décimales au plus). Contrairement à [parseAmount], zéro est accepté.
-/// `null` si la saisie est invalide ou dépasse [maxAmountCents].
-int? parseUnitPrice(String input, Currency currency) {
-  final text = input.replaceAll(RegExp(r'\s'), '');
-  if (RegExp(r'^0+(?:[.,]0{1,2})?$').hasMatch(text)) return 0;
-  return parseAmount(text, currency);
-}
-
-bool _priceTooHigh(String input) {
-  final text = input.replaceAll(RegExp(r'\s'), '');
-  final m = RegExp(r'^(\d+)(?:[.,](\d{1,2}))?$').firstMatch(text);
-  if (m == null) return false;
-  final cents =
-      BigInt.parse(m.group(1)!) * BigInt.from(100) +
-      BigInt.parse((m.group(2) ?? '').padRight(2, '0'));
-  return cents > BigInt.from(maxAmountCents);
-}
-
 /// Prix sans séparateur de milliers, relisible par [parseUnitPrice].
 String _plainPrice(int cents) {
   final frac = cents % 100;
@@ -289,7 +270,11 @@ class _DirectoryTab<T> extends StatefulWidget {
   State<_DirectoryTab<T>> createState() => _DirectoryTabState<T>();
 }
 
-class _DirectoryTabState<T> extends State<_DirectoryTab<T>> {
+class _DirectoryTabState<T> extends State<_DirectoryTab<T>>
+    with AutomaticKeepAliveClientMixin<_DirectoryTab<T>> {
+  @override
+  bool get wantKeepAlive => true;
+
   late final Stream<Loaded<List<T>>> _stream = widget.stream();
   final _query = TextEditingController();
 
@@ -308,6 +293,7 @@ class _DirectoryTabState<T> extends State<_DirectoryTab<T>> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     return Column(
       children: [
         Padding(
@@ -351,7 +337,8 @@ class _DirectoryTabState<T> extends State<_DirectoryTab<T>> {
               }
               // Une liste vide venue d'une lecture refusée ou du cache ne
               // dit pas « aucun » : on ne sait pas.
-              if (loaded.incomplete) {
+              if (loaded.incomplete ||
+                  (loaded.skipped > 0 && loaded.value.isEmpty)) {
                 return _message(
                   widget.notLoadedText,
                   key: Key('not-loaded-${widget.suffix}'),
@@ -374,7 +361,7 @@ class _DirectoryTabState<T> extends State<_DirectoryTab<T>> {
                       padding: EdgeInsets.symmetric(horizontal: 16),
                       child: OfflineNotice(),
                     ),
-                  if (loaded.skipped > 0)
+                  if (loaded.skipped > 0 && loaded.value.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: Text(
@@ -576,7 +563,7 @@ class _ArticleDialogState extends State<_ArticleDialog> {
     final text = (v ?? '').trim();
     if (text.isEmpty) return _msgPriceRequired;
     if (parseUnitPrice(text, _currency) != null) return null;
-    return _priceTooHigh(text)
+    return unitPriceTooHigh(text)
         ? 'Le prix ne peut pas dépasser '
               '${formatMoney(maxAmountCents, _currency)}.'
         : _msgPriceInvalid;

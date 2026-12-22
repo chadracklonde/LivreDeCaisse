@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/document_ops.dart';
@@ -7,8 +8,10 @@ import '../domain/document_ops.dart';
 /// proposition remplit le champ et appelle [onPicked] une seule fois ; le texte
 /// libre reste valide et n'appelle rien.
 ///
-/// Au clavier, la première proposition est surlignée : la flèche bas et la
-/// flèche haut changent la sélection, Entrée choisit la proposition surlignée.
+/// Au clavier, aucune proposition n'est choisie d'office : Entrée valide le
+/// texte tel quel, sans rien choisir, tant que la personne n'a pas utilisé les
+/// flèches. La première flèche bas ou haut surligne la première proposition,
+/// les suivantes se déplacent ; Entrée choisit alors la proposition surlignée.
 class TypeaheadField<T extends Object> extends StatefulWidget {
   const TypeaheadField({
     required this.controller,
@@ -18,7 +21,7 @@ class TypeaheadField<T extends Object> extends StatefulWidget {
     this.decoration = const InputDecoration(),
     this.focusNode,
     this.validator,
-    this.onChanged,
+    this.onTextEdited,
     this.textInputAction,
     this.maxSuggestions = 6,
     super.key,
@@ -31,7 +34,11 @@ class TypeaheadField<T extends Object> extends StatefulWidget {
   final InputDecoration decoration;
   final FocusNode? focusNode;
   final FormFieldValidator<String>? validator;
-  final ValueChanged<String>? onChanged;
+
+  /// Appelé UNIQUEMENT pour le texte tapé ou effacé par la personne, jamais
+  /// quand un choix écrit son libellé dans le champ. Avec [onPicked] : saisie
+  /// libre = `onTextEdited`, choix explicite = `onPicked`.
+  final ValueChanged<String>? onTextEdited;
   final TextInputAction? textInputAction;
 
   /// Nombre maximal de propositions affichées.
@@ -43,6 +50,9 @@ class TypeaheadField<T extends Object> extends StatefulWidget {
 
 class _TypeaheadFieldState<T extends Object> extends State<TypeaheadField<T>> {
   FocusNode? _ownFocus;
+
+  /// Vrai quand la personne a navigué dans les propositions avec les flèches.
+  bool _navigated = false;
 
   FocusNode get _focus => widget.focusNode ?? (_ownFocus ??= FocusNode());
 
@@ -60,6 +70,22 @@ class _TypeaheadFieldState<T extends Object> extends State<TypeaheadField<T>> {
         .take(widget.maxSuggestions);
   }
 
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final k = event.logicalKey;
+    final arrow =
+        k == LogicalKeyboardKey.arrowDown || k == LogicalKeyboardKey.arrowUp;
+    if (!arrow || _matches(widget.controller.value).isEmpty) {
+      return KeyEventResult.ignored;
+    }
+    if (!_navigated) {
+      // Premier appui : on surligne la première proposition sans la quitter.
+      setState(() => _navigated = true);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -68,16 +94,29 @@ class _TypeaheadFieldState<T extends Object> extends State<TypeaheadField<T>> {
         focusNode: _focus,
         displayStringForOption: widget.labelOf,
         optionsBuilder: _matches,
-        onSelected: widget.onPicked,
+        onSelected: (o) {
+          _navigated = false;
+          widget.onPicked(o);
+        },
         fieldViewBuilder: (context, controller, focusNode, onSubmitted) =>
-            TextFormField(
-              controller: controller,
-              focusNode: focusNode,
-              decoration: widget.decoration,
-              validator: widget.validator,
-              onChanged: widget.onChanged,
-              textInputAction: widget.textInputAction,
-              onFieldSubmitted: (_) => onSubmitted(),
+            Focus(
+              onKeyEvent: _onKey,
+              child: TextFormField(
+                controller: controller,
+                focusNode: focusNode,
+                decoration: widget.decoration,
+                validator: widget.validator,
+                onChanged: (text) {
+                  _navigated = false;
+                  widget.onTextEdited?.call(text);
+                },
+                textInputAction: widget.textInputAction,
+                // Entrée ne choisit que si la personne a navigué aux flèches.
+                onFieldSubmitted: (_) {
+                  if (_navigated) onSubmitted();
+                  _navigated = false;
+                },
+              ),
             ),
         optionsViewBuilder: (context, onSelected, options) {
           final list = options.toList();
@@ -98,7 +137,7 @@ class _TypeaheadFieldState<T extends Object> extends State<TypeaheadField<T>> {
                     for (var i = 0; i < list.length; i++)
                       ListTile(
                         key: Key('typeahead-option-$i'),
-                        selected: i == highlighted,
+                        selected: _navigated && i == highlighted,
                         minVerticalPadding: 8,
                         title: Text(widget.labelOf(list[i])),
                         onTap: () => onSelected(list[i]),

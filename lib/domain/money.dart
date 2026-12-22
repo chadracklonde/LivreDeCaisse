@@ -100,6 +100,26 @@ int? parseAmount(String input, Currency currency) {
   return cents.toInt();
 }
 
+/// Lit un prix unitaire saisi (virgule ou point, espaces ignorés, deux
+/// décimales au plus). Contrairement à [parseAmount], zéro est accepté.
+/// `null` si la saisie est invalide ou dépasse [maxAmountCents].
+int? parseUnitPrice(String input, Currency currency) {
+  final text = input.replaceAll(RegExp(r'\s'), '');
+  if (RegExp(r'^0+(?:[.,]0{1,2})?$').hasMatch(text)) return 0;
+  return parseAmount(text, currency);
+}
+
+/// Vrai si la saisie est un nombre bien formé au-dessus de [maxAmountCents].
+bool unitPriceTooHigh(String input) {
+  final text = input.replaceAll(RegExp(r'\s'), '');
+  final m = RegExp(r'^(\d+)(?:[.,](\d{1,2}))?$').firstMatch(text);
+  if (m == null) return false;
+  final cents =
+      BigInt.parse(m.group(1)!) * BigInt.from(100) +
+      BigInt.parse((m.group(2) ?? '').padRight(2, '0'));
+  return cents > BigInt.from(maxAmountCents);
+}
+
 /// Additionne des soldes USD et CDF dans une seule devise.
 int consolidateCents({
   required int usdCents,

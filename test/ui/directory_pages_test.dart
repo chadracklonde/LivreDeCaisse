@@ -28,17 +28,22 @@ Member _m(String uid, Role role) => Member(
 class _StubDirectory extends DirectoryRepository {
   _StubDirectory(super.db);
 
+  int clientReads = 0, articleReads = 0;
   Stream<Loaded<List<Client>>>? clients;
   Stream<Loaded<List<Article>>>? articles;
   Future<String> Function(Client)? onSaveClient;
 
   @override
-  Stream<Loaded<List<Client>>> watchClients(String ws) =>
-      clients ?? super.watchClients(ws);
+  Stream<Loaded<List<Client>>> watchClients(String ws) {
+    clientReads++;
+    return clients ?? super.watchClients(ws);
+  }
 
   @override
-  Stream<Loaded<List<Article>>> watchArticles(String ws) =>
-      articles ?? super.watchArticles(ws);
+  Stream<Loaded<List<Article>>> watchArticles(String ws) {
+    articleReads++;
+    return articles ?? super.watchArticles(ws);
+  }
 
   @override
   Future<String> saveClient(String ws, Client c) =>
@@ -491,6 +496,31 @@ void main() {
     });
   });
 
+  testWidgets('changer d\'onglet garde la recherche et ne réabonne pas', (
+    tester,
+  ) async {
+    await seedClient('c1', 'Étoile ONG');
+    await seedClient('c2', 'WCS / PNKB');
+    await pump(tester);
+    await tester.enterText(find.byKey(const Key('search-clients')), 'etoile');
+    await tester.pumpAndSettle();
+
+    await openArticles(tester);
+    await tester.tap(find.text('Clients'));
+    await tester.pumpAndSettle();
+
+    expect(dir.clientReads, 1);
+    expect(dir.articleReads, 1);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('search-clients')))
+          .controller!
+          .text,
+      'etoile',
+    );
+    expect(find.text('WCS / PNKB'), findsNothing);
+  });
+
   group('droits', () {
     for (final role in [Role.caissier, Role.caissierInterim]) {
       testWidgets('${role.name} : message, ni liste ni bouton', (tester) async {
@@ -501,6 +531,8 @@ void main() {
         expect(find.text('Étoile ONG'), findsNothing);
         expect(find.byKey(const Key('add-clients')), findsNothing);
         expect(find.byType(TabBar), findsNothing);
+        expect(dir.clientReads, 0);
+        expect(dir.articleReads, 0);
       });
     }
 
@@ -523,6 +555,8 @@ void main() {
         ),
       );
       expect(find.byKey(const Key('directory-no-access')), findsOneWidget);
+      expect(dir.clientReads, 0);
+      expect(dir.articleReads, 0);
     });
   });
 
@@ -608,6 +642,27 @@ void main() {
         expect(find.byKey(const Key('skipped-clients')), findsOneWidget);
       },
     );
+
+    testWidgets('clients tous illisibles : jamais « aucun client »', (
+      tester,
+    ) async {
+      dir.clients = Stream.value(const Loaded<List<Client>>([], skipped: 3));
+      await pump(tester);
+
+      expect(find.byKey(const Key('not-loaded-clients')), findsOneWidget);
+      expect(find.byKey(const Key('empty-clients')), findsNothing);
+    });
+
+    testWidgets('articles tous illisibles : jamais « aucun article »', (
+      tester,
+    ) async {
+      dir.articles = Stream.value(const Loaded<List<Article>>([], skipped: 1));
+      await pump(tester);
+      await openArticles(tester);
+
+      expect(find.byKey(const Key('not-loaded-articles')), findsOneWidget);
+      expect(find.byKey(const Key('empty-articles')), findsNothing);
+    });
 
     testWidgets('articles : lecture refusée aussi', (tester) async {
       dir.articles = Stream.value(

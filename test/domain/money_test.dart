@@ -196,4 +196,34 @@ void main() {
       expect(differsByMoreThan(280000, 280000, 5), isFalse);
     });
   });
+
+  group('parseUnitPrice', () {
+    test('accepte zéro, la virgule, le point et les espaces', () {
+      expect(parseUnitPrice('0', Currency.usd), 0);
+      expect(parseUnitPrice('0,00', Currency.usd), 0);
+      expect(parseUnitPrice('12,5', Currency.usd), 1250);
+      expect(parseUnitPrice('1 250.05', Currency.cdf), 125005);
+      expect(parseUnitPrice('1000000000', Currency.usd), maxAmountCents);
+    });
+
+    test(
+      'refuse le vide, le négatif, le texte, 3 décimales, le trop grand',
+      () {
+        for (final bad in ['', '-1', 'abc', '1,234', '1000000000,01']) {
+          expect(parseUnitPrice(bad, Currency.usd), isNull, reason: bad);
+        }
+      },
+    );
+
+    test(
+      'unitPriceTooHigh ne vise que les nombres bien formés trop grands',
+      () {
+        expect(unitPriceTooHigh('1000000000,01'), isTrue);
+        expect(unitPriceTooHigh('1 000 000 001'), isTrue);
+        expect(unitPriceTooHigh('1000000000'), isFalse);
+        expect(unitPriceTooHigh('abc'), isFalse);
+        expect(unitPriceTooHigh(''), isFalse);
+      },
+    );
+  });
 }
