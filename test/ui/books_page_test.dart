@@ -10,7 +10,9 @@ import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/book_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
+import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
+import 'package:livre_de_caisse/data/transfer_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/exchange_rate.dart';
 import 'package:livre_de_caisse/domain/member.dart';
@@ -128,6 +130,7 @@ void main() {
   late FakeFirebaseFirestore db;
   late _RecordingBooks books;
   late _Rates rates;
+  late TransferRepository transfers;
   late List<Book> opened;
 
   Future<void> seed(Book b) => db
@@ -140,6 +143,7 @@ void main() {
     final audit = AuditLog(db);
     books = _RecordingBooks(db, audit);
     rates = _Rates(db, audit);
+    transfers = TransferRepository(db, audit, PendingWrites(), null);
     opened = [];
     await seed(_book('b1', 'Caisse principale', usd: 10000, cdf: 280000));
     await seed(_book('b2', 'Réserve secrète', usd: 7777, cdf: 0));
@@ -152,6 +156,7 @@ void main() {
         me: me,
         workspaceId: _ws,
         books: books,
+        transfers: transfers,
         rates: rates,
         onOpenBook: opened.add,
         now: () => DateTime.utc(2026, 12, 21),
@@ -410,6 +415,88 @@ void main() {
       expect(find.text('Taux du jour non fixé'), findsNothing);
       expect(find.text('Taux indisponible'), findsOneWidget);
       expect(total(tester, 'consolidated-usd'), isNotEmpty);
+    });
+  });
+
+  group('en transit', () {
+    Future<void> transfer(
+      String id, {
+      String from = 'b1',
+      String to = 'b2',
+      String currency = 'USD',
+      int amount = 1000,
+      String status = 'sent',
+    }) => db.doc('workspaces/$_ws/transfers/$id').set({
+      'fromBookId': from,
+      'fromBookName': 'Caisse principale',
+      'toBookId': to,
+      'toBookName': 'Réserve secrète',
+      'currency': currency,
+      'amountCents': amount,
+      'note': '',
+      'status': status,
+      'sentByUid': 'u',
+      'sentByName': 'Awa',
+      'sentAtMs': 1700000000000,
+      'sendOpId': 'o',
+    });
+    Finder k(String key) => find.byKey(Key(key));
+
+    testWidgets('total par devise des transferts envoyés visibles', (
+      tester,
+    ) async {
+      await pumpPage(tester, _dir);
+      expect(k('in-transit-card'), findsNothing);
+
+      await transfer('t1');
+      await transfer('t2', from: 'b2', to: 'b1', amount: 250);
+      await transfer('t3', from: 'b2', to: 'b3', amount: 5);
+      await transfer('t4', status: 'received');
+      await transfer('t5', status: 'cancelled');
+      await tester.pumpAndSettle();
+      expect(find.text('En transit'), findsOneWidget);
+      expect(total(tester, 'in-transit-usd'), formatMoney(1255, Currency.usd));
+      expect(k('in-transit-cdf'), findsNothing);
+
+      await transfer('t6', currency: 'CDF', amount: 700);
+      // b1 et b2 : le transfert entre les deux ne compte qu'une fois.
+      final both = _m('cai', Role.caissier, bookIds: ['b1', 'b2']);
+      await pumpPage(tester, both);
+      expect(total(tester, 'in-transit-usd'), formatMoney(1255, Currency.usd));
+      expect(total(tester, 'in-transit-cdf'), formatMoney(700, Currency.cdf));
+      await pumpPage(tester, _m('cai', Role.caissier, bookIds: ['b1']));
+      expect(total(tester, 'in-transit-usd'), formatMoney(1250, Currency.usd));
+      await pumpPage(tester, _m('cai', Role.caissier));
+      expect(k('in-transit-card'), findsNothing);
+    });
+
+    testWidgets('transfert illisible : « total partiel »', (tester) async {
+      await transfer('t1');
+      await transfer('bad', currency: 'EUR');
+      await pumpPage(tester, _dir);
+      expect(find.text('En transit (total partiel)'), findsOneWidget);
+      expect(
+        find.text('1 transfert illisible — total incomplet'),
+        findsOneWidget,
+      );
+      expect(total(tester, 'in-transit-usd'), formatMoney(1000, Currency.usd));
+    });
+
+    testWidgets('aucun débordement à 360×640, texte ×1,5', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      await transfer('t1', amount: 100000000000);
+      await transfer('t2', currency: 'CDF', amount: 100000000000);
+      await transfer('bad', currency: 'EUR');
+      await pumpPage(tester, _dir, size: const Size(360, 640));
+      expect(tester.takeException(), isNull);
+      await tester.drag(find.byType(ListView), const Offset(0, -500));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      // Sortie de l'écran puis revenue, la carte garde son total.
+      await tester.drag(find.byType(ListView), const Offset(0, 500));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     });
   });
 

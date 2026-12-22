@@ -5,14 +5,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/book_repository.dart';
 import '../data/loaded.dart';
 import '../data/rate_repository.dart';
+import '../data/transfer_repository.dart';
 import '../domain/book.dart';
 import '../domain/exchange_rate.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/permission.dart';
 import '../domain/role.dart';
+import '../domain/transfer.dart';
 import 'book_form.dart';
 import 'offline_notice.dart';
+import 'transfers_sheet.dart' show partialTransfersNotice;
 
 /// Clé de `shared_preferences` pour la devise d'affichage du consolidé.
 const String displayCurrencyKey = 'displayCurrency';
@@ -24,6 +27,7 @@ const _msgNoBookDirector =
 const _msgNoRate = 'Taux du jour non fixé';
 const _msgRateError = 'Taux indisponible';
 const _msgLoadError = 'Impossible de charger les livres. Réessayez.';
+const _msgTransfersError = 'Argent en transit : total indisponible.';
 
 /// Accueil : livres visibles du membre et solde consolidé.
 class BooksPage extends StatefulWidget {
@@ -31,6 +35,7 @@ class BooksPage extends StatefulWidget {
     required this.me,
     required this.workspaceId,
     required this.books,
+    required this.transfers,
     required this.rates,
     required this.onOpenBook,
     this.now = DateTime.now,
@@ -40,6 +45,7 @@ class BooksPage extends StatefulWidget {
   final Member me;
   final String workspaceId;
   final BookRepository books;
+  final TransferRepository transfers;
   final RateRepository rates;
   final void Function(Book) onOpenBook;
   final DateTime Function() now;
@@ -51,6 +57,7 @@ class BooksPage extends StatefulWidget {
 class _BooksPageState extends State<BooksPage> {
   late Stream<Loaded<List<Book>>> _books;
   late Stream<Loaded<ExchangeRate?>> _rate;
+  late Stream<Loaded<List<Transfer>>> _inTransit;
   Currency _display = Currency.cdf;
   bool _showArchived = false;
 
@@ -58,6 +65,10 @@ class _BooksPageState extends State<BooksPage> {
 
   void _subscribeBooks() {
     _books = widget.books.watchBooksLoaded(widget.workspaceId, widget.me);
+  }
+
+  void _subscribeTransfers() {
+    _inTransit = widget.transfers.watchInTransit(widget.workspaceId, widget.me);
   }
 
   void _subscribeRate() {
@@ -68,6 +79,7 @@ class _BooksPageState extends State<BooksPage> {
   void initState() {
     super.initState();
     _subscribeBooks();
+    _subscribeTransfers();
     _subscribeRate();
     _loadCurrency();
   }
@@ -99,14 +111,16 @@ class _BooksPageState extends State<BooksPage> {
   @override
   void didUpdateWidget(BooksPage old) {
     super.didUpdateWidget(old);
-    // `watchBooks` prend un instantané du membre : on se réabonne dès que
-    // son rôle ou ses livres changent.
-    if (old.books != widget.books ||
+    // Livres et transferts prennent un instantané du membre : on se réabonne
+    // dès que son rôle ou ses livres changent.
+    final otherMember =
         old.workspaceId != widget.workspaceId ||
         old.me.uid != widget.me.uid ||
         old.me.role != widget.me.role ||
-        !listEquals(old.me.bookIds, widget.me.bookIds)) {
-      _subscribeBooks();
+        !listEquals(old.me.bookIds, widget.me.bookIds);
+    if (otherMember || old.books != widget.books) _subscribeBooks();
+    if (otherMember || old.transfers != widget.transfers) {
+      _subscribeTransfers();
     }
     if (old.rates != widget.rates || old.workspaceId != widget.workspaceId) {
       _subscribeRate();
@@ -134,7 +148,12 @@ class _BooksPageState extends State<BooksPage> {
               for (final b in loaded.value)
                 if (!b.archived || (_isDirector && _showArchived)) b,
             ];
-            return _content(context, shown, loaded);
+            // Au-dessus de la liste : celle-ci jette ce qui sort de l'écran.
+            return StreamBuilder<Loaded<List<Transfer>>>(
+              stream: _inTransit,
+              builder: (context, transit) =>
+                  _content(context, shown, loaded, transit),
+            );
           },
         ),
       ),
@@ -145,6 +164,7 @@ class _BooksPageState extends State<BooksPage> {
     BuildContext context,
     List<Book> shown,
     Loaded<List<Book>> loaded,
+    AsyncSnapshot<Loaded<List<Transfer>>> transit,
   ) {
     final canManage = _canManage;
     // Rien dans le cache ne veut pas dire « aucun livre », ni un solde nul.
@@ -161,6 +181,7 @@ class _BooksPageState extends State<BooksPage> {
             display: _display,
             onCurrency: _setCurrency,
           ),
+        _InTransit(snap: transit),
         const SizedBox(height: 8),
         if (_isDirector)
           SwitchListTile(
@@ -343,6 +364,67 @@ class _Consolidated extends StatelessWidget {
               ],
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+/// Argent en transit entre deux livres, par devise : il n'est dans aucun
+/// solde. Rien ne s'affiche s'il n'y en a pas.
+class _InTransit extends StatelessWidget {
+  const _InTransit({required this.snap});
+
+  final AsyncSnapshot<Loaded<List<Transfer>>> snap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final error = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.error,
+    );
+    if (snap.hasError) {
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          _msgTransfersError,
+          key: const Key('in-transit-error'),
+          style: error,
+        ),
+      );
+    }
+    final loaded = snap.data;
+    // En attente, `snap` porte encore ce que voyait un autre membre.
+    if (loaded == null || snap.connectionState == ConnectionState.waiting) {
+      return const SizedBox.shrink();
+    }
+    final partial = partialTransfersNotice(loaded);
+    if (loaded.value.isEmpty && partial == null) return const SizedBox.shrink();
+    return Card(
+      key: const Key('in-transit-card'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              partial == null ? 'En transit' : 'En transit (total partiel)',
+              style: theme.textTheme.titleMedium,
+            ),
+            for (final c in Currency.values)
+              if (loaded.value.any((t) => t.currency == c))
+                Text(
+                  formatMoney(inTransitCents(loaded.value, c), c),
+                  key: Key('in-transit-${c.name}'),
+                  style: theme.textTheme.titleLarge,
+                ),
+            Text(
+              'Envoyé, pas encore reçu : non compté dans les soldes.',
+              style: theme.textTheme.bodySmall,
+            ),
+            if (partial != null)
+              Text(partial, key: const Key('in-transit-partial'), style: error),
+          ],
         ),
       ),
     );

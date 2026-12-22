@@ -2,9 +2,11 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../data/book_repository.dart';
 import '../data/loaded.dart';
 import '../data/operation_repository.dart';
 import '../data/rate_repository.dart';
+import '../data/transfer_repository.dart';
 import '../domain/book.dart';
 import '../domain/categories.dart';
 import '../domain/exchange_rate.dart';
@@ -12,11 +14,14 @@ import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart';
 import '../domain/permission.dart';
+import '../domain/transfer.dart';
 import 'offline_notice.dart';
 import 'exchange_form.dart';
 import 'operation_form.dart';
 import 'organization_page.dart' show PickImage;
 import 'team_page.dart' show PickDate;
+import 'transfer_form.dart';
+import 'transfers_sheet.dart';
 
 const _msgEmpty = 'Aucune opération ce mois-ci.';
 const _msgNoMatch = 'Aucune opération ne correspond à la recherche.';
@@ -128,7 +133,9 @@ class BookPage extends StatefulWidget {
     required this.book,
     required this.me,
     required this.workspaceId,
+    required this.books,
     required this.operations,
+    required this.transfers,
     required this.rates,
     this.pickImage,
     this.pickDate,
@@ -139,7 +146,9 @@ class BookPage extends StatefulWidget {
   final Book book;
   final Member me;
   final String workspaceId;
+  final BookRepository books;
   final OperationRepository operations;
+  final TransferRepository transfers;
   final RateRepository rates;
   final PickImage? pickImage;
   final PickDate? pickDate;
@@ -156,6 +165,10 @@ class _BookPageState extends State<BookPage> {
   late DateTime _month = _currentMonth;
   late Stream<Loaded<List<Operation>>> _operations;
   late Stream<Loaded<ExchangeRate?>> _rate;
+  late Stream<Loaded<List<Transfer>>> _transfers;
+
+  /// Dernier taux reçu, figé dans les opérations d'un transfert ; 0 sans taux.
+  int _rateX100 = 0;
 
   /// Un formulaire ou une boîte de dialogue est ouvert : un double appui n'en
   /// ouvre pas un second.
@@ -176,7 +189,17 @@ class _BookPageState extends State<BookPage> {
   }
 
   void _subscribeRate() {
-    _rate = widget.rates.watchCurrentLoaded(widget.workspaceId);
+    _rate = widget.rates.watchCurrentLoaded(widget.workspaceId).map((l) {
+      _rateX100 = l.value?.rateX100 ?? 0;
+      return l;
+    });
+  }
+
+  void _subscribeTransfers() {
+    _transfers = widget.transfers.watchForBook(
+      widget.workspaceId,
+      widget.book.id,
+    );
   }
 
   @override
@@ -184,6 +207,7 @@ class _BookPageState extends State<BookPage> {
     super.initState();
     _subscribeOperations();
     _subscribeRate();
+    _subscribeTransfers();
   }
 
   @override
@@ -196,6 +220,11 @@ class _BookPageState extends State<BookPage> {
       _subscribeOperations();
     }
     if (otherWorkspace || old.rates != widget.rates) _subscribeRate();
+    if (otherWorkspace ||
+        old.book.id != widget.book.id ||
+        old.transfers != widget.transfers) {
+      _subscribeTransfers();
+    }
   }
 
   @override
@@ -258,6 +287,34 @@ class _BookPageState extends State<BookPage> {
       operations: widget.operations,
       currentRate: Future.value(rate),
       pickDate: widget.pickDate,
+      now: widget.now,
+    ),
+  );
+
+  Future<void> _transfer(int rateX100) => _open(
+    Permission.transfers,
+    () => showTransferForm(
+      context,
+      from: widget.book,
+      me: widget.me,
+      workspaceId: widget.workspaceId,
+      books: widget.books,
+      transfers: widget.transfers,
+      rateX100: rateX100,
+      pickDate: widget.pickDate,
+      now: widget.now,
+    ),
+  );
+
+  Future<void> _showTransfers() => _open(
+    null,
+    () => showTransfersSheet(
+      context,
+      book: widget.book,
+      me: widget.me,
+      workspaceId: widget.workspaceId,
+      transfers: widget.transfers,
+      rateX100: _rateX100,
       now: widget.now,
     ),
   );
@@ -325,9 +382,13 @@ class _BookPageState extends State<BookPage> {
         child: Column(
           children: [
             Expanded(
-              child: StreamBuilder<Loaded<List<Operation>>>(
-                stream: _operations,
-                builder: _list,
+              // Au-dessus de la liste : celle-ci jette ce qui sort de l'écran.
+              child: StreamBuilder<Loaded<List<Transfer>>>(
+                stream: _transfers,
+                builder: (_, transit) => StreamBuilder<Loaded<List<Operation>>>(
+                  stream: _operations,
+                  builder: (context, snap) => _list(context, snap, transit),
+                ),
               ),
             ),
             SafeArea(top: false, child: _actions()),
@@ -392,15 +453,28 @@ class _BookPageState extends State<BookPage> {
               ),
               if (_may(Permission.transfers)) ...[
                 const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    key: const Key('add-exchange'),
-                    style: style,
-                    onPressed: () => _exchange(snap.data?.value),
-                    icon: const Icon(Icons.currency_exchange),
-                    label: const Text('Change'),
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('add-exchange'),
+                        style: style,
+                        onPressed: () => _exchange(snap.data?.value),
+                        icon: const Icon(Icons.currency_exchange),
+                        label: const Text('Change'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('add-transfer'),
+                        style: style,
+                        onPressed: () => _transfer(rateX100),
+                        icon: const Icon(Icons.move_up),
+                        label: const Text('Transférer'),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ],
@@ -415,6 +489,7 @@ class _BookPageState extends State<BookPage> {
   Widget _list(
     BuildContext context,
     AsyncSnapshot<Loaded<List<Operation>>> snap,
+    AsyncSnapshot<Loaded<List<Transfer>>> transit,
   ) {
     // Au changement de mois, `snap` porte encore les données du mois quitté :
     // l'attente passe avant tout le reste.
@@ -460,6 +535,7 @@ class _BookPageState extends State<BookPage> {
           return _header(
             context,
             all,
+            transit,
             fromCache: fromCache,
             skipped: loaded?.skipped ?? 0,
           );
@@ -486,7 +562,8 @@ class _BookPageState extends State<BookPage> {
 
   Widget _header(
     BuildContext context,
-    List<Operation>? all, {
+    List<Operation>? all,
+    AsyncSnapshot<Loaded<List<Transfer>>> transit, {
     required bool fromCache,
     int skipped = 0,
   }) {
@@ -528,6 +605,7 @@ class _BookPageState extends State<BookPage> {
         ),
         if (fromCache) const OfflineNotice(),
         _BookBalance(book: widget.book),
+        _InTransitButton(snap: transit, onPressed: _showTransfers),
         if (all != null) _MonthTotal(operations: all, skipped: skipped),
         const SizedBox(height: 8),
         TextField(
@@ -574,6 +652,44 @@ class _BookBalance extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// « En transit (2) » : ouvre les transferts en attente du livre. Absent s'il
+/// n'y en a aucun ; sans nombre si la liste n'a pas pu être lue.
+class _InTransitButton extends StatelessWidget {
+  const _InTransitButton({required this.snap, required this.onPressed});
+
+  final AsyncSnapshot<Loaded<List<Transfer>>> snap;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final loaded = snap.data;
+    final String label;
+    if (snap.hasError) {
+      label = 'En transit : liste indisponible';
+    } else if (loaded == null ||
+        snap.connectionState == ConnectionState.waiting) {
+      return const SizedBox.shrink();
+    } else {
+      final n = loaded.value.length;
+      final partial = loaded.skipped > 0 || loaded.incomplete;
+      if (n == 0 && !partial) return const SizedBox.shrink();
+      label = partial ? 'En transit ($n, liste partielle)' : 'En transit ($n)';
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: OutlinedButton.icon(
+        key: const Key('in-transit'),
+        style: const ButtonStyle(
+          minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+        ),
+        onPressed: onPressed,
+        icon: const Icon(Icons.local_shipping_outlined),
+        label: Text(label),
       ),
     );
   }

@@ -9,9 +9,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
+import 'package:livre_de_caisse/data/book_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
+import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
+import 'package:livre_de_caisse/data/transfer_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/exchange_rate.dart';
 import 'package:livre_de_caisse/domain/member.dart';
@@ -109,7 +112,9 @@ Operation _change(String id) =>
     _op(id, kind: OpKind.change, toCurrency: Currency.cdf, toAmount: 2800000);
 
 class _RecordingOps extends OperationRepository {
-  _RecordingOps(super.db, super.audit);
+  _RecordingOps(super.db, super.audit) : audit = audit;
+
+  final AuditLog audit;
 
   final months = <String>[];
   final deleted = <Operation>[];
@@ -183,6 +188,7 @@ void main() {
   late FakeFirebaseFirestore db;
   late _RecordingOps ops;
   late _Rates rates;
+  late TransferRepository transfers;
   late DateTime clock;
 
   Future<void> seed(List<Operation> list) async {
@@ -200,6 +206,7 @@ void main() {
         .set(_book().toCreateMap(lastAuditId: 'x'));
     final audit = AuditLog(db);
     ops = _RecordingOps(db, audit);
+    transfers = TransferRepository(db, audit, PendingWrites(), null);
     rates = _Rates(db, audit)
       ..answer = () => Stream.value(
         ExchangeRate(
@@ -219,7 +226,9 @@ void main() {
         book: book,
         me: me,
         workspaceId: ws,
+        books: BookRepository(db, ops.audit),
         operations: ops,
+        transfers: transfers,
         rates: rates,
         now: () => clock,
       ),
@@ -996,6 +1005,84 @@ void main() {
       await tapKey(tester, 'add-exchange');
       expect(k('ex-save'), findsNothing);
       expect(k('add-exchange'), findsNothing);
+    });
+  });
+
+  group('transferts', () {
+    Future<void> transfer(String id, Map<String, Object?> over) =>
+        db.doc('workspaces/$_ws/transfers/$id').set({
+          'fromBookId': 'b1',
+          'fromBookName': 'Caisse b1',
+          'toBookId': 'b2',
+          'toBookName': 'Caisse b2',
+          'currency': 'USD',
+          'amountCents': 1000,
+          'note': '',
+          'status': 'sent',
+          'sentByUid': 'u',
+          'sentByName': 'Awa',
+          'sentAtMs': 1700000000000,
+          'sendOpId': 'o',
+          ...over,
+        });
+
+    testWidgets('« Transférer » ouvre le formulaire, une seule fois', (
+      tester,
+    ) async {
+      await pumpPage(tester, me: _cai);
+      final press = tester.widget<OutlinedButton>(k('add-transfer')).onPressed!;
+      press();
+      press();
+      await tester.pumpAndSettle();
+      expect(find.text('Depuis : Caisse b1'), findsOneWidget);
+      await tapKey(tester, 'tr-cancel');
+      expect(k('tr-save'), findsNothing);
+    });
+
+    testWidgets('masqué hors période, si archivé et sans taux', (tester) async {
+      final late_ = _interim(DateTime(2026, 11), DateTime(2026, 12));
+      await pumpPage(tester, me: late_);
+      expect(k('add-transfer'), findsNothing);
+      await pumpPage(tester, book: _book(archived: true));
+      expect(k('add-transfer'), findsNothing);
+      rates.answer = () => Stream.value(null);
+      await tester.pumpWidget(const SizedBox());
+      await pumpPage(tester);
+      expect(k('add-transfer'), findsNothing);
+    });
+
+    testWidgets('« En transit (n) » compte départs et arrivées', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      expect(k('in-transit'), findsNothing);
+      await transfer('t1', {});
+      await transfer('t2', {'fromBookId': 'b2', 'toBookId': 'b1'});
+      await transfer('t3', {'status': 'received'});
+      await transfer('t4', {'fromBookId': 'b2', 'toBookId': 'b3'});
+      await tester.pumpAndSettle();
+      expect(find.text('En transit (2)'), findsOneWidget);
+      await tapKey(tester, 'in-transit');
+      expect(k('receive-t2'), findsOneWidget);
+      expect(k('cancel-t1'), findsOneWidget);
+      await tapKey(tester, 'transfers-close');
+
+      await transfer('bad', {'currency': 'EUR'});
+      await tester.pumpAndSettle();
+      expect(find.text('En transit (2, liste partielle)'), findsOneWidget);
+      // Lecture seule : la liste reste ouverte à la consultation.
+      await pumpPage(tester, book: _book(archived: true));
+      expect(k('in-transit'), findsOneWidget);
+    });
+
+    testWidgets('aucun débordement à 360×640, texte ×1,5', (tester) async {
+      await transfer('t1', {});
+      await transfer('bad', {'currency': 'EUR'});
+      await pumpPage(tester, size: const Size(360, 640), scale: 1.5);
+      expect(tester.takeException(), isNull);
+      for (final key in ['add-transfer', 'add-exchange']) {
+        expect(tester.getSize(k(key)).height, greaterThanOrEqualTo(48));
+      }
     });
   });
 }
