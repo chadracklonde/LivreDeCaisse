@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -144,6 +145,33 @@ class DocumentRepository {
               skipped: snap.docs.length - list.length,
             );
           });
+
+  /// Un seul document, suivi en direct, avec sa provenance. `null` avec
+  /// `fromCache` : pas encore reçu (inconnu) ; `null` sans `fromCache` : le
+  /// serveur confirme qu'il n'existe pas. Un document illisible ou une lecture
+  /// refusée donnent `null` avec [Loaded.incomplete] : jamais présentés comme
+  /// absents ni, a fortiori, comme annulés.
+  Stream<Loaded<Document?>> watchOne(String ws, String id) => _documents(ws)
+      .doc(id)
+      .snapshots(includeMetadataChanges: true)
+      .map((snap) {
+        final fromCache = snap.metadata.isFromCache;
+        final data = snap.data();
+        if (!snap.exists || data == null) {
+          return Loaded<Document?>(null, fromCache: fromCache);
+        }
+        final d = _readable(snap.id, data);
+        return d == null
+            ? Loaded<Document?>(null, fromCache: fromCache, incomplete: true)
+            : Loaded<Document?>(d, fromCache: fromCache);
+      })
+      .transform(
+        StreamTransformer<Loaded<Document?>, Loaded<Document?>>.fromHandlers(
+          handleData: (v, sink) => sink.add(v),
+          handleError: (e, st, sink) =>
+              sink.add(const Loaded<Document?>(null, incomplete: true)),
+        ),
+      );
 
   static Document _document(String id, Map<String, dynamic> data) =>
       Document.fromMap(id, Map<String, Object?>.from(data));

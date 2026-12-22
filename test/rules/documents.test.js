@@ -672,6 +672,8 @@ const PLACES = {
     },
   },
   docSettings: {
+    // Tout membre non révoqué lit les réglages ; seuls les gérants écrivent.
+    everyoneReads: true,
     old: 'main', fresh: 'main', data: () => SETTINGS,
     accepted: {
       'mention de 60 caractères': { signOffLabel: 'm'.repeat(60) },
@@ -690,7 +692,8 @@ const PLACES = {
 };
 
 for (const [name, place] of Object.entries(PLACES)) {
-  const { old, fresh, data, accepted, refused, removable } = place;
+  const { old, fresh, data, accepted, refused, removable, everyoneReads } =
+    place;
   const ref = (uid, id) => as(uid).doc(`${WS}/${name}/${id}`);
   const clear = () => admin((db) => db.doc(`${WS}/${name}/${fresh}`).delete());
   /** La même fiche en création puis en modification. */
@@ -714,9 +717,12 @@ for (const [name, place] of Object.entries(PLACES)) {
     }
 
     for (const uid of NON_WRITERS) {
-      it(`${uid} : ni lecture ni écriture`, async () => {
-        await assertFails(ref(uid, old).get());
-        await assertFails(as(uid).collection(`${WS}/${name}`).get());
+      const reads = everyoneReads && READERS.includes(uid);
+      it(`${uid} : ${reads ? 'lit, n\'écrit pas' : 'ni lecture ni écriture'}`, async () => {
+        await (reads ? assertSucceeds : assertFails)(ref(uid, old).get());
+        await (reads ? assertSucceeds : assertFails)(
+          as(uid).collection(`${WS}/${name}`).get(),
+        );
         await assertFails(ref(uid, old).delete());
         await both(assertFails, uid, data(uid));
       });

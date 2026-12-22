@@ -248,6 +248,38 @@ class DirectoryRepository {
             ),
           );
 
+  /// Réglages avec leur provenance. `null` sans `fromCache` : le serveur
+  /// confirme qu'il n'y en a pas (valeurs d'origine). `null` avec `fromCache` :
+  /// pas encore reçus. `null` avec [Loaded.incomplete] : illisibles ou lecture
+  /// refusée. Ne confond jamais ces cas avec des réglages d'origine.
+  Stream<Loaded<DocSettings?>> watchSettingsLoaded(String ws) => _settings(ws)
+      .snapshots(includeMetadataChanges: true)
+      .map((snap) {
+        final fromCache = snap.metadata.isFromCache;
+        final data = snap.data();
+        if (!snap.exists || data == null) {
+          return Loaded<DocSettings?>(null, fromCache: fromCache);
+        }
+        final s = _readable<DocSettings>(
+          'Réglages',
+          snap.id,
+          () => DocSettings.fromMap(Map<String, Object?>.from(data)),
+        );
+        return s == null
+            ? Loaded<DocSettings?>(null, fromCache: fromCache, incomplete: true)
+            : Loaded<DocSettings?>(s, fromCache: fromCache);
+      })
+      .transform(
+        StreamTransformer<
+          Loaded<DocSettings?>,
+          Loaded<DocSettings?>
+        >.fromHandlers(
+          handleData: (v, sink) => sink.add(v),
+          handleError: (e, st, sink) =>
+              sink.add(const Loaded<DocSettings?>(null, incomplete: true)),
+        ),
+      );
+
   /// Le futur attend le serveur (voir [saveClient]).
   Future<void> saveSettings(String ws, DocSettings s) async {
     _check(s.signOffLabel.length <= 60, 'La mention dépasse 60 caractères.');

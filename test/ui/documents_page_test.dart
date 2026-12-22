@@ -51,6 +51,10 @@ class _Docs extends DocumentRepository {
   final limits = <int>[];
   Stream<Loaded<List<Document>>> Function(int limit)? answer;
 
+  /// La vraie lecture, pour les réponses qui n'en changent qu'une partie.
+  Stream<Loaded<List<Document>>> superWatch(String ws, int limit) =>
+      super.watch(ws, limit: limit);
+
   @override
   Stream<Loaded<List<Document>>> watch(String ws, {int limit = 150}) {
     limits.add(limit);
@@ -503,6 +507,54 @@ void main() {
       },
     );
 
+    testWidgets(
+      '« Voir plus » : la mention des 150 reste tant que la suite n\'est pas là',
+      (tester) async {
+        await putMany(160);
+        final pending = StreamController<Loaded<List<Document>>>();
+        addTearDown(pending.close);
+        docs.answer = (limit) =>
+            limit == 150 ? docs.superWatch(_ws, 150) : pending.stream;
+        await pump(tester);
+        await scrollTo(tester, find.byKey(const Key('load-more')));
+        await tester.tap(find.byKey(const Key('load-more')));
+        await tester.pump();
+        await tester.pump();
+        // La lecture de 300 n'a pas répondu : les 150 lignes et leur mention
+        // restent, avec la limite qui les a produites.
+        expect(docs.limits, [150, 300]);
+        expect(find.byKey(const Key('limit-note')), findsOneWidget);
+        expect(
+          find.text('Les 150 documents les plus récents sont affichés.'),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('documents-not-loaded')), findsNothing);
+      },
+    );
+
+    testWidgets('« Voir plus » refusé : les lignes déjà lues restent', (
+      tester,
+    ) async {
+      await putMany(160);
+      docs.answer = (limit) => limit == 150
+          ? docs.superWatch(_ws, 150)
+          : Stream<Loaded<List<Document>>>.error(StateError('refusé'));
+      await pump(tester);
+      await scrollTo(tester, find.byKey(const Key('load-more')));
+      await tester.tap(find.byKey(const Key('load-more')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('documents-not-loaded')), findsNothing);
+      expect(find.byKey(const Key('limit-note')), findsOneWidget);
+      await tester.fling(
+        find.byKey(const Key('documents-list')),
+        const Offset(0, 30000),
+        20000,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('documents-stale')), findsOneWidget);
+      expect(find.textContaining('Facture n°'), findsWidgets);
+    });
+
     testWidgets('moins de 150 documents : aucune mention', (tester) async {
       await putMany(5);
       await pump(tester);
@@ -536,6 +588,48 @@ void main() {
       await pump(tester);
       expect(find.byKey(const Key('documents-not-loaded')), findsOneWidget);
       expect(find.byKey(const Key('documents-empty')), findsNothing);
+    });
+
+    for (final (label, answer)
+        in <(String, Stream<Loaded<List<Document>>> Function(int))>[
+          ('lecture en erreur', (_) => Stream.error(StateError('refusé'))),
+          (
+            'liste vide du cache',
+            (_) =>
+                Stream.value(const Loaded<List<Document>>([], fromCache: true)),
+          ),
+          (
+            'illisibles',
+            (_) => Stream.value(const Loaded<List<Document>>([], skipped: 2)),
+          ),
+        ]) {
+      testWidgets('$label : le gérant garde « Nouveau document »', (
+        tester,
+      ) async {
+        docs.answer = answer;
+        await pump(tester);
+        expect(find.byKey(const Key('new-document')), findsOneWidget);
+        expect(find.byKey(const Key('documents-more')), findsOneWidget);
+      });
+
+      testWidgets('$label : le caissier n\'a aucun menu d\'écriture', (
+        tester,
+      ) async {
+        docs.answer = answer;
+        await pump(tester, me: _cai);
+        expect(find.byKey(const Key('new-document')), findsNothing);
+        expect(find.byKey(const Key('documents-more')), findsNothing);
+      });
+    }
+
+    testWidgets('en attente de la première lecture : le menu est là', (
+      tester,
+    ) async {
+      final never = StreamController<Loaded<List<Document>>>();
+      addTearDown(never.close);
+      docs.answer = (_) => never.stream;
+      await pump(tester, settle: false);
+      expect(find.byKey(const Key('new-document')), findsOneWidget);
     });
 
     testWidgets('liste vide du cache : pas encore reçue', (tester) async {

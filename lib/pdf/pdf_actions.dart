@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 
+import '../data/loaded.dart';
 import '../data/operation_repository.dart' show OperationException;
 import '../data/organization_repository.dart';
 import '../domain/doc_settings.dart';
@@ -27,6 +28,16 @@ Stream<Branding> watchBrandingForPdf(
   String workspaceId, {
   bool isWeb = kIsWeb,
 }) => organizations.watchBranding(
+  workspaceId,
+  includeSeals: shouldEmbedSeals(isWeb: isWeb),
+);
+
+/// Comme [watchBrandingForPdf], avec la provenance de la lecture.
+Stream<Loaded<Branding>> watchBrandingLoadedForPdf(
+  OrganizationRepository organizations,
+  String workspaceId, {
+  bool isWeb = kIsWeb,
+}) => organizations.watchBrandingLoaded(
   workspaceId,
   includeSeals: shouldEmbedSeals(isWeb: isWeb),
 );

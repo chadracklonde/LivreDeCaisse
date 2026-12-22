@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:image/image.dart' as img;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,7 @@ import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
 import 'package:livre_de_caisse/data/document_repository.dart';
+import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/member.dart';
@@ -69,10 +71,22 @@ class _SpyOrgs extends OrganizationRepository {
 
   final seals = <bool>[];
 
+  /// Flux imposés par le test, un par abonnement ; sinon la vraie lecture.
+  Stream<Loaded<Organization?>> Function()? orgFactory;
+  Stream<Loaded<Branding>> Function()? brandingFactory;
+
   @override
-  Stream<Branding> watchBranding(String ws, {required bool includeSeals}) {
+  Stream<Loaded<Organization?>> watchLoaded(String ws) =>
+      orgFactory?.call() ?? super.watchLoaded(ws);
+
+  @override
+  Stream<Loaded<Branding>> watchBrandingLoaded(
+    String ws, {
+    required bool includeSeals,
+  }) {
     seals.add(includeSeals);
-    return super.watchBranding(ws, includeSeals: includeSeals);
+    return brandingFactory?.call() ??
+        super.watchBrandingLoaded(ws, includeSeals: includeSeals);
   }
 }
 
@@ -508,7 +522,10 @@ void main() {
           Future.error(const DocumentException('Ce document est introuvable.'));
       await pump(tester, d, me: _fin);
       await tapAction(tester, 'detail-toggle');
-      expect(find.text('Ce document est introuvable.'), findsOneWidget);
+      expect(
+        find.textContaining('ce document est introuvable.'),
+        findsOneWidget,
+      );
       expect(find.textContaining('marquée'), findsNothing);
     });
 
@@ -946,7 +963,7 @@ void main() {
       await pump(tester, d, me: _cai);
       await press(tester, 'detail-share');
       expect(
-        find.text('Le PDF n’a pas pu être partagé. Réessayez.'),
+        find.textContaining('le PDF n’a pas pu être partagé. Réessayez.'),
         findsOneWidget,
       );
     });
@@ -965,6 +982,285 @@ void main() {
       final d = await put(doc(id: 'a', number: '7/X/2026'));
       await pump(tester, d, me: _cai);
       expect(find.text('APERCU'), findsOneWidget);
+    });
+  });
+
+  group('document suivi seul (hors de la fenêtre de la liste)', () {
+    for (final quote in [false, true]) {
+      testWidgets(
+        '${quote ? 'devis' : 'facture'} sorti de la liste puis annulé : figé',
+        (tester) async {
+          final a = await put(
+            doc(
+              id: 'a',
+              type: quote ? DocType.quote : DocType.invoice,
+              number: '1/X',
+              clientName: 'ONG',
+              dateMs: day(2026, 12, 1),
+              sections: quote ? quoteSections : const [],
+            ),
+          );
+          await pump(tester, a, me: _fin, listLimit: 1);
+          expect(key('detail-edit'), findsOneWidget);
+          // Un document plus récent : A sort de la fenêtre d'un document.
+          await put(doc(id: 'b', number: '2/X', dateMs: day(2026, 12, 20)));
+          await settleStreams(tester);
+          await db.doc('workspaces/$_ws/documents/a').update({
+            'status': 'cancelled',
+            'rev': 2,
+          });
+          await settleStreams(tester);
+          for (final k in writeKeys) {
+            expect(key(k), findsNothing, reason: k);
+          }
+          expect(key('detail-cancelled-note'), findsOneWidget);
+          expect(find.text('Annulé${quote ? '' : 'e'}'), findsWidgets);
+          // Rien n'a été copié ni transformé.
+          expect(docs.creates, 0);
+          expect(docs.transforms, 0);
+        },
+      );
+    }
+
+    testWidgets('un document inconnu du cache n\'est ni annulé ni absent', (
+      tester,
+    ) async {
+      // Le serveur n'a rien : le document reçu de la liste reste affiché,
+      // sans être donné pour annulé.
+      final d = doc(id: 'zz', number: '1/X', clientName: 'Hors liste');
+      await pump(tester, d, me: _fin);
+      expect(find.text('Hors liste'), findsWidgets);
+      expect(key('detail-cancelled-note'), findsNothing);
+    });
+  });
+
+  group('PDF : jamais d\'envoi incomplet sans le dire', () {
+    Future<void> press(WidgetTester tester, String k) async {
+      await tester.ensureVisible(key(k));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await tester.tap(key(k));
+        await Future<void>.delayed(const Duration(milliseconds: 900));
+      });
+      await tester.pumpAndSettle();
+    }
+
+    Stream<Loaded<Organization?>> orgDown() => Stream.error(
+      FirebaseException(plugin: 'cloud_firestore', code: 'unavailable'),
+    );
+
+    testWidgets('profil illisible : rien ne part sans choix', (tester) async {
+      orgs.orgFactory = orgDown;
+      final d = await put(doc(id: 'a', number: '7/X/2026'));
+      await pump(tester, d, me: _cai);
+      await press(tester, 'detail-share');
+      expect(key('pdf-incomplete-dialog'), findsOneWidget);
+      expect(platform.shared, isEmpty);
+      // Renoncer : toujours rien.
+      await tester.tap(key('pdf-incomplete-cancel'));
+      await tester.pumpAndSettle();
+      expect(platform.shared, isEmpty);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('« Exporter quand même » exporte, avec ce qu\'on a', (
+      tester,
+    ) async {
+      orgs.orgFactory = orgDown;
+      final d = await put(doc(id: 'a', number: '7/X/2026'));
+      await pump(tester, d, me: _cai);
+      await press(tester, 'detail-save');
+      expect(platform.saved, isEmpty);
+      await tester.runAsync(() async {
+        await tester.tap(key('pdf-anyway'));
+        await Future<void>.delayed(const Duration(milliseconds: 900));
+      });
+      await tester.pumpAndSettle();
+      expect(platform.saved, hasLength(1));
+      expect(String.fromCharCodes(platform.saved.single.$1.take(4)), '%PDF');
+    });
+
+    testWidgets('« Réessayer » relit : le profil arrive, l\'export suit', (
+      tester,
+    ) async {
+      var calls = 0;
+      orgs.orgFactory = () => ++calls == 1
+          ? orgDown()
+          : Stream<Loaded<Organization?>>.value(
+              Loaded<Organization?>(
+                Organization.fromMap({'legalName': 'Radio'}),
+              ),
+            );
+      final d = await put(doc(id: 'a', number: '7/X/2026'));
+      await pump(tester, d, me: _cai);
+      await press(tester, 'detail-print');
+      expect(key('pdf-incomplete-dialog'), findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.tap(key('pdf-retry'));
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+      });
+      await tester.pumpAndSettle();
+      expect(key('pdf-incomplete-dialog'), findsNothing);
+      expect(platform.printed, hasLength(1));
+      expect(calls, 2);
+    });
+
+    testWidgets('l\'aperçu dit qu\'il est provisoire', (tester) async {
+      orgs.orgFactory = orgDown;
+      final d = await put(doc(id: 'a', number: '7/X/2026'));
+      await pump(tester, d, me: _cai);
+      expect(key('detail-preview-note'), findsOneWidget);
+    });
+
+    testWidgets('profil complet : pas de note, pas de dialogue', (
+      tester,
+    ) async {
+      final d = await put(doc(id: 'a', number: '7/X/2026'));
+      await pump(tester, d, me: _cai);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pumpAndSettle();
+      expect(key('detail-preview-note'), findsNothing);
+      await press(tester, 'detail-share');
+      expect(key('pdf-incomplete-dialog'), findsNothing);
+      expect(platform.shared, hasLength(1));
+    });
+
+    testWidgets('images partielles puis complètes : le PDF a les sceaux', (
+      tester,
+    ) async {
+      final c = StreamController<Loaded<Branding>>();
+      addTearDown(c.close);
+      orgs.brandingFactory = () => c.stream;
+      Uint8List ink(bool oval) {
+        final m = img.Image(width: 300, height: 170, numChannels: 4);
+        final col = img.ColorRgba8(40, 60, 200, 255);
+        if (oval) {
+          for (var r = 0; r < 4; r++) {
+            img.drawCircle(m, x: 150, y: 85, radius: 80 - r, color: col);
+          }
+        } else {
+          img.drawLine(m, x1: 5, y1: 150, x2: 290, y2: 20, color: col);
+        }
+        return img.encodePng(m);
+      }
+
+      final d = await put(doc(id: 'a', number: '7/X/2026'));
+      await pump(tester, d, me: _fin);
+      // Première lecture : le logo seulement, confirmée par le serveur.
+      c.add(Loaded(Branding(logo: ink(false))));
+      await settleStreams(tester);
+      await press(tester, 'detail-share');
+      final partial = platform.shared.single.$1.length;
+      // La lecture complète arrive ensuite : le même écran, un second envoi.
+      c.add(
+        Loaded(
+          Branding(
+            logo: ink(false),
+            stamp: ink(true),
+            signatures: [ink(false), ink(false)],
+          ),
+        ),
+      );
+      await settleStreams(tester);
+      await press(tester, 'detail-share');
+      final full = platform.shared.last.$1.length;
+      expect(platform.shared, hasLength(2));
+      expect(full, greaterThan(partial));
+    });
+
+    testWidgets('droits insuffisants pour les sceaux : dit, sans bloquer', (
+      tester,
+    ) async {
+      orgs.brandingFactory = () => Stream.error(
+        FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied'),
+      );
+      final d = await put(doc(id: 'a', number: '7/X/2026'));
+      await pump(tester, d, me: _cai);
+      expect(key('detail-no-seals-note'), findsOneWidget);
+      await press(tester, 'detail-share');
+      expect(key('pdf-incomplete-dialog'), findsNothing);
+      expect(platform.shared, hasLength(1));
+    });
+  });
+
+  group('messages d\'échec : aucun n\'en efface un autre', () {
+    testWidgets('un refus local ne retire pas un échec non lu', (tester) async {
+      final d = await put(doc(id: 'a', number: '1/X'));
+      await pump(tester, d, me: _fin);
+      // Échec tardif du serveur : barre persistante.
+      docs.statusScript = (onSent) {
+        onSent?.call();
+        return Future.error(
+          FirebaseException(
+            plugin: 'cloud_firestore',
+            code: 'permission-denied',
+          ),
+        );
+      };
+      await tapAction(tester, 'detail-toggle');
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('action refusée'), findsOneWidget);
+      // Refus local sur la même action : il se met derrière, rien n'est perdu.
+      docs.statusScript = (_) =>
+          Future.error(const DocumentException('Ce document est introuvable.'));
+      await tapAction(tester, 'detail-toggle');
+      expect(find.textContaining('action refusée'), findsOneWidget);
+      await tester.tap(find.text('Fermer'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('ce document est introuvable.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('un échec de PDF ne retire pas un échec non lu', (
+      tester,
+    ) async {
+      platform.failWith = StateError('boom');
+      final d = await put(doc(id: 'a', number: '1/X'));
+      await pump(tester, d, me: _fin);
+      docs.statusScript = (onSent) {
+        onSent?.call();
+        return Future.error(
+          FirebaseException(
+            plugin: 'cloud_firestore',
+            code: 'permission-denied',
+          ),
+        );
+      };
+      await tapAction(tester, 'detail-toggle');
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(key('detail-share'));
+      await tester.runAsync(() async {
+        await tester.tap(key('detail-share'));
+        await Future<void>.delayed(const Duration(milliseconds: 900));
+      });
+      await tester.pumpAndSettle();
+      expect(find.textContaining('action refusée'), findsOneWidget);
+      await tester.tap(find.text('Fermer'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('le PDF n’a pas pu être partagé'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('doublon annulé', () {
+    testWidgets('le gérant n\'est pas renvoyé à lui-même', (tester) async {
+      await put(doc(id: 'a', number: '7/X/2026'));
+      final b = await put(
+        doc(id: 'b', number: '7/X/2026', status: DocStatus.cancelled),
+      );
+      await pump(tester, b, me: _dir);
+      final note = tester.widget<Text>(key('detail-duplicate-note'));
+      expect(note.data, isNot(contains('Signalez-le')));
+      expect(note.data, contains('annulé'));
+      expect(key('detail-edit'), findsNothing);
     });
   });
 

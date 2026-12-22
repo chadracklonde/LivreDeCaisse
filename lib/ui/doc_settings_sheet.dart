@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/directory_repository.dart';
+import '../data/loaded.dart';
 import '../domain/doc_settings.dart';
 import '../domain/member.dart';
 import '../domain/permission.dart';
@@ -15,6 +16,10 @@ const _msgLabelTooLong = 'La mention ne peut pas dépasser 60 caractères.';
 const _msgNotLoaded =
     'Réglages non chargés : lecture impossible pour le moment. '
     'Réessayez plus tard.';
+
+const _msgNotReceived =
+    'Réglages pas encore reçus. En attente du réseau… Rien ne sera '
+    'enregistré avant leur lecture.';
 
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
@@ -69,8 +74,17 @@ class _DocSettingsSheetState extends State<DocSettingsSheet> {
     widget.now(),
   );
   final _label = TextEditingController();
-  StreamSubscription<DocSettings>? _sub;
-  bool _loaded = false, _failed = false;
+  StreamSubscription<Loaded<DocSettings?>>? _sub;
+
+  /// Les champs portent des réglages lus (ou confirmés absents) : seulement
+  /// alors, on peut enregistrer sans risquer d'écraser les vrais réglages.
+  bool _loaded = false;
+
+  /// Illisibles, ou pas encore reçus du serveur (hors ligne, rien en cache).
+  bool _failed = false, _unknown = false;
+
+  /// La personne a touché un champ : une lecture plus récente n'y change rien.
+  bool _touched = false;
   bool _words = DocSettings.defaults.showWordsDefault;
   bool _strike = DocSettings.defaults.strikeEmptyRows;
   String? _error;
@@ -80,21 +94,42 @@ class _DocSettingsSheetState extends State<DocSettingsSheet> {
     super.initState();
     if (!_allowed) return;
     _sub = widget.directory
-        .watchSettings(widget.workspaceId)
+        .watchSettingsLoaded(widget.workspaceId)
         .listen(
-          (s) {
-            // Seule la première lecture remplit les champs : la suite ne doit
-            // pas écraser ce que la personne est en train de saisir.
-            if (!mounted || _loaded) return;
+          (l) {
+            if (!mounted) return;
+            final v = l.value;
+            if (v == null && (l.incomplete || l.fromCache)) {
+              // Illisibles ou inconnus : jamais présentés comme « non définis ».
+              if (!_loaded) {
+                setState(() {
+                  _failed = l.incomplete;
+                  _unknown = !l.incomplete;
+                });
+              }
+              return;
+            }
+            // Réglages lus, ou absents confirmés par le serveur (valeurs
+            // d'origine). Une lecture plus récente (le serveur après le
+            // cache) remplit les champs tant qu'on n'y a pas touché.
+            if (_touched) return;
+            final s = v ?? DocSettings.defaults;
             setState(() {
               _loaded = true;
+              _failed = false;
+              _unknown = false;
               _words = s.showWordsDefault;
               _strike = s.strikeEmptyRows;
               _label.text = s.signOffLabel;
             });
           },
           onError: (Object _) {
-            if (mounted && !_loaded) setState(() => _failed = true);
+            if (mounted && !_loaded) {
+              setState(() {
+                _failed = true;
+                _unknown = false;
+              });
+            }
           },
         );
   }
@@ -155,6 +190,11 @@ class _DocSettingsSheetState extends State<DocSettingsSheet> {
         padding: EdgeInsets.symmetric(vertical: 24),
         child: Text(_msgNotLoaded, key: Key('settings-not-loaded')),
       );
+    } else if (_unknown && !_loaded) {
+      body = const Padding(
+        padding: EdgeInsets.symmetric(vertical: 24),
+        child: Text(_msgNotReceived, key: Key('settings-not-received')),
+      );
     } else if (!_loaded) {
       body = const Padding(
         padding: EdgeInsets.symmetric(vertical: 24),
@@ -177,7 +217,10 @@ class _DocSettingsSheetState extends State<DocSettingsSheet> {
               'document par document.',
             ),
             value: _words,
-            onChanged: (v) => setState(() => _words = v),
+            onChanged: (v) => setState(() {
+              _touched = true;
+              _words = v;
+            }),
           ),
           SwitchListTile(
             key: const Key('settings-strike'),
@@ -187,7 +230,10 @@ class _DocSettingsSheetState extends State<DocSettingsSheet> {
               'Un trait de clôture dans la partie vide du tableau.',
             ),
             value: _strike,
-            onChanged: (v) => setState(() => _strike = v),
+            onChanged: (v) => setState(() {
+              _touched = true;
+              _strike = v;
+            }),
           ),
           const SizedBox(height: 8),
           TextField(
@@ -201,7 +247,10 @@ class _DocSettingsSheetState extends State<DocSettingsSheet> {
               errorMaxLines: 3,
               border: const OutlineInputBorder(),
             ),
-            onChanged: (_) => setState(() => _error = null),
+            onChanged: (_) => setState(() {
+              _touched = true;
+              _error = null;
+            }),
           ),
         ],
       );

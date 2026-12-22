@@ -34,7 +34,7 @@ class _Dir extends DirectoryRepository {
 
   int seedReads = 0, settingsReads = 0;
   final Map<DocType, Stream<Loaded<String?>>> seeds = {};
-  Stream<DocSettings>? settings;
+  Stream<Loaded<DocSettings?>>? settings;
   Future<void> Function()? failSave;
 
   @override
@@ -44,9 +44,9 @@ class _Dir extends DirectoryRepository {
   }
 
   @override
-  Stream<DocSettings> watchSettings(String ws) {
+  Stream<Loaded<DocSettings?>> watchSettingsLoaded(String ws) {
     settingsReads++;
-    return settings ?? super.watchSettings(ws);
+    return settings ?? super.watchSettingsLoaded(ws);
   }
 
   @override
@@ -435,7 +435,7 @@ void main() {
     });
 
     testWidgets('pas de bouton Enregistrer avant la lecture', (tester) async {
-      final never = StreamController<DocSettings>();
+      final never = StreamController<Loaded<DocSettings?>>();
       addTearDown(never.close);
       dir.settings = never.stream;
       await pumpApp(
@@ -450,10 +450,117 @@ void main() {
     testWidgets('lecture en erreur : message, pas de formulaire', (
       tester,
     ) async {
-      dir.settings = Stream<DocSettings>.error(StateError('x'));
+      dir.settings = Stream<Loaded<DocSettings?>>.error(StateError('x'));
       await pumpApp(tester, (_) => sheet(_m('dir', Role.directeur)));
       expect(find.byKey(const Key('settings-not-loaded')), findsOneWidget);
       expect(find.byKey(const Key('settings-save')), findsNothing);
+    });
+
+    testWidgets('illisibles : ni valeurs d\'origine ni enregistrement', (
+      tester,
+    ) async {
+      dir.settings = Stream.value(
+        const Loaded<DocSettings?>(null, incomplete: true),
+      );
+      await pumpApp(tester, (_) => sheet(_m('dir', Role.directeur)));
+      expect(find.byKey(const Key('settings-not-loaded')), findsOneWidget);
+      expect(find.byKey(const Key('settings-words')), findsNothing);
+      expect(find.byKey(const Key('settings-save')), findsNothing);
+    });
+
+    testWidgets('absents du cache, serveur muet : « pas encore reçus »', (
+      tester,
+    ) async {
+      dir.settings = Stream.value(
+        const Loaded<DocSettings?>(null, fromCache: true),
+      );
+      await pumpApp(tester, (_) => sheet(_m('dir', Role.directeur)));
+      expect(find.byKey(const Key('settings-not-received')), findsOneWidget);
+      expect(find.byKey(const Key('settings-words')), findsNothing);
+      expect(find.byKey(const Key('settings-save')), findsNothing);
+    });
+
+    testWidgets('absents confirmés par le serveur : valeurs d\'origine', (
+      tester,
+    ) async {
+      dir.settings = Stream.value(const Loaded<DocSettings?>(null));
+      await pumpApp(tester, (_) => sheet(_m('dir', Role.directeur)));
+      expect(find.text('POUR LA RADIO MALI'), findsOneWidget);
+      expect(find.byKey(const Key('settings-save')), findsOneWidget);
+    });
+
+    testWidgets('valeur du cache, puis celle du serveur : elle la remplace', (
+      tester,
+    ) async {
+      final c = StreamController<Loaded<DocSettings?>>();
+      addTearDown(c.close);
+      dir.settings = c.stream;
+      await pumpApp(
+        tester,
+        (_) => sheet(_m('dir', Role.directeur)),
+        settle: false,
+      );
+      c.add(
+        const Loaded<DocSettings?>(
+          DocSettings(
+            showWordsDefault: true,
+            strikeEmptyRows: true,
+            signOffLabel: 'ANCIEN',
+          ),
+          fromCache: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('ANCIEN'), findsOneWidget);
+      c.add(
+        const Loaded<DocSettings?>(
+          DocSettings(
+            showWordsDefault: false,
+            strikeEmptyRows: true,
+            signOffLabel: 'RÉEL',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('RÉEL'), findsOneWidget);
+      expect(find.text('ANCIEN'), findsNothing);
+      expect(
+        tester
+            .widget<SwitchListTile>(find.byKey(const Key('settings-words')))
+            .value,
+        isFalse,
+      );
+    });
+
+    testWidgets('une valeur plus récente n\'écrase pas la saisie', (
+      tester,
+    ) async {
+      final c = StreamController<Loaded<DocSettings?>>();
+      addTearDown(c.close);
+      dir.settings = c.stream;
+      await pumpApp(
+        tester,
+        (_) => sheet(_m('dir', Role.directeur)),
+        settle: false,
+      );
+      c.add(const Loaded<DocSettings?>(DocSettings.defaults, fromCache: true));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('settings-label')),
+        'MA SAISIE',
+      );
+      c.add(
+        const Loaded<DocSettings?>(
+          DocSettings(
+            showWordsDefault: true,
+            strikeEmptyRows: true,
+            signOffLabel: 'SERVEUR',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('MA SAISIE'), findsOneWidget);
+      expect(find.text('SERVEUR'), findsNothing);
     });
 
     for (final (label, me) in [

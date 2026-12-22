@@ -1297,8 +1297,8 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Répertoire, numérotation et réglages des documents : Directeur et
-      // Chargé des finances seulement, en lecture comme en écriture. Un document
+      // Répertoire et numérotation des documents : Directeur et Chargé des
+      // finances seulement, en lecture comme en écriture. Un document
       // copie le nom du client et ses articles : les supprimer ici n'y change
       // rien.
       match /clients/{id} {
@@ -1320,8 +1320,11 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // Réglages : tout membre non révoqué les lit (le PDF d'une facture
+      // doit s'imprimer pareil pour tous, mention de signature comprise) ;
+      // seuls Directeur et Chargé des finances les écrivent.
       match /docSettings/{doc} {
-        allow read: if isFinanceManager(ws);
+        allow read: if isNotRevokedMember(ws);
         allow create, update: if isFinanceManager(ws)
           && doc == 'main'
           && isDocSettingsShape(request.resource.data);

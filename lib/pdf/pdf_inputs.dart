@@ -1,0 +1,237 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
+
+import '../data/directory_repository.dart';
+import '../data/loaded.dart';
+import '../data/organization_repository.dart';
+import '../domain/doc_settings.dart';
+import '../domain/organization.dart';
+import 'pdf_actions.dart';
+
+/// Ce qu'il faut lire pour fabriquer un PDF de document, avec son degré de
+/// certitude.
+class PdfInputs {
+  const PdfInputs({
+    required this.org,
+    required this.branding,
+    required this.settings,
+    required this.complete,
+    required this.brandingDenied,
+  });
+
+  final Organization org;
+  final Branding branding;
+  final DocSettings settings;
+
+  /// Faux si le profil, les images ou les réglages sont illisibles ou pas
+  /// encore reçus : [org], [branding] ou [settings] sont alors, en partie, des
+  /// valeurs de remplacement. Un PDF officiel ne doit pas en partir sans que
+  /// l'utilisateur le sache.
+  final bool complete;
+
+  /// Les droits de ce membre ne lui permettent pas de lire le logo, le cachet
+  /// ni les signatures : le PDF sort sans eux, c'est normal et sans remède.
+  final bool brandingDenied;
+}
+
+class _Slot<T> {
+  Loaded<T>? last;
+  Object? error;
+
+  /// Une valeur confirmée par le serveur, ou une erreur : inutile d'attendre.
+  bool get settled => error != null || (last != null && !last!.fromCache);
+}
+
+/// Source unique des données d'un PDF, pour le formulaire et le détail d'un
+/// document : elle suit en direct le profil, les images et les réglages, et ne
+/// garde **jamais** de valeur de remplacement : chaque appel à [current]
+/// recompose le résultat à partir de la dernière lecture reçue.
+class PdfInputsSource extends ChangeNotifier {
+  PdfInputsSource({
+    required this.organizations,
+    required this.directory,
+    required this.workspaceId,
+    this.wait = const Duration(seconds: 3),
+    bool? isWeb,
+  }) : _isWeb = isWeb ?? kIsWeb;
+
+  final OrganizationRepository organizations;
+  final DirectoryRepository directory;
+  final String workspaceId;
+
+  /// Attente maximale d'une valeur confirmée par le serveur.
+  final Duration wait;
+  final bool _isWeb;
+
+  final _org = _Slot<Organization?>();
+  final _branding = _Slot<Branding>();
+  final _settings = _Slot<DocSettings?>();
+  final _subs = <StreamSubscription<Object?>>[];
+  bool _started = false, _disposed = false;
+
+  /// Vrai après une attente épuisée, jusqu'à la prochaine lecture reçue : les
+  /// appels suivants (hors ligne) ne ré-attendent pas à chaque fois.
+  bool _gaveUp = false;
+  final _waiters = <Completer<void>>[];
+
+  /// Change à chaque lecture reçue.
+  int version = 0;
+
+  void start() {
+    if (_started) return;
+    _started = true;
+    _listen<Organization?>(organizations.watchLoaded(workspaceId), _org);
+    _listen<Branding>(
+      watchBrandingLoadedForPdf(organizations, workspaceId, isWeb: _isWeb),
+      _branding,
+    );
+    _listen<DocSettings?>(
+      directory.watchSettingsLoaded(workspaceId),
+      _settings,
+    );
+  }
+
+  /// Relit tout : un flux en erreur ne reprend pas de lui-même.
+  void _restart() {
+    for (final s in _subs) {
+      unawaited(s.cancel());
+    }
+    _subs.clear();
+    _org
+      ..last = null
+      ..error = null;
+    _branding
+      ..last = null
+      ..error = null;
+    _settings
+      ..last = null
+      ..error = null;
+    _gaveUp = false;
+    _started = false;
+  }
+
+  void _listen<T>(Stream<Loaded<T>> stream, _Slot<T> slot) {
+    _subs.add(
+      stream.listen(
+        (v) {
+          slot
+            ..last = v
+            ..error = null;
+          _changed();
+        },
+        onError: (Object e) {
+          slot.error = e;
+          _changed();
+        },
+      ),
+    );
+  }
+
+  void _changed() {
+    if (_disposed) return;
+    version++;
+    _gaveUp = false;
+    for (final w in _waiters.toList()) {
+      if (!w.isCompleted && _allSettled) w.complete();
+    }
+    notifyListeners();
+  }
+
+  bool get _allSettled =>
+      _org.settled && _branding.settled && _settings.settled;
+
+  /// Résultat d'après ce qui est reçu ; n'attend rien.
+  PdfInputs get snapshot => _compose();
+
+  /// Attend brièvement que le serveur confirme les trois lectures (la première
+  /// réponse peut n'être qu'un cache partiel), puis compose le résultat.
+  Future<PdfInputs> current({bool retry = false}) async {
+    if (retry && _started) _restart();
+    start();
+    if (!_allSettled && !_gaveUp && !_disposed) {
+      final waiter = Completer<void>();
+      _waiters.add(waiter);
+      final timer = Timer(wait, () {
+        if (!waiter.isCompleted) {
+          _gaveUp = true;
+          waiter.complete();
+        }
+      });
+      await waiter.future;
+      timer.cancel();
+      _waiters.remove(waiter);
+    }
+    return _compose();
+  }
+
+  static bool _denied(Object? e) =>
+      e is FirebaseException && e.code == 'permission-denied';
+
+  PdfInputs _compose() {
+    var complete = true;
+
+    final orgValue = _org.last?.value;
+    Organization org;
+    if (orgValue != null) {
+      org = orgValue;
+    } else {
+      org = Organization.initial();
+      // Absent confirmé par le serveur : profil vide, rien à signaler.
+      final confirmed =
+          _org.error == null && _org.last != null && !_org.last!.fromCache;
+      if (!confirmed) complete = false;
+    }
+
+    var brandingDenied = false;
+    var branding = const Branding();
+    if (_denied(_branding.error)) {
+      brandingDenied = true;
+    } else if (_branding.error != null || _branding.last == null) {
+      complete = false;
+    } else {
+      final b = _branding.last!;
+      branding = b.value;
+      final empty =
+          b.value.logo == null &&
+          b.value.stamp == null &&
+          b.value.signatures.isEmpty;
+      if (empty && b.fromCache) complete = false;
+    }
+
+    final settingsValue = _settings.last?.value;
+    DocSettings settings;
+    if (settingsValue != null) {
+      settings = settingsValue;
+    } else {
+      settings = DocSettings.defaults;
+      final confirmed =
+          _settings.error == null &&
+          _settings.last != null &&
+          !_settings.last!.fromCache &&
+          !_settings.last!.incomplete;
+      if (!confirmed) complete = false;
+    }
+
+    return PdfInputs(
+      org: org,
+      branding: branding,
+      settings: settings,
+      complete: complete,
+      brandingDenied: brandingDenied,
+    );
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    for (final s in _subs) {
+      unawaited(s.cancel());
+    }
+    for (final w in _waiters) {
+      if (!w.isCompleted) w.complete();
+    }
+    super.dispose();
+  }
+}

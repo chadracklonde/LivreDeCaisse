@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../domain/organization.dart';
+import 'loaded.dart';
 
 /// Profil de la radio : texte dans `organization/main`, et chaque image dans
 /// son propre document de `branding` (logo, stamp, signature0, signature1)
@@ -28,6 +29,22 @@ class OrganizationRepository {
         ? Organization.fromMap(Map<String, Object?>.from(s.data()!))
         : Organization.initial(),
   );
+
+  /// Profil avec sa provenance : `null` avec `fromCache` = pas encore reçu ;
+  /// `null` sans `fromCache` = le serveur confirme qu'il n'existe pas. Une
+  /// lecture refusée ou un profil illisible arrivent en erreur du flux.
+  Stream<Loaded<Organization?>> watchLoaded(String ws) =>
+      _org(ws).snapshots(includeMetadataChanges: true).map((s) {
+        final fromCache = s.metadata.isFromCache;
+        final data = s.data();
+        if (!s.exists || data == null) {
+          return Loaded<Organization?>(null, fromCache: fromCache);
+        }
+        return Loaded<Organization?>(
+          Organization.fromMap(Map<String, Object?>.from(data)),
+          fromCache: fromCache,
+        );
+      });
 
   Future<void> save(String ws, Organization o) => _org(ws).set(o.toMap());
 
@@ -70,6 +87,47 @@ class OrganizationRepository {
         logo: images['logo'],
         stamp: images['stamp'],
         signatures: signatures,
+      );
+    });
+  }
+
+  /// Comme [watchBranding], avec la provenance (`fromCache`) : un résultat
+  /// vide du cache veut dire « inconnu », pas « aucune image ». Une lecture
+  /// refusée arrive en erreur du flux.
+  Stream<Loaded<Branding>> watchBrandingLoaded(
+    String ws, {
+    required bool includeSeals,
+  }) {
+    if (!includeSeals) {
+      return _branding(ws)
+          .doc('logo')
+          .snapshots(includeMetadataChanges: true)
+          .map(
+            (s) => Loaded(
+              Branding(logo: s.exists ? _decode(s.data()?['data']) : null),
+              fromCache: s.metadata.isFromCache,
+            ),
+          );
+    }
+    return _branding(ws).snapshots(includeMetadataChanges: true).map((snap) {
+      final images = <String, Uint8List>{};
+      for (final d in snap.docs) {
+        final image = _decode(d.data()['data']);
+        if (image != null) images[d.id] = image;
+      }
+      final signatures = <Uint8List?>[
+        for (var i = 0; i < maxSignatories; i++) images['signature$i'],
+      ];
+      while (signatures.isNotEmpty && signatures.last == null) {
+        signatures.removeLast();
+      }
+      return Loaded(
+        Branding(
+          logo: images['logo'],
+          stamp: images['stamp'],
+          signatures: signatures,
+        ),
+        fromCache: snap.metadata.isFromCache,
       );
     });
   }

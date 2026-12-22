@@ -11,15 +11,14 @@ import '../data/operation_repository.dart';
 import '../data/organization_repository.dart';
 import '../domain/article.dart';
 import '../domain/client.dart';
-import '../domain/doc_settings.dart';
 import '../domain/document.dart';
 import '../domain/document_math.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart';
-import '../domain/organization.dart';
 import '../domain/permission.dart';
 import '../pdf/pdf_actions.dart';
+import '../pdf/pdf_inputs.dart';
 import '../pdf/quote_pdf.dart' show defaultQuoteTitle;
 import 'line_editor.dart';
 import 'operation_form.dart'
@@ -180,14 +179,6 @@ class DocumentFormPage extends StatefulWidget {
   State<DocumentFormPage> createState() => _DocumentFormPageState();
 }
 
-class _PdfInputs {
-  const _PdfInputs(this.org, this.branding, this.settings);
-
-  final Organization org;
-  final Branding branding;
-  final DocSettings settings;
-}
-
 class _DocumentFormPageState extends State<DocumentFormPage> {
   late final bool _allowed = widget.me.can(
     Permission.manageDocuments,
@@ -243,9 +234,12 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
 
   List<Client> _clients = const [];
   List<Article> _articles = const [];
-  DocSettings _settings = DocSettings.defaults;
   final _subscriptions = <StreamSubscription<Object?>>[];
-  Future<_PdfInputs>? _inputs;
+  late final PdfInputsSource _source = PdfInputsSource(
+    organizations: widget.organizations,
+    directory: widget.directory,
+    workspaceId: widget.workspaceId,
+  );
   final _watched = <TextEditingController, String>{};
 
   @override
@@ -324,7 +318,6 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     _subscriptions.add(
       widget.directory.watchSettings(ws).listen((s) {
         setState(() {
-          _settings = s;
           if (!_isEditing && widget.template == null && !_showWordsTouched) {
             _showWords = s.showWordsDefault;
           }
@@ -352,6 +345,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     }
     _lines.dispose();
     _sections.dispose();
+    _source.dispose();
     super.dispose();
   }
 
@@ -778,31 +772,8 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
 
   // ------------------------------------------------------------------ Aperçu
 
-  Future<_PdfInputs> _loadInputs() async {
-    Future<T> first<T>(Stream<T> s, T fallback) => s
-        .timeout(
-          const Duration(seconds: 3),
-          onTimeout: (sink) {
-            sink.add(fallback);
-            sink.close();
-          },
-        )
-        .first
-        .catchError((Object _) => fallback);
-
-    final ws = widget.workspaceId;
-    return _PdfInputs(
-      await first(widget.organizations.watch(ws), Organization.initial()),
-      await first(
-        watchBrandingForPdf(widget.organizations, ws),
-        const Branding(),
-      ),
-      _settings,
-    );
-  }
-
   Future<Uint8List> _buildPdf(Document d) async {
-    final inputs = await (_inputs ??= _loadInputs());
+    final inputs = await _source.current();
     return buildDocumentPdf(
       doc: d,
       org: inputs.org,
@@ -820,10 +791,30 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
       MaterialPageRoute(
         builder: (_) => Scaffold(
           appBar: AppBar(title: const Text('Aperçu')),
-          body: PdfPreviewPane(
-            document: doc,
-            buildPdf: _buildPdf,
-            viewBuilder: widget.previewBuilder ?? printingViewBuilder,
+          body: ListenableBuilder(
+            listenable: _source,
+            builder: (context, _) => Column(
+              children: [
+                if (!_source.snapshot.complete)
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text(
+                      "Aperçu provisoire : une partie du profil ou des "
+                      'réglages n\'a pas pu être lue. Le PDF final peut '
+                      'différer.',
+                      key: Key('preview-incomplete-note'),
+                    ),
+                  ),
+                Expanded(
+                  child: PdfPreviewPane(
+                    key: ValueKey(_source.version),
+                    document: doc,
+                    buildPdf: _buildPdf,
+                    viewBuilder: widget.previewBuilder ?? printingViewBuilder,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -889,11 +880,29 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
                 const VerticalDivider(width: 1),
                 Expanded(
                   flex: 4,
-                  child: PdfPreviewPane(
-                    key: const Key('pdf-preview-pane'),
-                    document: doc,
-                    buildPdf: _buildPdf,
-                    viewBuilder: widget.previewBuilder ?? printingViewBuilder,
+                  child: ListenableBuilder(
+                    listenable: _source,
+                    builder: (context, pane) => Column(
+                      children: [
+                        if (!_source.snapshot.complete)
+                          const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Text(
+                              'Aperçu provisoire : une partie du profil ou '
+                              "des réglages n'a pas pu être lue. Le PDF final "
+                              'peut différer.',
+                              key: Key('preview-incomplete-note'),
+                            ),
+                          ),
+                        Expanded(child: pane!),
+                      ],
+                    ),
+                    child: PdfPreviewPane(
+                      key: const Key('pdf-preview-pane'),
+                      document: doc,
+                      buildPdf: _buildPdf,
+                      viewBuilder: widget.previewBuilder ?? printingViewBuilder,
+                    ),
                   ),
                 ),
               ],

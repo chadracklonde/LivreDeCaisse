@@ -9,7 +9,6 @@ import '../data/document_repository.dart';
 import '../data/loaded.dart';
 import '../data/operation_repository.dart' show OperationException;
 import '../data/organization_repository.dart';
-import '../domain/doc_settings.dart';
 import '../domain/document.dart';
 import '../domain/document_math.dart';
 import '../domain/document_ops.dart';
@@ -17,9 +16,9 @@ import '../domain/link_state.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart' show dayStart, formatDay;
-import '../domain/organization.dart';
 import '../domain/permission.dart';
 import '../pdf/pdf_actions.dart';
+import '../pdf/pdf_inputs.dart';
 import 'connection_banner.dart';
 import 'documents_page.dart';
 import 'document_form.dart';
@@ -30,6 +29,17 @@ import 'pdf_preview_pane.dart';
 import 'team_page.dart' show PickDate;
 
 const _msgPdfFailed = "Le PDF n'a pas pu être préparé. Réessayez.";
+const _msgIncomplete =
+    "Une partie du profil de la radio ou des réglages n'a pas pu être lue "
+    '(adresse, signataires, cachet, mention de signature…). Le PDF risque '
+    "d'en manquer. Réessayez, ou exportez-le tel quel.";
+const _msgPreviewIncomplete =
+    "Aperçu provisoire : une partie du profil ou des réglages n'a pas pu être "
+    'lue. Le PDF final peut différer.';
+const _msgNoSeals =
+    'Vos droits ne permettent pas de lire le logo, le cachet ni les '
+    'signatures : le PDF sera produit sans eux.';
+const _msgGone = "Ce document n'existe plus.";
 const _msgCancelledNote =
     'Ce document est annulé. Il garde son numéro et reste consultable et '
     'exportable en PDF, mais ne peut plus être modifié, transformé ni copié.';
@@ -65,6 +75,8 @@ Future<Future<T>> _handOff<T>(
   await Future.any<void>([sent.future, written]);
   return written;
 }
+
+enum _Export { cancel, anyway, retry }
 
 /// Détail d'un document : aperçu du PDF, puis les actions permises. Tout
 /// membre non révoqué le lit et exporte le PDF ; seuls ceux qui gèrent les
@@ -113,20 +125,21 @@ class DocumentDetailPage extends StatefulWidget {
   State<DocumentDetailPage> createState() => _DocumentDetailPageState();
 }
 
-class _PdfInputs {
-  const _PdfInputs(this.org, this.branding, this.settings);
-
-  final Organization org;
-  final Branding branding;
-  final DocSettings settings;
-}
-
 class _DocumentDetailPageState extends State<DocumentDetailPage> {
   late Document _doc = widget.document;
   List<Document> _all = const [];
   bool _fromCache = false;
   late Member _me = widget.member.value;
   StreamSubscription<Loaded<List<Document>>>? _sub;
+  StreamSubscription<Loaded<Document?>>? _oneSub;
+  late final PdfInputsSource _source = PdfInputsSource(
+    organizations: widget.organizations,
+    directory: widget.directory,
+    workspaceId: widget.workspaceId,
+  );
+
+  /// Le serveur confirme que ce document n'existe plus.
+  bool _gone = false;
   final _waiters = <String, Completer<Document?>>{};
   late final Stream<LinkState>? _link = widget.link?.call();
   late final Stream<int>? _pending = widget.pendingWrites?.call();
@@ -134,7 +147,6 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   /// Vrai pendant qu'une écriture attend d'être remise à Firestore.
   bool _busy = false;
   bool _pdfBusy = false;
-  Future<_PdfInputs>? _inputs;
 
   bool get _canManage => _me.can(Permission.manageDocuments, widget.now());
   bool get _cancelled => _doc.status == DocStatus.cancelled;
@@ -143,15 +155,46 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   void initState() {
     super.initState();
     widget.member.addListener(_onMember);
+    // Le document lui-même est suivi seul : il reste vivant même s'il sort de
+    // la fenêtre de la liste. La liste ne sert qu'à repérer les doublons.
+    _oneSub = widget.documents
+        .watchOne(widget.workspaceId, _doc.id)
+        .listen(_onOne, onError: (Object _) {});
     _sub = widget.documents
         .watch(widget.workspaceId, limit: widget.listLimit)
         .listen(_onDocuments, onError: (Object _) {});
+    _source
+      ..addListener(_onInputs)
+      ..start();
+  }
+
+  void _onInputs() {
+    if (mounted) setState(() {});
+  }
+
+  void _onOne(Loaded<Document?> l) {
+    if (!mounted) return;
+    final d = l.value;
+    setState(() {
+      if (d != null) {
+        _doc = d;
+        _gone = false;
+      } else {
+        // Illisible, refusé ou pas encore reçu : on garde le dernier état
+        // connu, sans le présenter comme absent ni comme annulé.
+        _gone = !l.fromCache && !l.incomplete;
+      }
+    });
   }
 
   @override
   void dispose() {
     widget.member.removeListener(_onMember);
     unawaited(_sub?.cancel());
+    unawaited(_oneSub?.cancel());
+    _source
+      ..removeListener(_onInputs)
+      ..dispose();
     for (final w in _waiters.values) {
       if (!w.isCompleted) w.complete(null);
     }
@@ -164,15 +207,9 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
 
   void _onDocuments(Loaded<List<Document>> l) {
     if (!mounted) return;
-    Document? mine;
-    for (final d in l.value) {
-      if (d.id == _doc.id) mine = d;
-    }
     setState(() {
       _all = l.value;
       _fromCache = l.fromCache;
-      // Hors de la liste lue (limite) : on garde le dernier état connu.
-      if (mine != null) _doc = mine;
     });
     for (final id in _waiters.keys.toList()) {
       for (final d in l.value) {
@@ -199,44 +236,62 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
 
   // ----------------------------------------------------------------- PDF
 
-  Future<_PdfInputs> _loadInputs() async {
-    Future<T> first<T>(Stream<T> s, T fallback) => s
-        .timeout(
-          const Duration(seconds: 3),
-          onTimeout: (sink) {
-            sink.add(fallback);
-            sink.close();
-          },
-        )
-        .first
-        .catchError((Object _) => fallback);
-
-    final ws = widget.workspaceId;
-    return _PdfInputs(
-      await first(widget.organizations.watch(ws), Organization.initial()),
-      await first(
-        watchBrandingForPdf(widget.organizations, ws),
-        const Branding(),
-      ),
-      // Les réglages sont réservés à ceux qui gèrent les documents : les
-      // autres membres impriment avec les réglages d'origine.
-      _canManage
-          ? await first(
-              widget.directory.watchSettings(ws),
-              DocSettings.defaults,
-            )
-          : DocSettings.defaults,
-    );
-  }
-
+  /// Aperçu : peut s'appuyer sur des valeurs de remplacement, ce que la page
+  /// dit (voir [_previewNote]).
   Future<Uint8List> _buildPdf(Document d) async {
-    final inputs = await (_inputs ??= _loadInputs());
+    final inputs = await _source.current();
     return buildDocumentPdf(
       doc: d,
       org: inputs.org,
       branding: inputs.branding,
       settings: inputs.settings,
     );
+  }
+
+  /// Les données du PDF, ou `null` si l'utilisateur renonce : quand une
+  /// lecture manque, il choisit entre « Réessayer » et « Exporter quand même ».
+  Future<PdfInputs?> _inputsForExport() async {
+    var inputs = await _source.current();
+    while (!inputs.complete) {
+      if (!mounted) return null;
+      final choice = await showDialog<_Export>(
+        context: context,
+        builder: (context) => AlertDialog(
+          key: const Key('pdf-incomplete-dialog'),
+          title: const Text('PDF incomplet'),
+          content: const Text(_msgIncomplete),
+          actions: [
+            TextButton(
+              key: const Key('pdf-incomplete-cancel'),
+              style: _minButton,
+              onPressed: () => Navigator.of(context).pop(_Export.cancel),
+              child: const Text('Annuler'),
+            ),
+            TextButton(
+              key: const Key('pdf-anyway'),
+              style: _minButton,
+              onPressed: () => Navigator.of(context).pop(_Export.anyway),
+              child: const Text('Exporter quand même'),
+            ),
+            FilledButton(
+              key: const Key('pdf-retry'),
+              style: _minButton,
+              onPressed: () => Navigator.of(context).pop(_Export.retry),
+              child: const Text('Réessayer'),
+            ),
+          ],
+        ),
+      );
+      switch (choice) {
+        case _Export.anyway:
+          return inputs;
+        case _Export.retry:
+          inputs = await _source.current(retry: true);
+        case _Export.cancel || null:
+          return null;
+      }
+    }
+    return inputs;
   }
 
   Future<void> _pdf(
@@ -246,23 +301,35 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _pdfBusy = true);
     try {
+      final inputs = await _inputsForExport();
+      if (inputs == null) return;
       final d = _doc;
-      final bytes = await _buildPdf(d);
+      final bytes = await buildDocumentPdf(
+        doc: d,
+        org: inputs.org,
+        branding: inputs.branding,
+        settings: inputs.settings,
+      );
       await act(bytes, pdfFileName(d));
     } on OperationException catch (e) {
-      _say(messenger, e.messageFr);
+      _fail(messenger, e.messageFr);
     } on Object {
-      _say(messenger, _msgPdfFailed);
+      _fail(messenger, _msgPdfFailed);
     } finally {
       if (mounted) setState(() => _pdfBusy = false);
     }
   }
 
-  void _say(ScaffoldMessengerState? messenger, String text) {
-    if (messenger == null || !messenger.mounted) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+  /// Un refus ou un échec local : il passe par les barres communes (file des
+  /// échecs non lus) et n'en efface aucune, contrairement à un
+  /// `hideCurrentSnackBar` direct.
+  void _fail(ScaffoldMessengerState? messenger, String text) {
+    reportOperationFailure(
+      Future<void>.error(DocumentException(text)),
+      messenger,
+      label: documentTitle(_doc),
+      done: 'fait',
+    );
   }
 
   // ------------------------------------------------------------- Écritures
@@ -278,14 +345,29 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     try {
       await body();
     } on Object catch (e) {
-      _say(messenger, documentErrorMessage(e));
+      _fail(messenger, documentErrorMessage(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
+  /// Revérifie l'état **vivant** du document avant d'écrire ou de copier : un
+  /// document annulé (ici ou sur un autre appareil) ne s'édite, ne se copie ni
+  /// ne se transforme plus, même si l'écran n'a pas encore été redessiné.
+  bool _frozen() {
+    if (!_cancelled && !_gone) return false;
+    _fail(
+      ScaffoldMessenger.maybeOf(context),
+      _gone
+          ? _msgGone
+          : 'Ce document est annulé : il ne peut plus être modifié, '
+                'transformé ni copié.',
+    );
+    return true;
+  }
+
   Future<void> _edit() async {
-    if (!_routeFree) return;
+    if (!_routeFree || _frozen()) return;
     final d = _doc;
     await showDocumentForm(
       context,
@@ -303,6 +385,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   }
 
   Future<void> _toggle() => _guarded(() async {
+    if (_frozen()) return;
     final d = _doc;
     final next = d.status.toggled;
     if (next == null) return;
@@ -331,6 +414,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   });
 
   Future<void> _cancel() async {
+    if (_frozen()) return;
     final d = _doc;
     final fem = _feminine(d.type);
     final ok = await showDialog<bool>(
@@ -362,6 +446,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     );
     if (ok != true || !mounted) return;
     await _guarded(() async {
+      if (_frozen()) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
       final written = await _handOff<void>(
         (onSent) =>
@@ -382,6 +467,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   }
 
   Future<void> _transform(DocType target) => _guarded(() async {
+    if (_frozen()) return;
     var d = _doc;
     final messenger = ScaffoldMessenger.maybeOf(context);
 
@@ -512,7 +598,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   );
 
   Future<void> _copy({required bool nextMonth}) async {
-    if (!_routeFree) return;
+    if (!_routeFree || _frozen()) return;
     final d = _doc;
     final template = nextMonth
         ? duplicateForNextMonth(d, number: '')
@@ -542,6 +628,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   Widget build(BuildContext context) {
     final d = _doc;
     final preview = PdfPreviewPane(
+      key: ValueKey(_source.version),
       document: d,
       buildPdf: _buildPdf,
       viewBuilder: widget.previewBuilder ?? printingViewBuilder,
@@ -608,6 +695,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     final d = _doc;
     final theme = Theme.of(context);
     final today = dayStart(widget.now().toLocal()).millisecondsSinceEpoch;
+    final inputs = _source.snapshot;
     final duplicate = duplicateIds(_all).contains(d.id);
     final expired = d.status == DocStatus.sent && isExpired(d, today);
     final until = d.validUntilMs;
@@ -661,17 +749,26 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       ),
       const SizedBox(height: 12),
       if (_fromCache) const OfflineNotice(),
+      if (_gone) note(const Key('detail-gone-note'), _msgGone, warning: true),
       if (_cancelled)
         note(const Key('detail-cancelled-note'), _msgCancelledNote),
+      if (!inputs.complete)
+        note(const Key('detail-preview-note'), _msgPreviewIncomplete),
+      if (inputs.brandingDenied)
+        note(const Key('detail-no-seals-note'), _msgNoSeals),
       if (duplicate)
         note(
           const Key('detail-duplicate-note'),
-          _canManage && !_cancelled
-              ? 'Un autre document du même type porte ce numéro (créé hors '
+          !_canManage
+              ? 'Un autre document du même type porte ce numéro. Signalez-le '
+                    'au Directeur ou au Chargé des finances.'
+              : _cancelled
+              ? 'Un autre document du même type porte ce numéro. Celui-ci est '
+                    'annulé et ne peut plus être corrigé : corrigez le numéro '
+                    "de l'autre document, avec « Modifier »."
+              : 'Un autre document du même type porte ce numéro (créé hors '
                     'ligne ou sur un autre appareil). Corrigez-le avec '
-                    '« Modifier ».'
-              : 'Un autre document du même type porte ce numéro. Signalez-le '
-                    'au Directeur ou au Chargé des finances.',
+                    '« Modifier ».',
           warning: true,
         ),
       fact('Client', d.clientName.isEmpty ? 'Sans client' : d.clientName),
@@ -708,7 +805,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
 
   List<Widget> _actions() {
     final d = _doc;
-    final write = _canManage && !_cancelled;
+    final write = _canManage && !_cancelled && !_gone;
     final toggled = d.status.toggled;
     VoidCallback? guard(VoidCallback f) => _busy ? null : f;
     final writes = <Widget>[

@@ -108,9 +108,15 @@ class DocumentsPage extends StatefulWidget {
 }
 
 class _DocumentsPageState extends State<DocumentsPage> {
+  /// Limite demandée, et limite qui a produit [_loaded] : les deux diffèrent
+  /// entre « Voir plus » et la réponse, la mention des 150 suit la seconde.
   int _limit = documentsPageSize;
+  int _loadedLimit = documentsPageSize;
   Loaded<List<Document>>? _loaded;
   bool _failed = false;
+
+  /// Une lecture a échoué alors que des lignes étaient déjà là : on les garde.
+  bool _stale = false;
   StreamSubscription<Loaded<List<Document>>>? _sub;
 
   /// Fiche à jour du membre pour les pages posées sur le `Navigator`, hors de
@@ -160,18 +166,31 @@ class _DocumentsPageState extends State<DocumentsPage> {
 
   void _subscribe() {
     unawaited(_sub?.cancel());
+    final limit = _limit;
     _sub = widget.documents
-        .watch(widget.workspaceId, limit: _limit)
+        .watch(widget.workspaceId, limit: limit)
         .listen(
           (l) {
             if (!mounted) return;
             setState(() {
               _loaded = l;
+              _loadedLimit = limit;
               _failed = false;
+              _stale = false;
             });
           },
           onError: (Object _) {
-            if (mounted) setState(() => _failed = true);
+            if (!mounted) return;
+            setState(() {
+              if (_loaded == null) {
+                _failed = true;
+              } else {
+                // Une lecture plus large a échoué : les lignes déjà reçues
+                // restent, avec leur limite.
+                _stale = true;
+                _limit = _loadedLimit;
+              }
+            });
           },
         );
   }
@@ -213,7 +232,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
             documents: widget.documents,
             directory: widget.directory,
             organizations: widget.organizations,
-            listLimit: _limit,
+            listLimit: _loadedLimit,
             pickDate: widget.pickDate,
             previewBuilder: widget.previewBuilder,
             link: widget.link,
@@ -273,28 +292,38 @@ class _DocumentsPageState extends State<DocumentsPage> {
 
   @override
   Widget build(BuildContext context) {
+    // Le menu « Nouveau document » reste là dans tous les états : créer ne
+    // dépend pas de la lecture de la liste.
+    Widget state(Widget message) =>
+        ListView(children: [if (_canManage) _toolbar(context), message]);
     if (_failed) {
-      return const _Message(_msgNotLoaded, key: Key('documents-not-loaded'));
+      return state(
+        const _Message(_msgNotLoaded, key: Key('documents-not-loaded')),
+      );
     }
     final loaded = _loaded;
     if (loaded == null) {
-      return const Center(child: CircularProgressIndicator());
+      return state(
+        const Padding(
+          padding: EdgeInsets.all(24),
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      );
     }
     if (loaded.value.isEmpty) {
       // Une liste vide venue d'une lecture refusée, incomplète ou du cache ne
       // dit pas « aucun » : on ne sait pas.
       if (loaded.incomplete || loaded.skipped > 0) {
-        return const _Message(_msgNotLoaded, key: Key('documents-not-loaded'));
+        return state(
+          const _Message(_msgNotLoaded, key: Key('documents-not-loaded')),
+        );
       }
-      if (loaded.fromCache) return const _Message(msgNotReceived);
-      return ListView(
-        children: [
-          if (_canManage) _toolbar(context),
-          _Message(
-            _canManage ? _msgEmptyManager : _msgEmpty,
-            key: const Key('documents-empty'),
-          ),
-        ],
+      if (loaded.fromCache) return state(const _Message(msgNotReceived));
+      return state(
+        _Message(
+          _canManage ? _msgEmptyManager : _msgEmpty,
+          key: const Key('documents-empty'),
+        ),
       );
     }
     return _list(context, loaded);
@@ -397,7 +426,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
     );
     final duplicates = duplicateIds(all);
     final today = _todayMs;
-    final limited = all.length + loaded.skipped >= _limit;
+    final limited = all.length + loaded.skipped >= _loadedLimit;
     final stats = computeStats(all, today);
 
     final header = <Widget>[
@@ -407,12 +436,21 @@ class _DocumentsPageState extends State<DocumentsPage> {
           padding: EdgeInsets.symmetric(horizontal: 16),
           child: OfflineNotice(),
         ),
+      if (_stale)
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Text(
+            "Une lecture a échoué : la liste affichée n'est peut-être pas à "
+            'jour.',
+            key: Key('documents-stale'),
+          ),
+        ),
       if (stats.isNotEmpty)
         _StatsCards(
           stats: stats,
           partial: limited,
           skipped: loaded.skipped,
-          limit: _limit,
+          limit: _loadedLimit,
         ),
       if (loaded.skipped > 0)
         Padding(
@@ -452,7 +490,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: Text(
-            'Les $_limit documents les plus récents sont affichés.',
+            'Les $_loadedLimit documents les plus récents sont affichés.',
             key: const Key('limit-note'),
           ),
         ),
