@@ -250,6 +250,48 @@ void main() {
     expect(ops.records.single.op[#currency], Currency.usd);
   });
 
+  testWidgets(
+    'on tape 50 000, on change de puce, le montant est enregistré dans la '
+    'nouvelle devise',
+    (tester) async {
+      await openForm(tester);
+      await tester.enterText(k('op-title'), 'Vente');
+      await tester.enterText(k('op-amount'), '50 000');
+      await chooseCategory(tester, 'Ventes & Recettes');
+      await tapKey(tester, 'op-currency-usd');
+      await tapKey(tester, 'op-save');
+      final saved = ops.records.single.op;
+      expect(saved[#currency], Currency.usd);
+      expect(saved[#amount], 5000000);
+    },
+  );
+
+  testWidgets('changer de puce efface l\'erreur du montant', (tester) async {
+    await openForm(tester);
+    await fill(tester, amount: 'abc');
+    await tapKey(tester, 'op-currency-cdf');
+    await tapKey(tester, 'op-save');
+    expect(find.text('Montant invalide. Exemple : 1 250,50.'), findsOneWidget);
+    await tapKey(tester, 'op-currency-usd');
+    expect(find.text('Montant invalide. Exemple : 1 250,50.'), findsNothing);
+    // Le texte tapé reste, et l'erreur revient à l'enregistrement.
+    expect(
+      tester
+          .widget<TextFormField>(
+            find.descendant(
+              of: k('op-amount'),
+              matching: find.byType(TextFormField),
+            ),
+          )
+          .controller!
+          .text,
+      'abc',
+    );
+    await tapKey(tester, 'op-save');
+    expect(find.text('Montant invalide. Exemple : 1 250,50.'), findsOneWidget);
+    expect(ops.records, isEmpty);
+  });
+
   testWidgets('modification : la devise est gardée', (tester) async {
     await openForm(tester, existing: _op());
     await tester.enterText(k('op-title'), 'Autre');
@@ -554,6 +596,68 @@ void main() {
       expect(find.textContaining('de 20,00 \$ : action'), findsOneWidget);
     });
 
+    testWidgets(
+      'un échec qui reste ne bloque pas les confirmations suivantes',
+      (tester) async {
+        final first = Completer<void>();
+        ops.result = () => first.future;
+        await openForm(tester);
+        await fill(tester);
+        await tapKey(tester, 'op-save');
+        await tester.pump(const Duration(seconds: 4));
+        first.completeError(fb('permission-denied'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('de 10,00 \$ : action'), findsOneWidget);
+
+        // Nouvelle saisie : sa confirmation s'affiche tout de suite.
+        ops.result = () => Completer<void>().future;
+        await tester.tap(find.text('ouvrir'));
+        await tester.pumpAndSettle();
+        await fill(tester, amount: '20');
+        await tapKey(tester, 'op-save');
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'Entrée « Vente de spots » de 20,00 \$ ajoutée au livre, datée du '
+            '21/12/2026.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.byType(SnackBar), findsOneWidget);
+
+        // Une fois la confirmation passée, l'échec non lu revient.
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('de 20,00 \$ ajoutée'), findsNothing);
+        expect(find.textContaining('de 10,00 \$ : action'), findsOneWidget);
+        await tester.tap(find.text('Fermer'));
+        await tester.pumpAndSettle();
+        expect(find.byType(SnackBar), findsNothing);
+      },
+    );
+
+    testWidgets('jamais deux barres d\'échec visibles à la fois', (
+      tester,
+    ) async {
+      final answers = [Completer<void>(), Completer<void>()];
+      final pending = [...answers];
+      ops.result = () => pending.removeAt(0).future;
+      await openForm(tester);
+      await fill(tester);
+      await tapKey(tester, 'op-save');
+      await tester.tap(find.text('ouvrir'));
+      await tester.pumpAndSettle();
+      await fill(tester, amount: '20');
+      await tapKey(tester, 'op-save');
+      await tester.pump(const Duration(seconds: 4));
+      for (final a in answers) {
+        a.completeError(fb('permission-denied'));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.textContaining(' : action'), findsOneWidget);
+    });
+
     testWidgets('modification : nomme l\'opération d\'avant', (tester) async {
       ops.result = () async => throw const OperationException(
         'Cette opération a été modifiée entre-temps. Rouvrez-la et '
@@ -758,8 +862,16 @@ void main() {
       final before = _op(photo: true);
       await openForm(tester, existing: before, kind: OpKind.sortie);
       expect(find.text('Modifier la sortie'), findsOneWidget);
-      String text(String key) =>
-          tester.widget<TextFormField>(k(key)).controller!.text;
+      String text(String key) => tester
+          .widget<TextFormField>(
+            find.descendant(
+              of: k(key),
+              matching: find.byType(TextFormField),
+              matchRoot: true,
+            ),
+          )
+          .controller!
+          .text;
       expect(text('op-title'), 'Carburant');
       expect(text('op-amount'), '1250,50');
       expect(text('op-note'), 'groupe électrogène');

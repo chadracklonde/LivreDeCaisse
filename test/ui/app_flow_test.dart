@@ -200,6 +200,7 @@ void main() {
     expect(find.text('Accueil'), findsWidgets);
     expect(find.text('Équipe'), findsOneWidget);
     expect(find.text('Profil de la radio'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1500));
     expect(find.textContaining('Hors ligne'), findsOneWidget);
     expect(find.text('Se déconnecter'), findsOneWidget);
 

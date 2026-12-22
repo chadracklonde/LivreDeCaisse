@@ -143,6 +143,7 @@ void main() {
     await pumpApp(tester, link: LinkState.offline);
     startWrite();
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 1500));
     expect(
       find.text(
         'Hors ligne — vos saisies seront synchronisées dès le retour du '
@@ -157,6 +158,33 @@ void main() {
     await tapSignOut(tester);
     expect(find.text(_warning), findsNothing);
     expectSignedOut();
+  });
+
+  testWidgets('après la déconnexion, aucune barre de message ne reste', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final messenger = ScaffoldMessenger.of(
+      tester.element(find.byType(HomeShell)),
+    );
+    // Un échec de saisie reste affiché jusqu'à ce qu'on le ferme.
+    messenger.showSnackBar(
+      SnackBar(
+        content: const Text('Vente : action refusée.'),
+        persist: true,
+        action: SnackBarAction(label: 'Fermer', onPressed: () {}),
+      ),
+    );
+    // Et une autre attend derrière.
+    messenger.showSnackBar(const SnackBar(content: Text('En file.')));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsOneWidget);
+    await tapSignOut(tester);
+    expectSignedOut();
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('Vente : action refusée.'), findsNothing);
+    await tester.pump(const Duration(seconds: 10));
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets('en attente : « Rester connecté » garde tout', (tester) async {

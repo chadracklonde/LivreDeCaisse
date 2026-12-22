@@ -164,12 +164,23 @@ class _HomeShellState extends State<HomeShell> {
   late final ValueNotifier<Member> _me = ValueNotifier(widget.me);
   late NavigatorState _navigator;
   ModalRoute<Object?>? _route;
+  ScaffoldMessengerState? _messenger;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _navigator = Navigator.of(context);
     _route = ModalRoute.of(context);
+    _messenger = ScaffoldMessenger.maybeOf(context);
+  }
+
+  /// Retire toute barre de message, affichée ou en file : elles parlent de la
+  /// session qui se termine, et le messager survit à la coquille.
+  static void _clearMessages(ScaffoldMessengerState? messenger) {
+    if (messenger == null || !messenger.mounted) return;
+    messenger
+      ..clearSnackBars()
+      ..removeCurrentSnackBar();
   }
 
   @override
@@ -187,8 +198,9 @@ class _HomeShellState extends State<HomeShell> {
   void dispose() {
     // Session finie (révocation, déconnexion) : rien de ce que la coquille a
     // ouvert par-dessus (livre, saisie, dialogue) ne doit rester affiché.
-    final navigator = _navigator, route = _route;
+    final navigator = _navigator, route = _route, messenger = _messenger;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _clearMessages(messenger);
       if (navigator.mounted && route != null && route.isActive) {
         navigator.popUntil((r) => r == route);
       }
@@ -254,6 +266,7 @@ class _HomeShellState extends State<HomeShell> {
         );
         if (leave != true || !mounted) return;
       }
+      _clearMessages(_messenger);
       widget.onSignOut();
     } finally {
       _signingOut = false;

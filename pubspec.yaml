@@ -67,7 +67,7 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/brand/
+    - assets/brand/logo.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

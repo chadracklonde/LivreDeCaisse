@@ -403,6 +403,9 @@ void main() {
         findsOneWidget,
       );
       expect(textOf(tester, 'rate-badge-text'), contains('1 USD = 2'));
+      // La mention n'apparaît qu'après 1,5 s de perte continue.
+      expect(find.textContaining('Hors ligne'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1500));
       expect(find.textContaining('Hors ligne'), findsOneWidget);
 
       await tester.tap(find.byType(BackButton));

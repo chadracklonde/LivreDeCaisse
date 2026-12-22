@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/ui/connection_banner.dart';
 
+const offlineDelay = Duration(milliseconds: 1500);
+
 void main() {
   Future<void> show(
     WidgetTester tester, {
@@ -23,6 +25,8 @@ void main() {
       ),
     );
     await tester.pump();
+    // La mention « Hors ligne » n'apparaît qu'après une perte continue.
+    await tester.pump(offlineDelay);
   }
 
   testWidgets('hors ligne avec 3 opérations en attente', (tester) async {
@@ -94,5 +98,97 @@ void main() {
     );
     await tester.pump();
     expect(find.byType(Text), findsNothing);
+  });
+
+  group('mention hors ligne différée', () {
+    late StreamController<LinkState> link;
+    const offlineText =
+        'Hors ligne — vos saisies seront synchronisées dès le retour du réseau.';
+
+    setUp(() => link = StreamController<LinkState>());
+    tearDown(() => link.close());
+
+    Future<void> pumpBanner(WidgetTester tester, {int pending = 0}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ConnectionBanner(
+              link: link.stream,
+              pendingWrites: Stream.value(pending),
+            ),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('pas avant 1,5 s de perte continue', (tester) async {
+      await pumpBanner(tester);
+      link.add(LinkState.offline);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1499));
+      expect(find.text(offlineText), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(find.text(offlineText), findsOneWidget);
+    });
+
+    testWidgets('retour du réseau avant 1,5 s : rien ne s\'affiche', (
+      tester,
+    ) async {
+      await pumpBanner(tester);
+      link.add(LinkState.offline);
+      await tester.pump(const Duration(milliseconds: 1000));
+      link.add(LinkState.online);
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.byType(Text), findsNothing);
+    });
+
+    testWidgets('une nouvelle perte repart de zéro', (tester) async {
+      await pumpBanner(tester);
+      link.add(LinkState.offline);
+      await tester.pump(const Duration(milliseconds: 1000));
+      link.add(LinkState.online);
+      await tester.pump(const Duration(milliseconds: 100));
+      link.add(LinkState.offline);
+      await tester.pump(const Duration(milliseconds: 1000));
+      expect(find.text(offlineText), findsNothing);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text(offlineText), findsOneWidget);
+    });
+
+    testWidgets('la mention disparaît au retour du réseau', (tester) async {
+      await pumpBanner(tester);
+      link.add(LinkState.offline);
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(find.text(offlineText), findsOneWidget);
+      link.add(LinkState.online);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(Text), findsNothing);
+    });
+
+    testWidgets('en attendant, les opérations en attente restent visibles', (
+      tester,
+    ) async {
+      await pumpBanner(tester, pending: 2);
+      link.add(LinkState.offline);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        find.text('Synchronisation en cours… 2 opérations en attente.'),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.text('$offlineText 2 opérations en attente.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('retiré de l\'écran : aucun minuteur ne reste', (tester) async {
+      await pumpBanner(tester);
+      link.add(LinkState.offline);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpWidget(const SizedBox());
+      // Le test échoue en fin de course si un minuteur reste en attente.
+    });
   });
 }
