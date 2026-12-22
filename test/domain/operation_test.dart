@@ -118,6 +118,23 @@ void main() {
       operationLabel(OpKind.change, 'T', 1000, Currency.usd),
       'Change « T » de ${formatMoney(1000, Currency.usd)}',
     );
+    // Un change nomme ses deux montants.
+    expect(
+      operationLabel(
+        OpKind.change,
+        'T',
+        1000,
+        Currency.usd,
+        toCurrency: Currency.cdf,
+        toAmountCents: 2800000,
+      ),
+      'Change « T » de ${formatMoney(1000, Currency.usd)} → '
+      '${formatMoney(2800000, Currency.cdf)}',
+    );
+    expect(
+      operationLabel(OpKind.sortie, 'T', 1000, Currency.usd),
+      'Sortie « T » de ${formatMoney(1000, Currency.usd)}',
+    );
     expect(
       change().amountText,
       '${formatMoney(1000, Currency.usd)} → '

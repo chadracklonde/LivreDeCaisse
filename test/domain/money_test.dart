@@ -161,4 +161,39 @@ void main() {
       );
     });
   });
+
+  group('taux effectif', () {
+    test('FC pour 1 USD, ×100, arrondi', () {
+      expect(effectiveRateX100(usdCents: 1000, cdfCents: 2800000), 280000);
+      expect(effectiveRateX100(usdCents: 100, cdfCents: 284550), 284550);
+      // 28 000 FC pour 10,03 $ : 2 791,6251… FC, arrondi à 2 791,63
+      expect(effectiveRateX100(usdCents: 1003, cdfCents: 2800000), 279163);
+      expect(effectiveRateX100(usdCents: 3, cdfCents: 1), 33);
+    });
+
+    test('exact aux bornes, sans dérive flottante', () {
+      expect(
+        effectiveRateX100(usdCents: 1, cdfCents: maxAmountCents),
+        maxAmountCents * 100,
+      );
+      expect(
+        effectiveRateX100(usdCents: maxAmountCents, cdfCents: maxAmountCents),
+        100,
+      );
+    });
+
+    test('un montant nul ou négatif n\'a pas de taux', () {
+      expect(effectiveRateX100(usdCents: 0, cdfCents: 100), isNull);
+      expect(effectiveRateX100(usdCents: 100, cdfCents: 0), isNull);
+      expect(effectiveRateX100(usdCents: -1, cdfCents: 100), isNull);
+    });
+
+    test('écart de plus de 5 %, comparé sur des entiers', () {
+      expect(differsByMoreThan(294000, 280000, 5), isFalse); // 5 % pile
+      expect(differsByMoreThan(294001, 280000, 5), isTrue);
+      expect(differsByMoreThan(266000, 280000, 5), isFalse);
+      expect(differsByMoreThan(265999, 280000, 5), isTrue);
+      expect(differsByMoreThan(280000, 280000, 5), isFalse);
+    });
+  });
 }

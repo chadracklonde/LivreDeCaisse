@@ -55,6 +55,24 @@ int convertCents(
   return result.toInt();
 }
 
+/// Taux effectif d'un change : francs congolais pour 1 USD, multipliés par
+/// 100 (comme `rateX100`), d'après le montant en dollars [usdCents] et celui en
+/// francs [cdfCents]. Calcul exact en `BigInt`, arrondi à la moitié supérieure ;
+/// `null` si l'un des montants n'est pas positif.
+int? effectiveRateX100({required int usdCents, required int cdfCents}) {
+  if (usdCents < 1 || cdfCents < 1) return null;
+  return _divRound(
+    BigInt.from(cdfCents) * BigInt.from(100),
+    BigInt.from(usdCents),
+  ).toInt();
+}
+
+/// Vrai si [rateX100] s'écarte de plus de [percent] % de [referenceX100]
+/// (comparaison exacte sur des entiers).
+bool differsByMoreThan(int rateX100, int referenceX100, int percent) =>
+    BigInt.from(rateX100 - referenceX100).abs() * BigInt.from(100) >
+    BigInt.from(referenceX100) * BigInt.from(percent);
+
 /// Met un montant en forme (`1 250,50 $`, `2 800 000 FC`).
 String formatMoney(int cents, Currency currency) {
   final neg = cents < 0;

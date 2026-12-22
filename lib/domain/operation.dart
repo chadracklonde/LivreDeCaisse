@@ -168,12 +168,22 @@ String _kindLabel(OpKind kind) => switch (kind) {
 };
 
 /// Nomme une opération dans un message : `Entrée « Loyer » de 120,00 $`.
+/// Un change nomme ses deux montants (`toCurrency`, `toAmountCents`) :
+/// `Change « T » de 10,00 $ → 28 000,00 FC`.
 String operationLabel(
   OpKind kind,
   String title,
   int amountCents,
-  Currency currency,
-) => '${_kindLabel(kind)} « $title » de ${formatMoney(amountCents, currency)}';
+  Currency currency, {
+  Currency? toCurrency,
+  int? toAmountCents,
+}) {
+  final from = formatMoney(amountCents, currency);
+  final amounts = toCurrency == null || toAmountCents == null
+      ? from
+      : '$from → ${formatMoney(toAmountCents, toCurrency)}';
+  return '${_kindLabel(kind)} « $title » de $amounts';
+}
 
 /// Bornes d'un mois (minuit UTC), `to` exclu.
 ({DateTime from, DateTime to}) monthRange(int year, int month) =>

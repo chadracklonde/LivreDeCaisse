@@ -802,6 +802,25 @@ void main() {
       }
     });
 
+    testWidgets('suppression d\'un change refusée : les deux montants', (
+      tester,
+    ) async {
+      await seed([_change('x')]);
+      await pumpPage(tester);
+      ops.result = () async => throw const OperationException('Refusé.');
+      await tapKey(tester, 'menu-x');
+      await tester.tap(find.text('Supprimer'));
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'delete-confirm');
+      expect(
+        find.text(
+          'Change « Titre x » de ${formatMoney(1000, Currency.usd)} → '
+          '${formatMoney(2800000, Currency.cdf)} : refusé.',
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('suppression réelle : barrée et hors total', (tester) async {
       await seed([_op('a', amount: 5000), _op('b', amount: 700)]);
       final real = OperationRepository(db, AuditLog(db));
@@ -877,7 +896,13 @@ void main() {
     for (final size in const [Size(360, 640), Size(1200, 800)]) {
       await pumpPage(tester, size: size, scale: 1.5);
       expect(tester.takeException(), isNull);
-      for (final key in ['month-prev', 'month-next', 'add-in', 'add-out']) {
+      for (final key in [
+        'month-prev',
+        'month-next',
+        'add-in',
+        'add-out',
+        'add-exchange',
+      ]) {
         final s = tester.getSize(k(key));
         expect(s.height, greaterThanOrEqualTo(48), reason: key);
         expect(s.width, greaterThanOrEqualTo(48), reason: key);
@@ -893,5 +918,84 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  group('bouton « Change »', () {
+    testWidgets('pour qui a le droit « transferts », livre ouvert', (
+      tester,
+    ) async {
+      for (final me in [
+        _dir,
+        _m('fin', Role.chargeFinances),
+        _cai,
+        _interim(DateTime(2026, 12, 20), DateTime(2026, 12, 22)),
+      ]) {
+        await pumpPage(tester, me: me);
+        expect(k('add-exchange'), findsOneWidget, reason: me.role.name);
+        expect(find.text('Change'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets('ni archivé, ni sans taux, ni sans le droit', (tester) async {
+      // Livre archivé.
+      await pumpPage(tester, book: _book(archived: true));
+      expect(k('add-exchange'), findsNothing);
+      // Intérim hors période, membre révoqué : pas de droit.
+      await pumpPage(
+        tester,
+        me: _interim(DateTime(2026, 12, 1), DateTime(2026, 12, 5)),
+      );
+      expect(k('add-exchange'), findsNothing);
+      expect(k('add-in'), findsNothing);
+      await pumpPage(
+        tester,
+        me: const Member(
+          uid: 'rev',
+          displayName: 'Rev',
+          email: 'rev@radio.cd',
+          role: Role.caissier,
+          status: MemberStatus.revoked,
+          bookIds: ['b1'],
+        ),
+      );
+      expect(k('add-exchange'), findsNothing);
+      // Sans taux : comme les boutons « Entrée » et « Sortie ».
+      rates.answer = () => Stream.value(null);
+      await tester.pumpWidget(const SizedBox());
+      await pumpPage(tester);
+      expect(k('add-exchange'), findsNothing);
+      expect(k('add-in'), findsNothing);
+    });
+
+    testWidgets('ouvre le formulaire de change, une seule fois', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      final press = tester.widget<OutlinedButton>(k('add-exchange')).onPressed!;
+      press();
+      press();
+      await tester.pumpAndSettle();
+      expect(find.text('Change USD ↔ CDF'), findsOneWidget);
+      expect(
+        text(tester, 'ex-day-rate').replaceAll(RegExp('[\u00a0\u202f]'), ' '),
+        'Taux du jour : 1 \$ = 2 845,50 FC',
+      );
+      await tapKey(tester, 'ex-cancel');
+      expect(k('ex-save'), findsNothing);
+    });
+
+    testWidgets('la période d\'intérim finit pendant l\'affichage', (
+      tester,
+    ) async {
+      await pumpPage(
+        tester,
+        me: _interim(DateTime(2026, 12, 20), DateTime(2026, 12, 22)),
+      );
+      clock = DateTime(2026, 12, 22);
+      await tapKey(tester, 'add-exchange');
+      expect(k('ex-save'), findsNothing);
+      expect(k('add-exchange'), findsNothing);
+    });
   });
 }

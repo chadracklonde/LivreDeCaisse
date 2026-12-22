@@ -88,9 +88,9 @@ String operationErrorMessage(Object error, {required String done}) {
   return '$notDone Réessayez.';
 }
 
-/// Marge d'un message : il laisse libres « Entrée » et « Sortie », en bas de la
-/// page du livre.
-const _aboveButtons = EdgeInsets.fromLTRB(16, 0, 16, 72);
+/// Marge d'un message : il laisse libres « Entrée », « Sortie » et « Change »,
+/// en bas de la page du livre.
+const _aboveButtons = EdgeInsets.fromLTRB(16, 0, 16, 128);
 
 /// Barres de message d'un messager : les échecs non lus et les confirmations en
 /// cours. Un échec reste affiché jusqu'à sa fermeture, mais il ne retient pas

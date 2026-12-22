@@ -181,6 +181,103 @@ class OperationRepository {
     return ref.id;
   }
 
+  /// Enregistre un change USD↔CDF : une seule opération `exchange` et le
+  /// mouvement des deux soldes (−[fromAmountCents] en [from], +[toAmountCents]
+  /// en [to]) dans un seul lot. Renvoie son id. [rateX100] est le taux du jour,
+  /// figé dans l'opération ; le taux effectif se déduit des deux montants.
+  ///
+  /// [bookName] nomme le livre si la saisie est refusée plus tard ; sans lui,
+  /// le nom est relu dans le livre. Mêmes erreurs que [record], et
+  /// [OperationException] aussi si le livre est archivé ou fermé à [by].
+  Future<String> recordExchange(
+    String ws,
+    Member by, {
+    required String bookId,
+    required Currency from,
+    required int fromAmountCents,
+    required Currency to,
+    required int toAmountCents,
+    required int rateX100,
+    required DateTime date,
+    String note = '',
+    String? bookName,
+  }) async {
+    final now = DateTime.now();
+    if (!by.can(Permission.transfers, now)) {
+      throw OperationException(
+        by.role == Role.caissierInterim &&
+                by.status == MemberStatus.active &&
+                !by.interimActiveAt(now)
+            ? 'Votre période d\'intérim n\'est pas en cours : vous ne pouvez '
+                  'pas faire de change.'
+            : 'Vous n\'avez pas le droit de faire un change.',
+      );
+    }
+    if (by.role != Role.directeur && !by.bookIds.contains(bookId)) {
+      throw const OperationException('Vous n\'avez pas accès à ce livre.');
+    }
+    final ref = _operations(ws, bookId).doc();
+    final op = Operation(
+      id: ref.id,
+      bookId: bookId,
+      kind: OpKind.change,
+      title: 'Change ${from.code} → ${to.code}',
+      currency: from,
+      amountCents: fromAmountCents,
+      rateX100: rateX100,
+      date: dayStart(date),
+      categoryId: 'autre',
+      note: note,
+      status: OpStatus.active,
+      createdByUid: by.uid,
+      createdByName: by.displayName,
+      createdAt: now,
+      createdAsInterim: by.role == Role.caissierInterim,
+      updatedAt: null,
+      lastAuditId: null,
+      hasAttachment: false,
+      rev: 1,
+      transferId: null,
+      toCurrency: to,
+      toAmountCents: toAmountCents,
+    );
+    _checkValues(op);
+    // L'écran annonce déjà le change : la lecture du livre compte aussi.
+    return _pending.track(_commitExchange(ws, op, bookName));
+  }
+
+  Future<String> _commitExchange(
+    String ws,
+    Operation op,
+    String? bookName,
+  ) async {
+    String? name;
+    try {
+      final snap = await _book(ws, op.bookId).get();
+      final data = snap.data();
+      if (data == null) {
+        throw const OperationException('Ce livre est introuvable.');
+      }
+      if (data['archived'] == true) {
+        throw const OperationException(
+          'Ce livre est archivé : on ne peut plus y enregistrer d\'opération.',
+        );
+      }
+      name = data['name'] as String?;
+    } on FirebaseException {
+      // Livre illisible (réseau absent, cache vide) : les règles tranchent.
+    }
+    final batch = _db.batch();
+    batch.set(_operations(ws, op.bookId).doc(op.id), op.toMap());
+    batch.update(_book(ws, op.bookId), {
+      for (final c in Currency.values)
+        _balanceKey(c): FieldValue.increment(op.effectCents(c)),
+      'lastOpId': op.id,
+    });
+    await _commitCreation(batch, ws, op, bookName ?? name ?? op.bookId);
+    return op.id;
+  }
+
   /// Codes d'échec sans réponse du serveur : inutile de l'interroger aussitôt.
   static const _undecided = {'unavailable', 'deadline-exceeded', 'cancelled'};
 
@@ -199,7 +296,14 @@ class OperationRepository {
           opId: op.id,
           bookId: op.bookId,
           bookName: bookName,
-          label: operationLabel(op.kind, op.title, op.amountCents, op.currency),
+          label: operationLabel(
+            op.kind,
+            op.title,
+            op.amountCents,
+            op.currency,
+            toCurrency: op.toCurrency,
+            toAmountCents: op.toAmountCents,
+          ),
           dateLabel: formatDay(op.date),
           firedAtMs: op.createdAt.millisecondsSinceEpoch,
           byUid: op.createdByUid,

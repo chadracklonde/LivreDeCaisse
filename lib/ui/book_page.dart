@@ -13,6 +13,7 @@ import '../domain/money.dart';
 import '../domain/operation.dart';
 import '../domain/permission.dart';
 import 'offline_notice.dart';
+import 'exchange_form.dart';
 import 'operation_form.dart';
 import 'organization_page.dart' show PickImage;
 import 'team_page.dart' show PickDate;
@@ -247,6 +248,20 @@ class _BookPageState extends State<BookPage> {
     ),
   );
 
+  Future<void> _exchange(ExchangeRate? rate) => _open(
+    Permission.transfers,
+    () => showExchangeForm(
+      context,
+      book: widget.book,
+      me: widget.me,
+      workspaceId: widget.workspaceId,
+      operations: widget.operations,
+      currentRate: Future.value(rate),
+      pickDate: widget.pickDate,
+      now: widget.now,
+    ),
+  );
+
   Future<void> _edit(Operation op) => _open(
     Permission.editOrDeleteCash,
     () => showOperationForm(
@@ -278,7 +293,14 @@ class _BookPageState extends State<BookPage> {
         reportOperationFailure(
           repository.delete(workspaceId, me, op),
           messenger,
-          label: operationLabel(op.kind, op.title, op.amountCents, op.currency),
+          label: operationLabel(
+            op.kind,
+            op.title,
+            op.amountCents,
+            op.currency,
+            toCurrency: op.toCurrency,
+            toAmountCents: op.toAmountCents,
+          ),
           done: 'supprimée',
         );
       });
@@ -342,27 +364,45 @@ class _BookPageState extends State<BookPage> {
         );
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: FilledButton.icon(
-                  key: const Key('add-in'),
-                  style: style,
-                  onPressed: () => _record(OpKind.entree, rateX100),
-                  icon: const Icon(Icons.arrow_downward),
-                  label: const Text('Entrée'),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      key: const Key('add-in'),
+                      style: style,
+                      onPressed: () => _record(OpKind.entree, rateX100),
+                      icon: const Icon(Icons.arrow_downward),
+                      label: const Text('Entrée'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      key: const Key('add-out'),
+                      style: style,
+                      onPressed: () => _record(OpKind.sortie, rateX100),
+                      icon: const Icon(Icons.arrow_upward),
+                      label: const Text('Sortie'),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton.tonalIcon(
-                  key: const Key('add-out'),
-                  style: style,
-                  onPressed: () => _record(OpKind.sortie, rateX100),
-                  icon: const Icon(Icons.arrow_upward),
-                  label: const Text('Sortie'),
+              if (_may(Permission.transfers)) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const Key('add-exchange'),
+                    style: style,
+                    onPressed: () => _exchange(snap.data?.value),
+                    icon: const Icon(Icons.currency_exchange),
+                    label: const Text('Change'),
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         );

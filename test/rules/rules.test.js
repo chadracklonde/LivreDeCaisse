@@ -2977,6 +2977,110 @@ describe('13. Opérations', () => {
       assert.deepEqual(await balances(), [1000, 0]);
     });
 
+    it('livre archivé : refusé à tous, Directeur compris', async () => {
+      for (const uid of ['dir', 'fin', 'cai', 'intIn']) {
+        await assertFails(recordEx({}, { b: 'b2' }, uid));
+      }
+      assert.deepEqual(await balances('b2'), [1000, 0]);
+    });
+
+    it('createdByUid d\'un autre : refusé', async () => {
+      for (const forged of ['fin', 'dir', 'cai2']) {
+        await assertFails(recordEx({ createdByUid: forged }));
+      }
+      await assertFails(recordEx({ createdByUid: 'cai' }, {}, 'fin'));
+      assert.deepEqual(await balances(), [1000, 0]);
+    });
+
+    it('createdAsInterim ne correspondant pas au rôle : refusé', async () => {
+      await assertFails(recordEx({ createdAsInterim: true }, {}, 'cai'));
+      await assertFails(recordEx({ createdAsInterim: true }, {}, 'fin'));
+      await assertFails(recordEx({ createdAsInterim: false }, {}, 'intIn'));
+      await assertSucceeds(recordEx({}, { id: 'opInterim' }, 'intIn'));
+      assert.deepEqual(await balances(), [0, 2800000]);
+    });
+
+    describe('valeur à virgule flottante, par l\'API REST', () => {
+      // Le SDK JavaScript écrit tout nombre entier comme un entier : seule
+      // l'API REST peut envoyer 2800000.0 (doubleValue), comme un autre client.
+      const root = `projects/${PROJECT_ID}/databases/(default)/documents`;
+      const url = (action) =>
+        `http://${process.env.FIRESTORE_EMULATOR_HOST}/v1/${root}:${action}`;
+
+      const fieldOf = (v) => {
+        if (v === null) return { nullValue: null };
+        if (typeof v === 'string') return { stringValue: v };
+        if (typeof v === 'boolean') return { booleanValue: v };
+        if (typeof v === 'object') return { doubleValue: v.double };
+        return { integerValue: String(v) };
+      };
+
+      /** Jeton non signé, accepté par l'émulateur, avec les règles appliquées. */
+      const token = (uid) => {
+        const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+        const claims = { user_id: uid, sub: uid, email: EMAILS[uid] };
+        return `${part({ alg: 'none', typ: 'JWT' })}.${part(claims)}.`;
+      };
+
+      /** Lot du change `id` (10,00 $ → 28 000 FC), avec `over` pour l'opération. */
+      async function commit(uid, id, over = {}) {
+        const data = { ...exchange(uid), ...over };
+        const book = `${root}/${bookPath('b1')}`;
+        const body = {
+          writes: [
+            {
+              update: {
+                name: `${root}/${opPath(id)}`,
+                fields: Object.fromEntries(
+                  Object.entries(data).map(([k, v]) => [k, fieldOf(v)]),
+                ),
+              },
+              currentDocument: { exists: false },
+            },
+            {
+              update: { name: book, fields: { lastOpId: { stringValue: id } } },
+              updateMask: { fieldPaths: ['lastOpId'] },
+              updateTransforms: [
+                { fieldPath: 'balanceUsdCents', increment: { integerValue: '-1000' } },
+                { fieldPath: 'balanceCdfCents', increment: { integerValue: '2800000' } },
+              ],
+              currentDocument: { exists: true },
+            },
+          ],
+        };
+        const res = await fetch(url('commit'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token(uid)}`,
+          },
+          body: JSON.stringify(body),
+        });
+        return res.status;
+      }
+
+      it('contrôle : le même lot en entiers est accepté par l\'API REST', async () => {
+        assert.equal(await commit('cai', 'opRest'), 200);
+        assert.deepEqual(await balances(), [0, 2800000]);
+      });
+
+      it('toAmountCents ou amountCents en nombre à virgule : refusé', async () => {
+        assert.equal(
+          await commit('cai', 'opD1', { toAmountCents: { double: 2800000 } }),
+          403,
+        );
+        assert.equal(
+          await commit('cai', 'opD2', { amountCents: { double: 1000 } }),
+          403,
+        );
+        assert.equal(
+          await commit('cai', 'opD3', { rateX100: { double: 284550 } }),
+          403,
+        );
+        assert.deepEqual(await balances(), [1000, 0]);
+      });
+    });
+
     it('la suppression rend les deux montants', async () => {
       for (const [uid, b] of [['fin', 'b1'], ['dir', 'b3']]) {
         await assertSucceeds(
