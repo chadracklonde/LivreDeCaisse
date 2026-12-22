@@ -26,6 +26,7 @@ const {
 } = require('@firebase/rules-unit-testing');
 const firebase = require('firebase/compat/app').default;
 require('firebase/compat/firestore');
+const { DAY, INTERIM_CASES, interimCase } = require('./interim_cases.js');
 
 const PROJECT_ID = 'demo-livre-de-caisse';
 const WS = 'wsA';
@@ -1506,6 +1507,9 @@ const ROLES = {
   intPast: 'caissierInterim',
 };
 const EVERYONE = Object.keys(ROLES);
+/** Heure de saisie : un intérimaire saisit dans sa période, donc maintenant. */
+const writtenAt = (uid) =>
+  ROLES[uid] === 'caissierInterim' ? Date.now() : 1700000000000;
 
 /** Même forme que Book.toCreateMap() en Dart. */
 const book = (over = {}) => ({
@@ -2169,7 +2173,7 @@ describe('13. Opérations', () => {
     status: 'active',
     createdByUid: uid,
     createdByName: 'Nom',
-    createdAt: 1700000000000,
+    createdAt: writtenAt(uid),
     createdAsInterim: ROLES[uid] === 'caissierInterim',
     updatedAt: null,
     lastAuditId: null,
@@ -2506,7 +2510,9 @@ describe('13. Opérations', () => {
       );
       await assertFails(
         record('intFuture', {
-          data: operation('intFuture', { createdAsInterim: true }),
+          data: operation('intFuture', {
+            createdAsInterim: true, createdAt: Date.now(),
+          }),
         }),
       );
     });
@@ -2555,6 +2561,80 @@ describe('13. Opérations', () => {
       for (const rev of [0, 2, '1']) await assertFails(recordWith({ rev }));
       await assertFails(recordWith({ updatedAt: 1700000000000 }));
       await assertFails(recordWith({ lastAuditId: 'aOldOp' }));
+    });
+  });
+
+  describe('saisie : délai de grâce de l\'intérim', () => {
+    const setInterim = (fields) =>
+      testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(memberPath('intIn')).update(fields),
+      );
+    /** Saisies de l'intérimaire à l'heure `at` : simple, change, avec photo. */
+    const KINDS = {
+      'saisie': (createdAt) =>
+        record('intIn', { data: operation('intIn', { createdAt }) }),
+      'change': (createdAt) =>
+        record('intIn', { data: exchange('intIn', { createdAt }) }),
+      'saisie avec photo': (createdAt) =>
+        record('intIn', {
+          data: operation('intIn', { createdAt, hasAttachment: true }),
+          picture: photo(),
+        }),
+    };
+    for (const [kind, write] of Object.entries(KINDS)) {
+      for (const c of INTERIM_CASES) {
+        it(`${kind}, ${c.name} : ${c.ok ? 'accepté' : 'refusé'}`, async () => {
+          const { member: fields, at } = interimCase(c);
+          await setInterim(fields);
+          await (c.ok ? assertSucceeds : assertFails)(write(at));
+        });
+      }
+    }
+
+    it('bornes de la période : début inclus, fin exclue', async () => {
+      const now = Date.now();
+      const from = now - 5 * DAY, until = now - DAY;
+      await setInterim({ interimFrom: from, interimUntil: until });
+      const at = (createdAt, id) =>
+        record('intIn', { id, data: operation('intIn', { createdAt }) });
+      await assertFails(at(from - 1, 'op1a'));
+      await assertFails(at(until, 'op2a'));
+      await assertSucceeds(at(from, 'op3a'));
+      await assertSucceeds(at(until - 1, 'op4a'));
+    });
+
+    it('intérim sans période : refusé', async () => {
+      for (const fields of [
+        { interimFrom: null, interimUntil: null },
+        { interimFrom: Date.now() - DAY, interimUntil: null },
+        { interimFrom: null, interimUntil: Date.now() + DAY },
+      ]) {
+        await setInterim(fields);
+        await assertFails(record('intIn'));
+      }
+    });
+
+    it('un Caissier ordinaire n\'est pas concerné', async () => {
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(memberPath('cai')).update({
+          interimFrom: Date.now() - 9 * DAY, interimUntil: Date.now() - 8 * DAY,
+        }),
+      );
+      await assertSucceeds(recordWith({ createdAt: 1700000000000 }));
+    });
+
+    it('le délai n\'ouvre rien d\'autre : ni taux lu, ni cachet, ni livre', async () => {
+      const { member: fields, at } = interimCase(INTERIM_CASES[1]);
+      await setInterim(fields);
+      const db = as('intIn');
+      await assertFails(db.collection(`${ws()}/rates`).get());
+      await assertFails(db.doc(brandingPath()).get());
+      await assertFails(record('intIn', {
+        b: 'b3', data: operation('intIn', { createdAt: at }),
+      }));
+      await assertFails(record('intIn', {
+        b: 'b2', data: operation('intIn', { createdAt: at }),
+      }));
     });
   });
 

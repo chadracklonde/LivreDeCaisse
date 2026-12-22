@@ -30,6 +30,32 @@ void main() {
     expect(m.interimActiveAt(until), isFalse);
   });
 
+  test('dernier jour pour synchroniser : 7 jours après la fin', () {
+    final m = Member(
+      uid: 'u1',
+      displayName: 'Awa',
+      email: 'awa@example.com',
+      role: Role.caissierInterim,
+      interimFrom: DateTime.utc(2026, 12, 15),
+      interimUntil: DateTime.utc(2026, 12, 22),
+    );
+    expect(interimSyncGrace, const Duration(days: 7));
+    expect(m.interimSyncDeadline, DateTime.utc(2026, 12, 29));
+    // Le délai ne vaut que pour l'envoi : rien de nouveau après la fin.
+    expect(m.interimActiveAt(DateTime.utc(2026, 12, 22)), isFalse);
+    expect(m.can(Permission.recordCash, DateTime.utc(2026, 12, 22)), isFalse);
+  });
+
+  test('sans fin d\'intérim : pas de dernier jour', () {
+    const m = Member(
+      uid: 'u1',
+      displayName: 'Awa',
+      email: 'awa@example.com',
+      role: Role.caissier,
+    );
+    expect(m.interimSyncDeadline, isNull);
+  });
+
   test('autre rôle : intérim toujours vrai', () {
     expect(
       interim(role: Role.caissier)

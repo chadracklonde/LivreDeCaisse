@@ -8,6 +8,7 @@ import 'package:livre_de_caisse/domain/client.dart';
 import 'package:livre_de_caisse/domain/closure.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/document_math.dart';
+import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
@@ -78,6 +79,17 @@ void main() {
     expect(_allowed('isOperationShape', 'd.status'), {
       for (final s in OpStatus.values) s.name,
     });
+  });
+
+  test('le délai de grâce de l\'intérim est celui des règles', () {
+    // Une seule ligne : _body attend une accolade fermante à part.
+    expect(
+      _rules,
+      contains(
+        'function interimGraceMs() '
+        '{ return ${interimSyncGrace.inMilliseconds}; }',
+      ),
+    );
   });
 
   test('les plafonds de montant et de taux sont ceux des règles', () {

@@ -75,7 +75,29 @@ service cloud.firestore {
             && request.time.toMillis() < m.interimUntil);
     }
 
+    // Délai laissé, après la fin d'un intérim, pour envoyer ce qui a été saisi
+    // hors ligne pendant la période : 7 jours (interimSyncGrace en Dart).
+    function interimGraceMs() { return 604800000; }
+
+    // Saisie d'un intérimaire : `at`, l'heure donnée par l'appareil, est dans
+    // sa période, et l'envoi arrive avant la fin du délai de grâce. Toujours
+    // vraie hors intérim ; fausse pour un intérim sans période.
+    //
+    // Limite connue : un intérimaire qui recule l'horloge de son appareil peut
+    // encore saisir pendant ces 7 jours. Le révoquer coupe tout de suite.
+    function wroteInInterim(m, at) {
+      return m.role != 'caissierInterim'
+        || (m.get('interimFrom', null) is int
+            && m.get('interimUntil', null) is int
+            && at is int
+            && at >= m.interimFrom
+            && at < m.interimUntil
+            && request.time.toMillis() >= m.interimFrom
+            && request.time.toMillis() < m.interimUntil + interimGraceMs());
+    }
+
     // Membre actif : non révoqué et, s'il est intérimaire, dans sa période.
+    // Pour lire et administrer ; une saisie passe par canRecordIn.
     function isActiveMember(ws) {
       return isNotRevokedMember(ws) && inInterim(myMember(ws));
     }
@@ -484,10 +506,13 @@ service cloud.firestore {
       return /databases/$(database)/documents/workspaces/$(ws)/books/$(b)/operations/$(op);
     }
 
-    // Membre actif (intérimaire dans sa période) à qui ce livre est ouvert.
+    // Membre non révoqué à qui ce livre est ouvert ; un intérimaire a saisi à
+    // l'heure `at`, dans sa période (wroteInInterim).
     // budget.test.js remplace le marqueur par deux lectures de plus.
-    function canRecordIn(ws, b) {
-      return isActiveMember(ws) && hasBook(ws, b)
+    function canRecordIn(ws, b, at) {
+      return isNotRevokedMember(ws)
+        && wroteInInterim(myMember(ws), at)
+        && hasBook(ws, b)
         // MARGE-TEST
         ;
     }
@@ -577,7 +602,7 @@ service cloud.firestore {
     // seule, un lien inventé la rendrait donc intouchable.
     function isOperationCreate(ws, b, op) {
       let d = request.resource.data;
-      return canRecordIn(ws, b)
+      return canRecordIn(ws, b, d.createdAt)
         && isOperationShape(d)
         && d.createdByUid == request.auth.uid
         && isMyName(ws, d.createdByName)
@@ -634,23 +659,28 @@ service cloud.firestore {
     }
 
     // Mouvement du solde : rien d'autre ne change sur le livre. Le montant
-    // exact est vérifié par l'opération que nomme lastOpId.
+    // exact est vérifié par l'opération que nomme lastOpId. Le livre n'a pas
+    // d'heure de saisie : c'est celle de cette opération, déjà lue par
+    // opWrittenWith. Les droits passent après les clés changées : une
+    // modification de livre (isBookEdit) sort d'ici sans rien lire.
     function isBalanceMove(ws, b) {
       let d = request.resource.data;
-      return canRecordIn(ws, b)
-        && resource.data.archived == false
+      return resource.data.archived == false
         && d.diff(resource.data).affectedKeys()
              .hasOnly(['balanceUsdCents', 'balanceCdfCents', 'lastOpId'])
         && isBookInt(d)
         && d.lastOpId is string
+        && canRecordIn(ws, b,
+             getAfter(opPath(ws, b, d.lastOpId)).data.createdAt)
         && opWrittenWith(ws, b, d.lastOpId);
     }
 
     // Photo : seulement avec l'écriture de son opération (qui vérifie déjà
     // que le livre n'est pas archivé), encore active et marquée hasAttachment.
+    // Son heure de saisie est celle de l'opération.
     function isPhotoWrite(ws, b, op) {
       let d = request.resource.data;
-      return canRecordIn(ws, b)
+      return canRecordIn(ws, b, getAfter(opPath(ws, b, op)).data.createdAt)
         && d.keys().hasAll(['bytes', 'contentType'])
         && d.keys().hasOnly(['bytes', 'contentType'])
         && d.bytes is bytes
@@ -777,7 +807,7 @@ service cloud.firestore {
         && d.cancelledByUid == null
         && d.cancelledByName == null
         && d.cancelledAtMs == null
-        && canRecordIn(ws, d.fromBookId)
+        && canRecordIn(ws, d.fromBookId, d.sentAtMs)
         && get(bookPath(ws, d.toBookId)).data.archived == false
         && legWrittenWith(ws, d.fromBookId, d.sendOpId, id);
     }
@@ -790,7 +820,7 @@ service cloud.firestore {
     function isTransferReceive(ws, id) {
       let d = request.resource.data;
       let old = resource.data;
-      return canRecordIn(ws, old.toBookId)
+      return canRecordIn(ws, old.toBookId, d.receivedAtMs)
         && old.status == 'sent'
         && d.diff(old).affectedKeys()
              .hasOnly(['status', 'receiveOpId', 'receivedByUid',
@@ -808,7 +838,7 @@ service cloud.firestore {
       let d = request.resource.data;
       let old = resource.data;
       return isFinanceManager(ws)
-        && canRecordIn(ws, old.fromBookId)
+        && canRecordIn(ws, old.fromBookId, d.cancelledAtMs)
         && old.status == 'sent'
         && d.diff(old).affectedKeys()
              .hasOnly(['status', 'cancelOpId', 'cancelledByUid',
@@ -917,7 +947,7 @@ service cloud.firestore {
     // retard. La validation note le vrai solde à côté.
     function isClosureCreate(ws, b) {
       let d = request.resource.data;
-      return canRecordIn(ws, b)
+      return canRecordIn(ws, b, d.submittedAtMs)
         && get(bookPath(ws, b)).data.archived == false
         && d.keys().hasAll(closureKeys())
         && d.keys().hasOnly(closureKeys())

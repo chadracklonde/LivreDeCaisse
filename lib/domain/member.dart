@@ -3,6 +3,10 @@ import 'role.dart';
 
 enum MemberStatus { active, revoked }
 
+/// Délai, après la fin d'un intérim, pendant lequel le serveur accepte encore
+/// ce qui a été saisi pendant la période (`interimGraceMs` des règles).
+const interimSyncGrace = Duration(days: 7);
+
 DateTime? dateFromMs(Object? ms) => ms == null
     ? null
     : DateTime.fromMillisecondsSinceEpoch(ms as int, isUtc: true);
@@ -60,6 +64,10 @@ class Member {
     if (from == null || until == null) return false;
     return !n.isBefore(from.toUtc()) && n.isBefore(until.toUtc());
   }
+
+  /// Fin du délai d'envoi des saisies faites pendant l'intérim ; `null` sans
+  /// fin d'intérim. N'ouvre aucun droit : voir [interimActiveAt].
+  DateTime? get interimSyncDeadline => interimUntil?.add(interimSyncGrace);
 
   bool can(Permission p, DateTime now) {
     if (status == MemberStatus.revoked) return false;

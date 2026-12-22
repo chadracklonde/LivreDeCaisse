@@ -16,6 +16,7 @@ const {
 } = require('@firebase/rules-unit-testing');
 const firebase = require('firebase/compat/app').default;
 require('firebase/compat/firestore');
+const { INTERIM_CASES, interimCase } = require('./interim_cases.js');
 
 const { FieldValue } = firebase.firestore;
 const HOUR = 60 * 60 * 1000;
@@ -77,7 +78,9 @@ const closure = (uid, over = {}) => ({
   billsUsd: { 50: 1, 20: 2, 5: 1 }, billsCdf: {}, note: 'Manque 5 $',
   status: 'submitted', submittedByUid: uid, submittedByName: 'Nom',
   submittedAsInterim: MEMBERS[uid]?.role === 'caissierInterim',
-  submittedAtMs: 1700000000000,
+  // Un intérimaire saisit dans sa période, donc maintenant.
+  submittedAtMs: MEMBERS[uid]?.role === 'caissierInterim'
+    ? Date.now() : 1700000000000,
   validatedByUid: null, validatedByName: null, validatedAtMs: null,
   validatedBalanceUsdCents: null, validatedBalanceCdfCents: null,
   lastAuditId: null, rev: 1, ...over,
@@ -210,6 +213,15 @@ describe('Clôtures : soumission', () => {
 
   for (const uid of ['other', 'none', 'finOther', 'rev', 'revFin', 'intPast', 'intFuture']) {
     it(`refusée pour ${uid}`, () => assertFails(submit(uid)));
+  }
+
+  for (const c of INTERIM_CASES) {
+    it(`intérim, ${c.name} : ${c.ok ? 'acceptée' : 'refusée'}`, async () => {
+      const { member: fields, at } = interimCase(c);
+      await admin((db) => db.doc(`${WS}/members/intIn`).update(fields));
+      const sent = submit('intIn', { submittedAtMs: at });
+      await (c.ok ? assertSucceeds : assertFails)(sent);
+    });
   }
 
   it('refusée sans compte ou sans fiche de membre', async () => {

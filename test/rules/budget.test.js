@@ -475,8 +475,8 @@ const bookUpdate = (evaluated) => ({
   evaluated,
 });
 const BALANCE_MOVE = bookUpdate('isBalanceMove(ws, b)');
-// isBalanceMove, essayée d'abord, s'arrête après canRecordIn.
-const BOOK_EDIT = bookUpdate('canRecordIn(ws, b) && isBookEdit(ws, b)');
+// isBalanceMove, essayée d'abord, s'arrête sur les clés changées sans rien lire.
+const BOOK_EDIT = bookUpdate('isBookEdit(ws, b)');
 
 const CREATE_WRITES = [
   { match: 'operations', operation: 'create' },
@@ -504,7 +504,8 @@ const RECEIVE_WRITES = [
 ];
 const CANCEL_WRITES = [
   transferUpdate(
-    'canRecordIn(ws, resource.data.toBookId) && isTransferCancel(ws, id)',
+    'canRecordIn(ws, resource.data.toBookId, request.resource.data.receivedAtMs)' +
+      ' && isTransferCancel(ws, id)',
   ),
   { match: 'operations', operation: 'create' },
   BALANCE_MOVE,
@@ -767,7 +768,7 @@ const BATCHES = [
 it('le marqueur de marge est présent une fois, dans canRecordIn', () => {
   assert.equal(REAL.split(MARKER).length, 2);
   const count = (source) =>
-    reads(parseFunctions(source), 'canRecordIn(ws, b)').size;
+    reads(parseFunctions(source), 'canRecordIn(ws, b, at)').size;
   assert.equal(count(WITH_MARGIN), count(REAL) + MARGIN);
 });
 

@@ -15,6 +15,7 @@ const {
 } = require('@firebase/rules-unit-testing');
 const firebase = require('firebase/compat/app').default;
 require('firebase/compat/firestore');
+const { INTERIM_CASES, interimCase } = require('./interim_cases.js');
 
 const { FieldValue } = firebase.firestore;
 const HOUR = 60 * 60 * 1000;
@@ -73,10 +74,14 @@ const book = (over = {}) => ({
   createdAt: 1700000000000, lastAuditId: 'aOld', lastOpId: 'opOther', ...over,
 });
 
+/** Heure de saisie : un intérimaire saisit dans sa période, donc maintenant. */
+const writtenAt = (uid, at = 1700000000000) =>
+  MEMBERS[uid]?.role === 'caissierInterim' ? Date.now() : at;
+
 const transfer = (uid, over = {}) => ({
   fromBookId: 'b1', fromBookName: 'Caisse', toBookId: 'b2',
   toBookName: 'Studio', currency: 'USD', amountCents: 1000, note: 'Achat',
-  status: 'sent', sentByUid: uid, sentByName: 'Nom', sentAtMs: 1700000000000,
+  status: 'sent', sentByUid: uid, sentByName: 'Nom', sentAtMs: writtenAt(uid),
   sendOpId: 'opSend', receiveOpId: null, receivedByUid: null,
   receivedByName: null, receivedAtMs: null, cancelOpId: null,
   cancelledByUid: null, cancelledByName: null, cancelledAtMs: null, ...over,
@@ -86,7 +91,7 @@ const operation = (uid, over = {}) => ({
   kind: 'in', title: 'Vente', currency: 'USD', amountCents: 1000,
   rateX100: 284550, date: 1700006400000, categoryId: 'autre', note: 'Achat',
   status: 'active', createdByUid: uid, createdByName: 'Nom',
-  createdAt: 1700000000000,
+  createdAt: writtenAt(uid),
   createdAsInterim: MEMBERS[uid]?.role === 'caissierInterim',
   updatedAt: null, lastAuditId: null, hasAttachment: false, rev: 1,
   transferId: null, toCurrency: null, toAmountCents: null, ...over,
@@ -143,7 +148,7 @@ function receiveBatch(uid, options = {}) {
   if (t !== null) {
     batch.update(db.doc(transferPath(tId)), {
       status: 'received', receiveOpId: id, receivedByUid: uid,
-      receivedByName: 'Nom', receivedAtMs: 1700000000002, ...t,
+      receivedByName: 'Nom', receivedAtMs: writtenAt(uid, 1700000000002), ...t,
     });
   }
   legWrites(db, batch, uid, {
@@ -736,6 +741,33 @@ describe('Transferts : le nom écrit est celui de la fiche', () => {
           ? { ...names, entry: { name: 'Jean' } }
           : names),
       );
+    });
+  }
+});
+
+describe('Transferts : délai de grâce de l\'intérim', () => {
+  const setInterim = (fields) =>
+    admin((db) => db.doc(`${WS}/members/intIn`).update(fields));
+
+  for (const [step, run, key] of [
+    ['envoi', send, 'sentAtMs'], ['réception', receive, 'receivedAtMs'],
+  ]) {
+    for (const c of INTERIM_CASES) {
+      it(`${step}, ${c.name} : ${c.ok ? 'accepté' : 'refusé'}`, async () => {
+        const { member: fields, at } = interimCase(c);
+        await setInterim(fields);
+        const lot = { t: { [key]: at }, op: { createdAt: at } };
+        await (c.ok ? assertSucceeds : assertFails)(run('intIn', lot));
+      });
+    }
+
+    it(`${step} : l'heure du transfert et celle de sa jambe comptent`, async () => {
+      const { member: fields, at } = interimCase(INTERIM_CASES[1]);
+      await setInterim(fields);
+      const late = Date.now();
+      await assertFails(run('intIn', { t: { [key]: late }, op: { createdAt: at } }));
+      await assertFails(run('intIn', { t: { [key]: at }, op: { createdAt: late } }));
+      await assertSucceeds(run('intIn', { t: { [key]: at }, op: { createdAt: at } }));
     });
   }
 });
