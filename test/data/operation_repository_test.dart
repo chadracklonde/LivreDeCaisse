@@ -717,6 +717,21 @@ void main() {
       expect(list.every((o) => o.bookId == 'b1'), true);
     });
 
+    test(
+      'un document illisible est ignoré, les autres gardent leur ordre',
+      () async {
+        await record(title: 'd1', date: DateTime(2026, 12, 1));
+        final bad = await record(title: 'd2', date: DateTime(2026, 12, 2));
+        await record(title: 'd3', date: DateTime(2026, 12, 3));
+        await db.doc('$_book/operations/$bad').update({'kind': 'zzz'});
+        final list = await repo.watchMonth(_ws, 'b1', 2026, 12).first;
+        expect(list.map((o) => o.title), ['d3', 'd1']);
+        final l = await repo.watchMonthLoaded(_ws, 'b1', 2026, 12).first;
+        expect(l.value.map((o) => o.title), ['d3', 'd1']);
+        expect(l.fromCache, false);
+      },
+    );
+
     test('un instant de 23 h 59 en fin de mois reste dans le mois', () async {
       final id = await record();
       final late = DateTime.utc(2026, 12, 31, 23, 59, 59, 999);

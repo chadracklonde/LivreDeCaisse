@@ -1,6 +1,5 @@
-import 'dart:typed_data';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 import '../domain/audit_entry.dart';
 import '../domain/categories.dart';
@@ -83,7 +82,7 @@ class OperationRepository {
         .snapshots(includeMetadataChanges: true)
         .map((snap) {
           final list = [
-            for (final d in snap.docs) _operation(bookId, d.id, d.data()),
+            for (final d in snap.docs) ?_readable(bookId, d.id, d.data()),
           ];
           list.sort((a, b) {
             final byDate = b.date.compareTo(a.date);
@@ -409,6 +408,27 @@ class OperationRepository {
     String id,
     Map<String, dynamic> data,
   ) => Operation.fromMap(bookId, id, Map<String, Object?>.from(data));
+
+  /// Opération lisible, ou `null` si le document est illisible : il est
+  /// ignoré au lieu de faire échouer le flux.
+  static Operation? _readable(
+    String bookId,
+    String id,
+    Map<String, dynamic> data,
+  ) {
+    try {
+      return _operation(bookId, id, data);
+    } on ArgumentError catch (_) {
+      debugPrint('Opération illisible ignorée : $id');
+    } on StateError catch (_) {
+      debugPrint('Opération illisible ignorée : $id');
+    } on TypeError catch (_) {
+      debugPrint('Opération illisible ignorée : $id');
+    } on FormatException catch (_) {
+      debugPrint('Opération illisible ignorée : $id');
+    }
+    return null;
+  }
 
   static String _balanceKey(Currency c) => switch (c) {
     Currency.usd => 'balanceUsdCents',

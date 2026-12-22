@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 import '../domain/audit_entry.dart';
 import '../domain/exchange_rate.dart';
@@ -21,8 +22,25 @@ class RateRepository {
   CollectionReference<Map<String, dynamic>> _rates(String ws) =>
       _db.collection('workspaces').doc(ws).collection('rates');
 
-  ExchangeRate _rate(QueryDocumentSnapshot<Map<String, dynamic>> doc) =>
-      ExchangeRate.fromMap(doc.id, Map<String, Object?>.from(doc.data()));
+  /// Taux lisible, ou `null` si le document est illisible : il est ignoré au
+  /// lieu de faire échouer le flux.
+  ExchangeRate? _rate(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
+    try {
+      return ExchangeRate.fromMap(
+        doc.id,
+        Map<String, Object?>.from(doc.data()),
+      );
+    } on ArgumentError catch (_) {
+      debugPrint('Taux illisible ignoré : ${doc.id}');
+    } on StateError catch (_) {
+      debugPrint('Taux illisible ignoré : ${doc.id}');
+    } on TypeError catch (_) {
+      debugPrint('Taux illisible ignoré : ${doc.id}');
+    } on FormatException catch (_) {
+      debugPrint('Taux illisible ignoré : ${doc.id}');
+    }
+    return null;
+  }
 
   /// Taux en vigueur, ou `null` tant qu'aucun n'est fixé.
   Stream<ExchangeRate?> watchCurrent(String ws) =>
@@ -57,7 +75,7 @@ class RateRepository {
           .snapshots(includeMetadataChanges: true)
           .map(
             (snap) => Loaded([
-              for (final doc in snap.docs) _rate(doc),
+              for (final doc in snap.docs) ?_rate(doc),
             ], fromCache: snap.metadata.isFromCache),
           );
 

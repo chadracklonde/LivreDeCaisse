@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 import '../domain/audit_entry.dart';
 import '../domain/book.dart';
@@ -29,6 +30,23 @@ class BookRepository {
   Book _book(String id, Map<String, dynamic> data) =>
       Book.fromMap(id, Map<String, Object?>.from(data));
 
+  /// Livre lisible, ou `null` si le document est illisible (donnée corrompue
+  /// ou d'une version future) : il est ignoré au lieu de faire échouer le flux.
+  Book? _readable(String id, Map<String, dynamic> data) {
+    try {
+      return _book(id, data);
+    } on ArgumentError catch (_) {
+      debugPrint('Livre illisible ignoré : $id');
+    } on StateError catch (_) {
+      debugPrint('Livre illisible ignoré : $id');
+    } on TypeError catch (_) {
+      debugPrint('Livre illisible ignoré : $id');
+    } on FormatException catch (_) {
+      debugPrint('Livre illisible ignoré : $id');
+    }
+    return null;
+  }
+
   static void _sortByName(List<Book> l) =>
       l.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
@@ -44,7 +62,7 @@ class BookRepository {
   Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) {
     if (me.role == Role.directeur) {
       return _books(ws).snapshots(includeMetadataChanges: true).map((snap) {
-        final list = [for (final d in snap.docs) _book(d.id, d.data())];
+        final list = [for (final d in snap.docs) ?_readable(d.id, d.data())];
         _sortByName(list);
         return Loaded(list, fromCache: snap.metadata.isFromCache);
       });
@@ -54,6 +72,7 @@ class BookRepository {
     final subs = <StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>>[];
     final current = <String, Book?>{};
     final seen = <String>{};
+    final unreadable = <String>{}; // vus, mais illisibles : ignorés
     final cached = <String>{}; // réponses du cache, pas encore confirmées
 
     void emit() {
@@ -64,7 +83,9 @@ class BookRepository {
         Loaded(
           list,
           fromCache: cached.isNotEmpty,
-          incomplete: cached.any((id) => current[id] == null),
+          incomplete: cached.any(
+            (id) => current[id] == null && !unreadable.contains(id),
+          ),
         ),
       );
     }
@@ -83,9 +104,13 @@ class BookRepository {
                 .listen(
                   (snap) {
                     final data = snap.data();
-                    current[id] = snap.exists && data != null
-                        ? _book(id, data)
+                    final book = snap.exists && data != null
+                        ? _readable(id, data)
                         : null;
+                    current[id] = book;
+                    book == null && snap.exists
+                        ? unreadable.add(id)
+                        : unreadable.remove(id);
                     snap.metadata.isFromCache
                         ? cached.add(id)
                         : cached.remove(id);

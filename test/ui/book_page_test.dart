@@ -442,7 +442,7 @@ void main() {
       expect(text(tester, 'total-usd'), '0,00 \$');
     });
 
-    testWidgets('document malformé : erreur en français, puis reprise', (
+    testWidgets('document malformé : ignoré, les autres s\'affichent', (
       tester,
     ) async {
       await seed([_op('a')]);
@@ -450,16 +450,9 @@ void main() {
       await bad.set({..._op('bad').toMap(), 'kind': 'zzz'});
       await pumpPage(tester);
       expect(tester.takeException(), isNull);
-      expect(
-        find.text('Impossible de charger les opérations.'),
-        findsOneWidget,
-      );
-      expect(k('month-prev'), findsOneWidget); // la page garde son cadre
-      expect(k('add-in'), findsOneWidget);
-      expect(k('total-usd'), findsNothing); // jamais un total faux
-      await bad.delete();
-      await tapKey(tester, 'retry');
+      expect(find.text('Impossible de charger les opérations.'), findsNothing);
       expect(find.text('Titre a'), findsOneWidget);
+      expect(find.text('Titre bad'), findsNothing);
     });
   });
 
