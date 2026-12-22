@@ -74,6 +74,26 @@ const SENT = {
 const SEEDED_TRANSFER = { ...SENT, sendOpId: 'opSent' };
 const leg = (uid, kind, title) =>
   opDoc(uid, { kind, title, categoryId: 'autre', transferId: 't1' });
+/** Tous les nombres y sont : validité, remise et acompte compris. */
+const docDoc = (type, over = {}) => {
+  const line = {
+    qtyHundredths: 100, unit: '', designation: 'Spot', unitPriceCents: 10000,
+  };
+  const quote = type === 'quote';
+  return {
+    type, number: '1/2026', dateMs: 19700 * DAY, currency: 'USD',
+    clientId: null, clientName: 'Client', lines: quote ? [] : [line],
+    sections: quote ? [{ name: 'Studio', items: [line] }] : [],
+    title: '', subject: '', intro: '', validUntilMs: 19730 * DAY,
+    discountCents: quote ? 0 : 500, depositCents: quote ? 0 : 1000,
+    showWords: true, footnote: '', sourceDocId: null,
+    status: quote ? 'sent' : 'pending', totalCents: quote ? 10000 : 9500,
+    createdByUid: 'fin', createdByName: 'Nom', createdAsInterim: false,
+    createdAt: 1700000000000, updatedAt: null, lastAuditId: 'aOld', rev: 1,
+    ...over,
+  };
+};
+const documentPath = (id) => `${WS}/documents/${id}`;
 const entry = (uid, action, targetId, bookId = 'b1') => ({
   uid, name: 'Nom', role: ROLES[uid], asInterim: false, action, bookId,
   targetId, detail: '',
@@ -92,6 +112,8 @@ const SEED = {
   [op('b1', 'opIn')]: opDoc('cai'),
   [op('b1', 'opEx')]: opDoc('cai', EXCHANGE),
   [transfer('t1')]: SEEDED_TRANSFER,
+  [documentPath('invoice')]: docDoc('invoice'),
+  [documentPath('quote')]: docDoc('quote'),
 };
 
 // --- Étapes : une par façon d'écrire un document qui porte des nombres ------
@@ -191,6 +213,30 @@ const STEPS = [
       ...PERIOD, bookIds: ['b2'],
     }),
   }],
+  ...['invoice', 'quote'].flatMap((type) => [
+    [`document : création (${type})`, 'fin', {
+      [documentPath('dNew')]: docDoc(type, { lastAuditId: 'aNew' }),
+      [audit]: entry('fin', 'documentCreated', 'dNew', null),
+    }],
+    [`document : modification (${type})`, 'fin', {
+      [documentPath(type)]: docDoc(type, { subject: 'Corrigé', ...step2 }),
+      [audit]: entry('fin', 'documentEdited', type, null),
+    }],
+    [`document : annulation (${type})`, 'fin', {
+      [documentPath(type)]: docDoc(type, { status: 'cancelled', ...step2 }),
+      [audit]: entry('fin', 'documentCancelled', type, null),
+    }],
+  ]),
+  ['article', 'fin', {
+    [`${WS}/articles/a1`]: {
+      designation: 'Spot', unit: '', unitPriceCents: 10000, currency: 'USD',
+    },
+  }],
+  ['numérotation', 'fin', {
+    [`${WS}/numbering/invoice`]: {
+      lastNumber: '1/2026', setByUid: 'fin', setAt: 1700000000000,
+    },
+  }],
 ];
 
 // --- API REST ---------------------------------------------------------------
@@ -203,7 +249,14 @@ const valueOf = (v) => {
   if (typeof v === 'boolean') return { booleanValue: v };
   if (typeof v === 'number') return { integerValue: String(v) };
   if (Array.isArray(v)) return { arrayValue: { values: v.map(valueOf) } };
-  return { doubleValue: v.double };
+  if ('double' in v) return { doubleValue: v.double };
+  return {
+    mapValue: {
+      fields: Object.fromEntries(
+        Object.entries(v).map(([k, inner]) => [k, valueOf(inner)]),
+      ),
+    },
+  };
 };
 
 /** Jeton non signé, accepté par l'émulateur, avec les règles appliquées. */

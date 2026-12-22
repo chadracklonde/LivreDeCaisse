@@ -16,13 +16,16 @@ rules_version = '2';
 //     seul livre}, plus audit/{id} à l'annulation
 //   - clôture : books/{b}/closures/{id} seule à la soumission, avec audit/{id}
 //     à la validation et à la suppression ; jamais de mouvement de solde
+//   - document (facture, pro forma, devis) : lot {documents/{id}, audit/{id}}
+//     à chaque écriture ; une transformation réunit deux de ces lots
+//   - clients, articles, numbering et docSettings : une écriture seule
 //
 // Données : rôles 'directeur' | 'chargeFinances' | 'caissier' |
 // 'caissierInterim' ; statuts 'active' | 'revoked' ; interimFrom et
 // interimUntil en millisecondes UTC (entiers) ; adresses en minuscules.
 //
-// Tests : test/rules/ (rules, transfers, closures, doubles et budget ;
-// émulateur Firestore).
+// Tests : test/rules/ (rules, transfers, closures, documents, doubles et
+// budget ; émulateur Firestore).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -444,7 +447,8 @@ service cloud.firestore {
         && d.asInterim == (memberRole(ws) == 'caissierInterim')
         && (d.action in ['rateSet', 'operationEdited', 'operationDeleted',
                          'transferCancelled', 'closureValidated',
-                         'closureDeleted']
+                         'closureDeleted', 'documentCreated',
+                         'documentEdited', 'documentCancelled']
             || (d.action in ['bookCreated', 'bookUpdated', 'bookAccessChanged']
                 && isDirector(ws)))
         && (d.bookId == null || d.bookId is string)
@@ -989,6 +993,188 @@ service cloud.firestore {
         && isClosureStep(ws, b, id, 'closureDeleted');
     }
 
+    // ------------------------------ Documents (factures, pro forma, devis)
+    //
+    // Écrits par le Directeur ou un Chargé des finances, toujours avec une
+    // entrée d'audit du même lot. Un document ne se supprime jamais : il passe
+    // à 'cancelled', garde son numéro et ne change plus.
+    //
+    // Limite connue : une règle ne sait pas parcourir une liste. Seuls le type
+    // et la taille de `lines` et de `sections` sont vérifiés, pas leur contenu
+    // (quantité, prix, désignation, nom de rubrique, nombre d'articles d'une
+    // rubrique), ni que totalCents en soit la somme. L'application recalcule le
+    // total et refuse un document illisible ou faux (document_math.dart).
+    // L'unicité du numéro est aussi vérifiée par l'application seule.
+
+    // Clés de Document.toMap (test/rules_parity_test.dart).
+    function documentKeys() {
+      return ['type', 'number', 'dateMs', 'currency', 'clientId', 'clientName',
+              'lines', 'sections', 'title', 'subject', 'intro', 'validUntilMs',
+              'discountCents', 'depositCents', 'showWords', 'footnote',
+              'sourceDocId', 'status', 'totalCents', 'createdByUid',
+              'createdByName', 'createdAsInterim', 'createdAt', 'updatedAt',
+              'lastAuditId', 'rev'];
+    }
+
+    // Texte de `min` à `max` caractères.
+    function isText(v, min, max) {
+      return v is string && v.size() >= min && v.size() <= max;
+    }
+
+    // Montant en centimes, de zéro au plafond.
+    function isCents(v) {
+      return v is int && v >= 0 && v <= 100000000000;
+    }
+
+    // Lignes pour une facture ou une pro forma, rubriques pour un devis ;
+    // l'autre liste est vide. Un devis n'a ni remise ni acompte, et son client
+    // peut manquer.
+    function isInvoiceBody(d) {
+      return d.type in ['invoice', 'proforma']
+        && d.lines.size() >= 1
+        && d.lines.size() <= 100
+        && d.sections.size() == 0
+        && isText(d.clientName, 1, 120)
+        && d.depositCents <= d.totalCents;
+    }
+
+    function isQuoteBody(d) {
+      return d.type == 'quote'
+        && d.lines.size() == 0
+        && d.sections.size() >= 1
+        && d.sections.size() <= 26
+        && isText(d.clientName, 0, 120)
+        && d.discountCents == 0
+        && d.depositCents == 0;
+    }
+
+    // Forme d'un document, annulation à part (isDocumentCancel). Tous les
+    // nombres y sont vérifiés, même inchangés (voir isInterimInt). Plafonds de
+    // texte : lib/domain/document_math.dart.
+    // Marge mesurée sous la limite de 1000 expressions par requête : environ 35
+    // conditions simples à la création, à la modification et à l'annulation.
+    function isDocumentShape(d) {
+      return d.keys().hasAll(documentKeys())
+        && d.keys().hasOnly(documentKeys())
+        && isText(d.number, 1, 60)
+        && isDateMs(d.dateMs)
+        // Un jour du calendrier, à minuit UTC (dayStart en Dart).
+        && d.dateMs % 86400000 == 0
+        && d.currency in ['USD', 'CDF']
+        && (d.clientId == null || isDocId(d.clientId))
+        && d.lines is list
+        && d.sections is list
+        && isText(d.title, 0, 120)
+        && isText(d.subject, 0, 300)
+        && isText(d.intro, 0, 500)
+        && isOptDateMs(d.validUntilMs)
+        && isCents(d.discountCents)
+        && isCents(d.depositCents)
+        && isCents(d.totalCents)
+        && d.showWords is bool
+        && isText(d.footnote, 0, 500)
+        && (d.sourceDocId == null || isDocId(d.sourceDocId))
+        && (isInvoiceBody(d) || isQuoteBody(d))
+        && isDateMs(d.createdAt)
+        && d.rev is int;
+    }
+
+    // Statuts d'un document vivant, selon son type (DocType.statuses).
+    function isLiveStatus(d) {
+      return (d.type == 'invoice' && d.status in ['pending', 'paid'])
+        || (d.type in ['proforma', 'quote']
+            && d.status in ['sent', 'accepted']);
+    }
+
+    function isDocumentCreate(ws, id) {
+      let d = request.resource.data;
+      return isFinanceManager(ws)
+        && isDocId(id)
+        && isDocumentShape(d)
+        && isLiveStatus(d)
+        && d.createdByUid == request.auth.uid
+        && isMyName(ws, d.createdByName)
+        && d.createdAsInterim == (memberRole(ws) == 'caissierInterim')
+        && d.updatedAt == null
+        && d.rev == 1
+        && auditCreatedWith(ws, d.lastAuditId, id)
+        && auditActionIs(ws, d.lastAuditId, 'documentCreated');
+    }
+
+    // Commun à la modification et à l'annulation : document encore vivant, une
+    // révision de plus, une entrée d'audit de ce lot pour ce document.
+    function isDocumentStep(ws, id, action) {
+      let d = request.resource.data;
+      return isFinanceManager(ws)
+        && resource.data.status != 'cancelled'
+        && isDocumentShape(d)
+        && d.rev == resource.data.rev + 1
+        && isDateMs(d.updatedAt)
+        && auditCreatedWith(ws, d.lastAuditId, id)
+        && auditActionIs(ws, d.lastAuditId, action);
+    }
+
+    // Tout le contenu se corrige, numéro et statut compris ; jamais le type,
+    // l'auteur, la création ni le document d'origine.
+    function isDocumentEdit(ws, id) {
+      let d = request.resource.data;
+      return isLiveStatus(d)
+        && !d.diff(resource.data).affectedKeys().hasAny(
+             ['type', 'createdByUid', 'createdByName', 'createdAt',
+              'createdAsInterim', 'sourceDocId'])
+        && isDocumentStep(ws, id, 'documentEdited');
+    }
+
+    // L'annulation ne réécrit rien d'autre, comme la suppression d'une
+    // opération.
+    function isDocumentCancel(ws, id) {
+      let d = request.resource.data;
+      return d.status == 'cancelled'
+        && d.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'updatedAt', 'lastAuditId', 'rev'])
+        && isDocumentStep(ws, id, 'documentCancelled');
+    }
+
+    // ---------------------- Clients, articles, numérotation et réglages
+
+    function isClientShape(d) {
+      return d.keys().hasAll(['name', 'address'])
+        && d.keys().hasOnly(['name', 'address'])
+        && isText(d.name, 1, 120)
+        && isText(d.address, 0, 300);
+    }
+
+    function isArticleShape(d) {
+      return d.keys().hasAll(['designation', 'unit', 'unitPriceCents',
+                              'currency'])
+        && d.keys().hasOnly(['designation', 'unit', 'unitPriceCents',
+                             'currency'])
+        && isText(d.designation, 1, 300)
+        && isText(d.unit, 0, 20)
+        && isCents(d.unitPriceCents)
+        && d.currency in ['USD', 'CDF'];
+    }
+
+    // Numéro de départ d'un type de document.
+    function isNumberingShape(type, d) {
+      return type in ['invoice', 'proforma', 'quote']
+        && d.keys().hasAll(['lastNumber', 'setByUid', 'setAt'])
+        && d.keys().hasOnly(['lastNumber', 'setByUid', 'setAt'])
+        && isText(d.lastNumber, 1, 60)
+        && d.setByUid == request.auth.uid
+        && isDateMs(d.setAt);
+    }
+
+    function isDocSettingsShape(d) {
+      return d.keys().hasAll(['showWordsDefault', 'strikeEmptyRows',
+                              'signOffLabel'])
+        && d.keys().hasOnly(['showWordsDefault', 'strikeEmptyRows',
+                             'signOffLabel'])
+        && d.showWordsDefault is bool
+        && d.strikeEmptyRows is bool
+        && isText(d.signOffLabel, 0, 60);
+    }
+
     // -------------------------------------------------------------- Chemins
 
     // Lisible par tout utilisateur connecté (identifiant de l'espace) ;
@@ -1098,6 +1284,47 @@ service cloud.firestore {
         // Pas de condition `? :` sur le nouveau statut : l'émulateur s'arrête
         // en erreur interne si le lot crée puis modifie le même transfert.
         allow update: if isTransferReceive(ws, id) || isTransferCancel(ws, id);
+        allow delete: if false;
+      }
+
+      // Lisible par tout membre non révoqué, y compris un intérimaire hors
+      // période : le Caissier retrouve une facture pour l'encaisser. Jamais de
+      // suppression : status passe à 'cancelled'.
+      match /documents/{id} {
+        allow read: if isNotRevokedMember(ws);
+        allow create: if isDocumentCreate(ws, id);
+        allow update: if isDocumentEdit(ws, id) || isDocumentCancel(ws, id);
+        allow delete: if false;
+      }
+
+      // Répertoire, numérotation et réglages des documents : Directeur et
+      // Chargé des finances seulement, en lecture comme en écriture. Un document
+      // copie le nom du client et ses articles : les supprimer ici n'y change
+      // rien.
+      match /clients/{id} {
+        allow read, delete: if isFinanceManager(ws);
+        allow create, update: if isFinanceManager(ws)
+          && isClientShape(request.resource.data);
+      }
+
+      match /articles/{id} {
+        allow read, delete: if isFinanceManager(ws);
+        allow create, update: if isFinanceManager(ws)
+          && isArticleShape(request.resource.data);
+      }
+
+      match /numbering/{type} {
+        allow read: if isFinanceManager(ws);
+        allow create, update: if isFinanceManager(ws)
+          && isNumberingShape(type, request.resource.data);
+        allow delete: if false;
+      }
+
+      match /docSettings/{doc} {
+        allow read: if isFinanceManager(ws);
+        allow create, update: if isFinanceManager(ws)
+          && doc == 'main'
+          && isDocSettingsShape(request.resource.data);
         allow delete: if false;
       }
 

@@ -137,6 +137,9 @@ void main() {
       AuditAction.transferCancelled: 'a annulé un transfert',
       AuditAction.closureValidated: 'a validé une clôture de caisse',
       AuditAction.closureDeleted: 'a supprimé une clôture de caisse',
+      AuditAction.documentCreated: 'Document créé',
+      AuditAction.documentEdited: 'Document modifié',
+      AuditAction.documentCancelled: 'Document annulé',
     };
     expect(expected.values.toSet().length, AuditAction.values.length);
     await _pump(

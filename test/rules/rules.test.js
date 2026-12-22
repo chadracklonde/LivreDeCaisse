@@ -2013,7 +2013,10 @@ describe('12. Livres, taux, audit', () => {
     });
 
     const BOOK_ACTIONS = ['bookCreated', 'bookUpdated', 'bookAccessChanged'];
-    const MANAGER_ACTIONS = ['rateSet', 'operationEdited', 'operationDeleted'];
+    const MANAGER_ACTIONS = [
+      'rateSet', 'operationEdited', 'operationDeleted',
+      'documentCreated', 'documentEdited', 'documentCancelled',
+    ];
 
     it('le Directeur et le Chargé créent une entrée rateSet à leur nom', async () => {
       await assertSucceeds(addAudit('fin'));

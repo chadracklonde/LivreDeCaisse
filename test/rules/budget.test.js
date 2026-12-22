@@ -413,6 +413,56 @@ const deleteClosure = closureStep('closureDeleted', () => ({
   status: 'deleted',
 }));
 
+/** Facture `dInv` en attente et devis `dQuo` envoyé. */
+const document = (uid, over = {}) => ({
+  type: 'invoice', number: '145/2026', dateMs: 1700006400000, currency: 'USD',
+  clientId: 'c1', clientName: 'Client',
+  lines: [{
+    qtyHundredths: 100, unit: '', designation: 'Spot', unitPriceCents: 500,
+  }],
+  sections: [], title: '', subject: '', intro: '', validUntilMs: null,
+  discountCents: 0, depositCents: 0, showWords: true, footnote: '',
+  sourceDocId: null, status: 'pending', totalCents: 500, createdByUid: uid,
+  createdByName: 'Nom', createdAsInterim: false, createdAt: 1700000000000,
+  updatedAt: null, lastAuditId: 'aNew', rev: 1, ...over,
+});
+const quote = (uid) => document(uid, {
+  type: 'quote', status: 'sent', lines: [],
+  sections: [{ name: 'Studio', items: document(uid).lines }],
+});
+
+const documentAudit = (uid, role, action, targetId) => ({
+  ...directorAudit(action, targetId), bookId: null, uid, role,
+});
+const createDocument = (uid, role) => traced(
+  (batch, db) => batch.set(db.doc(`${WS}/documents/dNew`), document(uid)),
+  documentAudit(uid, role, 'documentCreated', 'dNew'),
+);
+const documentStep = (action, change) => (uid, role) => traced(
+  (batch, db) => batch.update(db.doc(`${WS}/documents/dInv`), {
+    ...change, updatedAt: 1700000000002, lastAuditId: 'aNew', rev: 2,
+  }),
+  documentAudit(uid, role, action, 'dInv'),
+);
+const editDocument = documentStep('documentEdited', { subject: 'Autre' });
+const cancelDocument = documentStep('documentCancelled', {
+  status: 'cancelled',
+});
+/** Facture tirée du devis, qui passe à « Accepté » : deux entrées d'audit. */
+const transformDocument = (uid, role) => (db) =>
+  db
+    .batch()
+    .set(db.doc(`${WS}/documents/dNew`), document(uid, { sourceDocId: 'dQuo' }))
+    .set(db.doc(AUDIT), documentAudit(uid, role, 'documentCreated', 'dNew'))
+    .update(db.doc(`${WS}/documents/dQuo`), {
+      status: 'accepted', updatedAt: 1700000000002, lastAuditId: 'aNew2',
+      rev: 2,
+    })
+    .set(
+      db.doc(`${WS}/audit/aNew2`),
+      documentAudit(uid, role, 'documentEdited', 'dQuo'),
+    );
+
 /**
  * Mise à jour d'un livre : la règle s'arrête à la première branche vraie, donc
  * seule `evaluated` est comptée. `allow` recopie la ligne réelle : si elle
@@ -467,6 +517,28 @@ const CLOSURE_STEP_WRITES = [
   { match: 'closures', operation: 'update' },
   { match: 'audit', operation: 'create' },
 ];
+
+const DOCUMENT_CREATE_WRITES = [
+  { match: 'documents', operation: 'create' },
+  { match: 'audit', operation: 'create' },
+];
+// Modification et annulation : les deux branches sont comptées ensemble.
+const DOCUMENT_UPDATE_WRITES = [
+  { match: 'documents', operation: 'update' },
+  { match: 'audit', operation: 'create' },
+];
+const DOCUMENT_BATCHES = [
+  ['dir', 'directeur', 'le Directeur'],
+  ['fin', 'chargeFinances', 'le Chargé'],
+].flatMap(([uid, role, who]) => [
+  ['crée un document', createDocument, DOCUMENT_CREATE_WRITES],
+  ['modifie un document', editDocument, DOCUMENT_UPDATE_WRITES],
+  ['annule un document', cancelDocument, DOCUMENT_UPDATE_WRITES],
+  ['transforme un devis en facture', transformDocument,
+    [...DOCUMENT_CREATE_WRITES, ...DOCUMENT_UPDATE_WRITES]],
+].map(([what, batch, writes]) => ({
+  name: `${who} ${what}, avec audit`, uid, batch: batch(uid, role), writes,
+})));
 
 /**
  * Pires lots légitimes. `writes` : pour chaque écriture, la ligne `allow` dont
@@ -687,6 +759,7 @@ const BATCHES = [
     batch: deleteClosure('dir', 'directeur'),
     writes: CLOSURE_STEP_WRITES,
   },
+  ...DOCUMENT_BATCHES,
 ];
 
 // --- Tests ------------------------------------------------------------------
@@ -749,6 +822,10 @@ for (const [title, rules] of Object.entries(RULESETS)) {
         }
         await db.doc(`${WS}/transfers/tSent`).set(transfer('cai'));
         await db.doc(`${BOOK}/closures/cSub`).set(closure('cai'));
+        await db.doc(`${WS}/documents/dInv`)
+          .set({ ...document('fin'), lastAuditId: 'aOld' });
+        await db.doc(`${WS}/documents/dQuo`)
+          .set({ ...quote('fin'), lastAuditId: 'aOld' });
         await db.doc(`${BOOK}/operations/op1`).set(operation('cai'));
         await db.doc(`${BOOK}/operations/opBare`)
           .set({ ...operation('cai'), hasAttachment: false });

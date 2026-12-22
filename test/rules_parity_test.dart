@@ -5,6 +5,8 @@ import 'package:livre_de_caisse/domain/audit_entry.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/categories.dart';
 import 'package:livre_de_caisse/domain/closure.dart';
+import 'package:livre_de_caisse/domain/document.dart';
+import 'package:livre_de_caisse/domain/document_math.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
@@ -55,8 +57,8 @@ void main() {
     });
   });
 
-  test('les 9 actions d\'audit sont celles des règles', () {
-    expect(AuditAction.values, hasLength(9));
+  test('les 12 actions d\'audit sont celles des règles', () {
+    expect(AuditAction.values, hasLength(12));
     expect(_allowed('isAuditCreate', 'd.action'), {
       for (final a in AuditAction.values) a.name,
     });
@@ -200,6 +202,100 @@ void main() {
     expect(
       _body('isClosureCreate'),
       contains('d.note.size() <= $maxClosureNoteLength\n'),
+    );
+  });
+
+  test('Document : clés, types, états, devises et plafonds des règles', () {
+    const document = Document(
+      id: 'd',
+      type: DocType.invoice,
+      number: '1',
+      dateMs: 0,
+      currency: Currency.usd,
+      clientId: null,
+      clientName: 'Client',
+      lines: [],
+      sections: [],
+      title: '',
+      subject: '',
+      intro: '',
+      validUntilMs: null,
+      discountCents: 0,
+      depositCents: 0,
+      showWords: true,
+      footnote: '',
+      sourceDocId: null,
+      status: DocStatus.pending,
+      totalCents: 0,
+      createdByUid: 'uid',
+      createdByName: 'Nom',
+      createdAsInterim: false,
+      createdAt: null,
+      updatedAt: null,
+      lastAuditId: null,
+      rev: 1,
+    );
+    expect(document.toMap().keys.toSet(), _strings(_body('documentKeys')));
+
+    // Statuts de chaque type, l'annulation à part.
+    final live = _body('isLiveStatus');
+    for (final (type, condition) in [
+      (DocType.invoice, "d.type == 'invoice' && d.status in ["),
+      (DocType.proforma, "d.type in ['proforma', 'quote']"),
+      (DocType.quote, "d.type in ['proforma', 'quote']"),
+    ]) {
+      expect(live, contains(condition));
+      final branch = live.substring(live.indexOf(condition));
+      final statuses = RegExp(r'd\.status in \[([^\]]*)\]')
+          .firstMatch(branch)!
+          .group(1)!;
+      expect(_strings(statuses), {
+        for (final s in type.statuses)
+          if (s != DocStatus.cancelled) s.code,
+      });
+    }
+    expect(
+      _body('isDocumentCancel'),
+      contains("d.status == '${DocStatus.cancelled.code}'"),
+    );
+    expect(_allowed('isNumberingShape', 'type'), {
+      for (final t in DocType.values) t.code,
+    });
+    for (final function in ['isDocumentShape', 'isArticleShape']) {
+      expect(_allowed(function, 'd.currency'), {
+        for (final c in Currency.values) c.code,
+      });
+    }
+
+    final shape = _body('isDocumentShape');
+    for (final (field, min, max) in [
+      ('number', 1, maxNumberLength),
+      ('title', 0, maxTitleLength),
+      ('subject', 0, maxSubjectLength),
+      ('intro', 0, maxIntroLength),
+      ('footnote', 0, maxFootnoteLength),
+    ]) {
+      expect(shape, contains('isText(d.$field, $min, $max)'));
+    }
+    final invoice = _body('isInvoiceBody'), quote = _body('isQuoteBody');
+    expect(invoice, contains('d.lines.size() <= $maxDocLines\n'));
+    expect(quote, contains('d.sections.size() <= $maxQuoteSections\n'));
+    expect(invoice, contains('isText(d.clientName, 1, $maxClientNameLength)'));
+    expect(quote, contains('isText(d.clientName, 0, $maxClientNameLength)'));
+    expect(_body('isCents'), contains('v <= $maxAmountCents;'));
+    expect(
+      _body('isClientShape'),
+      contains('isText(d.name, 1, $maxClientNameLength)'),
+    );
+    final article = _body('isArticleShape');
+    expect(
+      article,
+      contains('isText(d.designation, 1, $maxDesignationLength)'),
+    );
+    expect(article, contains('isText(d.unit, 0, $maxUnitLength)'));
+    expect(
+      _body('isNumberingShape'),
+      contains('isText(d.lastNumber, 1, $maxNumberLength)'),
     );
   });
 

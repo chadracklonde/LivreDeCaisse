@@ -50,6 +50,9 @@ void main() {
       'transferCancelled',
       'closureValidated',
       'closureDeleted',
+      'documentCreated',
+      'documentEdited',
+      'documentCancelled',
     ]);
   });
 
