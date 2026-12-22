@@ -1722,6 +1722,13 @@ describe('12. Livres, taux, audit', () => {
       }
     });
 
+    it('refusé hors de l\'espace, même avec un lot bien formé', async () => {
+      for (const uid of ['stranger', 'dirB']) {
+        const entry = audit(uid, { role: 'directeur' });
+        await assertFails(createBook(uid, { entry }));
+      }
+    });
+
     it('refusé pour tous les autres que le Directeur', async () => {
       for (const uid of EVERYONE.filter((u) => u !== 'dir')) {
         await assertFails(createBook(uid));
@@ -1863,6 +1870,13 @@ describe('12. Livres, taux, audit', () => {
           .set(db.doc(auditPath('aMax')), rateAudit('fin', { targetId: 'rMax' }))
           .commit(),
       );
+    });
+
+    it('refusé hors de l\'espace, même avec un lot bien formé', async () => {
+      for (const uid of ['stranger', 'dirB']) {
+        const entry = rateAudit(uid, { role: 'directeur' });
+        await assertFails(setRate(uid, { entry }));
+      }
     });
 
     it('refusé aux Caissiers, aux intérimaires et au révoqué', async () => {

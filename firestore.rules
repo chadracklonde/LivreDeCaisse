@@ -421,9 +421,10 @@ service cloud.firestore {
     // Lectures de documents (limites : 10 par écriture, 20 par lot). Compte
     // au pire, un même chemin étant relu à chaque écriture du lot et exists,
     // get et getAfter comptant chacun : Directeur, modification avec audit et
-    // photo = opération 6, livre 4, audit 2, photo 4, soit 16. Le pire lot doit
-    // rester à 18 au plus (marge de deux) : test/rules/budget.test.js refait ce
-    // compte, car l'émulateur, plus indulgent, ne le prouve pas.
+    // photo = opération 6, livre 4, audit 2, photo 4, soit 16. Un lot doit
+    // rester à 18 au plus (marge de deux). L'émulateur, plus indulgent, ne le
+    // prouve pas : test/rules/budget.test.js refait ce compte, mais seulement
+    // pour les lots de sa liste BATCHES. Tout nouveau genre de lot s'y ajoute.
 
     function bookPath(ws, b) {
       return /databases/$(database)/documents/workspaces/$(ws)/books/$(b);

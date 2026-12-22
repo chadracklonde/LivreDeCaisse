@@ -13,6 +13,10 @@
 //      appel différent (exists, get, getAfter, par chemin) compte pour un ;
 //      rien n'est partagé entre les écritures du lot. Le pire lot des règles
 //      réelles doit rester à 18 au plus, donc garder deux lectures de marge.
+//
+// Limites du compte : seuls les lots de BATCHES sont comptés, tout nouveau
+// genre de lot s'y ajoute ; d'un `a ? b : c`, on garde la branche qui lit le
+// plus à elle seule, même si l'autre coûterait plus une fois réunie au reste.
 
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -44,18 +48,41 @@ const RULESETS = {
 };
 
 // --- Compte au pire ---------------------------------------------------------
+//
+// Au moindre doute, ce lecteur lève une erreur : il ne doit jamais compter
+// moins que les règles en silence.
 
-/** Position de la parenthèse qui ferme celle ouverte en `open`. */
+const READS = ['exists', 'existsAfter', 'get', 'getAfter'];
+/** Appels des règles qui ne lisent aucun document. */
+const BUILTINS = ['path', 'string', 'int', 'float', 'bool', 'debug'];
+/** Mots qui précèdent une parenthèse sans être des appels. */
+const KEYWORDS = ['in', 'is'];
+
+const STRING = String.raw`'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"`;
+
+/** Règles sans commentaires ; la ponctuation des chaînes y est codée. */
+function clean(source) {
+  const pattern = new RegExp(
+    `(${STRING})|//.*$|/\\*[\\s\\S]*?\\*/`, 'gm',
+  );
+  return source.replace(pattern, (_, string) =>
+    string === undefined
+      ? ' '
+      : `'${string.slice(1, -1).replace(/[^\w./-]/g, (c) => `_${c.charCodeAt(0).toString(16)}_`)}'`,
+  );
+}
+
+/** Position de ce qui ferme la parenthèse ou l'accolade ouverte en `open`. */
 function closing(text, open) {
   let depth = 0;
   for (let i = open; i < text.length; i++) {
-    if (text[i] === '(') depth++;
-    if (text[i] === ')' && --depth === 0) return i;
+    if ('([{'.includes(text[i])) depth++;
+    if (')]}'.includes(text[i]) && --depth === 0) return i;
   }
-  throw new Error(`Parenthèse non fermée : ${text.slice(open, open + 60)}`);
+  throw new Error(`Bloc non fermé : ${text.slice(open, open + 60)}`);
 }
 
-/** Morceaux de `text` séparés par `separator`, hors de toute parenthèse. */
+/** Morceaux de `text` séparés par `separator`, hors de tout bloc. */
 function splitTop(text, separator) {
   const parts = [''];
   let depth = 0;
@@ -68,20 +95,51 @@ function splitTop(text, separator) {
   return parts.map((part) => part.trim());
 }
 
+/** Remplace dans `text` chaque nom de `values` par sa valeur. */
+function substitute(text, values) {
+  return text.replace(
+    new RegExp(`${STRING}|(?<![\\w.])\\w+`, 'g'),
+    (word) => {
+      if (!values.has(word)) return word;
+      const value = values.get(word);
+      return /^('[^']*'|[\w.]+)$/.test(value) ? value : `(${value})`;
+    },
+  );
+}
+
 /** Fonctions des règles : nom -> { params, statements }. */
 function parseFunctions(source) {
-  const code = source.replace(/\/\/.*$/gm, '');
+  const code = clean(source);
   const functions = new Map();
-  const pattern = /function (\w+)\(([^)]*)\) \{(.*?)\n\s*\}/gs;
-  for (const [, name, params, body] of code.matchAll(pattern)) {
-    functions.set(name, {
-      params: params.split(',').map((p) => p.trim()).filter(Boolean),
-      statements: splitTop(body, ';')
-        .filter(Boolean)
-        .map((s) => s.replace(/^(return|let \w+ =)\s+/, '')),
+  for (const m of code.matchAll(/\bfunction\s+(\w+)\s*\(([^)]*)\)\s*\{/g)) {
+    const open = m.index + m[0].length - 1;
+    functions.set(m[1], {
+      params: splitTop(m[2], ',').filter(Boolean),
+      statements: splitTop(
+        code.slice(open + 1, closing(code, open)), ';',
+      ).filter(Boolean),
     });
   }
+  const keywords = code.match(/\bfunction\b/g)?.length ?? 0;
+  if (functions.size !== keywords) {
+    throw new Error(`${keywords} fonctions écrites, ${functions.size} comprises`);
+  }
   return functions;
+}
+
+/** Expressions d'un appel, paramètres et `let` remplacés par leur valeur. */
+function bodyOf(name, { params, statements }, args) {
+  if (args.length !== params.length) {
+    throw new Error(`${name} : ${args.length} arguments pour ${params.length}`);
+  }
+  const values = new Map(params.map((param, i) => [param, args[i]]));
+  return statements.map((statement) => {
+    const m = /^(?:return\b|let\s+(\w+)\s*=)([\s\S]+)$/.exec(statement);
+    if (!m) throw new Error(`${name} : instruction non comprise : ${statement}`);
+    const value = substitute(m[2].trim(), values);
+    if (m[1]) values.set(m[1], value);
+    return value;
+  });
 }
 
 /**
@@ -91,36 +149,96 @@ function parseFunctions(source) {
 function reads(functions, expression) {
   const [condition, ...rest] = splitTop(expression, '?');
   if (rest.length > 0) {
-    const branches = splitTop(rest.join('?'), ':');
-    const sets = [branches[0], branches.slice(1).join(':')].map(
+    const branches = splitTop(rest[0], ':');
+    if (rest.length > 1 || branches.length !== 2) {
+      throw new Error(`Conditions en chaîne, à mettre entre parenthèses : ${expression}`);
+    }
+    const [yes, no] = branches.map(
       (branch) =>
-        new Set([
-          ...reads(functions, condition),
-          ...reads(functions, branch),
-        ]),
+        new Set([...reads(functions, condition), ...reads(functions, branch)]),
     );
-    return sets[0].size >= sets[1].size ? sets[0] : sets[1];
+    return yes.size >= no.size ? yes : no;
   }
   const found = new Set();
-  for (const call of expression.matchAll(/(?<![\w.])(\w+)\(/g)) {
-    const open = call.index + call[0].length - 1;
+  for (const call of expression.matchAll(/(?<![\w.])(\w+)\s*\(/g)) {
+    const [text, name] = call;
+    const open = call.index + text.length - 1;
     const inside = expression.slice(open + 1, closing(expression, open));
-    const name = call[1];
-    if (['exists', 'existsAfter', 'get', 'getAfter'].includes(name)) {
+    if (READS.includes(name)) {
       found.add(`${name}(${inside.replace(/\s+/g, '')})`);
     } else if (functions.has(name)) {
-      const { params, statements } = functions.get(name);
-      const args = splitTop(inside, ',');
-      for (const statement of statements) {
-        const bound = statement.replace(/(?<![\w.'])\w+(?![\w'])/g, (word) =>
-          params.includes(word) ? args[params.indexOf(word)] : word,
-        );
-        for (const read of reads(functions, bound)) found.add(read);
+      const args = splitTop(inside, ',').filter(Boolean);
+      for (const part of bodyOf(name, functions.get(name), args)) {
+        for (const read of reads(functions, part)) found.add(read);
       }
+    } else if (![...BUILTINS, ...KEYWORDS].includes(name)) {
+      throw new Error(`Appel inconnu dans les règles : ${name}`);
     }
   }
   return found;
 }
+
+/**
+ * Condition des lignes `allow <operation>` du bloc `match` de la collection
+ * `collection`, telle qu'écrite dans les règles.
+ */
+function allowCondition(source, collection, operation) {
+  const code = clean(source);
+  const blocks = [
+    ...code.matchAll(
+      new RegExp(`\\bmatch\\s+\\S*/${collection}/\\{\\w+\\}\\s*\\{`, 'g'),
+    ),
+  ];
+  if (blocks.length !== 1) {
+    throw new Error(`${blocks.length} blocs match pour ${collection}`);
+  }
+  const open = blocks[0].index + blocks[0][0].length - 1;
+  let block = code.slice(open + 1, closing(code, open));
+  // Sans les blocs match imbriqués.
+  for (let m; (m = /\bmatch\s+\S+\s*\{/.exec(block)); ) {
+    const end = closing(block, m.index + m[0].length - 1);
+    block = block.slice(0, m.index) + block.slice(end + 1);
+  }
+  const conditions = [];
+  for (const [, names, condition] of block.matchAll(
+    /\ballow\s+([^:;]+?)\s*(?::\s*if\b([^;]*))?;/g,
+  )) {
+    const operations = names.split(',').map((n) => n.trim());
+    if (operations.includes(operation) || operations.includes('write')) {
+      conditions.push((condition ?? 'true').trim().replace(/\s+/g, ' '));
+    }
+  }
+  if (conditions.length === 0) {
+    throw new Error(`Aucun allow ${operation} pour ${collection}`);
+  }
+  return conditions.length === 1
+    ? conditions[0]
+    : conditions.map((c) => `(${c})`).join(' || ');
+}
+
+/** Lectures de chaque écriture du lot `writes`, au pire, avec `source`. */
+function countBatch(source, writes) {
+  // Un autre joker ajouterait ses propres lectures à toutes les écritures.
+  const wildcards = clean(source).match(/=\*\*\}\s*\{[^}]*\}/g) ?? [];
+  if (
+    clean(source).split('=**').length !== 2 ||
+    !/^=\*\*\}\s*\{\s*allow read, write: if false;\s*\}$/.test(wildcards[0])
+  ) {
+    throw new Error('Le seul joker attendu est le refus par défaut');
+  }
+  const functions = parseFunctions(source);
+  return writes.map(({ match, operation, allow, evaluated }) => {
+    const condition = allowCondition(source, match, operation);
+    if (evaluated && condition !== allow) {
+      throw new Error(
+        `allow ${operation} de ${match} a changé, revoir BATCHES : ${condition}`,
+      );
+    }
+    return reads(functions, evaluated ?? condition).size;
+  });
+}
+
+const sum = (counts) => counts.reduce((total, count) => total + count, 0);
 
 // --- Lots -------------------------------------------------------------------
 
@@ -161,15 +279,30 @@ const createWithPhoto = (uid) => (db) =>
     })
     .set(db.doc(`${BOOK}/attachments/opNew`), photo());
 
-const CREATE_WRITES = {
-  opération: 'isOperationCreate(ws, b, op)',
-  livre: 'isBalanceMove(ws, b)',
-  photo: 'isPhotoWrite(ws, b, op)',
-};
+/**
+ * Mise à jour d'un livre : la règle s'arrête à la première branche vraie, donc
+ * seule `evaluated` est comptée. `allow` recopie la ligne réelle : si elle
+ * change, le test échoue et ces deux cas sont à revoir.
+ */
+const bookUpdate = (evaluated) => ({
+  match: 'books',
+  operation: 'update',
+  allow: 'isBalanceMove(ws, b) || isBookEdit(ws, b)',
+  evaluated,
+});
+const BALANCE_MOVE = bookUpdate('isBalanceMove(ws, b)');
+// isBalanceMove, essayée d'abord, s'arrête après canRecordIn.
+const BOOK_EDIT = bookUpdate('canRecordIn(ws, b) && isBookEdit(ws, b)');
+
+const CREATE_WRITES = [
+  { match: 'operations', operation: 'create' },
+  BALANCE_MOVE,
+  { match: 'attachments', operation: 'create' },
+];
 
 /**
- * Pires lots légitimes. `writes` : pour chaque écriture, la condition que les
- * règles évaluent.
+ * Pires lots légitimes. `writes` : pour chaque écriture, la ligne `allow` dont
+ * la condition est lue dans les règles.
  */
 const BATCHES = [
   {
@@ -187,12 +320,12 @@ const BATCHES = [
         })
         .set(db.doc(AUDIT), directorAudit('operationEdited', 'op1'))
         .set(db.doc(`${BOOK}/attachments/op1`), photo()),
-    writes: {
-      opération: 'isOperationEdit(ws, b, op)',
-      livre: 'isBalanceMove(ws, b)',
-      audit: 'isAuditCreate(ws)',
-      photo: 'isFinanceManager(ws) && isPhotoWrite(ws, b, op)',
-    },
+    writes: [
+      { match: 'operations', operation: 'update' },
+      BALANCE_MOVE,
+      { match: 'audit', operation: 'create' },
+      { match: 'attachments', operation: 'update' },
+    ],
   },
   {
     name: 'le Caissier crée une opération avec photo',
@@ -214,11 +347,7 @@ const BATCHES = [
         .batch()
         .update(db.doc(BOOK), { name: 'Nouveau', lastAuditId: 'aNew' })
         .set(db.doc(AUDIT), directorAudit('bookUpdated', 'b1')),
-    writes: {
-      // isBalanceMove, essayée d'abord, s'arrête après canRecordIn.
-      livre: 'canRecordIn(ws, b) && isBookEdit(ws, b)',
-      audit: 'isAuditCreate(ws)',
-    },
+    writes: [BOOK_EDIT, { match: 'audit', operation: 'create' }],
   },
 ];
 
@@ -281,7 +410,7 @@ for (const [title, rules] of Object.entries(RULESETS)) {
       });
     });
 
-    for (const { name, uid, batch, writes } of BATCHES) {
+    for (const { name, uid, batch } of BATCHES) {
       it(`émulateur : ${name}`, async () => {
         const db = testEnv.authenticatedContext(uid).firestore();
         await assertSucceeds(batch(db).commit());
@@ -291,20 +420,125 @@ for (const [title, rules] of Object.entries(RULESETS)) {
 }
 
 describe('Compte au pire des règles réelles', () => {
-  const functions = parseFunctions(REAL);
-
   for (const { name, writes } of BATCHES) {
     it(name, () => {
-      const counts = Object.entries(writes).map(([write, condition]) => [
-        write, reads(functions, condition).size,
-      ]);
-      const total = counts.reduce((sum, [, count]) => sum + count, 0);
-      const detail = `${JSON.stringify(counts)}, total ${total}`;
+      const counts = countBatch(REAL, writes);
       const limit = PER_BATCH - MARGIN;
-      assert.ok(total <= limit, `plus de ${limit} lectures : ${detail}`);
-      for (const [write, count] of counts) {
-        assert.ok(count > 0 && count <= PER_WRITE, `${write} : ${detail}`);
+      const detail = `${counts.join(' + ')} = ${sum(counts)}`;
+      assert.ok(sum(counts) <= limit, `plus de ${limit} lectures : ${detail}`);
+      for (const count of counts) {
+        assert.ok(count > 0 && count <= PER_WRITE, detail);
       }
     });
   }
+});
+
+// Chaque règle modifiée ci-dessous lit davantage : le compte doit monter du
+// nombre exact, ou lever une erreur, jamais rester sous la limite.
+describe('Le compte voit toute lecture ajoutée', () => {
+  const EDIT = BATCHES[0].writes;
+  const base = sum(countBatch(REAL, EDIT));
+  const THREE =
+    'exists(configPath()) && exists(wsPath(ws)) && exists(auditPath(ws, "z"))';
+
+  function replaced(from, to) {
+    assert.equal(REAL.split(from).length, 2, `texte introuvable : ${from}`);
+    return REAL.replace(from, () => to);
+  }
+  /** Règles où canRecordIn appelle `extra(ws)`, avec `helpers` ajoutées. */
+  const withExtra = (helpers) =>
+    replaced(MARKER, '&& extra(ws)').replace(
+      '    function canRecordIn(',
+      () => `${helpers}\n    function canRecordIn(`,
+    );
+
+  // canRecordIn sert deux fois dans ce lot : livre et photo.
+  const COUNTED = {
+    'fonction sur une ligne': [
+      withExtra(`    function extra(ws) { return ${THREE}; }`), 6,
+    ],
+    'accolade à la ligne': [
+      withExtra(`    function extra(ws)\n    {\n      return ${THREE};\n    }`), 6,
+    ],
+    'accolade sans espace': [
+      withExtra(`    function extra(ws){\n      return ${THREE};\n    }`), 6,
+    ],
+    'accolade fermante d\'une table seule sur sa ligne': [
+      withExtra(
+        `    function extra(ws) {\n      let m = {\n        'a': 1\n      };\n` +
+          `      return ${THREE};\n    }`,
+      ),
+      6,
+    ],
+    'espace avant la parenthèse': [
+      replaced(MARKER, '&& exists (configPath()) && exists (wsPath(ws))'), 4,
+    ],
+    'même nom de let dans deux fonctions': [
+      withExtra(
+        '    function g1(ws) { let d = request.resource.data; ' +
+          'return exists(auditPath(ws, d.x)); }\n' +
+          '    function g2(ws) { let d = resource.data; ' +
+          'return exists(auditPath(ws, d.x)); }\n' +
+          '    function extra(ws) { return g1(ws) && g2(ws); }',
+      ),
+      4,
+    ],
+    'ponctuation dans une chaîne ou un commentaire': [
+      withExtra(
+        `    function extra(ws) { // }\n      return ws != '}); // ?' && ${THREE};\n    }`,
+      ),
+      6,
+    ],
+  };
+  for (const [name, [source, added]] of Object.entries(COUNTED)) {
+    it(name, () => {
+      const total = sum(countBatch(source, EDIT));
+      assert.equal(total, base + added);
+      assert.ok(total > PER_BATCH - MARGIN);
+    });
+  }
+
+  it('appel d\'une fonction absente : erreur', () => {
+    assert.throws(
+      () => countBatch(replaced(MARKER, '&& extra(ws)'), EDIT),
+      /Appel inconnu dans les règles : extra/,
+    );
+  });
+
+  it('lectures ajoutées à une ligne allow', () => {
+    for (const allow of [
+      'allow update: if isOperationEdit(ws, b, op)',
+      'allow create: if isAuditCreate(ws)',
+      'allow update: if isFinanceManager(ws) && isPhotoWrite(ws, b, op)',
+    ]) {
+      const source = replaced(allow, `${allow} && ${THREE}`);
+      assert.equal(sum(countBatch(source, EDIT)), base + 3, allow);
+      assert.ok(base + 3 > PER_BATCH - MARGIN);
+    }
+  });
+
+  it('ligne allow des livres changée, bloc ou joker ajouté : erreur', () => {
+    const allow = 'allow update: if isBalanceMove(ws, b) || isBookEdit(ws, b)';
+    assert.throws(
+      () => countBatch(replaced(allow, `${allow} && ${THREE}`), EDIT),
+      /revoir BATCHES/,
+    );
+    const end = '    match /config/app {';
+    assert.throws(
+      () =>
+        countBatch(
+          replaced(end, `    match /x/{y}/operations/{op} { allow update: if ${THREE}; }\n${end}`),
+          EDIT,
+        ),
+      /2 blocs match pour operations/,
+    );
+    assert.throws(
+      () =>
+        countBatch(
+          replaced(end, `    match /{all=**} { allow write: if ${THREE}; }\n${end}`),
+          EDIT,
+        ),
+      /joker/,
+    );
+  });
 });
