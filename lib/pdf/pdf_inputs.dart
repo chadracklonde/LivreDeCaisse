@@ -193,11 +193,18 @@ class PdfInputsSource extends ChangeNotifier {
     } else {
       final b = _branding.last!;
       branding = b.value;
-      final empty =
-          b.value.logo == null &&
-          b.value.stamp == null &&
-          b.value.signatures.isEmpty;
-      if (empty && b.fromCache) complete = false;
+      if (b.fromCache) {
+        // Non confirmé par le serveur. Là où les sceaux sont embarqués, un
+        // résultat sans cachet ou sans aucune signature est peut-être partiel
+        // (le logo seul suffit à l'accueil pour le mettre en cache). Sur le
+        // web, où ils ne le sont jamais, un logo suffit.
+        final value = b.value;
+        final hasSignature = value.signatures.any((e) => e != null);
+        final partial = shouldEmbedSeals(isWeb: _isWeb)
+            ? value.stamp == null || !hasSignature
+            : value.logo == null;
+        if (partial) complete = false;
+      }
     }
 
     final settingsValue = _settings.last?.value;

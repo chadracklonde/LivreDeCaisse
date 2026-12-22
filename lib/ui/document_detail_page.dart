@@ -284,7 +284,9 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       );
       switch (choice) {
         case _Export.anyway:
-          return inputs;
+          // Ce que l'on sait à l'instant de la confirmation : le profil a pu
+          // arriver pendant que le dialogue était ouvert.
+          return _source.snapshot;
         case _Export.retry:
           inputs = await _source.current(retry: true);
         case _Export.cancel || null:

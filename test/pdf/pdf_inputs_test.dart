@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -10,6 +11,8 @@ import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/domain/doc_settings.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/pdf/pdf_inputs.dart';
+
+import '../helpers/scripted_firestore.dart';
 
 /// Un flux par abonnement, que le test alimente à la main.
 class _Orgs extends OrganizationRepository {
@@ -229,6 +232,80 @@ void main() {
     sw.reset();
     await source.current();
     expect(sw.elapsedMilliseconds, lessThan(first));
+  });
+  group('cachets non confirmés par le serveur (R24)', () {
+    Map<String, Map<String, Object?>> images(List<String> names) => {
+      for (final n in names)
+        n: {
+          'data': base64Encode([1, 2, 3]),
+        },
+    };
+
+    /// Le vrai dépôt, profil et réglages en cache, serveur muet.
+    Future<PdfInputs> read({
+      required bool isWeb,
+      required Map<String, Map<String, Object?>> branding,
+      bool cache = true,
+    }) async {
+      final f = ScriptedFirestore();
+      final s = PdfInputsSource(
+        organizations: OrganizationRepository(f),
+        directory: DirectoryRepository(f),
+        workspaceId: 'w1',
+        wait: const Duration(milliseconds: 80),
+        isWeb: isWeb,
+      )..start();
+      f.emitDoc('workspaces/w1/organization/main', {
+        'legalName': 'Radio Mali',
+      }, cache: cache);
+      f.emitDoc('workspaces/w1/docSettings/main', {
+        'showWordsDefault': true,
+        'strikeEmptyRows': true,
+        'signOffLabel': 'X',
+      }, cache: cache);
+      f.emitQuery('workspaces/w1/branding', branding, cache: cache);
+      // Le web ne lit que le logo.
+      f.emitDoc('workspaces/w1/branding/logo', branding['logo'], cache: cache);
+      final i = await s.current();
+      s.dispose();
+      return i;
+    }
+
+    test('logo seul en cache, serveur muet : incomplet hors web', () async {
+      final i = await read(isWeb: false, branding: images(['logo']));
+      expect(i.branding.logo, isNotNull);
+      expect(i.branding.stamp, isNull);
+      expect(i.complete, isFalse);
+    });
+
+    test('le même résultat sur le web : le logo suffit', () async {
+      final i = await read(isWeb: true, branding: images(['logo']));
+      expect(i.complete, isTrue);
+    });
+
+    test('cachet sans signature, en cache : incomplet', () async {
+      final i = await read(isWeb: false, branding: images(['logo', 'stamp']));
+      expect(i.complete, isFalse);
+    });
+
+    test('cachet et une signature, en cache : complet', () async {
+      final i = await read(
+        isWeb: false,
+        branding: images(['logo', 'stamp', 'signature1']),
+      );
+      expect(i.branding.stamp, isNotNull);
+      expect(i.complete, isTrue);
+    });
+
+    test('absence confirmée par le serveur : complet', () async {
+      final i = await read(
+        isWeb: false,
+        branding: images(['logo']),
+        cache: false,
+      );
+      expect(i.branding.stamp, isNull);
+      expect(i.complete, isTrue);
+    });
   });
 }
 

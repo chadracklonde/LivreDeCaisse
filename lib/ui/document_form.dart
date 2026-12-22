@@ -245,6 +245,8 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
   @override
   void initState() {
     super.initState();
+    // Le profil et les réglages se lisent dès l'ouverture : l'aperçu dit s'ils manquent.
+    _source.start();
     final b = _base;
     _currency = b?.currency ?? Currency.usd;
     _dateMs = b?.dateMs ?? _todayMs();
@@ -882,7 +884,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
                   flex: 4,
                   child: ListenableBuilder(
                     listenable: _source,
-                    builder: (context, pane) => Column(
+                    builder: (context, _) => Column(
                       children: [
                         if (!_source.snapshot.complete)
                           const Padding(
@@ -894,14 +896,20 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
                               key: Key('preview-incomplete-note'),
                             ),
                           ),
-                        Expanded(child: pane!),
+                        Expanded(
+                          child: SizedBox.expand(
+                            key: const Key('pdf-preview-pane'),
+                            // Relue quand le profil ou les réglages arrivent.
+                            child: PdfPreviewPane(
+                              key: ValueKey(_source.version),
+                              document: doc,
+                              buildPdf: _buildPdf,
+                              viewBuilder:
+                                  widget.previewBuilder ?? printingViewBuilder,
+                            ),
+                          ),
+                        ),
                       ],
-                    ),
-                    child: PdfPreviewPane(
-                      key: const Key('pdf-preview-pane'),
-                      document: doc,
-                      buildPdf: _buildPdf,
-                      viewBuilder: widget.previewBuilder ?? printingViewBuilder,
                     ),
                   ),
                 ),

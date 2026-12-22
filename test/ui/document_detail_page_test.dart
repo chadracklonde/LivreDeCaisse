@@ -15,6 +15,7 @@ import 'package:livre_de_caisse/data/directory_repository.dart';
 import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/domain/doc_settings.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
@@ -1104,6 +1105,69 @@ void main() {
       expect(platform.printed, hasLength(1));
       expect(calls, 2);
     });
+
+    testWidgets(
+      '« Exporter quand même » prend le profil arrivé pendant le dialogue',
+      (tester) async {
+        final c = StreamController<Loaded<Organization?>>();
+        addTearDown(c.close);
+        orgs.orgFactory = () => c.stream;
+        final d = await put(
+          doc(id: 'a', number: '7/X/2026', dateMs: day(2026, 12, 15)),
+        );
+        await pump(tester, d, me: _cai);
+        c.add(const Loaded<Organization?>(null, fromCache: true));
+        await settleStreams(tester);
+        await tester.ensureVisible(key('detail-save'));
+        await tester.pumpAndSettle();
+        await tester.tap(key('detail-save'));
+        await tester.pump();
+        // Le serveur reste muet : l'attente de 3 s s'épuise.
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+        expect(key('pdf-incomplete-dialog'), findsOneWidget);
+        // Le profil arrive pendant que le dialogue est ouvert.
+        final org = Organization.fromMap({
+          'legalName': 'Radio Mali',
+          'address': 'Avenue du Fleuve ' * 8,
+          'footerNote': 'Note de pied ' * 20,
+        });
+        c.add(Loaded<Organization?>(org));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.tap(key('pdf-anyway'));
+        // Fabriquer le PDF prend plus ou moins de temps selon la charge ;
+        // le dialogue a besoin d'images pour se fermer.
+        for (var i = 0; i < 100 && platform.saved.isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await tester.pumpAndSettle();
+        expect(platform.saved, hasLength(1));
+        final withOrg = await tester.runAsync(
+          () => buildDocumentPdf(
+            doc: d,
+            org: org,
+            branding: const Branding(),
+            settings: DocSettings.defaults,
+          ),
+        );
+        final fallback = await tester.runAsync(
+          () => buildDocumentPdf(
+            doc: d,
+            org: Organization.initial(),
+            branding: const Branding(),
+            settings: DocSettings.defaults,
+          ),
+        );
+        final saved = platform.saved.single.$1.length;
+        expect(saved, withOrg!.length);
+        expect(saved, isNot(fallback!.length));
+      },
+    );
 
     testWidgets('l\'aperçu dit qu\'il est provisoire', (tester) async {
       orgs.orgFactory = orgDown;

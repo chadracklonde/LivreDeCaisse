@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
@@ -110,6 +111,15 @@ class _Spy extends OrganizationRepository {
     asked.add(includeSeals);
     return const Stream.empty();
   }
+
+  @override
+  Stream<Loaded<Branding>> watchBrandingLoaded(
+    String ws, {
+    required bool includeSeals,
+  }) {
+    asked.add(includeSeals);
+    return const Stream.empty();
+  }
 }
 
 void webRule() {
@@ -118,6 +128,14 @@ void webRule() {
     watchBrandingForPdf(spy, 'w', isWeb: true);
     watchBrandingForPdf(spy, 'w', isWeb: false);
     watchBrandingForPdf(spy, 'w');
+    expect(spy.asked, [false, true, !kIsWeb]);
+  });
+
+  test('lecture avec provenance : sur le web, aucun sceau n\'est demandé', () {
+    final spy = _Spy();
+    watchBrandingLoadedForPdf(spy, 'w', isWeb: true);
+    watchBrandingLoadedForPdf(spy, 'w', isWeb: false);
+    watchBrandingLoadedForPdf(spy, 'w');
     expect(spy.asked, [false, true, !kIsWeb]);
   });
 }

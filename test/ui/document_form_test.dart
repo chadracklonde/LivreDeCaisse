@@ -17,6 +17,7 @@ import 'package:livre_de_caisse/domain/client.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
+import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/document_form.dart';
 import 'package:livre_de_caisse/ui/team_page.dart' show PickDate;
@@ -48,6 +49,16 @@ String fieldText(WidgetTester t, String key) =>
 
 String textOf(WidgetTester t, String key) =>
     (t.widget(find.byKey(Key(key))) as Text).data!;
+
+class _LateOrgs extends OrganizationRepository {
+  _LateOrgs(super.db);
+
+  Stream<Loaded<Organization?>> Function()? org;
+
+  @override
+  Stream<Loaded<Organization?>> watchLoaded(String ws) =>
+      org?.call() ?? super.watchLoaded(ws);
+}
 
 class _CountingDirectory extends DirectoryRepository {
   _CountingDirectory(super.db);
@@ -1260,6 +1271,33 @@ void main() {
         find.byKey(const Key('document-form-scroll')),
       );
       expect(pane.dx, greaterThan(form.dx));
+    });
+
+    testWidgets('à 1000 px, l\'aperçu est refait quand le profil arrive', (
+      tester,
+    ) async {
+      final c = StreamController<Loaded<Organization?>>();
+      addTearDown(c.close);
+      final late = _LateOrgs(db)..org = () => c.stream;
+      orgs = late;
+      await open(tester, size: const Size(1000, 800));
+      // Le profil manque encore : l'aperçu est dit provisoire.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('preview-incomplete-note')), findsOneWidget);
+      final before = builds.toSet().length;
+      c.add(
+        Loaded<Organization?>(Organization.fromMap({'legalName': 'Radio'})),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('preview-incomplete-note')), findsNothing);
+      // Le volet n'affiche pas l'ancien PDF de remplacement : il est refait.
+      expect(builds.toSet().length, greaterThan(before));
     });
 
     testWidgets('en dessous, un bouton « Aperçu » l\'ouvre en pleine page', (
