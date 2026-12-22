@@ -3459,33 +3459,68 @@ describe('16. Dates d\'intérim et de création de livre bornées', () => {
     );
   });
 
-  it('adhésion : une fiche aux dates absurdes est refusée', async () => {
+  // Dates écrites avant ces bornes : elles restent jusqu'à ce qu'on les
+  // corrige, sans bloquer les autres changements.
+  const OLD = {
+    'fin absurde': (now) => ({ interimFrom: now - HOUR, interimUntil: ABSURD }),
+    'début à 0': (now) => ({ interimFrom: 0, interimUntil: now + 24 * HOUR }),
+  };
+  for (const [name, dates] of Object.entries(OLD)) {
+    it(`fiche déjà enregistrée, ${name} : changement de nom, révocation`, async () => {
+      const now = Date.now();
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(memberPath('intIn')).update(dates(now)),
+      );
+      const own = as('intIn').doc(memberPath('intIn'));
+      const byDir = as('dir').doc(memberPath('intIn'));
+      await assertSucceeds(own.update({ displayName: 'Jean' }));
+      // Une nouvelle date absurde reste refusée, l'autre fût-elle ancienne.
+      await assertFails(byDir.update({ interimUntil: ABSURD - 1 }));
+      await assertFails(byDir.update({ interimFrom: -1 }));
+      await assertFails(
+        byDir.update({ status: 'revoked', interimUntil: 4102444800000 }),
+      );
+      await assertSucceeds(byDir.update({ bookIds: ['b1'] }));
+      await assertSucceeds(byDir.update({ status: 'revoked' }));
+      await assertSucceeds(
+        byDir.update({ interimFrom: now, interimUntil: now + HOUR }),
+      );
+      // Une fois corrigée, l'ancienne valeur ne revient pas.
+      await assertFails(byDir.update(dates(now)));
+    });
+  }
+
+  it('adhésion : dates d\'une ancienne invitation gardées, jamais d\'autres', async () => {
     const now = Date.now();
-    await testEnv.withSecurityRulesDisabled((ctx) =>
-      ctx.firestore().doc(invitePath('CODEABSURD')).set(
-        invite({
-          email: 'zoe@radio.cd',
-          role: 'caissierInterim',
-          bookIds: ['b1'],
-          interimFrom: now,
-          interimUntil: ABSURD,
-        }),
-      ),
-    );
-    await assertFails(
+    const dates = { interimFrom: now, interimUntil: ABSURD };
+    const claim = (code, over) =>
       claimBatch(as('u9', 'zoe@radio.cd'), {
         uid: 'u9',
-        code: 'CODEABSURD',
+        code,
         memberData: member({
           displayName: 'Zoé',
           email: 'zoe@radio.cd',
           role: 'caissierInterim',
           bookIds: ['b1'],
-          interimFrom: now,
-          interimUntil: ABSURD,
+          ...over,
         }),
-      }).commit(),
-    );
+      }).commit();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      for (const [code, over] of [
+        ['CODEABSURD', dates],
+        ['CODEVALIDE', { interimFrom: now, interimUntil: now + HOUR }],
+      ]) {
+        await ctx.firestore().doc(invitePath(code)).set(
+          invite({
+            email: 'zoe@radio.cd', role: 'caissierInterim', bookIds: ['b1'],
+            ...over,
+          }),
+        );
+      }
+    });
+    await assertFails(claim('CODEVALIDE', dates));
+    await assertFails(claim('CODEABSURD', { ...dates, interimUntil: ABSURD - 1 }));
+    await assertSucceeds(claim('CODEABSURD', dates));
   });
 
   it('livre : createdAt valide accepté, absurde refusé', async () => {

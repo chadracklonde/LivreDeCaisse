@@ -102,15 +102,25 @@ service cloud.firestore {
       return v == null || isDateMs(v);
     }
 
-    // Période d'intérim (fiche ou invitation) : absente ou en entiers.
+    // Date d'intérim modifiée : bornée seulement si elle change. Une date hors
+    // bornes écrite avant la règle ne bloque ni un changement de nom, ni une
+    // révocation, ni une adhésion ; toujours un entier.
+    function isInterimDate(v, was) {
+      return v == null || (v is int && (v == was || isDateMs(v)));
+    }
+
+    // Période d'intérim (fiche ou invitation) à chaque modification : absente
+    // ou en entiers.
     //
     // À vérifier même quand la période ne change pas, comme tout nombre d'un
     // document modifié : pour les règles 9500.0 == 9500, donc `affectedKeys`
     // et `==` ne voient pas un entier réécrit à virgule, et l'application ne
     // sait pas le relire. Preuve : test/rules/doubles.test.js.
-    function isInterimInt(d) {
-      return isOptDateMs(d.get('interimFrom', null))
-        && isOptDateMs(d.get('interimUntil', null));
+    function isInterimInt(d, old) {
+      return isInterimDate(d.get('interimFrom', null),
+                           old.get('interimFrom', null))
+        && isInterimDate(d.get('interimUntil', null),
+                         old.get('interimUntil', null));
     }
 
     function memberKeys() {
@@ -131,7 +141,8 @@ service cloud.firestore {
     }
 
     // Forme d'une fiche membre à sa création (Member.toMap, plus inviteCode
-    // à l'adhésion).
+    // à l'adhésion). Les dates y sont nulles (Directeur) ou celles de
+    // l'invitation (claimMatchesInvite), bornées à sa création.
     function isMemberShape(d) {
       return d.keys().hasAll(memberKeys())
         && d.keys().hasOnly(memberKeys().concat(['inviteCode']))
@@ -139,8 +150,8 @@ service cloud.firestore {
         && d.email is string
         && (d.phone == null || (d.phone is string && d.phone.size() <= 32))
         && d.bookIds is list
-        && isOptDateMs(d.interimFrom)
-        && isOptDateMs(d.interimUntil);
+        && (d.interimFrom == null || d.interimFrom is int)
+        && (d.interimUntil == null || d.interimUntil is int);
     }
 
     function inviteKeys() {
@@ -258,7 +269,7 @@ service cloud.firestore {
         && resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'claimedByUid'])
-        && isInterimInt(request.resource.data)
+        && isInterimInt(request.resource.data, resource.data)
         && request.resource.data.status == 'used'
         && request.resource.data.claimedByUid == request.auth.uid
         && request.auth.token.email is string
@@ -282,7 +293,7 @@ service cloud.firestore {
         && isGrantableRole(d.role)
         && isStatus(d.status)
         && d.bookIds is list
-        && isInterimInt(d);
+        && isInterimInt(d, resource.data);
     }
 
     // Un membre actif ne change de sa fiche que son nom affiché.
@@ -292,7 +303,7 @@ service cloud.firestore {
         && uid == request.auth.uid
         && isActiveMember(ws)
         && d.diff(resource.data).affectedKeys().hasOnly(['displayName'])
-        && isInterimInt(d)
+        && isInterimInt(d, resource.data)
         && isDisplayName(d.displayName);
     }
 
@@ -456,9 +467,10 @@ service cloud.firestore {
     // au pire, un même chemin étant relu à chaque écriture du lot et exists,
     // get et getAfter comptant chacun : annulation d'un transfert = opération
     // 6, livre 4, transfert 6, audit 2, soit 18. Un lot doit rester à 18 au
-    // plus (marge de deux) : celui-là ne peut plus rien lire de plus. L'émulateur, plus indulgent, ne le
-    // prouve pas : test/rules/budget.test.js refait ce compte, mais seulement
-    // pour les lots de sa liste BATCHES. Tout nouveau genre de lot s'y ajoute.
+    // plus (marge de deux) : celui-là ne peut plus rien lire de plus.
+    // L'émulateur, plus indulgent, ne le prouve pas : test/rules/budget.test.js
+    // refait ce compte, mais seulement pour les lots de sa liste BATCHES. Tout
+    // nouveau genre de lot s'y ajoute.
 
     function bookPath(ws, b) {
       return /databases/$(database)/documents/workspaces/$(ws)/books/$(b);
@@ -932,6 +944,8 @@ service cloud.firestore {
     // Chargé des finances à qui le livre est ouvert, une seule fois, avec une
     // entrée d'audit pour cette clôture de ce livre (un identifiant de clôture
     // n'est unique que dans son livre). Un livre archivé depuis n'empêche rien.
+    // Marge mesurée sous la limite de 1000 expressions par requête : environ 50
+    // conditions simples ici, 20 à la réception et à l'annulation d'un transfert.
     function isClosureStep(ws, b, id, action) {
       let d = request.resource.data;
       return isFinanceManager(ws)
