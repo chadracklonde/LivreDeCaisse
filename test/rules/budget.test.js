@@ -60,15 +60,27 @@ const KEYWORDS = ['in', 'is'];
 
 const STRING = String.raw`'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"`;
 
-/** Règles sans commentaires ; la ponctuation des chaînes y est codée. */
+/**
+ * Règles sans commentaires ; la ponctuation des chaînes y est codée, et
+ * `firestore.get(` y devient `get(`, la même lecture. Les autres appels
+ * pointés (`.keys().hasAll(`, `.get('clé', défaut)` d'une table) ne lisent
+ * aucun document et ne sont pas comptés.
+ */
 function clean(source) {
   const pattern = new RegExp(
     `(${STRING})|//.*$|/\\*[\\s\\S]*?\\*/`, 'gm',
   );
-  return source.replace(pattern, (_, string) =>
+  const code = source.replace(pattern, (_, string) =>
     string === undefined
       ? ' '
       : `'${string.slice(1, -1).replace(/[^\w./-]/g, (c) => `_${c.charCodeAt(0).toString(16)}_`)}'`,
+  );
+  return code.replace(
+    new RegExp(`${STRING}|(?<![\\w.])firestore\\b(?:\\s*\\.\\s*(\\w+))?`, 'g'),
+    (text, name) => {
+      if (/^['"]/.test(text) || READS.includes(name)) return name ?? text;
+      throw new Error(`Emploi inconnu dans les règles : ${text}`);
+    },
   );
 }
 
@@ -515,6 +527,43 @@ describe('Le compte voit toute lecture ajoutée', () => {
       assert.equal(sum(countBatch(source, EDIT)), base + 3, allow);
       assert.ok(base + 3 > PER_BATCH - MARGIN);
     }
+  });
+
+  const EDIT_ALLOW = 'allow update: if isOperationEdit(ws, b, op)';
+  const withEdit = (added) => replaced(EDIT_ALLOW, `${EDIT_ALLOW} && ${added}`);
+
+  it('lectures écrites firestore.get, exists, getAfter, existsAfter', () => {
+    const two =
+      'firestore.get(auditPath(ws, "q")) != null && ' +
+      'firestore.exists(auditPath(ws, "r"))';
+    assert.equal(sum(countBatch(withEdit(two), EDIT)), base + 2);
+    const four =
+      `${two} && firestore . getAfter (auditPath(ws, "s")) != null && ` +
+      'firestore\n.existsAfter(auditPath(ws, "t"))';
+    const total = sum(countBatch(withEdit(four), EDIT));
+    assert.equal(total, base + 4);
+    assert.ok(total > PER_BATCH - MARGIN);
+    // Dans une fonction aussi ; même lecture que la forme sans point.
+    const extra = 'return exists(auditPath(ws, "q"))';
+    assert.equal(
+      sum(countBatch(withExtra(
+        `    function extra(ws) { ${extra} && firestore.${extra.slice(7)}; }`,
+      ), EDIT)),
+      base + 2,
+    );
+    assert.throws(
+      () => countBatch(withEdit('firestore.autre(auditPath(ws, "q"))'), EDIT),
+      /Emploi inconnu/,
+    );
+  });
+
+  it('les appels pointés sur une table ne comptent pas', () => {
+    const source = withEdit(
+      "request.resource.data.get('note', '') is string && " +
+        "resource.data\n.get('note', '') is string && " +
+        "request.resource.data.keys().hasAll(['note'])",
+    );
+    assert.equal(sum(countBatch(source, EDIT)), base);
   });
 
   it('ligne allow des livres changée, bloc ou joker ajouté : erreur', () => {
