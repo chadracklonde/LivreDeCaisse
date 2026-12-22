@@ -22,6 +22,7 @@ import 'book_page.dart';
 import 'books_page.dart';
 import 'brand_logo.dart';
 import 'connection_banner.dart';
+import 'operation_form.dart' show discardOperationBars;
 import 'organization_page.dart';
 import 'rate_sheet.dart';
 import 'refused_entries_page.dart';
@@ -177,7 +178,10 @@ class _HomeShellState extends State<HomeShell> {
   /// Retire toute barre de message, affichée ou en file : elles parlent de la
   /// session qui se termine, et le messager survit à la coquille.
   static void _clearMessages(ScaffoldMessengerState? messenger) {
-    if (messenger == null || !messenger.mounted) return;
+    if (messenger == null) return;
+    // D'abord : sinon un échec non lu ressortirait à la fin d'une confirmation.
+    discardOperationBars(messenger);
+    if (!messenger.mounted) return;
     messenger
       ..clearSnackBars()
       ..removeCurrentSnackBar();

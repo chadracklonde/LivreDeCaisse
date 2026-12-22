@@ -30,15 +30,15 @@ Uint8List flatPng(int width, int height) {
 
 /// Photo de pièce : dégradés doux, bandes de « texte » et un léger grain, comme
 /// un capteur de téléphone.
-Uint8List photoLike(int width, int height) {
+Uint8List photoLike(int width, int height, {int grain = 8}) {
   final image = img.Image(width: width, height: height);
   var s = 777;
   for (final p in image) {
     s = (s * 1103515245 + 12345) & 0x7fffffff;
-    final grain = ((s >> 16) & 0x7) - 3;
+    final noise = ((s >> 16) % grain) - grain ~/ 2;
     final stripe = (p.y ~/ 40) % 3 == 0 && (p.x ~/ 6) % 2 == 0 ? -70 : 0;
     final base = 190 + (p.x * 40 ~/ width) - (p.y * 30 ~/ height);
-    final v = (base + stripe + grain).clamp(0, 255);
+    final v = (base + stripe + noise).clamp(0, 255);
     p
       ..r = v
       ..g = v - 6 < 0 ? 0 : v - 6
@@ -58,6 +58,10 @@ void main() {
     final decoded = img.decodeJpg(out)!;
     expect(longestSide(decoded), greaterThanOrEqualTo(receiptPhotoMinSide));
     expect(longestSide(decoded), lessThanOrEqualTo(receiptPhotoMaxSide));
+    // La plus haute qualité qui tient : la suivante dans l'échelle ferait
+    // dépasser l'objectif, donc on ne s'est pas contenté de moins.
+    final better = img.encodeJpg(decoded, quality: 90);
+    expect(better.length, greaterThan(out.length));
   });
 
   test('la borne dure ne bouge pas', () {
@@ -68,8 +72,13 @@ void main() {
   test('une photo trop riche garde ses dimensions minimales sous 256 Ko', () {
     // Du bruit coûte cher : l'objectif de 100 Ko est dépassé, la borne dure
     // tient, et l'image n'est pas réduite sous 1 000 px tant qu'elle passe.
-    final out = compressReceiptPhoto(noisyPng(1100, 800));
+    final out = compressReceiptPhoto(photoLike(3000, 2000, grain: 250));
+    expect(out.length, greaterThan(receiptPhotoTargetBytes));
     expect(out.length, lessThanOrEqualTo(maxImageBytes));
+    expect(
+      longestSide(img.decodeJpg(out)!),
+      greaterThanOrEqualTo(receiptPhotoMinSide),
+    );
   });
 
   test('une grande photo bruitée est réduite sous la limite', () {

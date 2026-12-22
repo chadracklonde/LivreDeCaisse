@@ -16,7 +16,9 @@ import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/app_root.dart';
+import 'package:livre_de_caisse/data/operation_repository.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
+import 'package:livre_de_caisse/ui/operation_form.dart';
 
 import '../helpers/fake_auth_service.dart';
 import '../helpers/gated_firestore.dart';
@@ -185,6 +187,32 @@ void main() {
     expect(find.text('Vente : action refusée.'), findsNothing);
     await tester.pump(const Duration(seconds: 10));
     expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('échec non lu et confirmation en cours : rien ne ressort', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final messenger = ScaffoldMessenger.of(
+      tester.element(find.byType(HomeShell)),
+    );
+    // Chemin réel : un échec tardif, puis une confirmation qui lui passe devant.
+    reportOperationFailure(
+      Future<void>.error(const OperationException('Motif.')),
+      messenger,
+      label: 'Vente',
+      done: 'enregistrée',
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Vente : motif'), findsOneWidget);
+    showOperationConfirmation(messenger, 'Vente ajoutée.');
+    await tester.pump();
+    await tapSignOut(tester);
+    expectSignedOut();
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.textContaining('Vente : motif'), findsNothing);
   });
 
   testWidgets('en attente : « Rester connecté » garde tout', (tester) async {

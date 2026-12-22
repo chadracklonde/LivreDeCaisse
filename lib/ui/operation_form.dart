@@ -104,17 +104,37 @@ class _Bars {
   /// confirmation : il n'est pas lu, il reviendra.
   bool yielding = false;
 
-  /// Confirmations affichées ou en train de se retirer.
+  /// Confirmations affichées, en file ou en train de se retirer.
   int confirmations = 0;
+
+  /// Change à chaque [discardOperationBars] : une barre d'avant ne touche plus
+  /// à l'état d'après, même si elle se ferme plus tard.
+  int epoch = 0;
 }
 
 final _bars = Expando<_Bars>();
+
+/// Oublie les échecs non lus et l'état des barres de [messenger] : à la fin
+/// d'une session, rien ne doit ressortir, ni pendant le retrait d'une
+/// confirmation, ni chez le compte suivant.
+void discardOperationBars(ScaffoldMessengerState? messenger) {
+  if (messenger == null) return;
+  final bars = _bars[messenger];
+  if (bars == null) return;
+  bars.epoch++;
+  bars
+    ..unread.clear()
+    ..failureVisible = false
+    ..yielding = false
+    ..confirmations = 0;
+}
 
 /// Affiche le premier échec non lu, s'il n'y en a pas déjà un à l'écran : une
 /// seule barre d'échec visible à la fois, chacune lue avant la suivante.
 void _showNextFailure(ScaffoldMessengerState messenger, _Bars bars) {
   if (!messenger.mounted || bars.failureVisible || bars.unread.isEmpty) return;
   bars.failureVisible = true;
+  final epoch = bars.epoch;
   final text = bars.unread.first;
   final shown = messenger.showSnackBar(
     SnackBar(
@@ -125,10 +145,18 @@ void _showNextFailure(ScaffoldMessengerState messenger, _Bars bars) {
       // que l'utilisateur le ferme (l'action suffit à le fermer).
       persist: true,
       action: SnackBarAction(label: 'Fermer', onPressed: () {}),
+      // Arrivé à l'écran pendant que des confirmations attendent derrière lui :
+      // il leur cède la place, et reviendra.
+      onVisible: () {
+        if (bars.epoch != epoch || bars.confirmations == 0) return;
+        bars.yielding = true;
+        messenger.hideCurrentSnackBar();
+      },
     ),
   );
   unawaited(
     shown.closed.then((reason) {
+      if (bars.epoch != epoch) return;
       bars.failureVisible = false;
       final byUser =
           reason == SnackBarClosedReason.action ||
@@ -182,15 +210,16 @@ void reportOperationFailure(
 /// Confirme ce qui vient d'être ajouté au livre de cet appareil. La date est
 /// nommée : l'opération peut tomber hors du mois affiché, et une saisie qui
 /// semble perdue serait refaite. Passe devant un échec resté affiché, qui
-/// revient ensuite.
-void _confirm(ScaffoldMessengerState? messenger, String text) {
+/// revient ensuite. Ne vide pas la file : les messages d'autres écrans restent.
+void showOperationConfirmation(ScaffoldMessengerState? messenger, String text) {
   if (messenger == null || !messenger.mounted) return;
   final bars = _bars[messenger] ??= _Bars();
+  final epoch = bars.epoch;
   bars.confirmations++;
-  bars.yielding = bars.failureVisible;
-  messenger
-    ..clearSnackBars()
-    ..hideCurrentSnackBar();
+  if (bars.failureVisible) {
+    bars.yielding = true;
+    messenger.hideCurrentSnackBar();
+  }
   final shown = messenger.showSnackBar(
     SnackBar(
       content: Text(text),
@@ -201,7 +230,8 @@ void _confirm(ScaffoldMessengerState? messenger, String text) {
   );
   unawaited(
     shown.closed.then((_) {
-      bars.confirmations--;
+      if (bars.epoch != epoch) return;
+      if (bars.confirmations > 0) bars.confirmations--;
       if (bars.confirmations == 0) _showNextFailure(messenger, bars);
     }),
   );
@@ -290,7 +320,7 @@ Future<void> showOperationForm(
       note: draft.note,
       photo: draft.photo,
     );
-    _confirm(
+    showOperationConfirmation(
       messenger,
       '$label ajoutée au livre, datée du ${formatDay(draft.date)}.',
     );
@@ -311,7 +341,7 @@ Future<void> showOperationForm(
     );
     // Sans changement, le dépôt n'écrit rien : rien à confirmer.
     if (draft.photo != null || !mapEquals(existing.toMap(), after.toMap())) {
-      _confirm(
+      showOperationConfirmation(
         messenger,
         '$label modifiée, datée du ${formatDay(draft.date)}.',
       );
