@@ -9,7 +9,9 @@ import '../domain/doc_settings.dart';
 import '../domain/document.dart';
 import '../domain/document_ops.dart';
 import '../domain/member.dart';
+import '../domain/money.dart';
 import 'loaded.dart';
+import 'pending_writes.dart';
 
 /// Répertoire de clients et d'articles, numéro de départ de chaque type de
 /// document et réglages des documents (`workspaces/{ws}/...`).
@@ -17,10 +19,49 @@ import 'loaded.dart';
 /// Les règles réservent ces chemins au Directeur et au Chargé des finances ;
 /// l'écran vérifie le rôle. Ici, une lecture refusée ne fait pas échouer le
 /// flux : liste vide (incomplète), réglages par défaut, numéro inconnu.
+/// Fonction d'écriture d'un document.
+typedef WriteFn = Future<void> Function(
+  DocumentReference<Map<String, dynamic>> ref,
+  Map<String, Object?> data,
+);
+
+void _check(bool ok, String message) {
+  if (!ok) throw ArgumentError(message);
+}
+
+void _checkClient(Client c) {
+  final n = c.name.trim();
+  _check(n.isNotEmpty, 'Le nom du client est vide.');
+  _check(n.length <= 120, 'Le nom du client dépasse 120 caractères.');
+  _check(c.address.length <= 300, 'L\'adresse dépasse 300 caractères.');
+}
+
+void _checkArticle(Article a) {
+  final d = a.designation.trim();
+  _check(d.isNotEmpty, 'La désignation est vide.');
+  _check(d.length <= 300, 'La désignation dépasse 300 caractères.');
+  _check(a.unit.length <= 20, 'L\'unité dépasse 20 caractères.');
+  _check(
+    a.unitPriceCents >= 0 && a.unitPriceCents <= maxAmountCents,
+    'Le prix unitaire est hors limites.',
+  );
+}
+
 class DirectoryRepository {
-  DirectoryRepository(this._db);
+  DirectoryRepository(this._db, {PendingWrites? pending, WriteFn? writer})
+    : _pending = pending ?? PendingWrites(),
+      _write = writer ?? _defaultWrite;
 
   final FirebaseFirestore _db;
+  final PendingWrites _pending;
+  final WriteFn _write;
+
+  static Future<void> _defaultWrite(
+    DocumentReference<Map<String, dynamic>> ref,
+    Map<String, Object?> data,
+  ) => ref.set(data);
+
+  /// Écriture d'un document (remplaçable dans les tests).
 
   DocumentReference<Map<String, dynamic>> _ws(String ws) =>
       _db.collection('workspaces').doc(ws);
@@ -93,9 +134,14 @@ class DirectoryRepository {
       _watchList<Client>(_clients(ws), 'Client', Client.fromMap, (c) => c.name);
 
   /// Crée (identifiant vide) ou met à jour le client ; renvoie son identifiant.
+  ///
+  /// Comme les autres écritures de ce dépôt, le futur ne se termine qu'à la
+  /// confirmation du serveur : hors ligne il reste en suspens (l'écran montre
+  /// « en attente »). L'écriture est tout de même gardée par Firestore.
   Future<String> saveClient(String ws, Client c) async {
+    _checkClient(c);
     final ref = c.id.isEmpty ? _clients(ws).doc() : _clients(ws).doc(c.id);
-    await ref.set(c.toMap());
+    await _pending.track(_write(ref, c.toMap()));
     return ref.id;
   }
 
@@ -110,6 +156,7 @@ class DirectoryRepository {
     if (clean.isEmpty) {
       throw ArgumentError.value(name, 'name', 'Le nom du client est vide.');
     }
+    _check(clean.length <= 120, 'Le nom du client dépasse 120 caractères.');
     final key = foldText(clean);
 
     String? find(QuerySnapshot<Map<String, dynamic>> snap) {
@@ -135,7 +182,17 @@ class DirectoryRepository {
       if (hit != null) return hit;
     } on FirebaseException catch (_) {
     } on TimeoutException catch (_) {}
-    return saveClient(ws, Client(id: '', name: clean));
+    // Pas d'attente de la confirmation : hors ligne l'écriture reste en file
+    // durable de Firestore, et le document émis copie déjà le nom du client.
+    final c = Client(id: '', name: clean);
+    _checkClient(c);
+    final ref = _clients(ws).doc();
+    unawaited(
+      _pending
+          .track(_write(ref, c.toMap()))
+          .catchError((Object e) => debugPrint('Client non enregistré : $e')),
+    );
+    return ref.id;
   }
 
   /// Attente maximale du serveur avant de créer le client d'après le cache.
@@ -151,9 +208,11 @@ class DirectoryRepository {
   );
 
   /// Crée (identifiant vide) ou met à jour l'article ; renvoie son identifiant.
+  /// Le futur attend le serveur (voir [saveClient]).
   Future<String> saveArticle(String ws, Article a) async {
+    _checkArticle(a);
     final ref = a.id.isEmpty ? _articles(ws).doc() : _articles(ws).doc(a.id);
-    await ref.set(a.toMap());
+    await _pending.track(_write(ref, a.toMap()));
     return ref.id;
   }
 
@@ -184,8 +243,11 @@ class DirectoryRepository {
             ),
           );
 
-  Future<void> saveSettings(String ws, DocSettings s) =>
-      _settings(ws).set(s.toMap());
+  /// Le futur attend le serveur (voir [saveClient]).
+  Future<void> saveSettings(String ws, DocSettings s) async {
+    _check(s.signOffLabel.length <= 60, 'La mention dépasse 60 caractères.');
+    await _pending.track(_write(_settings(ws), s.toMap()));
+  }
 
   // ------------------------------------------------------ Numéro de départ
 
@@ -227,10 +289,13 @@ class DirectoryRepository {
         'Le numéro dépasse 60 caractères.',
       );
     }
-    await _seed(ws, t).set({
-      'lastNumber': n,
-      'setByUid': by.uid,
-      'setAt': DateTime.now().toUtc().millisecondsSinceEpoch,
-    });
+    // Le futur attend le serveur (voir [saveClient]).
+    await _pending.track(
+      _write(_seed(ws, t), {
+        'lastNumber': n,
+        'setByUid': by.uid,
+        'setAt': DateTime.now().toUtc().millisecondsSinceEpoch,
+      }),
+    );
   }
 }

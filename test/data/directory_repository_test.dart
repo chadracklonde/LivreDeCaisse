@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
@@ -187,6 +189,64 @@ void main() {
         );
       }
       await repo.setSeed(_ws, DocType.proforma, 'x' * 60, fin);
+    });
+  });
+
+  group('hors ligne et bornes', () {
+    test(
+      'ensureClient ne bloque pas si l\'écriture reste en suspens',
+      () async {
+        final never = Completer<void>();
+        final r = DirectoryRepository(db, writer: (ref, data) => never.future);
+        final id = await r
+            .ensureClient(_ws, 'Nouveau')
+            .timeout(const Duration(seconds: 5));
+        expect(id, isNotEmpty);
+      },
+    );
+
+    Future<void> refused(Future<void> f) => expectLater(f, throwsArgumentError);
+
+    test('client : nom et adresse', () async {
+      Client c(String n, [String a = '']) =>
+          Client(id: '', name: n, address: a);
+      await refused(repo.saveClient(_ws, c('  ')));
+      await refused(repo.saveClient(_ws, c('x' * 121)));
+      await refused(repo.saveClient(_ws, c('A', 'x' * 301)));
+      await refused(repo.ensureClient(_ws, 'x' * 121));
+      await repo.saveClient(_ws, c('x' * 120, 'y' * 300));
+      await repo.ensureClient(_ws, 'z' * 120);
+    });
+
+    test('article : désignation, unité, prix', () async {
+      Article a({String d = 'D', String u = '', int p = 0}) => Article(
+        id: '',
+        designation: d,
+        unit: u,
+        unitPriceCents: p,
+        currency: Currency.usd,
+      );
+      await refused(repo.saveArticle(_ws, a(d: ' ')));
+      await refused(repo.saveArticle(_ws, a(d: 'x' * 301)));
+      await refused(repo.saveArticle(_ws, a(u: 'x' * 21)));
+      await refused(repo.saveArticle(_ws, a(p: -1)));
+      await refused(repo.saveArticle(_ws, a(p: maxAmountCents + 1)));
+      await repo.saveArticle(
+        _ws,
+        a(d: 'x' * 300, u: 'u' * 20, p: maxAmountCents),
+      );
+      await repo.saveArticle(_ws, a());
+    });
+
+    test('réglages : mention de 60 caractères au plus', () async {
+      DocSettings s(int n) => DocSettings(
+        showWordsDefault: true,
+        strikeEmptyRows: true,
+        signOffLabel: 'x' * n,
+      );
+      await refused(repo.saveSettings(_ws, s(61)));
+      await repo.saveSettings(_ws, s(60));
+      await repo.saveSettings(_ws, s(0));
     });
   });
 }
