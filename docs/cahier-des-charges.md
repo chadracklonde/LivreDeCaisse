@@ -80,6 +80,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - **Accès par livre — [DÉCIDÉ]** : **le Directeur choisit qui peut accéder à quel livre**, pour chaque membre, y compris le Chargé des finances. Le Directeur a toujours accès à tous les livres. Un membre ne voit **que** les livres qu'on lui a ouverts : les autres n'apparaissent pas, ni leurs soldes, ni leurs opérations, ni leurs documents liés. Les **droits d'un rôle restent les mêmes dans chaque livre** (section 3) ; l'accès décide *où* ils s'appliquent. **[PROPOSITION]** Le **caissier par intérim** reçoit l'accès au livre du caissier absent pendant la période d'intérim fixée, et le perd ensuite. La règle est appliquée **côté serveur** (règles Firestore), pas seulement masquée dans l'écran.
 - **Tableau de bord** : solde de chaque livre et **solde consolidé** de tous les livres auxquels l'utilisateur a accès.
 - **Opérations entre livres** : déplacer ou copier une opération d'un livre à un autre ; transfert d'argent d'un livre à l'autre (voir 4.6).
+  - **Déplacer ou copier — [DÉCIDÉ, D4]** : réservé aux rôles qui modifient les opérations (Directeur, Chargé des finances) ; jamais proposé au caissier ni à l'intérimaire. La **copie** crée une nouvelle opération dans le livre cible (note « Copie de … »), la pièce jointe suit. Le **déplacement** est une copie puis la suppression de l'originale, tracée dans l'audit (« Déplacée vers … »). Les deux lots ne sont pas atomiques : si le second échoue, l'écran le dit et l'originale reste visible.
 - **Rapports** par livre ou consolidés (voir 4.13). Clôture, budgets et récurrences se font **par livre**.
 
 ### 4.5 Opérations
@@ -91,10 +92,15 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 
 ### 4.6 Transferts et changes
 - Transfert **entre livres de caisse** ; **change USD ↔ CDF** au taux utilisé, avec les deux montants.
+- **Transfert en deux étapes — [DÉCIDÉ, D1]** : l'**envoi** (sortie dans le livre source, transfert « envoyé ») puis la **réception** (entrée dans le livre destination, transfert « reçu »). Tant que rien n'est reçu, l'argent est **« en transit »** : il n'est dans aucun solde et s'affiche à part, par devise. Quand la même personne a accès aux deux livres, l'écran enchaîne les deux lots. Le plafond de lectures des règles interdit un lot à deux livres.
+- **Change — [DÉCIDÉ, D2]** : une seule opération de sorte « change » dans un seul livre, avec les deux montants saisis et le taux effectif affiché. Elle se supprime (écriture inverse) mais ne se modifie pas. Une opération liée à un transfert n'est ni modifiable ni supprimable isolément : on annule le transfert.
+- **Annuler un transfert « envoyé » — [DÉCIDÉ, D3]** : Directeur ou Chargé des finances ; l'argent revient dans le livre source par une entrée inverse. La trace est portée par le transfert lui-même (`cancelledByUid`, `cancelledByName`, `cancelledAt`) quand le plafond de lectures interdit une entrée d'audit en plus. Un transfert déjà reçu ne s'annule pas : on fait un transfert inverse. Un transfert vers un livre archivé ou fermé à tous reste « en transit » et peut être annulé.
+- **Hors ligne — [DÉCIDÉ, D6]** : seules les créations d'opérations (saisies, jambes de transfert) entrent dans la file durable de l'appareil. Une saisie refusée à la synchronisation, même après un redémarrage, est signalée par un bandeau et listée dans « saisies refusées ». Aucune période de grâce n'est ajoutée à la fin d'un intérim (**[À DÉCIDER]** par le propriétaire).
 
 ### 4.7 Clôture de caisse
 - Montant attendu et montant compté, en USD et en CDF ; **écart** calculé ; détail des billets ; note.
 - Statut « soumis » puis **validation** par un responsable ; suppression ; trace dans l'audit.
+- **Clôture — [DÉCIDÉ, D5]** : un document par livre, qui **ne change aucun solde** ; l'écart n'est jamais régularisé automatiquement. Le valideur (Directeur ou Chargé des finances ayant accès au livre) est **un autre membre** que celui qui soumet, sauf le Directeur. Une clôture validée ne se supprime plus. À la validation, le **solde réel** du livre est enregistré à côté de la valeur « attendue » saisie, pour qu'un « attendu » trafiqué se voie ; la validation est refusée si le solde a bougé entre-temps.
 
 ### 4.8 Créances et dettes
 - **À encaisser** (client) et **à payer** (fournisseur) : tiers, téléphone, devise, montant, échéance, description.
