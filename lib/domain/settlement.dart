@@ -40,7 +40,9 @@ class Settlement {
   /// facture : il n'est pas compté, la facture est à vérifier.
   final bool mismatched;
 
-  /// Plus grand excédent accepté sur un paiement actif ; 0 sans accord.
+  /// Plus grand excédent accepté sur un paiement actif imputé dans la devise
+  /// de la facture ; 0 sans accord. Un accord dans une autre devise ne se
+  /// compare pas à [overpaidCents] : il cacherait un trop-perçu.
   final int acceptedExcessCents;
 
   int get remainingCents => max(0, totalCents - creditedCents);
@@ -54,16 +56,18 @@ class Settlement {
       : SettlementStatus.unpaid;
 }
 
-/// Règlement de [invoice] ; [payments] sont les siens, annulés compris.
+/// Règlement de [invoice] ; [payments] sont les siens, annulés compris. Montants
+/// et accords ne comptent que dans la devise de la facture, pour qu'un accord
+/// dans l'autre devise ne cache jamais un trop-perçu.
 Settlement settlementOf(Document invoice, Iterable<Payment> payments) {
   var credited = 0, count = 0, accepted = 0;
   var mismatched = false;
   for (final p in payments) {
     if (!p.isActive) continue;
     count++;
-    accepted = max(accepted, p.excessAcceptedCents ?? 0);
     if (p.creditCurrency == invoice.currency) {
       credited += p.creditCents;
+      accepted = max(accepted, p.excessAcceptedCents ?? 0);
     } else {
       mismatched = true;
     }

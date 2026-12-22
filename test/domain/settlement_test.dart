@@ -62,6 +62,46 @@ void main() {
     expect(settlementOf(f, [a, gone]).acceptedExcessCents, 0);
   });
 
+  group('accord et devise de la facture', () {
+    // 5 000 FC acceptés sur un paiement imputé en francs.
+    final fc = pay(
+      id: 'fc',
+      currency: Currency.cdf,
+      creditCurrency: Currency.cdf,
+      amountCents: 1000000,
+      excessAcceptedCents: 500000,
+    );
+
+    test('un accord dans une autre devise ne cache pas l\'excédent', () {
+      final s = settlementOf(doc(), [fc, pay(id: 'b', amountCents: 12000)]);
+      expect((s.status, s.overpaidCents), (SettlementStatus.paid, 2000));
+      expect((s.acceptedExcessCents, s.excessToReview), (0, true));
+      expect((s.activeCount, s.mismatched), (2, true));
+    });
+
+    test('un accord dans la devise de la facture éteint l\'alerte', () {
+      final ok = pay(id: 'b', amountCents: 12000, excessAcceptedCents: 2000);
+      final s = settlementOf(doc(), [fc, ok]);
+      expect((s.overpaidCents, s.acceptedExcessCents), (2000, 2000));
+      expect(s.excessToReview, isFalse);
+    });
+
+    test('annuler le paiement qui porte l\'accord rallume l\'alerte', () {
+      final a = pay(id: 'a', amountCents: 12000);
+      Payment b({required bool cancelled}) => pay(
+        id: 'b',
+        amountCents: 500,
+        excessAcceptedCents: 2500,
+        cancelled: cancelled,
+      );
+      final before = settlementOf(doc(), [fc, a, b(cancelled: false)]);
+      expect((before.overpaidCents, before.excessToReview), (2500, false));
+      final after = settlementOf(doc(), [fc, a, b(cancelled: true)]);
+      expect((after.overpaidCents, after.acceptedExcessCents), (2000, 0));
+      expect(after.excessToReview, isTrue);
+    });
+  });
+
   test('le plus grand accord compte, quel que soit l\'ordre', () {
     final low = pay(id: 'a', amountCents: 10500, excessAcceptedCents: 500);
     final high = pay(id: 'b', amountCents: 200, excessAcceptedCents: 700);
