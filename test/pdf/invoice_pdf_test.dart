@@ -132,7 +132,6 @@ Document bigDoc(DocType type, {int n = 100}) => doc(
       ),
   ],
   discountCents: 5000,
-  depositCents: 10000,
   footnote: 'Payable à la caisse de la radio.',
 );
 
@@ -397,10 +396,6 @@ void main() {
     test('brouillon demandé : « BROUILLON » ; sinon aucune marque', () {
       expect(watermarkLabels(doc(), draft: true), ['BROUILLON']);
       expect(watermarkLabels(doc(), draft: false), isEmpty);
-      expect(
-        watermarkLabels(doc(status: DocStatus.paid), draft: false),
-        isEmpty,
-      );
       expect(isDraftPdf(doc(), draft: true), isTrue);
       expect(isDraftPdf(doc(), draft: false), isFalse);
     });
@@ -503,7 +498,7 @@ void main() {
           final last = i == pages.length - 1;
           expect(p, contains('Qté Désignation P.U P.T'), reason: 'n=$n');
           expect(p, contains(RegExp(r'Ligne \d+')), reason: 'n=$n p=$i');
-          expect(p.contains('Reste à payer'), last);
+          expect(p.contains('Sous-total'), last);
           expect(p.contains('POUR LA RADIO MALI'), last);
           expect(p.contains('Siège :'), last);
           expect(p.contains('Facture pro forma N° 0012/PF/2026'), i == 0);
@@ -516,15 +511,15 @@ void main() {
       }
     });
 
-    test('remise et acompte', () async {
+    test('remise, sans acompte ni reste à payer', () async {
       final t = pageTexts(await build(bigDoc(DocType.invoice, n: 1))).single;
       // 2,5 × 1 250,50 = 3 126,25.
       expect(t, contains('2,5'));
       expect(t, contains('Sous-total 3 126,25 USD'));
       expect(t, contains('Remise -50 USD'));
       expect(t, contains('Total 3 076,25 USD'));
-      expect(t, contains('Acompte versé -100 USD'));
-      expect(t, contains('Reste à payer 2 976,25 USD'));
+      expect(t, isNot(contains('Acompte')));
+      expect(t, isNot(contains('Reste à payer')));
       expect(t, contains('Payable à la caisse de la radio.'));
     });
   });

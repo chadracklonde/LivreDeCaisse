@@ -40,7 +40,6 @@ const _maxContentWidth = 900.0;
 /// Libellés des statuts dans le filtre (le genre dépend du type).
 String _filterStatusLabel(DocStatus s) => switch (s) {
   DocStatus.pending => 'En attente',
-  DocStatus.paid => 'Payée',
   DocStatus.sent => 'Envoyé(e)',
   DocStatus.accepted => 'Accepté(e)',
   DocStatus.cancelled => 'Annulé(e)',
@@ -427,7 +426,6 @@ class _DocumentsPageState extends State<DocumentsPage> {
     final duplicates = duplicateIds(all);
     final today = _todayMs;
     final limited = all.length + loaded.skipped >= _loadedLimit;
-    final stats = computeStats(all, today);
 
     final header = <Widget>[
       if (_canManage) _toolbar(context),
@@ -444,13 +442,6 @@ class _DocumentsPageState extends State<DocumentsPage> {
             'jour.',
             key: Key('documents-stale'),
           ),
-        ),
-      if (stats.isNotEmpty)
-        _StatsCards(
-          stats: stats,
-          partial: limited,
-          skipped: loaded.skipped,
-          limit: _loadedLimit,
         ),
       if (loaded.skipped > 0)
         Padding(
@@ -496,10 +487,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
         ),
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 4, 16, 0),
-          child: Text(
-            'Les plus anciens ne figurent ni dans la recherche ni dans les '
-            'chiffres ci-dessus.',
-          ),
+          child: Text('Les plus anciens ne figurent pas dans la recherche.'),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -655,111 +643,6 @@ class _Message extends StatelessWidget {
   );
 }
 
-/// Encaissé, à encaisser et chiffre d'affaires du mois, une carte par devise.
-class _StatsCards extends StatelessWidget {
-  const _StatsCards({
-    required this.stats,
-    required this.partial,
-    required this.skipped,
-    required this.limit,
-  });
-
-  final Map<Currency, DocStats> stats;
-  final bool partial;
-  final int skipped, limit;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final currency in Currency.values)
-            if (stats[currency] case final s?)
-              Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Factures en ${currency.code}',
-                        style: theme.textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 24,
-                        runSpacing: 8,
-                        children: [
-                          _Stat(
-                            label: 'Encaissé',
-                            value: formatMoney(s.collectedCents, currency),
-                            valueKey: Key('stat-collected-${currency.code}'),
-                          ),
-                          _Stat(
-                            label: 'À encaisser',
-                            value: formatMoney(s.toCollectCents, currency),
-                            valueKey: Key('stat-tocollect-${currency.code}'),
-                          ),
-                          _Stat(
-                            label: "Chiffre d'affaires du mois",
-                            value: formatMoney(s.monthTurnoverCents, currency),
-                            valueKey: Key('stat-turnover-${currency.code}'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-          if (partial || skipped > 0)
-            Text(
-              partial
-                  ? 'Ces chiffres ne portent que sur les $limit documents les '
-                        'plus récents.'
-                  : 'Ces chiffres sont partiels : des documents illisibles '
-                        'ont été ignorés.',
-              key: const Key('stats-partial'),
-              style: theme.textTheme.bodySmall,
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Stat extends StatelessWidget {
-  const _Stat({
-    required this.label,
-    required this.value,
-    required this.valueKey,
-  });
-
-  final String label, value;
-  final Key valueKey;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Semantics(
-      container: true,
-      label: '$label : $value',
-      excludeSemantics: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(label, style: theme.textTheme.bodySmall),
-          Text(value, key: valueKey, style: theme.textTheme.titleMedium),
-        ],
-      ),
-    );
-  }
-}
-
 /// Pastille d'un statut, d'un doublon ou d'une validité dépassée : toujours un
 /// texte, jamais la seule couleur.
 class DocBadge extends StatelessWidget {
@@ -813,7 +696,7 @@ class StatusBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final (bg, fg) = switch (document.status) {
-      DocStatus.paid || DocStatus.accepted => (
+      DocStatus.accepted => (
         scheme.secondaryContainer,
         scheme.onSecondaryContainer,
       ),

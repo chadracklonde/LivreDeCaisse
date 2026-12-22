@@ -421,7 +421,7 @@ const document = (uid, over = {}) => ({
     qtyHundredths: 100, unit: '', designation: 'Spot', unitPriceCents: 500,
   }],
   sections: [], title: '', subject: '', intro: '', validUntilMs: null,
-  discountCents: 0, depositCents: 0, showWords: true, footnote: '',
+  dueMs: null, discountCents: 0, showWords: true, footnote: '',
   sourceDocId: null, status: 'pending', totalCents: 500, createdByUid: uid,
   createdByName: 'Nom', createdAsInterim: false, createdAt: 1700000000000,
   updatedAt: null, lastAuditId: 'aNew', rev: 1, ...over,

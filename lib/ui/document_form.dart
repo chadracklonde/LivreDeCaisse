@@ -208,7 +208,6 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
   final _intro = TextEditingController();
   final _footnote = TextEditingController();
   final _discount = TextEditingController();
-  final _deposit = TextEditingController();
   late final LinesController _lines;
   late final SectionsController _sections;
 
@@ -219,7 +218,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
   late int _dateMs;
   int? _validUntilMs;
   String? _clientId;
-  bool _discountOn = false, _depositOn = false;
+  bool _discountOn = false;
   late bool _showWords;
   bool _showWordsTouched = false;
 
@@ -271,10 +270,6 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
       _discountOn = true;
       _discount.text = plainAmount(b.discountCents);
     }
-    if (b != null && b.depositCents > 0) {
-      _depositOn = true;
-      _deposit.text = plainAmount(b.depositCents);
-    }
     _lines = LinesController(
       initial: _isQuote ? const [] : b?.lines ?? const [],
       blankRows: !_isQuote && (b == null || b.lines.isEmpty) ? 1 : 0,
@@ -292,7 +287,6 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
       _intro,
       _footnote,
       _discount,
-      _deposit,
     ]) {
       _watched[c] = c.text;
       c.addListener(() => _textChanged(c));
@@ -349,7 +343,6 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
       _intro,
       _footnote,
       _discount,
-      _deposit,
     ]) {
       c.dispose();
     }
@@ -485,8 +478,8 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     subject: '',
     intro: '',
     validUntilMs: null,
+    dueMs: null,
     discountCents: 0,
-    depositCents: 0,
     showWords: true,
     footnote: '',
     sourceDocId: null,
@@ -502,8 +495,8 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
   );
 
   /// Le document tel que la saisie le décrit. Les lignes illisibles en sont
-  /// absentes (le formulaire refuse alors d'enregistrer) ; remise et acompte
-  /// trop grands y valent zéro, pour que les totaux restent sensés.
+  /// absentes (le formulaire refuse alors d'enregistrer) ; une remise trop
+  /// grande y vaut zéro, pour que les totaux restent sensés.
   Document _document() {
     final c = _currency;
     final base = (_base ?? _blank()).copyWith(
@@ -519,7 +512,6 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
       intro: _isQuote ? _intro.text.trim() : '',
       validUntilMs: _isQuote ? _validUntilMs : null,
       discountCents: 0,
-      depositCents: 0,
       showWords: _showWords,
       footnote: _footnote.text.trim(),
     );
@@ -527,9 +519,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     final subtotal = subtotalCents(base);
     final discount = _discountValue(subtotal) ?? 0;
     final withDiscount = base.copyWith(discountCents: discount);
-    final total = computedTotalCents(withDiscount);
-    final deposit = _depositValue(total) ?? 0;
-    return withDiscount.copyWith(depositCents: deposit, totalCents: total);
+    return withDiscount.copyWith(totalCents: computedTotalCents(withDiscount));
   }
 
   /// Remise saisie si elle est utilisable (positive, au plus le sous-total).
@@ -537,12 +527,6 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     if (!_discountOn) return null;
     final v = parseAmount(_discount.text, _currency);
     return v != null && v <= subtotal ? v : null;
-  }
-
-  int? _depositValue(int total) {
-    if (!_depositOn) return null;
-    final v = parseAmount(_deposit.text, _currency);
-    return v != null && v <= total ? v : null;
   }
 
   // ------------------------------------------------------------- Contrôles
@@ -597,13 +581,6 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     over: 'La remise dépasse le sous-total',
   );
 
-  String? _depositError(Document d) => _moneyError(
-    _deposit,
-    _depositOn,
-    limit: d.totalCents,
-    over: "L'acompte dépasse le total",
-  );
-
   String? _totalError(Document d) => d.totalCents > maxAmountCents
       ? 'Le total dépasse le maximum autorisé '
             '(${formatMoney(maxAmountCents, _currency)}).'
@@ -650,7 +627,6 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
         _textsError() ??
         lines ??
         _discountError(d) ??
-        _depositError(d) ??
         _totalError(d) ??
         _domainError(d);
   }
@@ -1290,36 +1266,10 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
         controller: _discount,
         error: _discountError(doc),
       ),
-      optional(
-        switchKey: const Key('doc-deposit-switch'),
-        fieldKey: const Key('doc-deposit'),
-        title: 'Acompte versé',
-        label: "Montant de l'acompte",
-        on: _depositOn,
-        onChanged: (v) => setState(() {
-          _depositOn = v;
-          _dirty = true;
-        }),
-        controller: _deposit,
-        error: _depositError(doc),
-      ),
       row('Sous-total', subtotal, key: const Key('total-subtotal')),
       if (doc.discountCents > 0)
         row('Remise', -doc.discountCents, key: const Key('total-discount')),
       row('Total', doc.totalCents, key: const Key('total-total'), bold: true),
-      if (doc.depositCents > 0) ...[
-        row(
-          'Acompte versé',
-          -doc.depositCents,
-          key: const Key('total-deposit'),
-        ),
-        row(
-          'Reste à payer',
-          remainingCents(doc),
-          key: const Key('total-remaining'),
-          bold: true,
-        ),
-      ],
       if (totalError != null)
         Padding(
           padding: const EdgeInsets.only(top: 4),

@@ -1010,7 +1010,7 @@ service cloud.firestore {
     function documentKeys() {
       return ['type', 'number', 'dateMs', 'currency', 'clientId', 'clientName',
               'lines', 'sections', 'title', 'subject', 'intro', 'validUntilMs',
-              'discountCents', 'depositCents', 'showWords', 'footnote',
+              'dueMs', 'discountCents', 'showWords', 'footnote',
               'sourceDocId', 'status', 'totalCents', 'createdByUid',
               'createdByName', 'createdAsInterim', 'createdAt', 'updatedAt',
               'lastAuditId', 'rev'];
@@ -1027,15 +1027,15 @@ service cloud.firestore {
     }
 
     // Lignes pour une facture ou une pro forma, rubriques pour un devis ;
-    // l'autre liste est vide. Un devis n'a ni remise ni acompte, et son client
-    // peut manquer.
+    // l'autre liste est vide. Un devis n'a pas de remise, et son client peut
+    // manquer. Seule une facture a une échéance, jamais avant sa date.
     function isInvoiceBody(d) {
       return d.type in ['invoice', 'proforma']
         && d.lines.size() >= 1
         && d.lines.size() <= 100
         && d.sections.size() == 0
         && isText(d.clientName, 1, 120)
-        && d.depositCents <= d.totalCents;
+        && (d.dueMs == null || (d.type == 'invoice' && d.dueMs >= d.dateMs));
     }
 
     function isQuoteBody(d) {
@@ -1045,7 +1045,7 @@ service cloud.firestore {
         && d.sections.size() <= 26
         && isText(d.clientName, 0, 120)
         && d.discountCents == 0
-        && d.depositCents == 0;
+        && d.dueMs == null;
     }
 
     // Forme d'un document, annulation à part (isDocumentCancel). Tous les
@@ -1068,8 +1068,8 @@ service cloud.firestore {
         && isText(d.subject, 0, 300)
         && isText(d.intro, 0, 500)
         && isOptDateMs(d.validUntilMs)
+        && isOptDateMs(d.dueMs)
         && isCents(d.discountCents)
-        && isCents(d.depositCents)
         && isCents(d.totalCents)
         && d.showWords is bool
         && isText(d.footnote, 0, 500)
@@ -1079,9 +1079,10 @@ service cloud.firestore {
         && d.rev is int;
     }
 
-    // Statuts d'un document vivant, selon son type (DocType.statuses).
+    // Statuts d'un document vivant, selon son type (DocType.statuses). Le
+    // règlement d'une facture n'est jamais stocké : il se calcule.
     function isLiveStatus(d) {
-      return (d.type == 'invoice' && d.status in ['pending', 'paid'])
+      return (d.type == 'invoice' && d.status in ['pending'])
         || (d.type in ['proforma', 'quote']
             && d.status in ['sent', 'accepted']);
     }
@@ -1138,10 +1139,12 @@ service cloud.firestore {
     // ---------------------- Clients, articles, numérotation et réglages
 
     function isClientShape(d) {
-      return d.keys().hasAll(['name', 'address'])
-        && d.keys().hasOnly(['name', 'address'])
+      return d.keys().hasAll(['name', 'address', 'phone', 'kind'])
+        && d.keys().hasOnly(['name', 'address', 'phone', 'kind'])
         && isText(d.name, 1, 120)
-        && isText(d.address, 0, 300);
+        && isText(d.address, 0, 300)
+        && isText(d.phone, 0, 32)
+        && d.kind in ['customer', 'supplier', 'both'];
     }
 
     function isArticleShape(d) {

@@ -42,27 +42,41 @@ void main() {
       );
       expect(id, isNotEmpty);
       final raw = (await db.doc('workspaces/$_ws/clients/$id').get()).data()!;
-      expect(raw, {'name': 'Étoile ONG', 'address': ''});
+      expect(raw, {
+        'name': 'Étoile ONG',
+        'address': '',
+        'phone': '',
+        'kind': 'customer',
+      });
       final same = await repo.saveClient(
         _ws,
-        Client(id: id, name: 'Étoile', address: 'Kindu'),
+        Client(
+          id: id,
+          name: 'Étoile',
+          address: 'Kindu',
+          phone: '+243810000000',
+          kind: ClientKind.supplier,
+        ),
       );
       expect(same, id);
       expect(await count('clients'), 1);
-      expect(
-        (await db.doc('workspaces/$_ws/clients/$id').get()).data()!['address'],
-        'Kindu',
-      );
+      expect((await db.doc('workspaces/$_ws/clients/$id').get()).data(), {
+        'name': 'Étoile',
+        'address': 'Kindu',
+        'phone': '+243810000000',
+        'kind': 'supplier',
+      });
     });
 
     test(
       'watchClients trie sans accents ni majuscules, ignore l\'illisible',
       () async {
         final c = db.collection('workspaces/$_ws/clients');
-        await c.doc('a').set({'name': 'zèbre', 'address': ''});
-        await c.doc('b').set({'name': 'Étoile', 'address': ''});
-        await c.doc('c').set({'name': 'abeille', 'address': ''});
-        await c.doc('bad').set({'address': 'sans nom'});
+        const rest = {'address': '', 'phone': '', 'kind': 'customer'};
+        await c.doc('a').set({'name': 'zèbre', ...rest});
+        await c.doc('b').set({'name': 'Étoile', ...rest});
+        await c.doc('c').set({'name': 'abeille', ...rest});
+        await c.doc('bad').set({...rest, 'address': 'sans nom'});
         final l = await repo.watchClients(_ws).first;
         expect(l.value.map((e) => e.name), ['abeille', 'Étoile', 'zèbre']);
         expect(l.skipped, 1);
@@ -87,7 +101,12 @@ void main() {
       expect(c, isNot(a));
       expect(await count('clients'), 2);
       final raw = (await db.doc('workspaces/$_ws/clients/$a').get()).data()!;
-      expect(raw, {'name': 'Étoile ONG', 'address': ''});
+      expect(raw, {
+        'name': 'Étoile ONG',
+        'address': '',
+        'phone': '',
+        'kind': 'customer',
+      });
     });
 
     test('ensureClient refuse un nom vide', () {
@@ -260,14 +279,15 @@ void main() {
 
     Future<void> refused(Future<void> f) => expectLater(f, throwsArgumentError);
 
-    test('client : nom et adresse', () async {
-      Client c(String n, [String a = '']) =>
-          Client(id: '', name: n, address: a);
+    test('client : nom, adresse et téléphone', () async {
+      Client c(String n, [String a = '', String p = '']) =>
+          Client(id: '', name: n, address: a, phone: p);
       await refused(repo.saveClient(_ws, c('  ')));
       await refused(repo.saveClient(_ws, c('x' * 121)));
       await refused(repo.saveClient(_ws, c('A', 'x' * 301)));
       await refused(repo.ensureClient(_ws, 'x' * 121));
-      await repo.saveClient(_ws, c('x' * 120, 'y' * 300));
+      await refused(repo.saveClient(_ws, c('A', '', '1' * 33)));
+      await repo.saveClient(_ws, c('x' * 120, 'y' * 300, '1' * 32));
       await repo.ensureClient(_ws, 'z' * 120);
     });
 

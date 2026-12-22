@@ -1,6 +1,5 @@
 import 'document.dart';
 import 'document_math.dart';
-import 'money.dart';
 import 'month_labels.dart';
 
 /// Minuscules sans accents, pour comparer et rechercher.
@@ -58,46 +57,6 @@ List<String> monthKeysOf(List<Document> all) =>
     {for (final d in all) _monthKey(d.dateMs)}.toList()
       ..sort((a, b) => b.compareTo(a));
 
-class DocStats {
-  const DocStats({
-    this.collectedCents = 0,
-    this.toCollectCents = 0,
-    this.monthTurnoverCents = 0,
-  });
-
-  final int collectedCents, toCollectCents, monthTurnoverCents;
-}
-
-/// Tableau de bord par devise : factures non annulées seulement. Payée →
-/// encaissé = total ; en attente → à encaisser = reste (total − acompte) ;
-/// chiffre d'affaires du mois = total des factures datées du mois de [todayMs].
-Map<Currency, DocStats> computeStats(List<Document> all, int todayMs) {
-  final month = _monthKey(todayMs);
-  final collected = <Currency, int>{};
-  final toCollect = <Currency, int>{};
-  final turnover = <Currency, int>{};
-  for (final d in all) {
-    if (d.type != DocType.invoice || d.status == DocStatus.cancelled) continue;
-    final c = d.currency;
-    if (d.status == DocStatus.paid) {
-      collected[c] = (collected[c] ?? 0) + d.totalCents;
-    } else {
-      toCollect[c] = (toCollect[c] ?? 0) + remainingCents(d);
-    }
-    if (_monthKey(d.dateMs) == month) {
-      turnover[c] = (turnover[c] ?? 0) + d.totalCents;
-    }
-  }
-  return {
-    for (final c in {...collected.keys, ...toCollect.keys, ...turnover.keys})
-      c: DocStats(
-        collectedCents: collected[c] ?? 0,
-        toCollectCents: toCollect[c] ?? 0,
-        monthTurnoverCents: turnover[c] ?? 0,
-      ),
-  };
-}
-
 /// `Facture_<Client>_<mois>_<année>.pdf` (`Proforma_…`, `Devis_…`) ; le client
 /// est réduit à ses lettres et chiffres séparés par `_`.
 String pdfFileName(Document d) {
@@ -128,6 +87,7 @@ Document _fresh(
   required List<DocLine> lines,
   required List<QuoteSection> sections,
   required int? validUntilMs,
+  required int? dueMs,
   required int discountCents,
   String? sourceDocId,
   String? footnote,
@@ -146,8 +106,8 @@ Document _fresh(
     subject: source.subject,
     intro: source.intro,
     validUntilMs: validUntilMs,
+    dueMs: dueMs,
     discountCents: discountCents,
-    depositCents: 0,
     showWords: source.showWords,
     footnote: footnote ?? source.footnote,
     sourceDocId: sourceDocId,
@@ -166,9 +126,9 @@ Document _fresh(
 
 /// Transformation (D5) : les articles repris dans l'ordre, sans noms de
 /// rubrique ni sous-totaux, nouvelle date ([todayMs]), nouveau [number],
-/// `sourceDocId` = source, acompte à 0, statut initial du type cible. La remise
-/// est gardée, sauf depuis ou vers un devis, qui n'en a pas. Vers un devis, les
-/// articles forment une rubrique unique.
+/// `sourceDocId` = source, sans échéance, statut initial du type cible. La
+/// remise est gardée, sauf depuis ou vers un devis, qui n'en a pas. Vers un
+/// devis, les articles forment une rubrique unique.
 Document draftFrom(
   Document source,
   DocType target, {
@@ -186,6 +146,7 @@ Document draftFrom(
         ? [QuoteSection(name: '', items: items)]
         : const [],
     validUntilMs: null,
+    dueMs: null,
     discountCents: source.type == DocType.quote || target == DocType.quote
         ? 0
         : source.discountCents,
@@ -193,14 +154,14 @@ Document draftFrom(
   );
 }
 
-/// Copie à une autre date : statut initial, sans acompte ni source. Une date
-/// de validité est décalée du même nombre de jours.
+/// Copie à une autre date : statut initial, sans source. Une date de
+/// validité ou une échéance est décalée du même nombre de jours.
 Document duplicateOf(
   Document source, {
   required String number,
   required int dateMs,
 }) {
-  final until = source.validUntilMs;
+  final until = source.validUntilMs, due = source.dueMs;
   return _fresh(
     source,
     type: source.type,
@@ -209,6 +170,7 @@ Document duplicateOf(
     lines: source.lines,
     sections: source.sections,
     validUntilMs: until == null ? null : until + (dateMs - source.dateMs),
+    dueMs: due == null ? null : due + (dateMs - source.dateMs),
     discountCents: source.discountCents,
   );
 }
@@ -220,10 +182,11 @@ DocLine _advance(DocLine l) => DocLine(
   unitPriceCents: l.unitPriceCents,
 );
 
-/// Copie pour le mois suivant : date +1 mois, désignations et mention avancées,
-/// statut remis à l'initial, sans source, avec un nouveau [number].
+/// Copie pour le mois suivant : date, validité et échéance +1 mois,
+/// désignations et mention avancées, statut remis à l'initial, sans source,
+/// avec un nouveau [number].
 Document duplicateForNextMonth(Document source, {required String number}) {
-  final until = source.validUntilMs;
+  final until = source.validUntilMs, due = source.dueMs;
   return _fresh(
     source,
     type: source.type,
@@ -238,6 +201,7 @@ Document duplicateForNextMonth(Document source, {required String number}) {
         ),
     ],
     validUntilMs: until == null ? null : addMonthsUtc(until, 1),
+    dueMs: due == null ? null : addMonthsUtc(due, 1),
     discountCents: source.discountCents,
     footnote: nextMonthLabel(source.footnote),
   );

@@ -164,8 +164,8 @@ void main() {
     number: '146/DR/2026',
     clientName: 'Étoile ONG',
     lines: [line(300, 6000, 'Spot radio')],
-    depositCents: 2500,
     dateMs: day(2026, 12, 10),
+    dueMs: day(2026, 12, 31),
   );
 
   group('page', () {
@@ -302,6 +302,8 @@ void main() {
       await restarted(refused: [entry(lost)]);
       await pump(tester);
       await open(tester, 'Facture n° 146/DR/2026');
+      expect(find.text('Échéance'), findsOneWidget);
+      expect(find.text('31/12/2026'), findsOneWidget);
       await tester.tap(key('refused-copy'));
       await tester.pumpAndSettle();
       await settle(tester);
@@ -337,7 +339,7 @@ void main() {
       final made = docs.docs.singleWhere((d) => d.id != 'autre');
       expect(made.id, isNot('a'));
       expect(made.data()['number'], '147/DR/2026');
-      expect(made.data()['depositCents'], 2500);
+      expect(made.data()['dueMs'], lost.dueMs);
       expect(made.data()['dateMs'], lost.dateMs);
       expect(made.data()['lines'], lost.toMap()['lines']);
       expect(
@@ -370,11 +372,19 @@ void main() {
     testWidgets('changement de statut refusé : pas de copie', (tester) async {
       await restarted(
         refused: [
-          entry(lost.copyWith(status: DocStatus.paid), action: 'status'),
+          entry(
+            doc(
+              id: 'a',
+              type: DocType.proforma,
+              number: '146/DR/2026',
+              status: DocStatus.accepted,
+            ),
+            action: 'status',
+          ),
         ],
       );
       await pump(tester);
-      await open(tester, 'Facture n° 146/DR/2026');
+      await open(tester, 'Facture pro forma n° 146/DR/2026');
       expect(key('refused-copy'), findsNothing);
       expect(key('refused-close'), findsOneWidget);
     });
@@ -1172,14 +1182,19 @@ void main() {
   });
 
   group('confirmation d\'enregistrement', () {
-    Future<void> pumpDetail(WidgetTester tester, DocumentOutbox? outbox) async {
-      await db.doc('workspaces/$ws/documents/a').set(lost.toMap());
+    Future<void> pumpDetail(
+      WidgetTester tester,
+      DocumentOutbox? outbox, {
+      Document? document,
+    }) async {
+      final shown = document ?? lost;
+      await db.doc('workspaces/$ws/documents/a').set(shown.toMap());
       setView(tester, const Size(400, 2400), 1);
       final directory = DirectoryRepository(db);
       await tester.pumpWidget(
         LivreDeCaisseApp(
           home: DocumentDetailPage(
-            document: lost,
+            document: shown,
             member: ValueNotifier(_dir),
             workspaceId: ws,
             documents: DocumentRepository(
@@ -1228,7 +1243,12 @@ void main() {
       );
 
       testWidgets('statut, $name', (tester) async {
-        await pumpDetail(tester, make());
+        // Une pro forma : une facture ne se bascule pas.
+        await pumpDetail(
+          tester,
+          make(),
+          document: doc(id: 'a', type: DocType.proforma, number: '1/P'),
+        );
         await press(tester, 'detail-toggle');
         expect(inBar('marquée'), findsOneWidget);
         expect(inBar(_notKept), matcher);

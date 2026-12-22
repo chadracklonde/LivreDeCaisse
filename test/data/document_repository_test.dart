@@ -382,7 +382,7 @@ void main() {
       final refused = throwsA(isA<DocumentException>());
       expect(() => repo.create(_ws, by, _draft(number: '2')), refused);
       expect(() => repo.update(_ws, by, d, d.copyWith(number: '3')), refused);
-      expect(() => repo.setStatus(_ws, by, d, DocStatus.paid), refused);
+      expect(() => repo.setStatus(_ws, by, q, DocStatus.accepted), refused);
       expect(() => repo.cancel(_ws, by, d), refused);
       expect(() => repo.transform(_ws, by, q, DocType.invoice), refused);
       expect(() => repo.duplicate(_ws, by, d), refused);
@@ -501,6 +501,40 @@ void main() {
       expect(sent, 1);
     });
 
+    test('échéance : minuit UTC, tracée, avant la date refusée', () async {
+      final d = await make(_draft(dateMs: day(2026, 12, 20)));
+      expect(d.dueMs, isNull);
+      const hour = 3600000;
+      await repo.update(
+        _ws,
+        _fin,
+        d,
+        d.copyWith(dueMs: day(2027, 1, 15) + 5 * hour),
+      );
+      var now = await read(d.id);
+      expect(now.dueMs, day(2027, 1, 15));
+      expect(
+        (await audits(d.id)).map((a) => a['detail']),
+        contains(contains('échéance : aucune → 15/01/2027')),
+      );
+      await expectLater(
+        repo.update(_ws, _fin, now, now.copyWith(dueMs: day(2026, 12, 19))),
+        _invalid(DocumentIssue.badDueDate),
+      );
+      await expectLater(
+        repo.update(
+          _ws,
+          _fin,
+          now,
+          now.copyWith(dueMs: DateTime.utc(2100).millisecondsSinceEpoch),
+        ),
+        throwsA(isA<DocumentException>()),
+      );
+      await repo.update(_ws, _fin, now, now.copyWith(dueMs: null));
+      now = await read(d.id);
+      expect((now.dueMs, now.rev), (null, 3));
+    });
+
     test('sans changement : rien n\'est écrit', () async {
       final d = await make(_draft());
       var sent = 0;
@@ -569,32 +603,49 @@ void main() {
 
   group('statut et annulation', () {
     test('setStatus bascule et trace', () async {
-      final d = await make(_draft());
+      final d = await make(_draft(type: DocType.quote));
       final before = await raw(d.id);
       var sent = 0;
-      await repo.setStatus(_ws, _fin, d, DocStatus.paid, onSent: () => sent++);
+      await repo.setStatus(
+        _ws,
+        _fin,
+        d,
+        DocStatus.accepted,
+        onSent: () => sent++,
+      );
       final entry = (await audits(d.id))
           .singleWhere((a) => a['action'] == 'documentEdited');
-      expect(entry['detail'], 'Statut : Payée');
+      expect(entry['detail'], 'Statut : Accepté');
       expect(await raw(d.id), {
         ...before,
-        'status': 'paid',
+        'status': 'accepted',
         'updatedAt': dateToMs(now),
         'lastAuditId': entry['id'],
         'rev': 2,
       });
       expect(sent, 1);
-      await repo.setStatus(_ws, _fin, await read(d.id), DocStatus.pending);
-      expect((await read(d.id)).status, DocStatus.pending);
+      await repo.setStatus(_ws, _fin, await read(d.id), DocStatus.sent);
+      expect((await read(d.id)).status, DocStatus.sent);
     });
 
     test('setStatus n\'accepte que la bascule prévue', () async {
-      final d = await make(_draft());
+      final q = await make(_draft(type: DocType.quote));
       for (final s in [
         DocStatus.pending,
-        DocStatus.accepted,
+        DocStatus.sent,
         DocStatus.cancelled,
       ]) {
+        await expectLater(
+          repo.setStatus(_ws, _fin, q, s),
+          _invalid(DocumentIssue.badStatus),
+        );
+      }
+      expect((await read(q.id)).rev, 1);
+    });
+
+    test('une facture n\'a aucune bascule', () async {
+      final d = await make(_draft());
+      for (final s in DocStatus.values) {
         await expectLater(
           repo.setStatus(_ws, _fin, d, s),
           _invalid(DocumentIssue.badStatus),
@@ -655,7 +706,7 @@ void main() {
       final d = doc(status: DocStatus.cancelled);
       for (final step in <Future<Object?> Function()>[
         () => r.update(_ws, _fin, d, d),
-        () => r.setStatus(_ws, _fin, d, DocStatus.paid),
+        () => r.setStatus(_ws, _fin, d, DocStatus.accepted),
         () => r.cancel(_ws, _fin, d),
         () => r.transform(_ws, _fin, d, DocType.invoice),
         () => r.duplicate(_ws, _fin, d),
@@ -783,13 +834,11 @@ void main() {
         _draft(type: DocType.proforma).copyWith(
           lines: [line(100, 100000)],
           discountCents: 10000,
-          depositCents: 5000,
           totalCents: 90000,
         ),
       );
       final f = await read(await repo.transform(_ws, _fin, p, DocType.invoice));
       expect((f.discountCents, f.totalCents), (10000, 90000));
-      expect(f.depositCents, 0);
     });
 
     test('devis sans client : une facture en exige un', () async {
@@ -804,8 +853,8 @@ void main() {
 
   group('copies', () {
     test('duplicate : aujourd\'hui, nouveau numéro, statut initial', () async {
-      final d = await make(_draft(number: '7/X/2026'));
-      await repo.setStatus(_ws, _fin, d, DocStatus.paid);
+      final d = await make(_draft(type: DocType.proforma, number: '7/X/2026'));
+      await repo.setStatus(_ws, _fin, d, DocStatus.accepted);
       var sent = 0;
       final id = await repo.duplicate(
         _ws,
@@ -816,7 +865,7 @@ void main() {
       final c = await read(id);
       expect(sent, 1);
       expect((c.number, c.dateMs), ('8/X/2026', day(2026, 12, 22)));
-      expect((c.status, c.rev), (DocStatus.pending, 1));
+      expect((c.status, c.rev), (DocStatus.sent, 1));
       expect((c.sourceDocId, c.createdByUid), (null, 'dir'));
       expect((await audits(id)).single['action'], 'documentCreated');
     });
@@ -912,7 +961,12 @@ void main() {
               2,
               (s) => r.update(_ws, _fin, d, d.copyWith(title: 'T'), onSent: s),
             ),
-            (d, 2, (s) => r.setStatus(_ws, _fin, d, DocStatus.paid, onSent: s)),
+            (
+              quote,
+              2,
+              (s) =>
+                  r.setStatus(_ws, _fin, quote, DocStatus.accepted, onSent: s),
+            ),
             (d, 2, (s) => r.cancel(_ws, _fin, d, onSent: s)),
             (d, 2, (s) => r.duplicate(_ws, _fin, d, number: '2', onSent: s)),
             (
@@ -1168,7 +1222,12 @@ void main() {
       DocType.invoice,
       number: '146/DR/2026',
     );
-    await repo.setStatus(_ws, me, await read(id), DocStatus.paid);
+    final second = await repo.create(
+      _ws,
+      me,
+      _draft(type: DocType.quote, number: '3/Q/2026'),
+    );
+    await repo.setStatus(_ws, me, await read(second), DocStatus.accepted);
     final copy = await repo.duplicateForNextMonth(_ws, me, await read(id));
     await repo.cancel(_ws, me, await read(copy));
 

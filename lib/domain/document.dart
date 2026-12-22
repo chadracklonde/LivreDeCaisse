@@ -23,13 +23,10 @@ enum DocType {
     DocType.quote => 'Devis',
   };
 
-  /// Statuts permis pour ce type (l'annulation est permise à tous).
+  /// Statuts permis pour ce type (l'annulation est permise à tous). Une facture
+  /// ne porte pas son règlement : il se calcule à partir de ses paiements.
   List<DocStatus> get statuses => switch (this) {
-    DocType.invoice => const [
-      DocStatus.pending,
-      DocStatus.paid,
-      DocStatus.cancelled,
-    ],
+    DocType.invoice => const [DocStatus.pending, DocStatus.cancelled],
     DocType.proforma || DocType.quote => const [
       DocStatus.sent,
       DocStatus.accepted,
@@ -40,7 +37,6 @@ enum DocType {
 
 enum DocStatus {
   pending('pending'),
-  paid('paid'),
   sent('sent'),
   accepted('accepted'),
   cancelled('cancelled');
@@ -60,20 +56,18 @@ enum DocStatus {
     final masculine = type == DocType.quote;
     return switch (this) {
       DocStatus.pending => 'En attente',
-      DocStatus.paid => 'Payée',
       DocStatus.sent => masculine ? 'Envoyé' : 'Envoyée',
       DocStatus.accepted => masculine ? 'Accepté' : 'Acceptée',
       DocStatus.cancelled => masculine ? 'Annulé' : 'Annulée',
     };
   }
 
-  /// Statut atteint par la bascule manuelle ; `null` si le statut est définitif.
+  /// Statut atteint par la bascule manuelle d'un devis ou d'une pro forma ;
+  /// `null` pour une facture et pour un document annulé.
   DocStatus? get toggled => switch (this) {
-    DocStatus.pending => DocStatus.paid,
-    DocStatus.paid => DocStatus.pending,
     DocStatus.sent => DocStatus.accepted,
     DocStatus.accepted => DocStatus.sent,
-    DocStatus.cancelled => null,
+    DocStatus.pending || DocStatus.cancelled => null,
   };
 }
 
@@ -204,8 +198,8 @@ class Document {
     required this.subject,
     required this.intro,
     required this.validUntilMs,
+    required this.dueMs,
     required this.discountCents,
-    required this.depositCents,
     required this.showWords,
     required this.footnote,
     required this.sourceDocId,
@@ -228,8 +222,11 @@ class Document {
 
   /// Jour du document, à minuit UTC, en millisecondes.
   final int dateMs;
-  final int discountCents, depositCents, totalCents, rev;
+  final int discountCents, totalCents, rev;
   final int? validUntilMs;
+
+  /// Échéance facultative d'une facture, à minuit UTC ; jamais avant [dateMs].
+  final int? dueMs;
   final String? clientId, sourceDocId, lastAuditId;
   final List<DocLine> lines;
   final List<QuoteSection> sections;
@@ -248,8 +245,8 @@ class Document {
     String? subject,
     String? intro,
     Object? validUntilMs = _unset,
+    Object? dueMs = _unset,
     int? discountCents,
-    int? depositCents,
     bool? showWords,
     String? footnote,
     Object? sourceDocId = _unset,
@@ -275,8 +272,8 @@ class Document {
     validUntilMs: identical(validUntilMs, _unset)
         ? this.validUntilMs
         : validUntilMs as int?,
+    dueMs: identical(dueMs, _unset) ? this.dueMs : dueMs as int?,
     discountCents: discountCents ?? this.discountCents,
-    depositCents: depositCents ?? this.depositCents,
     showWords: showWords ?? this.showWords,
     footnote: footnote ?? this.footnote,
     sourceDocId: identical(sourceDocId, _unset)
@@ -315,8 +312,8 @@ class Document {
     'subject': subject,
     'intro': intro,
     'validUntilMs': validUntilMs,
+    'dueMs': dueMs,
     'discountCents': discountCents,
-    'depositCents': depositCents,
     'showWords': showWords,
     'footnote': footnote,
     'sourceDocId': sourceDocId,
@@ -344,8 +341,8 @@ class Document {
     'subject',
     'intro',
     'validUntilMs',
+    'dueMs',
     'discountCents',
-    'depositCents',
     'showWords',
     'footnote',
     'sourceDocId',
@@ -378,8 +375,8 @@ class Document {
       subject: _str(map, 'subject'),
       intro: _str(map, 'intro'),
       validUntilMs: _intOrNull(map, 'validUntilMs'),
+      dueMs: _intOrNull(map, 'dueMs'),
       discountCents: _int(map, 'discountCents'),
-      depositCents: _int(map, 'depositCents'),
       showWords: _bool(map, 'showWords'),
       footnote: _str(map, 'footnote'),
       sourceDocId: _strOrNull(map, 'sourceDocId'),

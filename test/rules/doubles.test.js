@@ -74,7 +74,7 @@ const SENT = {
 const SEEDED_TRANSFER = { ...SENT, sendOpId: 'opSent' };
 const leg = (uid, kind, title) =>
   opDoc(uid, { kind, title, categoryId: 'autre', transferId: 't1' });
-/** Tous les nombres y sont : validité, remise et acompte compris. */
+/** Tous les nombres y sont : validité ou échéance, et remise comprises. */
 const docDoc = (type, over = {}) => {
   const line = {
     qtyHundredths: 100, unit: '', designation: 'Spot', unitPriceCents: 10000,
@@ -85,7 +85,8 @@ const docDoc = (type, over = {}) => {
     clientId: null, clientName: 'Client', lines: quote ? [] : [line],
     sections: quote ? [{ name: 'Studio', items: [line] }] : [],
     title: '', subject: '', intro: '', validUntilMs: 19730 * DAY,
-    discountCents: quote ? 0 : 500, depositCents: quote ? 0 : 1000,
+    dueMs: quote ? null : 19730 * DAY,
+    discountCents: quote ? 0 : 500,
     showWords: true, footnote: '', sourceDocId: null,
     status: quote ? 'sent' : 'pending', totalCents: quote ? 10000 : 9500,
     createdByUid: 'fin', createdByName: 'Nom', createdAsInterim: false,

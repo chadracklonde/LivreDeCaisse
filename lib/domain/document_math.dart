@@ -33,12 +33,12 @@ enum DocumentIssue {
   badPrice,
   lineTooBig,
   discountTooBig,
-  depositTooBig,
   totalTooBig,
   totalMismatch,
   noClient,
   textTooLong,
   badStatus,
+  badDueDate,
 }
 
 /// Les articles du document : ceux des rubriques pour un devis, sinon ses
@@ -55,9 +55,6 @@ int subtotalCents(Document d) =>
 int computedTotalCents(Document d) => d.type == DocType.quote
     ? subtotalCents(d)
     : subtotalCents(d) - d.discountCents;
-
-/// Reste à payer : total moins l'acompte.
-int remainingCents(Document d) => d.totalCents - d.depositCents;
 
 /// Premier défaut du document, ou `null` s'il est enregistrable.
 DocumentIssue? validate(Document d) {
@@ -96,11 +93,12 @@ DocumentIssue? validate(Document d) {
     return DocumentIssue.discountTooBig;
   }
   final total = computedTotalCents(d);
-  if (d.depositCents < 0 || d.depositCents > (isQuote ? 0 : total)) {
-    return DocumentIssue.depositTooBig;
-  }
   if (total > maxAmountCents) return DocumentIssue.totalTooBig;
   if (d.totalCents != total) return DocumentIssue.totalMismatch;
+  final due = d.dueMs;
+  if (due != null && (d.type != DocType.invoice || due < d.dateMs)) {
+    return DocumentIssue.badDueDate;
+  }
   return null;
 }
 

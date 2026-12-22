@@ -518,7 +518,7 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
 
   // ------------------------------------------------------------- Actions
 
-  /// Le contenu entier, date et acompte compris : c'est le même document que
+  /// Le contenu entier, date et échéance comprises : c'est le même document que
   /// l'on refait. Seul le numéro est à reprendre, l'ancien a pu être attribué
   /// depuis : le formulaire en propose un et le contrôle à l'enregistrement.
   Future<void> _copy(Document d) async {
@@ -530,7 +530,7 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
         d,
         number: '',
         dateMs: d.dateMs,
-      ).copyWith(depositCents: d.depositCents, sourceDocId: d.sourceDocId),
+      ).copyWith(sourceDocId: d.sourceDocId),
       me: _page.member.value,
       workspaceId: _page.workspaceId,
       documents: _page.documents,
@@ -794,10 +794,9 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
         fact('Date', _date(d.dateMs)),
         if (d.validUntilMs case final until?)
           fact("Valable jusqu'au", _date(until)),
+        if (d.dueMs case final due?) fact('Échéance', _date(due)),
         fact('Statut', d.status.labelFor(d.type)),
         fact('Total', formatMoney(d.totalCents, d.currency)),
-        if (d.depositCents > 0)
-          fact('Acompte versé', formatMoney(d.depositCents, d.currency)),
         Semantics(
           header: true,
           child: Text('Contenu', style: theme.textTheme.titleMedium),

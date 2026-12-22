@@ -90,7 +90,7 @@ void main() {
 
   Future<void> seedClient(String id, String name, [String address = '']) => db
       .doc('workspaces/$_ws/clients/$id')
-      .set({'name': name, 'address': address});
+      .set({'name': name, 'address': address, 'phone': '', 'kind': 'customer'});
 
   Future<void> addClient(
     WidgetTester tester,
@@ -134,7 +134,12 @@ void main() {
 
       final docs = (await db.collection('workspaces/$_ws/clients').get()).docs;
       expect(docs, hasLength(1));
-      expect(docs.single.data(), {'name': 'Étoile ONG', 'address': 'Kindu'});
+      expect(docs.single.data(), {
+        'name': 'Étoile ONG',
+        'address': 'Kindu',
+        'phone': '',
+        'kind': 'customer',
+      });
     });
 
     testWidgets('un nom de 120 lettres entouré d\'espaces est accepté, rogné', (

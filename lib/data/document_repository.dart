@@ -43,7 +43,6 @@ class DocumentInvalid extends DocumentException {
     DocumentIssue.badPrice => 'Un prix unitaire est nul.',
     DocumentIssue.lineTooBig => 'Le montant d\'une ligne est trop grand.',
     DocumentIssue.discountTooBig => 'La remise est trop grande.',
-    DocumentIssue.depositTooBig => 'L\'acompte est trop grand.',
     DocumentIssue.totalTooBig => 'Le total est trop grand.',
     DocumentIssue.totalMismatch =>
       'Le total ne correspond pas aux lignes du document.',
@@ -51,6 +50,8 @@ class DocumentInvalid extends DocumentException {
     DocumentIssue.textTooLong => 'Un texte est trop long.',
     DocumentIssue.badStatus =>
       'Le statut du document ne permet pas cette action.',
+    DocumentIssue.badDueDate =>
+      'L\'échéance ne peut pas être avant la date de la facture.',
   };
 }
 
@@ -381,8 +382,9 @@ class DocumentRepository {
     );
   }
 
-  /// Bascule manuelle du statut ([DocStatus.toggled]) ; toute autre valeur
-  /// lève [DocumentInvalid]. L'annulation passe par [cancel].
+  /// Bascule manuelle du statut d'un devis ou d'une pro forma
+  /// ([DocStatus.toggled]) ; toute autre valeur lève [DocumentInvalid], et une
+  /// facture n'en a aucune. L'annulation passe par [cancel].
   Future<void> setStatus(
     String ws,
     Member by,
@@ -854,7 +856,7 @@ class DocumentRepository {
   /// facture ou d'une pro forma, lignes d'un devis : jamais dans le total).
   static Document _checked(Document d) {
     String? id(String? v) => v == null || v.trim().isEmpty ? null : v;
-    final until = d.validUntilMs;
+    final until = d.validUntilMs, due = d.dueMs;
     final isQuote = d.type == DocType.quote;
     final clean = d.copyWith(
       lines: isQuote ? const [] : d.lines,
@@ -865,12 +867,13 @@ class DocumentRepository {
       clientName: d.clientName.trim(),
       dateMs: _midnight(d.dateMs),
       validUntilMs: until == null ? null : _midnight(until),
+      dueMs: due == null ? null : _midnight(due),
     );
     _checkAlive(clean);
     final issue = validate(clean);
     if (issue != null) throw DocumentInvalid(issue);
     if (clean.number.isEmpty) throw const NumberMissing();
-    for (final ms in [clean.dateMs, ?clean.validUntilMs]) {
+    for (final ms in [clean.dateMs, ?clean.validUntilMs, ?clean.dueMs]) {
       if (ms <= 0 || ms >= _maxDateMs) {
         throw const DocumentException('Une date du document est hors limites.');
       }
@@ -942,6 +945,10 @@ class DocumentRepository {
 
   static String _editDetail(Document old, Document now, Set<String> changed) {
     String date(Document d) => formatDay(dateFromMs(d.dateMs)!);
+    String due(Document d) => switch (dateFromMs(d.dueMs)) {
+      final day? => formatDay(day),
+      null => 'aucune',
+    };
     final parts = [
       if (changed.contains('number')) 'numéro : ${old.number} → ${now.number}',
       if (changed.contains('totalCents') || changed.contains('currency'))
@@ -951,9 +958,7 @@ class DocumentRepository {
         'statut : ${old.status.labelFor(old.type)} → '
             '${now.status.labelFor(now.type)}',
       if (changed.contains('dateMs')) 'date : ${date(old)} → ${date(now)}',
-      if (changed.contains('depositCents'))
-        'acompte : ${formatMoney(old.depositCents, old.currency)} → '
-            '${formatMoney(now.depositCents, now.currency)}',
+      if (changed.contains('dueMs')) 'échéance : ${due(old)} → ${due(now)}',
       if (changed.contains('discountCents'))
         'remise : ${formatMoney(old.discountCents, old.currency)} → '
             '${formatMoney(now.discountCents, now.currency)}',

@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/document_math.dart';
 import 'package:livre_de_caisse/domain/document_ops.dart';
-import 'package:livre_de_caisse/domain/money.dart';
 
 import 'doc_fixtures.dart';
 
@@ -55,35 +54,45 @@ void main() {
     });
   });
 
-  group('computeStats', () {
-    test('factures non annulées seulement', () {
-      final docs = [
-        doc(id: 'p', lines: [line(100, 18000)], status: DocStatus.paid),
-        doc(id: 'w', lines: [line(100, 10000)], depositCents: 3000),
-        doc(id: 'x', lines: [line(100, 50000)], status: DocStatus.cancelled),
-        doc(id: 'pf', type: DocType.proforma, lines: [line(100, 90000)]),
-      ];
-      final s = computeStats(docs, day(2026, 12, 20))[Currency.usd]!;
-      expect(s.collectedCents, 18000);
-      expect(s.toCollectCents, 7000);
-      expect(s.monthTurnoverCents, 28000);
-    });
-
-    test('chiffre d\'affaires du mois de today seulement, par devise', () {
-      final docs = [
-        doc(id: 'a', dateMs: day(2026, 11, 30), lines: [line(100, 1000)]),
+  test('échéance : facture seulement, jamais avant la date', () {
+    final date = day(2026, 12, 15);
+    expect(validate(doc(dateMs: date, dueMs: date)), isNull);
+    expect(
+      validate(doc(dateMs: date, dueMs: day(2026, 12, 14))),
+      DocumentIssue.badDueDate,
+    );
+    expect(
+      validate(doc(type: DocType.proforma, dueMs: date)),
+      DocumentIssue.badDueDate,
+    );
+    expect(
+      validate(
         doc(
-          id: 'b',
-          currency: Currency.cdf,
-          dateMs: day(2026, 12, 1),
-          lines: [line(100, 5000)],
+          type: DocType.quote,
+          sections: [
+            QuoteSection(name: 'A', items: [line(100, 500)]),
+          ],
+          dueMs: date,
         ),
-      ];
-      final stats = computeStats(docs, day(2026, 12, 31));
-      expect(stats[Currency.usd]!.monthTurnoverCents, 0);
-      expect(stats[Currency.usd]!.toCollectCents, 1000);
-      expect(stats[Currency.cdf]!.monthTurnoverCents, 5000);
-    });
+      ),
+      DocumentIssue.badDueDate,
+    );
+  });
+
+  test('copie : l\'échéance suit la date', () {
+    final f = doc(dateMs: day(2026, 12, 15), dueMs: day(2026, 12, 30));
+    expect(
+      duplicateOf(f, number: '2', dateMs: day(2026, 12, 20)).dueMs,
+      day(2027, 1, 4),
+    );
+    expect(duplicateForNextMonth(f, number: '2').dueMs, day(2027, 1, 30));
+    // Fin de mois : l'échéance ne passe pas avant la date.
+    final end = doc(dateMs: day(2027, 1, 29), dueMs: day(2027, 1, 31));
+    final next = duplicateForNextMonth(end, number: '3');
+    expect((next.dateMs, next.dueMs), (day(2027, 2, 28), day(2027, 2, 28)));
+    expect(validate(next), isNull);
+    expect(duplicateOf(doc(), number: '2', dateMs: 0).dueMs, isNull);
+    expect(duplicateForNextMonth(doc(), number: '2').dueMs, isNull);
   });
 
   group('pdfFileName', () {
@@ -139,7 +148,7 @@ void main() {
       expect(d.dateMs, day(2026, 12, 22));
       expect(d.number, '12/X/2026');
       expect(d.discountCents, 0);
-      expect(d.depositCents, 0);
+      expect(d.dueMs, isNull);
       expect(d.clientName, 'Fondation');
       expect(d.totalCents, 2300);
       expect(validate(d), isNull);
@@ -156,12 +165,11 @@ void main() {
       expect(d.validUntilMs, isNull);
     });
 
-    test('pro forma en facture : remise gardée, acompte remis à 0', () {
+    test('pro forma en facture : remise gardée, sans échéance', () {
       final src = doc(
         type: DocType.proforma,
         lines: [line(100, 100000)],
         discountCents: 10000,
-        depositCents: 5000,
       );
       final d = draftFrom(
         src,
@@ -172,7 +180,7 @@ void main() {
       expect(d.discountCents, 10000);
       expect(d.totalCents, 90000);
       expect(d.totalCents, src.totalCents);
-      expect(d.depositCents, 0);
+      expect(d.dueMs, isNull);
       expect(validate(d), isNull);
     });
 
@@ -198,29 +206,28 @@ void main() {
   });
 
   test('les copies gardent la remise', () {
-    final src = doc(discountCents: 1000, depositCents: 500);
+    final src = doc(discountCents: 1000);
     for (final d in [
       duplicateOf(src, number: '2', dateMs: day(2027, 1, 1)),
       duplicateForNextMonth(src, number: '2'),
     ]) {
-      expect((d.discountCents, d.depositCents, d.totalCents), (1000, 0, 9000));
+      expect((d.discountCents, d.totalCents), (1000, 9000));
     }
   });
 
   group('duplicateOf', () {
-    test('nouvelle date et numéro, statut initial, sans source ni acompte', () {
+    test('nouvelle date et numéro, statut initial, sans source', () {
       final src = doc(
         id: 's',
-        status: DocStatus.paid,
+        type: DocType.proforma,
+        status: DocStatus.accepted,
         sourceDocId: 'z',
-        depositCents: 2000,
       );
       final d = duplicateOf(src, number: 'N2', dateMs: day(2027, 2, 1));
       expect(d.number, 'N2');
       expect(d.dateMs, day(2027, 2, 1));
-      expect(d.status, DocStatus.pending);
+      expect(d.status, DocStatus.sent);
       expect(d.sourceDocId, isNull);
-      expect(d.depositCents, 0);
       expect(d.totalCents, src.totalCents);
       expect(d.createdAt, isNull);
       expect(d.rev, 0);
@@ -234,7 +241,6 @@ void main() {
         dateMs: day(2026, 12, 31),
         lines: [line(100, 10000, 'Diffusion décembre 2026')],
         footnote: 'Paiement avant fin décembre 2026',
-        status: DocStatus.paid,
         sourceDocId: 'z',
       );
       final d = duplicateForNextMonth(src, number: '13/X/2027');

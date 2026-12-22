@@ -34,6 +34,10 @@ void _checkClient(Client c) {
   _check(n.isNotEmpty, 'Le nom du client est vide.');
   _check(n.length <= 120, 'Le nom du client dépasse 120 caractères.');
   _check(c.address.length <= 300, 'L\'adresse dépasse 300 caractères.');
+  _check(
+    c.phone.length <= maxClientPhoneLength,
+    'Le téléphone dépasse $maxClientPhoneLength caractères.',
+  );
 }
 
 void _checkArticle(Article a) {

@@ -52,7 +52,7 @@ DocumentOutboxEntry _entry(
   snapshot: doc(
     id: id,
     number: '$id/DR/2026',
-    depositCents: 500,
+    dueMs: day(2026, 12, 30),
   ).copyWith(rev: rev, lastAuditId: audit).toMap(),
   label: 'Facture $id/DR/2026',
   firedAtMs: at,
@@ -468,6 +468,9 @@ void main() {
     test('chaque écriture est en file, complète, avant onSent', () async {
       final d = await stored(doc(id: 'd', number: '1/DR/2026'));
       await stored(quote);
+      final other = await stored(
+        Document.fromMap('q2', {...quote.toMap(), 'number': '8/Q/2026'}),
+      );
       db.gate = Completer<void>();
       final ws = _ws;
       final cases = <(List<String>, Future<Object?> Function(void Function()))>[
@@ -484,7 +487,7 @@ void main() {
         ),
         (
           ['status'],
-          (s) => repo.setStatus(ws, _fin, d, DocStatus.paid, onSent: s),
+          (s) => repo.setStatus(ws, _fin, other, DocStatus.accepted, onSent: s),
         ),
         (['cancel'], (s) => repo.cancel(ws, _fin, d, onSent: s)),
         (
@@ -534,7 +537,7 @@ void main() {
           all.firstWhere((e) => e.action == action && e.docId == id).snapshot;
       expect(of('update', 'd')['footnote'], 'Merci');
       expect(of('update', 'd')['rev'], 2);
-      expect(of('status', 'd')['status'], 'paid');
+      expect(of('status', 'q2')['status'], 'accepted');
       expect(of('cancel', 'd')['status'], 'cancelled');
       expect(of('status', 'q')['status'], 'accepted');
       expect(all.first.label, 'Facture 146/DR/2026');
@@ -615,7 +618,7 @@ void main() {
     });
 
     test('réseau coupé : reste en attente, puis jugé', () async {
-      final d = await stored(doc(id: 'd', number: '1/DR/2026'));
+      await stored(quote);
       db.gate = Completer<void>();
       final check = Future.wait([
         expectLater(
@@ -623,7 +626,7 @@ void main() {
           throwsA(isA<OperationUnconfirmedException>()),
         ),
         expectLater(
-          repo.setStatus(_ws, _fin, d, DocStatus.paid),
+          repo.setStatus(_ws, _fin, quote, DocStatus.accepted),
           throwsA(isA<OperationUnconfirmedException>()),
         ),
       ]);
@@ -711,7 +714,7 @@ void main() {
             ...e.snapshot,
             'rev': 3,
             'lastAuditId': 'suite',
-            'status': 'paid',
+            'subject': 'Suite',
           });
           final again = await restartAndJudge(audit: _DeniedAudit(db));
           expect(pending(again), isEmpty);

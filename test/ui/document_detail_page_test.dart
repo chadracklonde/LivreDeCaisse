@@ -247,6 +247,15 @@ void main() {
 
   Finder key(String k) => find.byKey(Key(k));
 
+  /// Devis `a` n° 1/X : seuls les devis et les pro forma se basculent.
+  Document quoteDoc({DocStatus? status}) => doc(
+    id: 'a',
+    type: DocType.quote,
+    number: '1/X',
+    status: status,
+    sections: quoteSections,
+  );
+
   /// Laisse le flux de la base livrer ses changements, puis redessine.
   Future<void> settleStreams(WidgetTester tester) async {
     await tester.runAsync(
@@ -332,7 +341,6 @@ void main() {
         await pump(tester, d, me: me);
         for (final k in [
           'detail-edit',
-          'detail-toggle',
           'detail-duplicate',
           'detail-next-month',
           'detail-cancel',
@@ -343,7 +351,9 @@ void main() {
         // Une facture ne se transforme pas.
         expect(key('detail-transform-proforma'), findsNothing);
         expect(key('detail-transform-invoice'), findsNothing);
-        expect(find.text('Marquer payée'), findsOneWidget);
+        // Son règlement se calcule : aucune bascule à la main.
+        expect(key('detail-toggle'), findsNothing);
+        expect(find.textContaining('Marquer'), findsNothing);
       });
     }
 
@@ -470,37 +480,37 @@ void main() {
   });
 
   group('statut', () {
-    testWidgets('marquer payée change le statut et ajoute l\'audit', (
+    testWidgets('marquer accepté change le statut et ajoute l\'audit', (
       tester,
     ) async {
-      final d = await put(doc(id: 'a', number: '1/X'));
+      final d = await put(quoteDoc());
       await pump(tester, d, me: _fin);
       await tapAction(tester, 'detail-toggle');
-      expect((await raw('a'))['status'], 'paid');
+      expect((await raw('a'))['status'], 'accepted');
       final entries = await audits();
       expect(entries, hasLength(1));
       expect(entries.single['action'], 'documentEdited');
       expect(entries.single['targetId'], 'a');
-      expect(find.text('Marquer en attente'), findsOneWidget);
-      expect(find.text('Payée'), findsWidgets);
+      expect(find.text('Marquer envoyé'), findsOneWidget);
+      expect(find.text('Accepté'), findsWidgets);
       expect(
-        find.textContaining('Facture n° 1/X marquée payée'),
+        find.textContaining('Devis n° 1/X marqué accepté'),
         findsOneWidget,
       );
     });
 
-    testWidgets('puis de nouveau en attente', (tester) async {
-      final d = await put(doc(id: 'a', number: '1/X', status: DocStatus.paid));
+    testWidgets('puis de nouveau envoyé', (tester) async {
+      final d = await put(quoteDoc(status: DocStatus.accepted));
       await pump(tester, d, me: _fin);
-      expect(find.text('Marquer en attente'), findsOneWidget);
+      expect(find.text('Marquer envoyé'), findsOneWidget);
       await tapAction(tester, 'detail-toggle');
-      expect((await raw('a'))['status'], 'pending');
+      expect((await raw('a'))['status'], 'sent');
     });
 
     testWidgets('pas de confirmation avant la remise, puis elle vient', (
       tester,
     ) async {
-      final d = await put(doc(id: 'a', number: '1/X'));
+      final d = await put(quoteDoc());
       void Function()? sent;
       docs.statusScript = (onSent) {
         sent = onSent;
@@ -512,13 +522,13 @@ void main() {
       sent!();
       await tester.pump();
       await tester.pump();
-      expect(find.textContaining('marquée payée'), findsOneWidget);
+      expect(find.textContaining('marqué accepté'), findsOneWidget);
     });
 
     testWidgets('un refus avant la remise s\'affiche, sans confirmation', (
       tester,
     ) async {
-      final d = await put(doc(id: 'a', number: '1/X'));
+      final d = await put(quoteDoc());
       docs.statusScript = (_) =>
           Future.error(const DocumentException('Ce document est introuvable.'));
       await pump(tester, d, me: _fin);
@@ -527,13 +537,13 @@ void main() {
         find.textContaining('ce document est introuvable.'),
         findsOneWidget,
       );
-      expect(find.textContaining('marquée'), findsNothing);
+      expect(find.textContaining('marqué'), findsNothing);
     });
 
     testWidgets('un refus tardif du serveur s\'affiche après la confirmation', (
       tester,
     ) async {
-      final d = await put(doc(id: 'a', number: '1/X'));
+      final d = await put(quoteDoc());
       final end = Completer<void>();
       docs.statusScript = (onSent) {
         onSent?.call();
@@ -541,7 +551,7 @@ void main() {
       };
       await pump(tester, d, me: _fin);
       await tapAction(tester, 'detail-toggle');
-      expect(find.textContaining('marquée payée'), findsOneWidget);
+      expect(find.textContaining('marqué accepté'), findsOneWidget);
       end.completeError(
         FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied'),
       );
@@ -1251,7 +1261,7 @@ void main() {
 
   group('messages d\'échec : aucun n\'en efface un autre', () {
     testWidgets('un refus local ne retire pas un échec non lu', (tester) async {
-      final d = await put(doc(id: 'a', number: '1/X'));
+      final d = await put(quoteDoc());
       await pump(tester, d, me: _fin);
       // Échec tardif du serveur : barre persistante.
       docs.statusScript = (onSent) {
@@ -1284,7 +1294,7 @@ void main() {
       tester,
     ) async {
       platform.failWith = StateError('boom');
-      final d = await put(doc(id: 'a', number: '1/X'));
+      final d = await put(quoteDoc());
       await pump(tester, d, me: _fin);
       docs.statusScript = (onSent) {
         onSent?.call();
@@ -1364,7 +1374,7 @@ void main() {
               id: 'a',
               number: '0001/DIRECTION/RTC-MALI/RADIO-KINDU/2026',
               clientName: long.substring(0, 120),
-              depositCents: 1000,
+              dueMs: day(2027, 1, 15),
               discountCents: 500,
               lines: [line(100, 99999999999, 'x' * 300)],
             ),
@@ -1377,8 +1387,17 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
-          for (final k in ['detail-edit', 'detail-share']) {
-            await tester.ensureVisible(key(k));
+          // La liste ne construit que ce qui est proche de l'écran : on
+          // remonte vers « Modifier », puis on redescend vers « Partager ».
+          for (final (k, step) in [
+            ('detail-edit', 200.0),
+            ('detail-share', -200.0),
+          ]) {
+            await tester.dragUntilVisible(
+              key(k),
+              find.byType(Scrollable).first,
+              Offset(0, step),
+            );
             expect(
               tester.getSize(key(k)).height,
               greaterThanOrEqualTo(48),

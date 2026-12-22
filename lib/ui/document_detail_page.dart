@@ -749,10 +749,6 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         formatMoney(d.totalCents, d.currency),
         key: const Key('detail-total'),
       ),
-      if (d.depositCents > 0) ...[
-        fact('Acompte versé', formatMoney(d.depositCents, d.currency)),
-        fact('Reste à payer', formatMoney(remainingCents(d), d.currency)),
-      ],
       fact('Créé par', d.createdByName),
       const SizedBox(height: 8),
       ..._actions(),

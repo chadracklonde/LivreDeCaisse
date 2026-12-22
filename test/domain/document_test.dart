@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 
+import 'doc_fixtures.dart';
+
 Map<String, Object?> invoiceMap() => {
   'type': 'invoice',
   'number': '145/DR-RTCMALI/2026',
@@ -22,8 +24,8 @@ Map<String, Object?> invoiceMap() => {
   'subject': '',
   'intro': '',
   'validUntilMs': null,
+  'dueMs': 1799971200000,
   'discountCents': 0,
-  'depositCents': 0,
   'showWords': true,
   'footnote': '',
   'sourceDocId': null,
@@ -46,13 +48,12 @@ void main() {
       expect(DocType.proforma.label, 'Facture pro forma');
       expect(DocType.quote.label, 'Devis');
       expect(() => DocType.fromCode('x'), throwsArgumentError);
-      expect(DocStatus.fromCode('paid'), DocStatus.paid);
+      expect(DocStatus.fromCode('pending'), DocStatus.pending);
       expect(() => DocStatus.fromCode('x'), throwsArgumentError);
     });
     test('statuts par type', () {
       expect(DocType.invoice.statuses, [
         DocStatus.pending,
-        DocStatus.paid,
         DocStatus.cancelled,
       ]);
       expect(DocType.quote.statuses, [
@@ -62,7 +63,7 @@ void main() {
       ]);
     });
     test('accord des libellés', () {
-      expect(DocStatus.paid.labelFor(DocType.invoice), 'Payée');
+      expect(DocStatus.pending.labelFor(DocType.invoice), 'En attente');
       expect(DocStatus.pending.labelFor(DocType.proforma), 'En attente');
       expect(DocStatus.sent.labelFor(DocType.proforma), 'Envoyée');
       expect(DocStatus.accepted.labelFor(DocType.proforma), 'Acceptée');
@@ -72,11 +73,14 @@ void main() {
       expect(DocStatus.cancelled.labelFor(DocType.quote), 'Annulé');
     });
     test('bascule', () {
-      expect(DocStatus.pending.toggled, DocStatus.paid);
-      expect(DocStatus.paid.toggled, DocStatus.pending);
       expect(DocStatus.sent.toggled, DocStatus.accepted);
       expect(DocStatus.accepted.toggled, DocStatus.sent);
       expect(DocStatus.cancelled.toggled, isNull);
+    });
+    test('une facture ne se bascule plus à la main', () {
+      expect(DocStatus.pending.toggled, isNull);
+      expect(DocStatus.sent.toggled, DocStatus.accepted);
+      expect(() => DocStatus.fromCode('paid'), throwsArgumentError);
     });
   });
 
@@ -132,6 +136,9 @@ void main() {
       final d = Document.fromMap('d1', invoiceMap());
       expect(d.copyWith(clientId: null).clientId, isNull);
       expect(d.copyWith(rev: 2).clientId, 'c1');
+      expect(d.copyWith(rev: 2).dueMs, day(2027, 1, 15));
+      expect(d.copyWith(dueMs: null).dueMs, isNull);
+      expect(d.copyWith(dueMs: 5).dueMs, 5);
     });
     test('rejette les données inconnues ou mal typées', () {
       void bad(String key, Object? value) => expect(
@@ -151,6 +158,10 @@ void main() {
       bad('showWords', 1);
       bad('number', null);
       bad('dateMs', 1.5);
+      bad('dueMs', 1.5);
+      bad('dueMs', '2027');
+      bad('depositCents', 0);
+      bad('status', 'paid');
       expect(
         () => Document.fromMap('d1', {...invoiceMap(), 'inconnu': 1}),
         throwsArgumentError,

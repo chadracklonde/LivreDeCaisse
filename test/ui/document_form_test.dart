@@ -272,8 +272,9 @@ void main() {
 
   Future<void> seed(Document d) => db.doc('$_docs/${d.id}').set(d.toMap());
 
-  Future<void> seedClient(String id, String name) =>
-      db.doc('workspaces/$_ws/clients/$id').set({'name': name, 'address': ''});
+  Future<void> seedClient(String id, String name) => db
+      .doc('workspaces/$_ws/clients/$id')
+      .set({'name': name, 'address': '', 'phone': '', 'kind': 'customer'});
 
   Future<void> fillValidInvoice(WidgetTester tester) async {
     await setClient(tester, 'Étoile ONG');
@@ -576,48 +577,35 @@ void main() {
       expect(textOf(tester, 'total-subtotal'), formatMoney(2858, Currency.cdf));
     });
 
-    testWidgets('remise et acompte masqués tant qu\'ils ne sont pas activés', (
-      tester,
-    ) async {
-      await open(tester);
-      expect(find.byKey(const Key('doc-discount')), findsNothing);
-      expect(find.byKey(const Key('doc-deposit')), findsNothing);
-      await tapVisible(tester, 'doc-discount-switch');
-      expect(find.byKey(const Key('doc-discount')), findsOneWidget);
-      expect(find.byKey(const Key('doc-deposit')), findsNothing);
-      await tapVisible(tester, 'doc-deposit-switch');
-      expect(find.byKey(const Key('doc-deposit')), findsOneWidget);
-    });
+    testWidgets(
+      'remise masquée tant qu\'elle n\'est pas activée, sans acompte',
+      (tester) async {
+        await open(tester);
+        expect(find.byKey(const Key('doc-discount')), findsNothing);
+        await tapVisible(tester, 'doc-discount-switch');
+        expect(find.byKey(const Key('doc-discount')), findsOneWidget);
+        expect(find.byKey(const Key('doc-deposit-switch')), findsNothing);
+        expect(find.textContaining('compte versé'), findsNothing);
+      },
+    );
 
-    testWidgets('remise, total, acompte et reste à payer en centimes exacts', (
-      tester,
-    ) async {
+    testWidgets('remise et total en centimes exacts', (tester) async {
       await open(tester);
       await fillValidInvoice(tester);
       await tester.enterText(field('doc-number'), '1/DR/2026');
       await tapVisible(tester, 'doc-discount-switch');
       await tester.enterText(field('doc-discount'), '2,50');
-      await tapVisible(tester, 'doc-deposit-switch');
-      await tester.enterText(field('doc-deposit'), '7');
       await tester.pump();
       expect(textOf(tester, 'total-subtotal'), formatMoney(2000, Currency.cdf));
       expect(textOf(tester, 'total-discount'), formatMoney(-250, Currency.cdf));
       expect(textOf(tester, 'total-total'), formatMoney(1750, Currency.cdf));
-      expect(textOf(tester, 'total-deposit'), formatMoney(-700, Currency.cdf));
-      expect(
-        textOf(tester, 'total-remaining'),
-        formatMoney(1050, Currency.cdf),
-      );
       await save(tester);
       final saved = (await stored()).single;
       expect(saved.discountCents, 250);
-      expect(saved.depositCents, 700);
       expect(saved.totalCents, 1750);
     });
 
-    testWidgets('remise ou acompte désactivés ne sont pas enregistrés', (
-      tester,
-    ) async {
+    testWidgets('une remise désactivée n\'est pas enregistrée', (tester) async {
       await open(tester);
       await fillValidInvoice(tester);
       await tester.enterText(field('doc-number'), '1/DR/2026');
@@ -711,20 +699,6 @@ void main() {
       );
       // la remise égale au sous-total est permise
       await tester.enterText(field('doc-discount'), '20');
-      await tester.pump();
-      expect(canSave(tester), isTrue);
-    });
-
-    testWidgets('acompte plus grand que le total', (tester) async {
-      await open(tester);
-      await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
-      await tapVisible(tester, 'doc-deposit-switch');
-      await tester.enterText(field('doc-deposit'), '20,01');
-      await tester.pump();
-      expect(canSave(tester), isFalse);
-      expect(find.textContaining("L'acompte dépasse le total"), findsWidgets);
-      await tester.enterText(field('doc-deposit'), '20');
       await tester.pump();
       expect(canSave(tester), isTrue);
     });
@@ -1140,6 +1114,7 @@ void main() {
         number: '145/DR/2026',
         clientName: 'Étoile ONG',
         lines: [line(100, 1000, 'Câble')],
+        dueMs: day(2026, 12, 31),
       );
       await seed(d);
       await open(tester, editing: d);
@@ -1149,6 +1124,7 @@ void main() {
       final saved = (await stored()).single;
       expect(saved.lines.single.qtyHundredths, 300);
       expect(saved.totalCents, 3000);
+      expect(saved.dueMs, d.dueMs, reason: 'l\'échéance est gardée');
       expect(saved.rev, 2);
       expect(saved.id, 'e1');
       expect(result, 'e1');

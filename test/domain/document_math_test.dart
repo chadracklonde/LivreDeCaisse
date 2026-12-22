@@ -20,7 +20,6 @@ Document doc({
   List<DocLine>? lines,
   List<QuoteSection>? sections,
   int discount = 0,
-  int deposit = 0,
   int? total,
   String clientName = 'Client',
   String? clientId = 'c1',
@@ -57,8 +56,8 @@ Document doc({
     subject: '',
     intro: '',
     validUntilMs: validUntilMs,
+    dueMs: null,
     discountCents: discount,
-    depositCents: deposit,
     showWords: true,
     footnote: '',
     sourceDocId: null,
@@ -94,13 +93,12 @@ void main() {
   });
 
   group('totaux', () {
-    test('facture : remise et acompte', () {
-      final d = doc(discount: 1000, deposit: 5000);
+    test('facture : remise', () {
+      final d = doc(discount: 1000);
       expect(subtotalCents(d), 18000);
       expect(computedTotalCents(d), 17000);
-      expect(remainingCents(d), 12000);
     });
-    test('devis : somme des rubriques, remise et acompte ignorés', () {
+    test('devis : somme des rubriques, remise ignorée', () {
       final q = doc(
         type: DocType.quote,
         lines: const [],
@@ -116,7 +114,6 @@ void main() {
       expect(q.sections[1].subtotalCents, 300);
       expect(subtotalCents(q), 2850);
       expect(computedTotalCents(q), 2850);
-      expect(remainingCents(q), 2850);
     });
   });
 
@@ -166,19 +163,11 @@ void main() {
       expect(validate(doc(discount: -1)), DocumentIssue.discountTooBig);
       expect(validate(doc(discount: 18000)), isNull);
     });
-    test('acompte plus grand que le total', () {
-      expect(validate(doc(deposit: 18001)), DocumentIssue.depositTooBig);
-      expect(validate(doc(deposit: 18000)), isNull);
-    });
-    test('un devis refuse remise et acompte', () {
+    test('un devis refuse une remise', () {
       final q = doc(type: DocType.quote);
       expect(
         validate(q.copyWith(discountCents: 100)),
         DocumentIssue.discountTooBig,
-      );
-      expect(
-        validate(q.copyWith(depositCents: 100)),
-        DocumentIssue.depositTooBig,
       );
     });
     test('total stocké différent du total calculé', () {
@@ -213,7 +202,7 @@ void main() {
     });
     test('statut incompatible avec le type', () {
       expect(
-        validate(doc(type: DocType.quote, status: DocStatus.paid)),
+        validate(doc(type: DocType.quote, status: DocStatus.pending)),
         DocumentIssue.badStatus,
       );
       expect(validate(doc(status: DocStatus.sent)), DocumentIssue.badStatus);

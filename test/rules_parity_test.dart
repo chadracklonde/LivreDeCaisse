@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/domain/audit_entry.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/categories.dart';
+import 'package:livre_de_caisse/domain/client.dart';
 import 'package:livre_de_caisse/domain/closure.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/document_math.dart';
@@ -220,8 +221,8 @@ void main() {
       subject: '',
       intro: '',
       validUntilMs: null,
+      dueMs: null,
       discountCents: 0,
-      depositCents: 0,
       showWords: true,
       footnote: '',
       sourceDocId: null,
@@ -287,6 +288,20 @@ void main() {
       _body('isClientShape'),
       contains('isText(d.name, 1, $maxClientNameLength)'),
     );
+    expect(
+      _body('isClientShape'),
+      contains('isText(d.phone, 0, $maxClientPhoneLength)'),
+    );
+    expect(_allowed('isClientShape', 'd.kind'), {
+      for (final k in ClientKind.values) k.name,
+    });
+    final clientKeys = const Client(id: 'c', name: 'N').toMap().keys.toSet();
+    for (final list in ['hasAll', 'hasOnly']) {
+      final keys = RegExp('d\\.keys\\(\\)\\.$list\\(\\[([^\\]]*)\\]\\)')
+          .firstMatch(_body('isClientShape'))!
+          .group(1)!;
+      expect(_strings(keys), clientKeys, reason: list);
+    }
     final article = _body('isArticleShape');
     expect(
       article,

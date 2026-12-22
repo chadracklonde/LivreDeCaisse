@@ -75,10 +75,6 @@ Future<Uint8List> buildInvoicePdf({
       (label: 'Remise', value: money(-doc.discountCents), bold: false),
     ],
     (label: 'Total', value: money(doc.totalCents), bold: true),
-    if (doc.depositCents > 0) ...[
-      (label: 'Acompte versé', value: money(-doc.depositCents), bold: false),
-      (label: 'Reste à payer', value: money(remainingCents(doc)), bold: true),
-    ],
   ];
   final notes = [
     if (doc.showWords)

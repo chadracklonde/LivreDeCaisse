@@ -157,12 +157,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  String stat(WidgetTester tester, String key) =>
-      (tester.widget<Text>(find.byKey(Key(key))).data!).replaceAll(
-        RegExp('[\u00a0\u202f]'),
-        ' ',
-      );
-
   group('liste', () {
     testWidgets('montre numéro, client, date, total et statut', (tester) async {
       await put(
@@ -276,20 +270,29 @@ void main() {
     });
 
     testWidgets('le filtre de statut et le filtre de mois', (tester) async {
-      await put(doc(id: 'a', number: '1/X', status: DocStatus.paid));
+      await put(
+        doc(
+          id: 'a',
+          type: DocType.proforma,
+          number: '1/X',
+          status: DocStatus.accepted,
+        ),
+      );
       await put(doc(id: 'b', number: '2/X'));
       await put(
         doc(
           id: 'c',
+          type: DocType.proforma,
           number: '3/X',
           dateMs: day(2026, 11, 3),
-          status: DocStatus.paid,
+          status: DocStatus.accepted,
         ),
       );
       await pump(tester);
       await tester.tap(find.byKey(const Key('filter-status')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Payée').last);
+      expect(find.text('Payée'), findsNothing);
+      await tester.tap(find.text('Accepté(e)').last);
       await tester.pumpAndSettle();
       expect(tile('a'), findsOneWidget);
       expect(tile('c'), findsOneWidget);
@@ -410,57 +413,14 @@ void main() {
     });
   });
 
-  group('cartes', () {
-    testWidgets('encaissé, à encaisser et chiffre du mois par devise', (
-      tester,
-    ) async {
-      // Tâche 2 : 180 encaissés, 70 à encaisser (100 moins 30 d'acompte).
-      await put(
-        doc(
-          id: 'a',
-          number: '1/X',
-          lines: [line(300, 6000)],
-          status: DocStatus.paid,
-        ),
-      );
-      await put(
-        doc(
-          id: 'b',
-          number: '2/X',
-          lines: [line(100, 10000)],
-          depositCents: 3000,
-        ),
-      );
-      await put(
-        doc(
-          id: 'c',
-          number: '3/X',
-          currency: Currency.cdf,
-          lines: [line(100, 500000)],
-          dateMs: day(2026, 11, 2),
-        ),
-      );
-      await put(
-        doc(
-          id: 'd',
-          number: '4/X',
-          lines: [line(100, 999900)],
-          status: DocStatus.cancelled,
-        ),
-      );
-      await pump(tester);
-      expect(stat(tester, 'stat-collected-USD'), '180,00 \$');
-      expect(stat(tester, 'stat-tocollect-USD'), '70,00 \$');
-      expect(stat(tester, 'stat-turnover-USD'), '280,00 \$');
-      expect(stat(tester, 'stat-tocollect-CDF'), '5 000 FC');
-      expect(stat(tester, 'stat-turnover-CDF'), '0 FC');
-    });
-
-    testWidgets('sans facture, aucune carte', (tester) async {
-      await put(doc(id: 'a', type: DocType.proforma, number: '1/X'));
-      await pump(tester);
-      expect(find.byKey(const Key('stat-collected-USD')), findsNothing);
-    });
+  testWidgets('aucun chiffre au-dessus de la liste', (tester) async {
+    await put(doc(id: 'a', number: '1/X'));
+    await pump(tester);
+    expect(tile('a'), findsOneWidget);
+    for (final stat in ['collected', 'tocollect', 'turnover']) {
+      expect(find.byKey(Key('stat-$stat-USD')), findsNothing);
+    }
+    expect(find.byKey(const Key('stats-partial')), findsNothing);
   });
 
   group('limite de 150 documents', () {
@@ -496,6 +456,10 @@ void main() {
         await scrollTo(tester, find.byKey(const Key('load-more')));
         expect(
           find.text('Les 150 documents les plus récents sont affichés.'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Les plus anciens ne figurent pas dans la recherche.'),
           findsOneWidget,
         );
         await tester.tap(find.byKey(const Key('load-more')));
@@ -560,14 +524,6 @@ void main() {
       await pump(tester);
       expect(find.byKey(const Key('limit-note')), findsNothing);
       expect(find.byKey(const Key('load-more')), findsNothing);
-    });
-
-    testWidgets('les cartes disent qu\'elles portent sur les documents lus', (
-      tester,
-    ) async {
-      await putMany(150);
-      await pump(tester);
-      expect(find.byKey(const Key('stats-partial')), findsOneWidget);
     });
   });
 
@@ -686,7 +642,6 @@ void main() {
           Stream.value(Loaded<List<Document>>([doc(id: 'a')], skipped: 2));
       await pump(tester);
       expect(find.byKey(const Key('documents-skipped')), findsOneWidget);
-      expect(find.byKey(const Key('stats-partial')), findsOneWidget);
     });
   });
 

@@ -87,7 +87,7 @@ const TYPES = Object.keys(BY_TYPE);
 const document = (uid, type = 'invoice', over = {}) => ({
   type, number: '145/DR-RTCMALI/2026', dateMs: TODAY, currency: 'USD',
   clientId: 'c1', clientName: 'Étoile ONG', title: '', subject: 'Diffusion',
-  intro: '', validUntilMs: null, discountCents: 0, depositCents: 0,
+  intro: '', validUntilMs: null, dueMs: null, discountCents: 0,
   showWords: true, footnote: '', sourceDocId: null, totalCents: 9500,
   createdByUid: uid, createdByName: 'Nom',
   createdAsInterim: MEMBERS[uid]?.role === 'caissierInterim',
@@ -159,7 +159,10 @@ after(async () => {
   if (testEnv) await testEnv.cleanup();
 });
 
-const CLIENT = { name: 'Étoile ONG', address: 'Kindu' };
+const CLIENT = {
+  name: 'Étoile ONG', address: 'Kindu', phone: '+243810000000',
+  kind: 'customer',
+};
 const ARTICLE = {
   designation: 'Spot', unit: 'mois', unitPriceCents: 9500, currency: 'USD',
 };
@@ -187,9 +190,6 @@ beforeEach(async () => {
         document('fin', type, { ...old, status: 'cancelled' }),
       );
     }
-    await db.doc(docPath('paid')).set(
-      document('fin', 'invoice', { ...old, status: 'paid' }),
-    );
     await db.doc(`${WS}/clients/c1`).set(CLIENT);
     await db.doc(`${WS}/articles/a1`).set(ARTICLE);
     await db.doc(`${WS}/numbering/invoice`).set(numbering('fin'));
@@ -219,7 +219,7 @@ describe('Documents : lecture', () => {
   for (const uid of [...WRITERS, ...READERS]) {
     it(`${uid} lit un document et la liste`, async () => {
       await assertSucceeds(as(uid).doc(docPath('invoice')).get());
-      assert.equal((await assertSucceeds(list(as(uid)))).size, 7);
+      assert.equal((await assertSucceeds(list(as(uid)))).size, 6);
       assert.equal((await assertSucceeds(lastOf(as(uid)))).size, 1);
     });
   }
@@ -270,9 +270,11 @@ describe('Documents : création', () => {
     'textes au plus court': ['invoice', {
       number: '1', clientName: 'c', subject: '', clientId: null,
     }],
-    'facture payée, avec remise et acompte': ['invoice', {
-      status: 'paid', discountCents: 500, totalCents: 9000, depositCents: 9000,
+    'facture avec remise': ['invoice', {
+      discountCents: 500, totalCents: 9000,
     }],
+    'échéance le jour même': ['invoice', { dueMs: TODAY }],
+    'échéance plus tard': ['invoice', { dueMs: TODAY + 30 * DAY }],
     'total nul, remise entière': ['proforma', {
       discountCents: 9500, totalCents: 0,
     }],
@@ -298,6 +300,7 @@ describe('Documents : création', () => {
     'id dans le document': ['invoice', { id: 'dNew' }],
     'type inconnu': ['invoice', { type: 'receipt' }],
     'type nul': ['invoice', { type: null }],
+    'facture marquée payée': ['invoice', { status: 'paid' }],
     'devis payé': ['quote', { status: 'paid' }],
     'devis en attente': ['quote', { status: 'pending' }],
     'pro forma payée': ['proforma', { status: 'paid' }],
@@ -324,9 +327,13 @@ describe('Documents : création', () => {
     'remise négative': ['invoice', { discountCents: -1 }],
     'remise au-dessus du plafond': ['invoice', { discountCents: MAX + 1 }],
     'remise sur un devis': ['quote', { discountCents: 1 }],
-    'acompte négatif': ['invoice', { depositCents: -1 }],
-    'acompte plus grand que le total': ['invoice', { depositCents: 9501 }],
-    'acompte sur un devis': ['quote', { depositCents: 1 }],
+    'ancien acompte': ['invoice', { depositCents: 0 }],
+    'échéance la veille': ['invoice', { dueMs: TODAY - DAY }],
+    'échéance sur une pro forma': ['proforma', { dueMs: TODAY }],
+    'échéance sur un devis': ['quote', { dueMs: TODAY }],
+    'échéance hors bornes': ['invoice', { dueMs: Y2100 }],
+    'échéance décimale': ['invoice', { dueMs: TODAY + 0.5 }],
+    'échéance en texte': ['invoice', { dueMs: '2026' }],
     'date nulle': ['invoice', { dateMs: null }],
     'date à zéro': ['invoice', { dateMs: 0 }],
     'date négative': ['invoice', { dateMs: -DAY }],
@@ -414,7 +421,7 @@ describe('Documents : modification', () => {
   for (const uid of NON_WRITERS) {
     it(`refusée pour ${uid}`, async () => {
       await assertFails(edit(uid));
-      await assertFails(edit(uid, { d: { status: 'paid' } }));
+      await assertFails(edit(uid, { d: { status: 'cancelled' } }));
     });
   }
 
@@ -424,7 +431,7 @@ describe('Documents : modification', () => {
         number: '146/DR-RTCMALI/2026', dateMs: TODAY + DAY, currency: 'CDF',
         clientId: null, clientName: 'Autre', lines: [line(), line()],
         title: 'T', intro: 'I', validUntilMs: TODAY + DAY, discountCents: 1000,
-        depositCents: 500, showWords: false, footnote: 'F', totalCents: 18000,
+        dueMs: TODAY + 2 * DAY, showWords: false, footnote: 'F', totalCents: 18000,
       },
     })));
 
@@ -435,10 +442,6 @@ describe('Documents : modification', () => {
   });
 
   it('statut : aller et retour, révision après révision', async () => {
-    await assertSucceeds(edit('fin', { d: { status: 'paid' } }));
-    await assertSucceeds(edit('dir', {
-      auditId: 'aNew2', d: { status: 'pending', rev: 3 },
-    }));
     await assertSucceeds(edit('fin', {
       id: 'quote', auditId: 'aNew3', d: { status: 'accepted' },
     }));
@@ -463,6 +466,7 @@ describe('Documents : modification', () => {
     'clé en trop': ['invoice', { approved: true }],
     'clé ôtée': ['invoice', { footnote: FieldValue.delete() }],
     'statut d\'un autre type': ['invoice', { status: 'accepted' }],
+    'facture marquée payée': ['invoice', { status: 'paid' }],
     'devis payé': ['quote', { status: 'paid' }],
     'lignes vidées': ['invoice', { lines: [] }],
     '101 lignes': ['invoice', { lines: times(101, line()) }],
@@ -471,7 +475,13 @@ describe('Documents : modification', () => {
     'client vidé': ['invoice', { clientName: '' }],
     'total négatif': ['invoice', { totalCents: -1 }],
     'total au-dessus du plafond': ['invoice', { totalCents: MAX + 1 }],
-    'acompte plus grand que le total': ['invoice', { depositCents: 9501 }],
+    'ancien acompte': ['invoice', { depositCents: 0 }],
+    'échéance la veille': ['invoice', { dueMs: TODAY - DAY }],
+    'date avancée après l\'échéance': ['invoice', {
+      dateMs: TODAY + DAY, dueMs: TODAY,
+    }],
+    'échéance sur une pro forma': ['proforma', { dueMs: TODAY }],
+    'échéance sur un devis': ['quote', { dueMs: TODAY }],
     'annulation avec l\'audit d\'une modification': ['invoice', { status: 'cancelled' }],
   };
   for (const [name, [id, d]] of Object.entries(REFUSED)) {
@@ -527,7 +537,7 @@ describe('Documents : transformation', () => {
 
 describe('Documents : annulation', () => {
   for (const uid of WRITERS) {
-    for (const id of [...TYPES, 'paid']) {
+    for (const id of TYPES) {
       it(`cas de base : ${uid} annule (${id}), le numéro reste`, async () => {
         await assertSucceeds(cancel(uid, { id }));
         const d = await read(docPath(id));
@@ -619,8 +629,12 @@ const PLACES = {
   clients: {
     old: 'c1', fresh: 'cNew', removable: true, data: () => CLIENT,
     accepted: {
-      'textes au plafond': { name: 'n'.repeat(120), address: 'a'.repeat(300) },
-      'textes au plus court': { name: 'n', address: '' },
+      'textes au plafond': {
+        name: 'n'.repeat(120), address: 'a'.repeat(300), phone: '1'.repeat(32),
+      },
+      'textes au plus court': { name: 'n', address: '', phone: '' },
+      'fournisseur': { kind: 'supplier' },
+      'client et fournisseur': { kind: 'both' },
     },
     refused: {
       'nom vide': { name: '' },
@@ -629,6 +643,11 @@ const PLACES = {
       'nom en liste': { name: ['x'] },
       'adresse trop longue': { address: 'a'.repeat(301) },
       'adresse nulle': { address: null },
+      'téléphone de 33 caractères': { phone: '1'.repeat(33) },
+      'téléphone nul': { phone: null },
+      'téléphone entier': { phone: 243 },
+      'sorte inconnue': { kind: 'x' },
+      'sorte nulle': { kind: null },
     },
   },
   articles: {
@@ -773,14 +792,15 @@ it('réglages : le seul document est « main »', async () => {
 });
 
 // Lots exacts de DocumentRepository, dans l'ordre : devis créé, modifié,
-// transformé en facture, facture payée, recopiée, copie annulée. Le même
+// transformé en facture ; second devis créé, accepté ; facture recopiée,
+// copie annulée. Le même
 // fichier est comparé à ce que le code Dart écrit
 // (test/data/document_repository_test.dart).
 it('les lots du dépôt Dart passent, chacun en entier', async () => {
   const batches = JSON.parse(
     readFileSync(path.join(__dirname, 'document_batches.json'), 'utf8'),
   );
-  assert.deepEqual(batches.map((writes) => writes.length), [2, 2, 4, 2, 2, 2]);
+  assert.deepEqual(batches.map((writes) => writes.length), [2, 2, 4, 2, 2, 2, 2]);
   const send = (writes) => {
     const db = as('fin');
     const batch = db.batch();
@@ -800,6 +820,7 @@ it('les lots du dépôt Dart passent, chacun en entier', async () => {
   const status = async (id) =>
     (await as('fin').doc(docPath(id)).get()).data().status;
   assert.equal(await status('documents1'), 'accepted');
-  assert.equal(await status('documents2'), 'paid');
-  assert.equal(await status('documents3'), 'cancelled');
+  assert.equal(await status('documents2'), 'pending');
+  assert.equal(await status('documents3'), 'accepted');
+  assert.equal(await status('documents4'), 'cancelled');
 });

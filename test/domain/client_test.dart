@@ -6,33 +6,64 @@ import 'package:livre_de_caisse/domain/money.dart';
 
 void main() {
   group('Client', () {
-    test('toMap n\'a que name et address', () {
-      const c = Client(id: 'c1', name: 'Étoile ONG', address: '');
-      expect(c.toMap(), {'name': 'Étoile ONG', 'address': ''});
+    const full = {
+      'name': 'Étoile',
+      'address': 'Kindu',
+      'phone': '+243 810 000 000',
+      'kind': 'both',
+    };
+
+    test('toMap a exactement name, address, phone et kind', () {
+      const c = Client(id: 'c1', name: 'Étoile ONG');
+      expect(c.toMap(), {
+        'name': 'Étoile ONG',
+        'address': '',
+        'phone': '',
+        'kind': 'customer',
+      });
     });
 
-    test('fromMap relit un client', () {
-      final c = Client.fromMap('c1', {'name': 'Étoile', 'address': 'Kindu'});
-      expect(c.id, 'c1');
-      expect(c.name, 'Étoile');
-      expect(c.address, 'Kindu');
+    test('fromMap relit un tiers, aller-retour exact', () {
+      final c = Client.fromMap('c1', full);
+      expect((c.id, c.name, c.address), ('c1', 'Étoile', 'Kindu'));
+      expect((c.phone, c.kind), ('+243 810 000 000', ClientKind.both));
+      expect(c.toMap(), full);
+    });
+
+    test('libellés des sortes de tiers', () {
+      expect(
+        [for (final k in ClientKind.values) (k.name, k.labelFr)],
+        [
+          ('customer', 'Client'),
+          ('supplier', 'Fournisseur'),
+          ('both', 'Client et fournisseur'),
+        ],
+      );
     });
 
     test('fromMap est strict', () {
-      expect(() => Client.fromMap('c', {'address': ''}), throwsArgumentError);
+      for (final key in full.keys) {
+        expect(
+          () => Client.fromMap('c', {...full}..remove(key)),
+          throwsArgumentError,
+          reason: '$key absente',
+        );
+        expect(
+          () => Client.fromMap('c', {...full, key: null}),
+          throwsArgumentError,
+          reason: '$key nulle',
+        );
+        expect(
+          () => Client.fromMap('c', {...full, key: 3}),
+          throwsArgumentError,
+          reason: '$key entière',
+        );
+      }
       expect(
-        () => Client.fromMap('c', {'name': 'A', 'address': null}),
+        () => Client.fromMap('c', {...full, 'kind': 'x'}),
         throwsArgumentError,
       );
-      expect(() => Client.fromMap('c', {'name': 'A'}), throwsArgumentError);
-      expect(
-        () => Client.fromMap('c', {'name': 'A', 'address': '', 'x': 1}),
-        throwsArgumentError,
-      );
-      expect(
-        () => Client.fromMap('c', {'name': 3, 'address': ''}),
-        throwsArgumentError,
-      );
+      expect(() => Client.fromMap('c', {...full, 'x': 1}), throwsArgumentError);
     });
   });
 

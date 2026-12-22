@@ -45,8 +45,8 @@
         "subject": "",
         "intro": "",
         "validUntilMs": 1799971200000,
+        "dueMs": null,
         "discountCents": 0,
-        "depositCents": 0,
         "showWords": true,
         "footnote": "",
         "sourceDocId": null,
@@ -141,8 +141,8 @@
         "subject": "Studio",
         "intro": "",
         "validUntilMs": null,
+        "dueMs": null,
         "discountCents": 0,
-        "depositCents": 0,
         "showWords": true,
         "footnote": "",
         "sourceDocId": "documents1",
@@ -200,13 +200,64 @@
   ],
   [
     {
-      "op": "update",
-      "path": "workspaces/wsA/documents/documents2",
+      "op": "set",
+      "path": "workspaces/wsA/documents/documents3",
       "data": {
-        "status": "paid",
-        "updatedAt": 1797940800000,
+        "type": "quote",
+        "number": "3/Q/2026",
+        "dateMs": 1797292800000,
+        "currency": "USD",
+        "clientId": "client1",
+        "clientName": "Étoile ONG",
+        "lines": [],
+        "sections": [
+          {
+            "name": "Studio",
+            "items": [
+              {
+                "qtyHundredths": 100,
+                "unit": "",
+                "designation": "Micro",
+                "unitPriceCents": 5000
+              },
+              {
+                "qtyHundredths": 200,
+                "unit": "",
+                "designation": "Câble",
+                "unitPriceCents": 1000
+              }
+            ]
+          },
+          {
+            "name": "Antenne",
+            "items": [
+              {
+                "qtyHundredths": 100,
+                "unit": "",
+                "designation": "Mât",
+                "unitPriceCents": 300
+              }
+            ]
+          }
+        ],
+        "title": "",
+        "subject": "",
+        "intro": "",
+        "validUntilMs": null,
+        "dueMs": null,
+        "discountCents": 0,
+        "showWords": true,
+        "footnote": "",
+        "sourceDocId": null,
+        "status": "sent",
+        "totalCents": 7300,
+        "createdByUid": "fin",
+        "createdByName": "Nom",
+        "createdAsInterim": false,
+        "createdAt": 1797940800000,
+        "updatedAt": null,
         "lastAuditId": "audit5",
-        "rev": 2
+        "rev": 1
       }
     },
     {
@@ -218,17 +269,44 @@
         "name": "Nom",
         "role": "chargeFinances",
         "asInterim": false,
+        "action": "documentCreated",
+        "bookId": null,
+        "targetId": "documents3",
+        "detail": "Devis n° 3/Q/2026 — Étoile ONG — 73,00 $"
+      }
+    }
+  ],
+  [
+    {
+      "op": "update",
+      "path": "workspaces/wsA/documents/documents3",
+      "data": {
+        "status": "accepted",
+        "updatedAt": 1797940800000,
+        "lastAuditId": "audit6",
+        "rev": 2
+      }
+    },
+    {
+      "op": "set",
+      "path": "workspaces/wsA/audit/audit6",
+      "data": {
+        "at": "@serverTimestamp",
+        "uid": "fin",
+        "name": "Nom",
+        "role": "chargeFinances",
+        "asInterim": false,
         "action": "documentEdited",
         "bookId": null,
-        "targetId": "documents2",
-        "detail": "Statut : Payée"
+        "targetId": "documents3",
+        "detail": "Statut : Accepté"
       }
     }
   ],
   [
     {
       "op": "set",
-      "path": "workspaces/wsA/documents/documents3",
+      "path": "workspaces/wsA/documents/documents4",
       "data": {
         "type": "invoice",
         "number": "1/DR/2027",
@@ -261,8 +339,8 @@
         "subject": "Studio",
         "intro": "",
         "validUntilMs": null,
+        "dueMs": null,
         "discountCents": 0,
-        "depositCents": 0,
         "showWords": true,
         "footnote": "",
         "sourceDocId": null,
@@ -273,35 +351,8 @@
         "createdAsInterim": false,
         "createdAt": 1797940800000,
         "updatedAt": null,
-        "lastAuditId": "audit6",
-        "rev": 1
-      }
-    },
-    {
-      "op": "set",
-      "path": "workspaces/wsA/audit/audit6",
-      "data": {
-        "at": "@serverTimestamp",
-        "uid": "fin",
-        "name": "Nom",
-        "role": "chargeFinances",
-        "asInterim": false,
-        "action": "documentCreated",
-        "bookId": null,
-        "targetId": "documents3",
-        "detail": "Facture n° 1/DR/2027 — Étoile ONG — 73,00 $"
-      }
-    }
-  ],
-  [
-    {
-      "op": "update",
-      "path": "workspaces/wsA/documents/documents3",
-      "data": {
-        "status": "cancelled",
-        "updatedAt": 1797940800000,
         "lastAuditId": "audit7",
-        "rev": 2
+        "rev": 1
       }
     },
     {
@@ -313,9 +364,36 @@
         "name": "Nom",
         "role": "chargeFinances",
         "asInterim": false,
+        "action": "documentCreated",
+        "bookId": null,
+        "targetId": "documents4",
+        "detail": "Facture n° 1/DR/2027 — Étoile ONG — 73,00 $"
+      }
+    }
+  ],
+  [
+    {
+      "op": "update",
+      "path": "workspaces/wsA/documents/documents4",
+      "data": {
+        "status": "cancelled",
+        "updatedAt": 1797940800000,
+        "lastAuditId": "audit8",
+        "rev": 2
+      }
+    },
+    {
+      "op": "set",
+      "path": "workspaces/wsA/audit/audit8",
+      "data": {
+        "at": "@serverTimestamp",
+        "uid": "fin",
+        "name": "Nom",
+        "role": "chargeFinances",
+        "asInterim": false,
         "action": "documentCancelled",
         "bookId": null,
-        "targetId": "documents3",
+        "targetId": "documents4",
         "detail": "Facture n° 1/DR/2027 — Étoile ONG — 73,00 $"
       }
     }
