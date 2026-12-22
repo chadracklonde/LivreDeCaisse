@@ -48,6 +48,8 @@ void main() {
       'operationEdited',
       'operationDeleted',
       'transferCancelled',
+      'closureValidated',
+      'closureDeleted',
     ]);
   });
 

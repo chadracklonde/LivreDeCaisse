@@ -366,6 +366,36 @@ const cancelTransfer = (uid, role) => (db) =>
       ...directorAudit('transferCancelled', 'tSent'), uid, role,
     });
 
+/** Clôture d'un livre : `cSub` attend sa validation. */
+const closure = (uid) => ({
+  expectedUsdCents: 1000, expectedCdfCents: 0, countedUsdCents: 900,
+  countedCdfCents: 0, billsUsd: { 5: 1, 1: 4 }, billsCdf: {}, note: '',
+  status: 'submitted', submittedByUid: uid, submittedByName: 'Nom',
+  submittedAsInterim: false, submittedAtMs: 1700000000000,
+  validatedByUid: null, validatedByName: null, validatedAtMs: null,
+  validatedBalanceUsdCents: null, validatedBalanceCdfCents: null,
+  lastAuditId: null, rev: 1,
+});
+
+const submitClosure = (uid) => (db) =>
+  db.batch().set(db.doc(`${BOOK}/closures/cNew`), closure(uid));
+
+const closureStep = (action, change) => (uid, role) => (db) =>
+  db
+    .batch()
+    .update(db.doc(`${BOOK}/closures/cSub`), {
+      ...change(uid), lastAuditId: 'aNew', rev: 2,
+    })
+    .set(db.doc(AUDIT), { ...directorAudit(action, 'cSub'), uid, role });
+const validateClosure = closureStep('closureValidated', (uid) => ({
+  status: 'validated', validatedByUid: uid, validatedByName: 'Nom',
+  validatedAtMs: 1700000000002, validatedBalanceUsdCents: 1000,
+  validatedBalanceCdfCents: 0,
+}));
+const deleteClosure = closureStep('closureDeleted', () => ({
+  status: 'deleted',
+}));
+
 /**
  * Mise à jour d'un livre : la règle s'arrête à la première branche vraie, donc
  * seule `evaluated` est comptée. `allow` recopie la ligne réelle : si elle
@@ -411,6 +441,13 @@ const CANCEL_WRITES = [
   ),
   { match: 'operations', operation: 'create' },
   BALANCE_MOVE,
+  { match: 'audit', operation: 'create' },
+];
+
+const SUBMIT_CLOSURE_WRITES = [{ match: 'closures', operation: 'create' }];
+// Les deux branches de la ligne sont comptées ensemble.
+const CLOSURE_STEP_WRITES = [
+  { match: 'closures', operation: 'update' },
   { match: 'audit', operation: 'create' },
 ];
 
@@ -533,6 +570,42 @@ const BATCHES = [
     batch: cancelTransfer('dir', 'directeur'),
     writes: CANCEL_WRITES,
   },
+  {
+    name: 'le Caissier soumet une clôture',
+    uid: 'cai',
+    batch: submitClosure('cai'),
+    writes: SUBMIT_CLOSURE_WRITES,
+  },
+  {
+    name: 'le Directeur soumet une clôture',
+    uid: 'dir',
+    batch: submitClosure('dir'),
+    writes: SUBMIT_CLOSURE_WRITES,
+  },
+  {
+    name: 'le Chargé valide une clôture, avec audit',
+    uid: 'fin',
+    batch: validateClosure('fin', 'chargeFinances'),
+    writes: CLOSURE_STEP_WRITES,
+  },
+  {
+    name: 'le Directeur valide une clôture, avec audit',
+    uid: 'dir',
+    batch: validateClosure('dir', 'directeur'),
+    writes: CLOSURE_STEP_WRITES,
+  },
+  {
+    name: 'le Chargé supprime une clôture, avec audit',
+    uid: 'fin',
+    batch: deleteClosure('fin', 'chargeFinances'),
+    writes: CLOSURE_STEP_WRITES,
+  },
+  {
+    name: 'le Directeur supprime une clôture, avec audit',
+    uid: 'dir',
+    batch: deleteClosure('dir', 'directeur'),
+    writes: CLOSURE_STEP_WRITES,
+  },
 ];
 
 // --- Tests ------------------------------------------------------------------
@@ -594,6 +667,7 @@ for (const [title, rules] of Object.entries(RULESETS)) {
           });
         }
         await db.doc(`${WS}/transfers/tSent`).set(transfer('cai'));
+        await db.doc(`${BOOK}/closures/cSub`).set(closure('cai'));
         await db.doc(`${BOOK}/operations/op1`).set(operation('cai'));
         await db.doc(`${BOOK}/operations/opEx`).set(exchange('cai'));
         await db.doc(`${BOOK}/attachments/op1`).set(photo());

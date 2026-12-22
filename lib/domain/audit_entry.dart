@@ -12,6 +12,8 @@ enum AuditAction {
   operationEdited,
   operationDeleted,
   transferCancelled,
+  closureValidated,
+  closureDeleted,
 }
 
 /// Lit un horodatage serveur : `Timestamp`, millisecondes entières, ou `null`

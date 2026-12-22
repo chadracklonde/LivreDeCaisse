@@ -24,6 +24,8 @@ String auditActionSentence(AuditAction action) => switch (action) {
   AuditAction.operationEdited => 'a modifié une opération',
   AuditAction.operationDeleted => 'a supprimé une opération',
   AuditAction.transferCancelled => 'a annulé un transfert',
+  AuditAction.closureValidated => 'a validé une clôture de caisse',
+  AuditAction.closureDeleted => 'a supprimé une clôture de caisse',
 };
 
 /// Journal d'audit : du plus récent au plus ancien, 100 entrées à la fois.

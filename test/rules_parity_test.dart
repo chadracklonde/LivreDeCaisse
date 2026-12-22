@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/domain/audit_entry.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/categories.dart';
+import 'package:livre_de_caisse/domain/closure.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
@@ -54,8 +55,8 @@ void main() {
     });
   });
 
-  test('les 7 actions d\'audit sont celles des règles', () {
-    expect(AuditAction.values, hasLength(7));
+  test('les 9 actions d\'audit sont celles des règles', () {
+    expect(AuditAction.values, hasLength(9));
     expect(_allowed('isAuditCreate', 'd.action'), {
       for (final a in AuditAction.values) a.name,
     });
@@ -153,6 +154,52 @@ void main() {
     expect(
       close,
       contains('${prefix(transfer.cancelTitle, 'Studio')}toBookName'),
+    );
+  });
+
+  test('Closure : clés, coupures, états et plafonds des règles', () {
+    const closure = Closure(
+      id: 'c',
+      bookId: 'b',
+      expectedUsdCents: 0,
+      expectedCdfCents: 0,
+      countedUsdCents: 0,
+      countedCdfCents: 0,
+      billsUsd: {},
+      billsCdf: {},
+      note: '',
+      status: ClosureStatus.submitted,
+      submittedByUid: 'uid',
+      submittedByName: 'Nom',
+      submittedAsInterim: false,
+      submittedAtMs: 1,
+      rev: 1,
+    );
+    expect(closure.toMap().keys.toSet(), _strings(_body('closureKeys')));
+    for (final (currency, function) in [
+      (Currency.usd, 'isUsdBills'),
+      (Currency.cdf, 'isCdfBills'),
+    ]) {
+      final body = _body(function);
+      expect(_strings(body), {for (final d in denominations(currency)) '$d'});
+      for (final d in denominations(currency)) {
+        expect(body, contains("${d * 100} * m.get('$d', 0)"));
+        expect(body, contains("isBillCount(m.get('$d', 0))"));
+      }
+    }
+    for (final (status, function) in [
+      (ClosureStatus.submitted, 'isClosureCreate'),
+      (ClosureStatus.validated, 'isClosureValidate'),
+      (ClosureStatus.deleted, 'isClosureDelete'),
+    ]) {
+      expect(_body(function), contains("d.status == '${status.name}'"));
+    }
+    expect(ClosureStatus.values, hasLength(3));
+    expect(_body('isCounted'), contains('v <= $maxAmountCents;'));
+    expect(_body('isBillCount'), contains('v <= $maxBillCount;'));
+    expect(
+      _body('isClosureCreate'),
+      contains('d.note.size() <= $maxClosureNoteLength\n'),
     );
   });
 
