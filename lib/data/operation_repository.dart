@@ -159,7 +159,7 @@ class OperationRepository {
       'lastOpId': ref.id,
     });
     if (photo != null) _addPhoto(batch, ws, bookId, ref.id, photo);
-    await _pending.track(_commitCreation(batch, op, bookName));
+    await _pending.track(_commitCreation(batch, ws, op, bookName));
     return ref.id;
   }
 
@@ -170,42 +170,70 @@ class OperationRepository {
   /// réponse du serveur. Hors ligne, l'envoi reste en suspens, donc en file.
   Future<void> _commitCreation(
     WriteBatch batch,
+    String ws,
     Operation op,
     String bookName,
   ) async {
     final outbox = _outbox;
-    if (outbox == null) return batch.commit();
-    await outbox.add(
-      OutboxEntry(
-        opId: op.id,
-        bookId: op.bookId,
-        bookName: bookName,
-        label: operationLabel(op.kind, op.title, op.amountCents, op.currency),
-        dateLabel: formatDay(op.date),
-        firedAtMs: op.createdAt.millisecondsSinceEpoch,
-        byUid: op.createdByUid,
-      ),
-    );
+    if (outbox != null) {
+      await outbox.add(
+        OutboxEntry(
+          opId: op.id,
+          bookId: op.bookId,
+          bookName: bookName,
+          label: operationLabel(op.kind, op.title, op.amountCents, op.currency),
+          dateLabel: formatDay(op.date),
+          firedAtMs: op.createdAt.millisecondsSinceEpoch,
+          byUid: op.createdByUid,
+        ),
+      );
+    }
     try {
       await batch.commit();
     } catch (e) {
-      // Sans réponse claire, la saisie reste en file : elle sera vérifiée
-      // auprès du serveur à la prochaine ouverture.
-      if (e is! FirebaseException || !_undecided.contains(e.code)) {
-        await outbox.refuse(op.id);
+      switch (await _isOnServer(ws, op, e)) {
+        case true:
+          break;
+        case false:
+          await outbox?.refuse(op.id);
+          rethrow;
+        case null:
+          // Sans réponse claire, la saisie reste en file : elle sera vérifiée
+          // au prochain retour du réseau ou à la prochaine ouverture.
+          outbox?.release(op.id);
+          rethrow;
       }
-      rethrow;
     }
-    await outbox.acknowledge(op.id);
+    await outbox?.acknowledge(op.id);
+  }
+
+  /// Après l'échec [error] d'une création : le serveur a-t-il l'opération ?
+  /// `null` si on ne peut pas le savoir.
+  ///
+  /// « permission-denied » ne prouve rien seul : si la confirmation s'est
+  /// perdue, le lot est renvoyé et refusé parce que l'opération existe déjà.
+  Future<bool?> _isOnServer(String ws, Operation op, Object error) async {
+    if (error is! FirebaseException) return false;
+    if (_undecided.contains(error.code)) return null;
+    if (error.code != 'permission-denied') return false;
+    try {
+      return await existsOnServer(ws, op.bookId, op.id);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Vrai si le serveur a l'opération, jamais d'après le cache. Lève une
-  /// erreur s'il ne répond pas ou refuse la lecture.
+  /// erreur s'il ne répond pas, refuse la lecture, ou si le document porte
+  /// encore une écriture de cet appareil (il ne prouve alors rien).
   Future<bool> existsOnServer(String ws, String bookId, String opId) async {
     final snap = await _operations(
       ws,
       bookId,
     ).doc(opId).get(const GetOptions(source: Source.server));
+    if (snap.metadata.hasPendingWrites) {
+      throw StateError('Opération pas encore confirmée : $opId');
+    }
     return snap.exists;
   }
 

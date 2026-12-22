@@ -22,10 +22,18 @@ import 'package:livre_de_caisse/ui/app_root.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/refused_entries_page.dart';
 
+import '../helpers/checked_operations.dart';
 import '../helpers/fake_auth_service.dart';
 import '../helpers/gated_firestore.dart';
 
 const _dir = AuthUser(uid: 'dir', email: 'directeur@radio.cd');
+const _bob = AuthUser(uid: 'cai', email: 'caissier@radio.cd');
+const _cashier = Member(
+  uid: 'cai',
+  displayName: 'Bob',
+  email: 'caissier@radio.cd',
+  role: Role.caissier,
+);
 const _director = Member(
   uid: 'dir',
   displayName: 'Awa',
@@ -34,6 +42,12 @@ const _director = Member(
 );
 const _one = "1 saisie n'a pas été acceptée";
 const _two = "2 saisies n'ont pas été acceptées";
+const _toVerify =
+    "À vérifier : vous n'avez plus accès à ce livre. Demandez au Directeur si "
+    'cette saisie y figure.';
+const _redo =
+    "Cette saisie n'est pas dans le livre. Notez-la ou refaites-la avant de "
+    'la fermer.';
 const _empty = 'Aucune saisie refusée';
 
 class _FakeWipe implements LocalWipe {
@@ -69,13 +83,17 @@ void main() {
   Future<Outbox> restarted({
     List<OutboxEntry> pending = const [],
     List<OutboxEntry> refused = const [],
+    List<OutboxEntry> toVerify = const [],
   }) async {
     final old = Outbox(prefs);
-    for (final e in [...pending, ...refused]) {
+    for (final e in [...pending, ...refused, ...toVerify]) {
       await old.add(e);
     }
     for (final e in refused) {
       await old.refuse(e.opId);
+    }
+    for (final e in toVerify) {
+      await old.refuse(e.opId, toVerify: true);
     }
     return Outbox(prefs);
   }
@@ -143,6 +161,7 @@ void main() {
 
     testWidgets('360×640, texte ×1,5 : rien ne déborde', (tester) async {
       final box = await restarted(
+        toVerify: [_entry('flag', at: 5, bookName: 'Projets ' * 12)],
         refused: [
           for (var i = 1; i <= 4; i++)
             _entry(
@@ -162,7 +181,31 @@ void main() {
       expect(tester.getSize(close).height, greaterThanOrEqualTo(48));
       await tester.tap(close);
       await tester.pumpAndSettle();
-      expect(box.refused, hasLength(3));
+      expect(box.refused, hasLength(4));
+      final flagged = find.byKey(const Key('refused-close-flag'));
+      await tester.scrollUntilVisible(flagged, 200);
+      await tester.pumpAndSettle();
+      expect(find.text(_toVerify), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('à vérifier : ne dit pas refusée ni « refaites-la »', (
+      tester,
+    ) async {
+      final box = await restarted(
+        refused: [_entry('a')],
+        toVerify: [_entry('b', at: 2)],
+      );
+      await pumpPage(tester, box);
+      expect(find.text('Saisies refusées'), findsOneWidget);
+      expect(find.text(_redo), findsOneWidget);
+      expect(find.text(_toVerify), findsOneWidget);
+      await tester.tap(find.byKey(const Key('refused-close-a')));
+      await tester.pumpAndSettle();
+      expect(find.text('Saisies refusées'), findsNothing);
+      expect(find.text('Saisies à vérifier'), findsOneWidget);
+      expect(find.text(_redo), findsNothing);
+      expect(find.text(_toVerify), findsOneWidget);
     });
   });
 
@@ -190,8 +233,22 @@ void main() {
       LinkState link = LinkState.online,
       Size size = const Size(1000, 900),
       double textScale = 1,
+      Future<bool> Function(String, String)? check,
     }) async {
-      cash = CashServices.fromFirestore(db, outbox: box);
+      final real = CashServices.fromFirestore(db);
+      cash = CashServices(
+        books: real.books,
+        operations: CheckedOperations(
+          db,
+          real.audit,
+          pending: real.pendingWrites,
+          outbox: box,
+        )..check = check,
+        rates: real.rates,
+        audit: real.audit,
+        pendingWrites: real.pendingWrites,
+        outbox: box,
+      );
       setView(tester, size, textScale);
       await tester.pumpWidget(
         LivreDeCaisseApp(
@@ -338,9 +395,21 @@ void main() {
       expect(find.text(_one), findsOneWidget);
     });
 
-    testWidgets('déconnexion : gardées ; révocation : effacées', (
-      tester,
-    ) async {
+    /// Ferme puis rouvre l'application avec le compte [user].
+    Future<Outbox> reopen(WidgetTester tester, AuthUser user) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      auth.signedInUser = user;
+      final box = Outbox(prefs);
+      await pumpApp(tester, box);
+      return box;
+    }
+
+    Future<void> setStatus(WidgetTester tester, String uid, String s) async {
+      await db.doc('workspaces/$ws/members/$uid').update({'status': s});
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('déconnexion et révocation : gardées', (tester) async {
       final box = await restarted(refused: [_entry('a')]);
       await pumpApp(tester, box);
       await tester.tap(find.text('Se déconnecter'));
@@ -348,13 +417,88 @@ void main() {
       expect(find.byType(HomeShell), findsNothing);
       expect(Outbox(prefs).refused, hasLength(1));
 
-      await tester.pumpWidget(const SizedBox.shrink());
-      auth.signedInUser = _dir;
-      await pumpApp(tester, box);
-      await db.doc('workspaces/$ws/members/dir').update({'status': 'revoked'});
-      await tester.pumpAndSettle();
+      await reopen(tester, _dir);
+      await setStatus(tester, 'dir', 'revoked');
       expect(find.byType(HomeShell), findsNothing);
-      expect(Outbox(prefs).refused, isEmpty);
+      expect(Outbox(prefs).refused, hasLength(1));
+    });
+
+    testWidgets("deux personnes : la révocation de l'une n'efface rien", (
+      tester,
+    ) async {
+      await db.doc('workspaces/$ws/members/cai').set(_cashier.toMap());
+      // Awa a une saisie sans réponse, Bob un refus et une saisie en attente.
+      final box = await restarted(
+        pending: [
+          _entry('awa'),
+          _entry('bob', at: 2, by: 'cai'),
+        ],
+        refused: [_entry('lu', at: 3, by: 'cai')],
+      );
+      // Bob ne voit que les siennes ; hors ligne, rien n'est jugé.
+      auth.signedInUser = _bob;
+      await pumpApp(tester, box, link: LinkState.offline);
+      expect(find.text(_one), findsOneWidget);
+      await tester.tap(find.text(_one));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('« lu »'), findsOneWidget);
+      expect(find.textContaining('« awa »'), findsNothing);
+
+      await setStatus(tester, 'cai', 'revoked');
+      expect(find.byType(HomeShell), findsNothing);
+      final kept = Outbox(prefs);
+      expect([for (final e in kept.pending) e.opId], ['awa', 'bob']);
+      expect([for (final e in kept.refused) e.opId], ['lu']);
+
+      // Awa retrouve la sienne, et elle seule.
+      final awas = await reopen(tester, _dir);
+      expect(find.text(_one), findsOneWidget);
+      expect([for (final e in awas.refused) e.opId], ['awa', 'lu']);
+      expect([for (final e in awas.pending) e.opId], ['bob']);
+
+      // L'accès de Bob revient : ses deux saisies aussi.
+      await setStatus(tester, 'cai', 'active');
+      await reopen(tester, _bob);
+      expect(find.text(_two), findsOneWidget);
+    });
+
+    testWidgets('accès au livre retiré : « à vérifier », pas « refusée »', (
+      tester,
+    ) async {
+      final box = await restarted(pending: [_entry('a')]);
+      await pumpApp(
+        tester,
+        box,
+        check: (_, _) async =>
+            throw FirebaseException(plugin: 'f', code: 'permission-denied'),
+      );
+      expect(find.text('1 saisie à vérifier'), findsOneWidget);
+      expect(find.textContaining('accepté'), findsNothing);
+      await tester.tap(find.text('1 saisie à vérifier'));
+      await tester.pumpAndSettle();
+      expect(find.text(_toVerify), findsOneWidget);
+    });
+
+    testWidgets('bandeau : plusieurs à vérifier, puis liste mêlée', (
+      tester,
+    ) async {
+      final box = await restarted(
+        pending: [_entry('c', at: 3)],
+        toVerify: [_entry('a'), _entry('b', at: 2)],
+      );
+      await pumpApp(
+        tester,
+        box,
+        link: LinkState.offline,
+        size: const Size(360, 640),
+        textScale: 1.5,
+      );
+      expect(find.text('2 saisies à vérifier'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await box.refuse('c');
+      await tester.pumpAndSettle();
+      expect(find.text("3 saisies n'ont pas été acceptées"), findsOneWidget);
+      expect(find.textContaining('à vérifier'), findsNothing);
     });
 
     testWidgets('360×640, texte ×1,5 : le bandeau ne déborde pas', (

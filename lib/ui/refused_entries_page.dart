@@ -4,6 +4,17 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/outbox.dart';
 
+const _msgRefused =
+    "Cette saisie n'est pas dans le livre. Notez-la ou refaites-la avant de "
+    'la fermer.';
+const _msgToVerify =
+    "À vérifier : vous n'avez plus accès à ce livre. Demandez au Directeur si "
+    'cette saisie y figure.';
+
+/// Vrai si aucune saisie de la liste n'est refusée à coup sûr.
+bool _onlyToVerify(List<OutboxEntry> entries) =>
+    entries.isNotEmpty && entries.every((e) => e.toVerify);
+
 /// Refus de [outbox] pour la personne [uid] : liste actuelle, puis suivie.
 class _RefusedBuilder extends StatefulWidget {
   const _RefusedBuilder({
@@ -35,7 +46,8 @@ class _RefusedBuilderState extends State<_RefusedBuilder> {
 }
 
 /// Bandeau « N saisies n'ont pas été acceptées », tant qu'il en reste une à
-/// fermer. Un appui ouvre la liste.
+/// fermer ; « N saisies à vérifier » si aucune n'est refusée à coup sûr. Un
+/// appui ouvre la liste.
 class RefusedEntriesBanner extends StatelessWidget {
   const RefusedEntriesBanner({
     required this.outbox,
@@ -76,12 +88,12 @@ class RefusedEntriesBanner extends StatelessWidget {
                     Icon(Icons.error_outline, color: colors.onErrorContainer),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Text(
-                        n == 1
-                            ? "1 saisie n'a pas été acceptée"
-                            : "$n saisies n'ont pas été acceptées",
-                        style: TextStyle(color: colors.onErrorContainer),
-                      ),
+                      child: Text(switch ((_onlyToVerify(entries), n)) {
+                        (true, 1) => '1 saisie à vérifier',
+                        (true, _) => '$n saisies à vérifier',
+                        (false, 1) => "1 saisie n'a pas été acceptée",
+                        (false, _) => "$n saisies n'ont pas été acceptées",
+                      }, style: TextStyle(color: colors.onErrorContainer)),
                     ),
                     Icon(Icons.chevron_right, color: colors.onErrorContainer),
                   ],
@@ -95,7 +107,7 @@ class RefusedEntriesBanner extends StatelessWidget {
   );
 }
 
-/// Saisies refusées par le serveur : chacune reste jusqu'à « Fermer ».
+/// Saisies refusées par le serveur, ou à vérifier : chacune reste jusqu'à « Fermer ».
 class RefusedEntriesPage extends StatelessWidget {
   const RefusedEntriesPage({
     required this.outbox,
@@ -109,36 +121,30 @@ class RefusedEntriesPage extends StatelessWidget {
   final String uid;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Saisies refusées')),
-    body: SafeArea(
-      child: _RefusedBuilder(
-        outbox: outbox,
-        uid: uid,
-        builder: (context, entries) {
-          if (entries.isEmpty) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'Aucune saisie refusée',
-                  textAlign: TextAlign.center,
+  Widget build(BuildContext context) => _RefusedBuilder(
+    outbox: outbox,
+    uid: uid,
+    builder: (context, entries) => Scaffold(
+      appBar: AppBar(
+        title: Text(
+          _onlyToVerify(entries) ? 'Saisies à vérifier' : 'Saisies refusées',
+        ),
+      ),
+      body: SafeArea(
+        child: entries.isEmpty
+            ? const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'Aucune saisie refusée',
+                    textAlign: TextAlign.center,
+                  ),
                 ),
+              )
+            : ListView(
+                padding: const EdgeInsets.all(16),
+                children: [for (final e in entries) _card(context, e)],
               ),
-            );
-          }
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              const Text(
-                "Ces saisies ne sont pas dans le livre. Notez-les ou "
-                'refaites-les avant de les fermer.',
-              ),
-              const SizedBox(height: 8),
-              for (final e in entries) _card(context, e),
-            ],
-          );
-        },
       ),
     ),
   );
@@ -156,6 +162,11 @@ class RefusedEntriesPage extends StatelessWidget {
             const SizedBox(height: 4),
             Text(e.bookName, style: text.bodyMedium),
             Text('Datée du ${e.dateLabel}', style: text.bodyMedium),
+            const SizedBox(height: 4),
+            Text(
+              e.toVerify ? _msgToVerify : _msgRefused,
+              style: text.bodyMedium,
+            ),
             Align(
               alignment: Alignment.centerRight,
               child: TextButton(

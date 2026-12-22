@@ -12,8 +12,11 @@ typedef JsonMap = Map<String, dynamic>;
 class ScriptedFirestore implements FirebaseFirestore {
   final _streams = <String, StreamController<Object>>{};
 
-  /// Lectures simples demandées, avec leur provenance ; toutes sans document.
+  /// Lectures simples demandées, avec leur provenance. Elles rendent toutes
+  /// [getData], en attente d'envoi si [getPending].
   final gets = <(String path, Source? source)>[];
+  JsonMap? getData;
+  bool getPending = false;
 
   StreamController<Object> _at(String path) =>
       _streams.putIfAbsent(path, StreamController<Object>.new);
@@ -79,7 +82,12 @@ class _Doc implements DocumentReference<JsonMap> {
   @override
   Future<DocumentSnapshot<JsonMap>> get([GetOptions? options]) async {
     _db.gets.add((_path, options?.source));
-    return _DocSnap(_path.split('/').last, null, false);
+    return _DocSnap(
+      _path.split('/').last,
+      _db.getData,
+      false,
+      pending: _db.getPending,
+    );
   }
 
   @override
@@ -96,13 +104,13 @@ class _Doc implements DocumentReference<JsonMap> {
 }
 
 class _Meta implements SnapshotMetadata {
-  _Meta(this.isFromCache);
+  _Meta(this.isFromCache, {this.hasPendingWrites = false});
 
   @override
   final bool isFromCache;
 
   @override
-  bool get hasPendingWrites => false;
+  final bool hasPendingWrites;
 }
 
 class _QuerySnap implements QuerySnapshot<JsonMap> {
@@ -119,7 +127,8 @@ class _QuerySnap implements QuerySnapshot<JsonMap> {
 }
 
 class _DocSnap implements DocumentSnapshot<JsonMap> {
-  _DocSnap(this.id, this._data, bool cache) : metadata = _Meta(cache);
+  _DocSnap(this.id, this._data, bool cache, {bool pending = false})
+    : metadata = _Meta(cache, hasPendingWrites: pending);
 
   @override
   final String id;

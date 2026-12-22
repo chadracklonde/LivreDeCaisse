@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../app.dart';
@@ -67,9 +65,8 @@ class _AppRootState extends State<AppRoot> {
   bool _voluntary = false;
 
   late final LocalWipe _wipe = _NotifyingWipe(widget.services.wipe, () {
-    // Accès retiré : la file des saisies part avec les autres données. Une
-    // déconnexion voulue la garde, pour son auteur seulement.
-    if (!_voluntary) unawaited(widget.services.cash.outbox?.clear());
+    // La file des saisies n'est jamais effacée : elle est le seul indice d'une
+    // saisie perdue, et chacun n'y voit que les siennes.
     if (mounted) {
       setState(() => _endMessage = _voluntary ? _msgSignedOut : _msgRevoked);
     }

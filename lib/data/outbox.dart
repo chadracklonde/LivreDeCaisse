@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -15,8 +16,11 @@ class OutboxEntry {
     required this.dateLabel,
     required this.firedAtMs,
     required this.byUid,
+    this.toVerify = false,
   });
 
+  // Un champ ajouté plus tard doit rester facultatif ici, comme `toVerify` :
+  // une entrée d'une version précédente serait sinon ignorée comme illisible.
   factory OutboxEntry._fromMap(Map<String, Object?> m) => OutboxEntry(
     opId: m['opId']! as String,
     bookId: m['bookId']! as String,
@@ -25,6 +29,7 @@ class OutboxEntry {
     dateLabel: m['dateLabel']! as String,
     firedAtMs: m['firedAtMs']! as int,
     byUid: m['byUid']! as String,
+    toVerify: m['toVerify'] == true,
   );
 
   final String opId, bookId, bookName;
@@ -41,6 +46,21 @@ class OutboxEntry {
   /// Auteur : un appareil partagé ne montre à chacun que ses saisies.
   final String byUid;
 
+  /// Présence invérifiable : l'auteur n'a plus accès au livre. La saisie n'est
+  /// ni confirmée ni refusée.
+  final bool toVerify;
+
+  OutboxEntry _flagged() => OutboxEntry(
+    opId: opId,
+    bookId: bookId,
+    bookName: bookName,
+    label: label,
+    dateLabel: dateLabel,
+    firedAtMs: firedAtMs,
+    byUid: byUid,
+    toVerify: true,
+  );
+
   Map<String, Object?> _toMap() => {
     'opId': opId,
     'bookId': bookId,
@@ -49,6 +69,7 @@ class OutboxEntry {
     'dateLabel': dateLabel,
     'firedAtMs': firedAtMs,
     'byUid': byUid,
+    if (toVerify) 'toVerify': true,
   };
 }
 
@@ -78,7 +99,7 @@ class Outbox {
   /// Saisies sans réponse connue, de la plus ancienne à la plus récente.
   List<OutboxEntry> get pending => _sorted(_pending);
 
-  /// Saisies refusées, pas encore fermées par l'utilisateur.
+  /// Saisies refusées ou à vérifier, pas encore fermées par l'utilisateur.
   List<OutboxEntry> get refused => _sorted(_refused);
 
   /// Liste actuelle des refus, puis chaque changement. Chaque lecture donne un
@@ -102,11 +123,13 @@ class Outbox {
     if (_pending.remove(opId) != null) await _remove(opId);
   }
 
-  /// Le serveur a refusé la saisie. Faux si elle n'était pas en attente.
-  Future<bool> refuse(String opId) async {
+  /// Le serveur a refusé la saisie ou, si [toVerify], son auteur ne peut plus
+  /// savoir s'il l'a. Faux si elle n'était pas en attente.
+  Future<bool> refuse(String opId, {bool toVerify = false}) async {
     _live.remove(opId);
-    final e = _pending.remove(opId);
-    if (e == null) return false;
+    final found = _pending.remove(opId);
+    if (found == null) return false;
+    final e = toVerify ? found._flagged() : found;
     _refused[opId] = e;
     _changes.add(refused);
     await _write(e, refused: true);
@@ -114,19 +137,22 @@ class Outbox {
   }
 
   /// Juge les saisies laissées par une exécution précédente (celles de
-  /// [byUid] seulement, s'il est donné) et renvoie le nombre de refus trouvés.
+  /// [byUid] seulement) et renvoie le nombre de saisies à signaler.
   ///
   /// [waitForPendingWrites] se termine quand tout est envoyé. Tant qu'il ne
   /// répond pas, ou si une lecture échoue, rien n'est déclaré refusé : la
-  /// saisie reste en attente pour un prochain appel.
+  /// saisie reste en attente pour un prochain appel. Seule exception : une
+  /// lecture interdite alors que [stillSignedIn] dit l'auteur toujours
+  /// connecté. Il a perdu l'accès au livre, et la saisie est « à vérifier ».
   Future<int> reconcile({
     required Future<void> Function() waitForPendingWrites,
     required Future<bool> Function(String bookId, String opId) existsOnServer,
-    String? byUid,
+    required String byUid,
+    required bool Function() stillSignedIn,
   }) async {
     final left = [
       for (final e in pending)
-        if (!_live.contains(e.opId) && (byUid == null || e.byUid == byUid)) e,
+        if (!_live.contains(e.opId) && e.byUid == byUid) e,
     ];
     if (left.isEmpty) return 0;
     try {
@@ -139,6 +165,13 @@ class Outbox {
       final bool exists;
       try {
         exists = await existsOnServer(e.bookId, e.opId);
+      } on FirebaseException catch (error) {
+        if (error.code == 'permission-denied' &&
+            stillSignedIn() &&
+            await refuse(e.opId, toVerify: true)) {
+          moved++;
+        }
+        continue;
       } catch (_) {
         continue;
       }
@@ -151,22 +184,15 @@ class Outbox {
     return moved;
   }
 
+  /// L'envoi a échoué sans dire si le serveur a la saisie : elle reste en
+  /// attente et le prochain [reconcile] peut la juger.
+  void release(String opId) => _live.remove(opId);
+
   /// L'utilisateur a lu le refus.
   Future<void> dismiss(String opId) async {
     if (_refused.remove(opId) == null) return;
     _changes.add(refused);
     await _remove(opId);
-  }
-
-  /// Oublie tout (accès retiré : rien ne doit rester sur l'appareil).
-  Future<void> clear() async {
-    _live.clear();
-    _pending.clear();
-    _refused.clear();
-    _changes.add(const []);
-    for (final key in _prefs.getKeys().toList()) {
-      if (key.startsWith(_prefix)) await _remove(key.substring(_prefix.length));
-    }
   }
 
   static List<OutboxEntry> _sorted(Map<String, OutboxEntry> entries) =>

@@ -122,6 +122,7 @@ class _HomeShellState extends State<HomeShell> {
     final outbox = widget.cash.outbox;
     if (outbox == null || _reconciling) return;
     _reconciling = true;
+    final uid = widget.me.uid;
     try {
       await outbox.reconcile(
         waitForPendingWrites: widget.waitForPendingWrites,
@@ -130,7 +131,8 @@ class _HomeShellState extends State<HomeShell> {
           bookId,
           opId,
         ),
-        byUid: widget.me.uid,
+        byUid: uid,
+        stillSignedIn: () => mounted && widget.me.uid == uid,
       );
     } finally {
       _reconciling = false;

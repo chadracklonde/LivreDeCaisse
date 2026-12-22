@@ -12,6 +12,7 @@ import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 
+import '../helpers/checked_operations.dart';
 import '../helpers/gated_firestore.dart';
 import '../helpers/scripted_firestore.dart';
 
@@ -92,6 +93,8 @@ void main() {
           asked.add('$b/$o');
           return true;
         },
+        byUid: 'cai',
+        stillSignedIn: () => true,
       );
       expect(moved, 0);
       expect(asked, ['b1/a']);
@@ -109,6 +112,8 @@ void main() {
           await box.reconcile(
             waitForPendingWrites: sent,
             existsOnServer: absent,
+            byUid: 'cai',
+            stillSignedIn: () => true,
           ),
           1,
         );
@@ -121,6 +126,8 @@ void main() {
         await again.reconcile(
           waitForPendingWrites: sent,
           existsOnServer: unasked,
+          byUid: 'cai',
+          stillSignedIn: () => true,
         );
         expect(_ids(again.refused), ['a']);
 
@@ -143,6 +150,8 @@ void main() {
           asked++;
           return false;
         },
+        byUid: 'cai',
+        stillSignedIn: () => true,
       );
       await pumpEventQueue();
       expect(asked, 0);
@@ -157,7 +166,12 @@ void main() {
       await Outbox(prefs).add(_entry('a'));
       final box = await restart();
       unawaited(
-        box.reconcile(waitForPendingWrites: never, existsOnServer: unasked),
+        box.reconcile(
+          waitForPendingWrites: never,
+          existsOnServer: unasked,
+          byUid: 'cai',
+          stillSignedIn: () => true,
+        ),
       );
       await pumpEventQueue();
       expect(_ids(box.pending), ['a']);
@@ -172,6 +186,8 @@ void main() {
         await box.reconcile(
           waitForPendingWrites: () async => throw StateError('annulé'),
           existsOnServer: unasked,
+          byUid: 'cai',
+          stillSignedIn: () => true,
         ),
         0,
       );
@@ -183,6 +199,8 @@ void main() {
           existsOnServer: (_, o) async => o == 'a'
               ? throw FirebaseException(plugin: 'f', code: 'unavailable')
               : false,
+          byUid: 'cai',
+          stillSignedIn: () => true,
         ),
         1,
       );
@@ -201,6 +219,8 @@ void main() {
           asked.add(o);
           return false;
         },
+        byUid: 'cai',
+        stillSignedIn: () => true,
       );
       expect(asked, ['old']);
       expect(_ids(box.pending), ['before', 'during']);
@@ -215,6 +235,7 @@ void main() {
         waitForPendingWrites: sent,
         existsOnServer: absent,
         byUid: 'cai',
+        stillSignedIn: () => true,
       );
       expect(_ids(box.refused), ['a']);
       expect(_ids(box.pending), ['b']);
@@ -273,16 +294,78 @@ void main() {
       expect(_ids((await restart()).pending), ['a']);
     });
 
-    test('clear efface tout, sauf les autres préférences', () async {
-      await prefs.setString('displayCurrency', 'USD');
+    group('accès au livre retiré', () {
+      Future<bool> denied(String b, String o) async =>
+          throw FirebaseException(plugin: 'f', code: 'permission-denied');
+
+      test('à vérifier, même après un redémarrage', () async {
+        await Outbox(prefs).add(_entry('a'));
+        final box = await restart();
+        expect(
+          await box.reconcile(
+            waitForPendingWrites: sent,
+            existsOnServer: denied,
+            byUid: 'cai',
+            stillSignedIn: () => true,
+          ),
+          1,
+        );
+        expect(box.pending, isEmpty);
+        expect(box.refused.single.toVerify, isTrue);
+        final again = await restart();
+        expect(again.refused.single.toVerify, isTrue);
+        expect(again.refused.single.label, contains('« a »'));
+        await again.dismiss('a');
+        expect((await restart()).refused, isEmpty);
+      });
+
+      test('session finie entre-temps : rien ne bouge', () async {
+        await Outbox(prefs).add(_entry('a'));
+        final box = await restart();
+        expect(
+          await box.reconcile(
+            waitForPendingWrites: sent,
+            existsOnServer: denied,
+            byUid: 'cai',
+            stillSignedIn: () => false,
+          ),
+          0,
+        );
+        expect(_ids(box.pending), ['a']);
+        expect(box.refused, isEmpty);
+      });
+
+      test("un refus établi n'est pas « à vérifier »", () async {
+        final box = Outbox(prefs);
+        await box.add(_entry('a'));
+        await box.refuse('a');
+        expect((await restart()).refused.single.toVerify, isFalse);
+      });
+    });
+
+    test("une entrée d'avant l'indicateur « à vérifier » se relit", () async {
+      await prefs.setString(
+        'outbox.a',
+        '{"opId":"a","bookId":"b1","bookName":"Caisse","label":"Entrée",'
+            '"dateLabel":"21/12/2026","firedAtMs":1,"byUid":"cai",'
+            '"refused":true}',
+      );
+      final e = (await restart()).refused.single;
+      expect((e.opId, e.toVerify), ('a', false));
+    });
+
+    test('release : la saisie peut être jugée sans redémarrer', () async {
       final box = Outbox(prefs);
       await box.add(_entry('a'));
-      await box.add(_entry('b'));
-      await box.refuse('b');
-      await box.clear();
-      expect(box.pending, isEmpty);
-      expect(box.refused, isEmpty);
-      expect(prefs.getKeys(), {'displayCurrency'});
+      box.release('a');
+      expect(_ids(box.pending), ['a']);
+      await box.reconcile(
+        waitForPendingWrites: sent,
+        existsOnServer: absent,
+        byUid: 'cai',
+        stillSignedIn: () => true,
+      );
+      expect(_ids(box.refused), ['a']);
     });
   });
 
@@ -290,18 +373,25 @@ void main() {
     late GatedFirestore db;
     late Outbox box;
     late CashServices cash;
+    late CheckedOperations ops;
 
     setUp(() async {
       db = GatedFirestore();
       box = Outbox(prefs);
       cash = CashServices.fromFirestore(db, outbox: box);
+      ops = CheckedOperations(
+        db,
+        cash.audit,
+        pending: cash.pendingWrites,
+        outbox: box,
+      );
       await db.doc('workspaces/$_ws/books/b1').set({
         'balanceUsdCents': 0,
         'balanceCdfCents': 0,
       });
     });
 
-    Future<String> record({int amountCents = 1000}) => cash.operations.record(
+    Future<String> record({int amountCents = 1000}) => ops.record(
       _ws,
       _cai,
       bookId: 'b1',
@@ -342,6 +432,62 @@ void main() {
       ]);
     });
 
+    test('un document encore en attente ici ne prouve rien', () async {
+      final scripted = ScriptedFirestore()..getData = {'x': 1};
+      final real = CashServices.fromFirestore(scripted).operations;
+      expect(await real.existsOnServer(_ws, 'b1', 'o1'), isTrue);
+      scripted.getPending = true;
+      await expectLater(real.existsOnServer(_ws, 'b1', 'o1'), throwsStateError);
+    });
+
+    test('confirmation perdue, renvoi refusé : déjà sur le serveur, '
+        'donc enregistrée', () async {
+      final gate = db.gate = Completer<void>();
+      final done = record();
+      await pumpEventQueue();
+      final id = box.pending.single.opId;
+      await db.doc('workspaces/$_ws/books/b1/operations/$id').set({'x': 1});
+      gate.completeError(
+        FirebaseException(plugin: 'firestore', code: 'permission-denied'),
+      );
+      expect(await done, id);
+      expect(box.pending, isEmpty);
+      expect(box.refused, isEmpty);
+      expect(prefs.getKeys(), isEmpty);
+    });
+
+    for (final code in ['unavailable', 'permission-denied']) {
+      test('refus, vérification en échec ($code) : en attente', () async {
+        ops.check = (_, _) async =>
+            throw FirebaseException(plugin: 'firestore', code: code);
+        final gate = db.gate = Completer<void>();
+        final failure = expectLater(
+          record(),
+          throwsA(
+            isA<FirebaseException>().having(
+              (e) => e.code,
+              'code',
+              'permission-denied',
+            ),
+          ),
+        );
+        await pumpEventQueue();
+        gate.completeError(
+          FirebaseException(plugin: 'firestore', code: 'permission-denied'),
+        );
+        await failure;
+        expect(box.pending, hasLength(1));
+        expect(box.refused, isEmpty);
+        await box.reconcile(
+          waitForPendingWrites: sent,
+          existsOnServer: absent,
+          byUid: 'cai',
+          stillSignedIn: () => true,
+        );
+        expect(box.refused, hasLength(1));
+      });
+    }
+
     test('refus du serveur : passe aussitôt en refusé', () async {
       final gate = db.gate = Completer<void>();
       final failure = expectLater(record(), throwsA(isA<FirebaseException>()));
@@ -371,6 +517,14 @@ void main() {
         await failure;
         expect(box.pending, hasLength(1));
         expect(box.refused, isEmpty);
+        // Le prochain retour du réseau peut la juger.
+        await box.reconcile(
+          waitForPendingWrites: sent,
+          existsOnServer: absent,
+          byUid: 'cai',
+          stillSignedIn: () => true,
+        );
+        expect(box.refused, hasLength(1));
       },
     );
 
@@ -390,6 +544,8 @@ void main() {
       await box.reconcile(
         waitForPendingWrites: sent,
         existsOnServer: (b, o) => cash.operations.existsOnServer(_ws, b, o),
+        byUid: 'cai',
+        stillSignedIn: () => true,
       );
       expect(box.refused, hasLength(1));
     });
