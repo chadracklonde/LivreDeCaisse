@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'audit_log.dart';
 import 'book_repository.dart';
+import 'closure_repository.dart';
 import 'operation_repository.dart';
 import 'outbox.dart';
 import 'pending_writes.dart';
@@ -15,6 +16,7 @@ class CashServices {
     required this.books,
     required this.operations,
     required this.transfers,
+    required this.closures,
     required this.rates,
     required this.audit,
     required this.pendingWrites,
@@ -40,6 +42,7 @@ class CashServices {
         outbox,
         operations: operations,
       ),
+      closures: ClosureRepository(db, audit, pending, outbox),
       rates: RateRepository(db, audit, pending: pending),
       audit: audit,
       pendingWrites: pending,
@@ -50,6 +53,7 @@ class CashServices {
   final BookRepository books;
   final OperationRepository operations;
   final TransferRepository transfers;
+  final ClosureRepository closures;
   final RateRepository rates;
   final AuditLog audit;
   final PendingWrites pendingWrites;

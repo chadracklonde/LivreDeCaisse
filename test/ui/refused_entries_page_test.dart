@@ -263,6 +263,7 @@ void main() {
           outbox: box,
         )..check = check,
         transfers: real.transfers,
+        closures: real.closures,
         rates: real.rates,
         audit: real.audit,
         pendingWrites: real.pendingWrites,

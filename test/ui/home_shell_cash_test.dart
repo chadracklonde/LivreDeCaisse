@@ -99,6 +99,7 @@ void main() {
       books: books,
       operations: real.operations,
       transfers: real.transfers,
+      closures: real.closures,
       rates: rates,
       audit: real.audit,
       pendingWrites: real.pendingWrites,

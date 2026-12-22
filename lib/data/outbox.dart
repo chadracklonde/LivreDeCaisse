@@ -36,7 +36,7 @@ class OutboxMove {
   };
 }
 
-/// Une création d'opération envoyée depuis cet appareil, décrite en clair :
+/// Une création d'opération ou de clôture envoyée depuis cet appareil, décrite en clair :
 /// si elle est refusée, le document n'existe plus nulle part.
 class OutboxEntry {
   const OutboxEntry({
@@ -50,6 +50,7 @@ class OutboxEntry {
     this.toVerify = false,
     this.move,
     this.notice,
+    this.closure = false,
   });
 
   // Un champ ajouté plus tard doit rester facultatif ici, comme `toVerify` :
@@ -65,8 +66,10 @@ class OutboxEntry {
     toVerify: m['toVerify'] == true,
     move: OutboxMove._fromMap(m['move']),
     notice: m['notice'] as String?,
+    closure: m['closure'] == true,
   );
 
+  /// [opId] : identifiant de l'opération, ou de la clôture si [closure].
   final String opId, bookId, bookName;
 
   /// `Entrée « Loyer » de 120,00 $`.
@@ -91,6 +94,9 @@ class OutboxEntry {
   /// Ce qu'il faut vérifier, à la place du texte habituel.
   final String? notice;
 
+  /// Vrai pour une clôture de caisse, rangée ailleurs que les opérations.
+  final bool closure;
+
   OutboxEntry _flagged(String? notice) => OutboxEntry(
     opId: opId,
     bookId: bookId,
@@ -102,6 +108,7 @@ class OutboxEntry {
     toVerify: true,
     move: move,
     notice: notice,
+    closure: closure,
   );
 
   Map<String, Object?> _toMap() => {
@@ -115,6 +122,7 @@ class OutboxEntry {
     if (toVerify) 'toVerify': true,
     if (move case final m?) 'move': m._toMap(),
     'notice': ?notice,
+    if (closure) 'closure': true,
   };
 }
 
@@ -123,7 +131,7 @@ String originalKeptNotice(String target) =>
     'Copiée dans « $target », mais l\'originale n\'a pas été supprimée : '
     'vérifiez et supprimez-la si besoin.';
 
-/// File durable des créations d'opérations. Une saisie y entre avant l'envoi
+/// File durable des créations d'opérations et de clôtures. Une saisie y entre avant l'envoi
 /// et en sort quand le serveur la confirme ; refusée, elle y reste jusqu'à ce
 /// que l'utilisateur la ferme, même après un redémarrage de l'application.
 ///
@@ -209,6 +217,9 @@ class Outbox {
   /// lecture interdite alors que [stillSignedIn] dit l'auteur toujours
   /// connecté. Il a perdu l'accès au livre, et la saisie est « à vérifier ».
   ///
+  /// [closureExistsOnServer] cherche les clôtures ; sans lui, elles restent en
+  /// attente.
+  ///
   /// La copie d'un déplacement ne suffit pas : [moveNotice] rend `null` si ce
   /// déplacement a supprimé l'originale, sinon ce qu'il faut vérifier.
   Future<int> reconcile({
@@ -217,6 +228,8 @@ class Outbox {
     required String byUid,
     required bool Function() stillSignedIn,
     Future<String?> Function(OutboxEntry e)? moveNotice,
+    Future<bool> Function(String bookId, String closureId)?
+    closureExistsOnServer,
   }) async {
     final left = [
       for (final e in pending)
@@ -230,9 +243,11 @@ class Outbox {
     }
     var moved = 0;
     for (final e in left) {
+      final find = e.closure ? closureExistsOnServer : existsOnServer;
+      if (find == null) continue;
       final bool exists;
       try {
-        exists = await existsOnServer(e.bookId, e.opId);
+        exists = await find(e.bookId, e.opId);
       } on FirebaseException catch (error) {
         if (error.code == 'permission-denied' &&
             stillSignedIn() &&

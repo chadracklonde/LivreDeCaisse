@@ -152,6 +152,8 @@ class _HomeShellState extends State<HomeShell> {
         stillSignedIn: () => mounted && widget.me.uid == uid,
         moveNotice: (e) =>
             widget.cash.operations.moveNotice(widget.workspaceId, e),
+        closureExistsOnServer: (bookId, id) =>
+            widget.cash.closures.existsOnServer(widget.workspaceId, bookId, id),
       );
     } finally {
       _reconciling = false;

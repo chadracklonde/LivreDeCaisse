@@ -39,6 +39,50 @@ class OperationUnconfirmedException implements Exception {
   String toString() => 'Opération non confirmée : $cause';
 }
 
+/// Codes d'échec sans réponse du serveur : inutile de l'interroger aussitôt.
+const _undecided = {'unavailable', 'deadline-exceeded', 'cancelled'};
+
+/// Envoie par [commit] la création [id], déjà en file dans [outbox], et règle
+/// son sort après un échec : si [existsOnServer] la trouve, elle est
+/// enregistrée ; s'il ne la trouve pas, elle est rangée dans les refus et
+/// l'erreur ressort ; sans réponse claire, elle reste en file et
+/// [OperationUnconfirmedException] ressort. Acceptée, c'est à l'appelant de la
+/// sortir de la file.
+///
+/// Un échec ne prouve rien seul, « permission-denied » compris : si la
+/// confirmation s'est perdue, le lot est renvoyé et refusé parce que la saisie
+/// existe déjà.
+Future<void> commitQueued(
+  Outbox? outbox,
+  String id, {
+  required Future<void> Function() commit,
+  required Future<bool> Function() existsOnServer,
+}) async {
+  try {
+    await commit();
+  } catch (e, stack) {
+    bool? exists;
+    if (e is! FirebaseException || !_undecided.contains(e.code)) {
+      try {
+        exists = await existsOnServer();
+      } catch (_) {
+        // On ne peut pas le savoir.
+      }
+    }
+    switch (exists) {
+      case true:
+        break;
+      case false:
+        await outbox?.refuse(id);
+        rethrow;
+      case null:
+        // Elle sera vérifiée dès que plus rien n'est en cours d'envoi.
+        outbox?.release(id);
+        Error.throwWithStackTrace(OperationUnconfirmedException(e), stack);
+    }
+  }
+}
+
 /// Ce que devient l'originale d'un déplacement, d'après le serveur.
 enum _Original { deletedByUs, deletedByOther, kept, missing }
 
@@ -289,9 +333,6 @@ class OperationRepository {
   /// Au-delà, on se passe de la vérification locale : les règles tranchent.
   static const _localCheckLimit = Duration(milliseconds: 500);
 
-  /// Codes d'échec sans réponse du serveur : inutile de l'interroger aussitôt.
-  static const _undecided = {'unavailable', 'deadline-exceeded', 'cancelled'};
-
   /// Envoie la création de [op] en la gardant dans la file durable jusqu'à la
   /// réponse du serveur. Hors ligne, l'envoi reste en suspens, donc en file.
   ///
@@ -355,42 +396,17 @@ class OperationRepository {
       }
       if (bookName == null && name != null) await enqueue(name);
     }
-    try {
-      final sent = batch.commit();
-      onSent?.call();
-      await sent;
-    } catch (e, stack) {
-      switch (await _isOnServer(ws, op, e)) {
-        case true:
-          break;
-        case false:
-          await outbox?.refuse(op.id);
-          rethrow;
-        case null:
-          // Sans réponse claire, la saisie reste en file : elle sera vérifiée
-          // dès que plus rien n'est en cours d'envoi.
-          outbox?.release(op.id);
-          Error.throwWithStackTrace(OperationUnconfirmedException(e), stack);
-      }
-    }
+    await commitQueued(
+      outbox,
+      op.id,
+      commit: () {
+        final sent = batch.commit();
+        onSent?.call();
+        return sent;
+      },
+      existsOnServer: () => existsOnServer(ws, op.bookId, op.id),
+    );
     if (move == null) await outbox?.acknowledge(op.id);
-  }
-
-  /// Après l'échec [error] d'une création : le serveur a-t-il l'opération ?
-  /// `null` si on ne peut pas le savoir.
-  ///
-  /// Un échec ne prouve rien seul, « permission-denied » compris : si la
-  /// confirmation s'est perdue, le lot est renvoyé et refusé parce que
-  /// l'opération existe déjà.
-  Future<bool?> _isOnServer(String ws, Operation op, Object error) async {
-    if (error is FirebaseException && _undecided.contains(error.code)) {
-      return null;
-    }
-    try {
-      return await existsOnServer(ws, op.bookId, op.id);
-    } catch (_) {
-      return null;
-    }
   }
 
   /// Vrai si le serveur a l'opération, jamais d'après le cache. Lève une
