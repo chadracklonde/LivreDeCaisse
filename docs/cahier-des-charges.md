@@ -86,7 +86,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 ### 4.5 Opérations
 - Entrée ou sortie, titre, montant dans la devise d'origine, date, note. **Le franc congolais (CDF) est préchoisi à la saisie** ; l'USD se choisit d'un geste ; la modification garde la devise de l'opération.
 - **12 catégories** : Loyer & Locaux, Stock & Achats, Transport & Logistique, Restauration & Mission, Santé & Social, Équipement & Divers, Fournitures, Factures & Taxes, Ventes & Recettes, Prestations, Apport/Financement, Autre. Ces catégories sont à adapter à la radio. **[À DÉCIDER]**
-- **Photo de pièce justificative** jointe, avec visionneuse.
+- **Photo de pièce justificative** jointe, avec visionneuse. **Toujours facultative [DÉCIDÉ]** : aucune opération (entrée, sortie, change, transfert, clôture) n'exige une photo, et une règle ne doit jamais la rendre obligatoire.
 - Modification et suppression, avec contrôle des droits.
 - Liste avec recherche et navigation par mois.
 
