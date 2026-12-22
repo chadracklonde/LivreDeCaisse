@@ -20,11 +20,13 @@ Ces étapes se font une seule fois, avec le compte Google de la radio, avant de 
    ```
 
    `flutterfire configure` génère `lib/firebase_options.dart`, qui remplace le fichier provisoire. Tant que ce fichier n'est pas généré, l'application affiche seulement « Application non configurée ».
-6. Déployer les règles de sécurité depuis le dossier du projet :
+6. Déployer les règles de sécurité **et les index** depuis le dossier du projet :
 
    ```
-   firebase deploy --only firestore:rules
+   firebase deploy --only firestore:rules,firestore:indexes
    ```
+
+   Les index servent à la liste des documents (factures, pro forma, devis) et à la proposition du numéro suivant. Leur construction peut prendre quelques minutes : dans la console, *Firestore Database*, onglet *Index*, attendre que les deux index de `documents` soient marqués « Activé » avant d'ouvrir l'onglet « Documents » de l'application.
 
 ## 2. Créer l'espace de la radio, tout de suite
 
@@ -32,6 +34,9 @@ Ces étapes se font une seule fois, avec le compte Google de la radio, avant de 
 2. Dans la console Firebase (*Firestore Database*), vérifier :
    - que `config/app` désigne bien l'espace créé ;
    - que, dans cet espace, `members` contient **une seule fiche** : celle du Directeur, dont l'identifiant est celui de son compte (*Authentication*, colonne « UID de l'utilisateur »), avec le rôle `directeur`.
+3. Dans l'application, avant le premier document :
+   - compléter le profil de la radio (coordonnées, signataires, logo, cachet, signatures) : c'est lui qui remplit les PDF ;
+   - dans « Documents », menu « Clients, numérotation et réglages », choisir « Numérotation » et saisir le dernier numéro déjà émis pour les factures, les pro forma et les devis (par exemple `145/DR-RTCMALI/2026`) : le premier document prendra le suivant.
 
 ## 3. Risques connus et acceptés
 

@@ -41,7 +41,9 @@ Structure de la radio : **Directeur · Chargé des finances · Caissier · Caiss
 | Transferts entre livres et changes | Oui | Oui | Oui | Oui (pendant l'intérim) |
 | Clôture de caisse : soumettre | Oui | Oui | Oui | Oui (pendant l'intérim) |
 | Clôture de caisse : valider | Oui | Oui | Non | Non |
-| Créer et modifier factures, pro forma, devis | Oui | Oui | Non | Non |
+| Créer, modifier et annuler factures, pro forma, devis | Oui | Oui | Non | Non |
+| Lire les factures, pro forma et devis, et sortir leur PDF | Oui | Oui | Oui | Oui (gardé hors période d'intérim) |
+| Répertoire des clients et des articles, numéros de départ, réglages des documents | Oui | Oui | Non | Non |
 | Encaisser un paiement et émettre un reçu | Oui | Oui | Oui | Oui (pendant l'intérim) |
 | Annuler un paiement ou un reçu | Oui | Non | Non | Non |
 | Budgets, objectifs, opérations récurrentes | Oui | Oui | Non | Non |
@@ -53,7 +55,9 @@ Structure de la radio : **Directeur · Chargé des finances · Caissier · Caiss
 
 Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : il contient les titres, montants et noms de tous les livres, ce que le Chargé des finances ne doit pas voir sans accès (§4.4).
 
-**[PROPOSITION]** : ce tableau est ma lecture de ce que fait chaque fonction. **[À DÉCIDER]** : la validation des clôtures par le Chargé des finances, l'accès du caissier aux factures, la durée maximale d'un intérim, et la possibilité d'avoir plusieurs caissiers (chacun avec sa caisse).
+**Droits sur les documents — [PROPOSITION, D1 du plan 3], en place** : tous les membres non révoqués **lisent** les documents et sortent leur PDF (le caissier devra retrouver une facture pour l'encaisser, au plan 4) ; seuls le Directeur et le Chargé des finances les créent, les modifient et les annulent. Personne ne les supprime. Un intérimaire hors période ne peut pas lire le cachet ni les signatures : son PDF sort sans eux, et l'écran le dit avant l'export. La ligne « Exports » du tableau concerne les rapports, pas le PDF d'un document.
+
+**[PROPOSITION]** : ce tableau est ma lecture de ce que fait chaque fonction. **[À DÉCIDER]** : la validation des clôtures par le Chargé des finances, ~~l'accès du caissier aux factures~~ (réglé par D1 du plan 3 : lecture seule), la durée maximale d'un intérim, et la possibilité d'avoir plusieurs caissiers (chacun avec sa caisse).
 
 ## 4. Fonctions reprises de LivrePME (toutes conservées)
 
@@ -136,44 +140,59 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 
 ## 5. Fonctions reprises de MPS Invoices (toutes conservées)
 
-### 5.1 Documents
+> **État au 22 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; il n'est **pas encore publié**. Restent : paiements et tableau de bord unique (plan 4), reçus et QR code (plan 5), assistant de saisie, exports, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Les décisions D1 à D10 citées ici sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7) ; elles sont expliquées dans `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`.
+
+### 5.1 Documents — **fait (plan 3)**
 - Trois types : **Facture**, **Facture pro forma**, **Devis / État de besoin**.
 - Champs : client, date au choix, numéro proposé automatiquement et modifiable, lignes **Qté / Désignation / Prix unitaire**, P.T de chaque ligne et total calculés en direct.
 - Quantité avec unité (`150 kg`, `2,5 m`) ; devise USD ou CDF par document ; **remise** et **acompte** facultatifs (Sous-total / Remise / Total / Acompte versé / Reste à payer) ; **montant en lettres** facultatif ; mention libre sous le tableau.
 - Devis : titre libre (par défaut « ÉTAT DE BESOIN »), objet, phrase d'introduction, client facultatif, **rubriques A, B…** avec sous-totaux et « TOTAL GÉNÉRAL », date de validité (« Expiré » signalé).
 - Numérotation **séparée par type**, numéro déjà utilisé refusé, détection des numéros en double entre appareils.
 - Les montants sont stockés en entiers (centimes) : jamais d'erreur d'arrondi.
+- **Plafonds** : 100 lignes par document, 26 rubriques par devis (A à Z), désignation 300 caractères, unité 20, nom de client 120, numéro 60, mention libre 500, titre 120, objet 300, introduction 500, nom de rubrique 120. Un montant ne dépasse pas 1 000 000 000 (USD ou CDF).
+- **Remise et acompte** : sur la facture et la pro forma seulement, pas sur le devis. L'acompte est **un seul montant** **[PROPOSITION, D6 du plan 3]** ; le plan 4 le remplacera par la liste des paiements.
+- **Annuler, jamais supprimer — [PROPOSITION, D2 du plan 3]** : un document annulé garde son numéro, reste lisible et exportable (son PDF porte « ANNULÉE », ou « ANNULÉ » pour un devis), ne compte plus dans les totaux et ne peut plus être modifié, copié ni transformé. L'annulation est définitive. Les clients et les articles, eux, se suppriment du répertoire sans toucher aux documents déjà émis.
+- **Ce que le serveur contrôle — [PROPOSITION, D3 du plan 3]** : qui écrit, la forme du document, le nombre de lignes et le plafond du total ; il ne vérifie pas chaque ligne. C'est l'application qui recalcule le total et refuse un document dont le total ne correspond pas.
+- **Hors ligne, documents refusés — [DÉCIDÉ, D10 du plan 3]** : un document créé ou modifié est gardé en entier sur l'appareil jusqu'à la réponse du serveur. S'il est refusé, il apparaît dans « Documents refusés » avec la raison, reste lisible, se sort en PDF (marqué « BROUILLON », sans cachet ni signatures), et ne disparaît que lorsque son auteur le ferme. Une création ou une modification refusée peut être recopiée dans un nouveau document.
 
-### 5.2 PDF
+### 5.2 PDF — **fait (plan 3)**
 - PDF A4 **fidèle aux modèles** de la radio : en-tête (logo, encadré légal), tableau, total, mention « POUR … », signature et cachet, nom et fonction du signataire.
 - Plusieurs pages : logo et encadré légal sur la première page seulement, titres de colonnes répétés, pagination.
 - **Aperçu brouillon** filigrané « BROUILLON », sans cachet ni signature, non enregistré.
 - Aperçu en direct à côté du formulaire sur grand écran.
 - Partager, imprimer, enregistrer.
+- **Format A4 — [PROPOSITION, D9 du plan 3]**, alors que le modèle fourni est au format Letter.
+- **Version web** : le PDF sort **sans cachet ni signatures** ; les noms et fonctions des signataires restent. L'aperçu à l'écran y demande une connexion.
+- **PDF incomplet** : si le profil, le cachet ou les réglages n'ont pas pu être lus, l'application le dit avant l'export et propose « Réessayer » ou « Exporter quand même ».
 
-### 5.3 Cycle de vie
+### 5.3 Cycle de vie — **fait (plan 3)**
 - Statuts : facture En attente ⇄ Payée ; pro forma et devis Envoyé ⇄ Accepté.
 - **Transformations** : devis → pro forma ou facture ; pro forma → facture (client et lignes repris, nouveau numéro).
+  - **[PROPOSITION, D5 du plan 3]** : les articles d'un devis sont repris dans l'ordre, sans les noms de rubrique ni les sous-totaux ; le nouveau document est daté du jour et garde la référence de son origine ; le document d'origine passe à « Accepté ». La remise d'une pro forma est reprise sur la facture, l'acompte repart à zéro.
+- Le statut « Payée » se bascule **à la main** en attendant les paiements du plan 4.
 - **Dupliquer** et **dupliquer pour le mois suivant** (date +1 mois, libellés « mois année » avancés, nouveau numéro).
 - Les pro forma et devis ne comptent pas dans les totaux.
 
-### 5.4 Accueil et mémoire
+### 5.4 Accueil et mémoire — **fait (plan 3)**, dans l'onglet « Documents »
 - Tableau de bord : encaissé, à encaisser, chiffre d'affaires du mois, par devise.
 - Recherche sans accents, filtres (type, statut, mois).
 - **Clients** et **articles** mémorisés (proposés à la frappe, prix et unité préremplis) ; ajout, renommage, suppression.
+  - Un client nouveau est ajouté au répertoire à la création du document ; un article s'ajoute à la main dans « Clients et articles ».
+- Les chiffres et la recherche portent sur les documents affichés (les 150 plus récents, puis 150 de plus à chaque « Voir plus ») ; l'écran le dit quand la limite est atteinte. Le tableau de bord unique, avec la caisse, vient au plan 4.
 
-### 5.5 Vérification par QR code
+### 5.5 Vérification par QR code — *reste à faire (plan 5)*
 - Chaque document peut porter un **QR code** qui mène à une page publique de vérification (type, numéro, date, montant, client ; pas les lignes ni les coordonnées). Le document peut être retiré de la vérification.
 
-### 5.6 Assistant de saisie (IA)
+### 5.6 Assistant de saisie (IA) — *reste à faire (plan 6)*
 - Un texte, ou une photo, est converti en brouillon de document (client, lignes, rubriques de devis).
 
-### 5.7 Réglages
+### 5.7 Réglages — *fait en partie (plan 3)*
 - Signataire, fonction, mention légale de l'en-tête, logo et cachet/signature personnalisés (fond blanc rendu transparent), montant en lettres par défaut.
 - **Sauvegarde et restauration** (fichier JSON), **export Excel (CSV)**.
 - Verrouillage par empreinte ou code du téléphone, Windows Hello sur Windows, Touch ID sur Mac, reverrouillage après 1 minute.
+- **Fait — [PROPOSITION, D9 du plan 3]** : trois réglages communs à toute la radio (montant en lettres par défaut, trait de clôture, mention de signature « POUR LA RADIO MALI »), modifiables par le Directeur et le Chargé des finances ; signataires, logo, cachet et signatures viennent du profil de la radio (plan 1). **Reste (plan 6)** : fond blanc rendu transparent, sauvegarde, export, verrouillage.
 
-### 5.8 Plateformes et diffusion
+### 5.8 Plateformes et diffusion — *reste à faire pour l'essentiel (plan 7)*
 - **Android, Windows, Mac** et **version web sécurisée** (connexion obligatoire ; cachet et signature jamais embarqués dans la version web ; rien ne reste dans le navigateur après déconnexion ; en-têtes de sécurité).
 - Disposition adaptée au grand écran : barre latérale, tableau, raccourcis `Ctrl N` / `⌘N`.
 - Avis de **mise à jour** dans l'application ; rapport de plantages (Crashlytics).
@@ -205,8 +224,8 @@ Modèles fournis : **facture** (`assets/source/modele_facture.pdf`, facture n° 
 - Tableau **Qté / Désignation / P.U / P.T**, une ligne **Total**, montants avec la devise (« 180 USD »).
 - Bloc de signature : « POUR LA RADIO MALI », **deux signataires** (nom et fonction), cachet.
 - Pied de page : siège, contacts, e-mails, site web.
-- **Trait de clôture** : sur le modèle, un trait tracé à la main barre les lignes vides du tableau pour empêcher tout ajout. **[PROPOSITION]** : l'application le trace automatiquement sur les lignes inutilisées ; cette option se désactive.
-- Pro forma et devis : à dériver de la facture (titre et statuts différents), comme dans MPS Invoices ; **[À DÉCIDER]** : fournir des modèles pour ces deux types.
+- **Trait de clôture** : sur le modèle, un trait tracé à la main barre les lignes vides du tableau pour empêcher tout ajout. **[PROPOSITION]** : l'application le trace automatiquement sur les lignes inutilisées ; cette option se désactive. **Fait au plan 3**, réglage « Barrer les lignes vides du tableau ».
+- Pro forma et devis : à dériver de la facture (titre et statuts différents), comme dans MPS Invoices ; **[À DÉCIDER]** : fournir des modèles pour ces deux types. *Au plan 3, ils sont dérivés de la facture ; un modèle fourni plus tard pourra encore les remplacer.*
 - Le modèle de facture est dans le **profil de la radio**, pas dans le code : logo, cachet, signatures, coordonnées, mentions.
 
 **Points relevés dans les deux modèles, à trancher** :
@@ -222,12 +241,17 @@ Modèles fournis : **facture** (`assets/source/modele_facture.pdf`, facture n° 
 - L'utilisateur peut **modifier** le numéro proposé ; les suivants s'appuient alors sur ce nouveau numéro.
 - **Première utilisation** : l'utilisateur saisit une fois le dernier numéro déjà émis (ou le premier voulu) pour chaque type.
 - Un numéro déjà utilisé pour le même type est **refusé**. Un document annulé garde son numéro.
-- **Changement d'année — [DÉCIDÉ]** : **le compteur repart à 1 au 1er janvier**. Si l'année du nouveau document n'est plus celle du numéro précédent, l'année du suffixe est mise à jour et le numéro devient 1 (même nombre de chiffres que la série : `0001/DR/RTC-MALI/2027`). Le numéro reste modifiable, et chaque série (factures, pro forma, devis, reçus) repart à 1 séparément.
+- **Comment l'unicité est contrôlée — [PROPOSITION, D4 du plan 3]** : par l'application, au moment d'enregistrer, et non par le serveur. Un doublon fait hors ligne (ou une variante d'espaces ou de majuscules inconnue de l'appareil) est donc accepté, puis **signalé « Doublon »** sur les deux documents ; aucun n'est perdu ni écrasé.
+- Le « document précédent » est le dernier **créé**, annulés compris, et non celui dont la date est la plus récente.
+- **Changement d'année — [DÉCIDÉ]** : **le compteur repart à 1 au 1er janvier**. Si l'année du nouveau document n'est plus celle du numéro précédent, l'année du suffixe est mise à jour et le numéro devient 1 (même nombre de chiffres que la série : `0001/DR/RTC-MALI/2027`). Le numéro reste modifiable, et chaque série (factures, pro forma, devis, reçus) repart à 1 séparément. **Année sans zéros — [PROPOSITION, D7 du plan 3]** : si le numéro précédent ne commence pas par un zéro (`145`), le compteur repart à `1` (`1/DR-RTCMALI/2027`) ; avec des zéros (`0150`), le nombre de chiffres est gardé (`0001/DR/RTC-MALI/2027`).
+- **État** : fait au plan 3 pour les factures, pro forma et devis ; la série des reçus vient au plan 5.
 - **Risque à connaître** : deux personnes qui émettent un document au même moment, l'une hors ligne, peuvent obtenir le même numéro. À la synchronisation, l'application **signale le doublon** (comme MPS Invoices) et le Directeur ou le Chargé des finances le corrige ; un reçu n'est jamais supprimé, il est renuméroté ou annulé avec trace.
 
 ## 7. Interconnexion des deux moitiés
 
 Une seule base de données, un seul tableau de bord.
+
+*Le plan 3 a déjà posé la référence d'un document à son origine (I5, de devis à facture), les traces d'audit des documents (I8) et le répertoire de clients (I10). Les liens avec la caisse viennent au plan 4, les reçus au plan 5.*
 
 | # | Règle |
 |---|---|
@@ -280,8 +304,8 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 ## 11. Points à décider avant la construction
 
 1. ~~Nom de l'application~~ : **décidé, « Livre de Caisse »**. Reste la création du dépôt dédié `livre-de-caisse` par vous. Le nom est très générique : prévoir un **sous-titre ou un logo distinctif** (« Radio Maniema Libertés ») dans les boutiques d'applications et sur les écrans, pour ne pas être confondu avec d'autres applications du même nom.
-2. **Modèles** : facture et reçu **reçus** (annexe : `assets/source/`). Restent à fournir ou à dériver : pro forma, devis, bon de sortie.
-3. Matrice des **droits par rôle** (section 3), dont les règles du **caissier par intérim**.
+2. **Modèles** : facture et reçu **reçus** (annexe : `assets/source/`). ~~Pro forma, devis~~ : **dérivés de la facture** au plan 3 (section 6.2). Reste le bon de sortie.
+3. Matrice des **droits par rôle** (section 3), dont les règles du **caissier par intérim**. ~~Accès du caissier aux factures~~ : lecture seule (D1 du plan 3).
 4. ~~Numérotation~~ : **décidé**, automatique, modifiable, appuyée sur la série du document précédent (section 6.3).
 5. **Catégories** d'opérations propres à la radio (section 4.5).
 6. ~~Reprise des données existantes~~ : **décidé, on repart de zéro**. Aucun import depuis LivrePME ni MPS Invoices. Les **deux dépôts ne sont pas modifiés** : ils servent uniquement de **référence et d'inspiration** (fonctions, écrans, PDF). Les soldes d'ouverture, les clients et le dernier numéro de chaque série sont saisis à la main au démarrage.
@@ -296,7 +320,7 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 
 1. **Fondations** : nouveau projet, espace de travail, **connexion obligatoire**, rôles, profil de la radio, règles de sécurité.
 2. **Caisse** : comptes, opérations, taux, transferts et changes, clôtures, audit.
-3. **Documents** : factures, pro forma, devis, PDF aux modèles de la radio, clients et articles.
+3. **Documents** : factures, pro forma, devis, PDF aux modèles de la radio, clients et articles. **Construit (plan 3), pas encore publié.**
 4. **Liens** : paiements, créances automatiques, écritures de caisse liées, tableau de bord unique.
 5. **Reçus** : modèles, numérotation, annulation, QR.
 6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde.
