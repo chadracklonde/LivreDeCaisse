@@ -1,7 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 import '../domain/member.dart';
 import '../domain/role.dart';
+import 'loaded.dart';
 
 /// Le Directeur ne peut être ni révoqué, ni rétabli, ni changé de rôle, ni
 /// recevoir une période d'intérim : l'espace resterait sans responsable.
@@ -24,22 +26,43 @@ class TeamRepository {
   CollectionReference<Map<String, dynamic>> _members(String ws) =>
       _db.collection('workspaces').doc(ws).collection('members');
 
+  /// Membre lisible, ou `null` si la fiche est illisible (donnée corrompue ou
+  /// d'une version future) : elle est ignorée au lieu de faire échouer le flux.
+  Member? _readable(String id, Map<String, dynamic> data) {
+    try {
+      return Member.fromMap(id, Map<String, Object?>.from(data));
+    } on ArgumentError catch (_) {
+      debugPrint('Membre illisible ignoré : $id');
+    } on StateError catch (_) {
+      debugPrint('Membre illisible ignoré : $id');
+    } on TypeError catch (_) {
+      debugPrint('Membre illisible ignoré : $id');
+    } on FormatException catch (_) {
+      debugPrint('Membre illisible ignoré : $id');
+    }
+    return null;
+  }
+
   /// Membres de l'espace : le Directeur d'abord, puis par nom.
-  Stream<List<Member>> watchMembers(String ws) => _members(ws).snapshots().map((
-    snap,
-  ) {
-    final list = [
-      for (final doc in snap.docs)
-        Member.fromMap(doc.id, Map<String, Object?>.from(doc.data())),
-    ];
-    list.sort((a, b) {
-      final da = a.role == Role.directeur ? 0 : 1;
-      final dbb = b.role == Role.directeur ? 0 : 1;
-      if (da != dbb) return da - dbb;
-      return a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
-    });
-    return list;
-  });
+  Stream<List<Member>> watchMembers(String ws) =>
+      watchMembersLoaded(ws).map((l) => l.value);
+
+  /// Comme [watchMembers], en comptant les fiches illisibles ignorées
+  /// (`skipped`) : la liste est alors partielle.
+  Stream<Loaded<List<Member>>> watchMembersLoaded(String ws) => _members(ws)
+      .snapshots()
+      .map((snap) {
+        final list = [for (final d in snap.docs) ?_readable(d.id, d.data())];
+        list.sort((a, b) {
+          final da = a.role == Role.directeur ? 0 : 1;
+          final dbb = b.role == Role.directeur ? 0 : 1;
+          if (da != dbb) return da - dbb;
+          return a.displayName.toLowerCase().compareTo(
+            b.displayName.toLowerCase(),
+          );
+        });
+        return Loaded(list, skipped: snap.docs.length - list.length);
+      });
 
   /// Lit la fiche actuelle et refuse toute modification du Directeur.
   Future<Member> _editable(String ws, String uid) async {

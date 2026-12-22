@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/book_repository.dart';
+import '../data/loaded.dart';
 import '../data/team_repository.dart';
 import '../data/workspace_repository.dart';
 import '../domain/invite.dart';
@@ -93,7 +94,7 @@ class TeamPage extends StatefulWidget {
 }
 
 class _TeamPageState extends State<TeamPage> {
-  late Stream<List<Member>> _members;
+  late Stream<Loaded<List<Member>>> _members;
 
   final _email = TextEditingController();
   Role _inviteRole = Role.caissier;
@@ -111,7 +112,7 @@ class _TeamPageState extends State<TeamPage> {
   bool _booksSheetOpen = false;
 
   void _subscribe() {
-    _members = widget.team.watchMembers(widget.workspaceId);
+    _members = widget.team.watchMembersLoaded(widget.workspaceId);
     _invites = widget.workspaces.watchPendingInvites(widget.workspaceId);
   }
 
@@ -656,7 +657,7 @@ class _TeamPageState extends State<TeamPage> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<List<Member>>(
+    return StreamBuilder<Loaded<List<Member>>>(
       stream: _members,
       builder: (context, snap) {
         final Widget list;
@@ -665,9 +666,24 @@ class _TeamPageState extends State<TeamPage> {
         } else if (!snap.hasData) {
           list = const Center(child: CircularProgressIndicator());
         } else {
+          final members = snap.data!.value;
+          final skipped = snap.data!.skipped;
           list = Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [for (final m in snap.data!) _memberTile(m, snap.data!)],
+            children: [
+              if (skipped > 0)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    skipped == 1
+                        ? '1 fiche de membre illisible — liste incomplète'
+                        : '$skipped fiches de membres illisibles — liste '
+                              'incomplète',
+                    key: const Key('skipped-members-notice'),
+                  ),
+                ),
+              for (final m in members) _memberTile(m, members),
+            ],
           );
         }
         return SingleChildScrollView(

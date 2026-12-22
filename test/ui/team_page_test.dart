@@ -130,6 +130,18 @@ void main() {
     expect(find.textContaining('Révoqué'), findsOneWidget);
   });
 
+  testWidgets('une fiche illisible est ignorée et signalée', (tester) async {
+    await db.doc('workspaces/$_ws/members/bad').set({'role': 42});
+    await pumpPage(tester);
+
+    expect(find.text('Awa'), findsOneWidget);
+    expect(find.byKey(const Key('skipped-members-notice')), findsOneWidget);
+    expect(
+      find.text('1 fiche de membre illisible — liste incomplète'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('Révoquer puis Rétablir changent le statut', (tester) async {
     await pumpPage(tester);
     await tester.tap(find.byKey(const Key('revoke-cai')));

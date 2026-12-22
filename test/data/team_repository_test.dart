@@ -47,6 +47,27 @@ void main() {
     expect(members.first.role, Role.directeur);
   });
 
+  test('watchMembers ignore une fiche illisible et la compte', () async {
+    await db.doc('workspaces/$_ws/members/bad').set({
+      'displayName': 'Cassé',
+      'email': 'x@radio.cd',
+      'role': 'caissier',
+      'status': 'active',
+      'interimFrom': 9000000000000000000,
+    });
+    await db.doc('workspaces/$_ws/members/bad2').set({'role': 42});
+    final loaded = await repo.watchMembersLoaded(_ws).first;
+    expect(loaded.value.map((m) => m.uid).toSet(), {
+      'dir',
+      'fin',
+      'cai',
+      'int',
+    });
+    expect(loaded.skipped, 2);
+    final plain = await repo.watchMembers(_ws).first;
+    expect(plain, hasLength(4));
+  });
+
   test('revoke met status: revoked, restore le remet à active', () async {
     await repo.revoke(_ws, 'cai');
     expect((await raw('cai'))['status'], 'revoked');
