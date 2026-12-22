@@ -8,6 +8,9 @@ Operation op({
   Currency currency = Currency.usd,
   int amount = 50000,
   OpStatus status = OpStatus.active,
+  String? transferId,
+  Currency? toCurrency,
+  int? toAmount,
 }) => Operation(
   id: 'o1',
   bookId: 'b1',
@@ -28,6 +31,9 @@ Operation op({
   lastAuditId: null,
   hasAttachment: false,
   rev: 1,
+  transferId: transferId,
+  toCurrency: toCurrency,
+  toAmountCents: toAmount,
 );
 
 void main() {
@@ -40,6 +46,84 @@ void main() {
     final del = op(status: OpStatus.deleted);
     expect(del.effectCents(Currency.usd), 0);
     expect(del.effectCents(Currency.cdf), 0);
+  });
+
+  Operation change({OpStatus status = OpStatus.active, String? transferId}) =>
+      op(
+        kind: OpKind.change,
+        amount: 1000,
+        toCurrency: Currency.cdf,
+        toAmount: 2800000,
+        status: status,
+        transferId: transferId,
+      );
+
+  test('effectCents d\'un change : −10,00 \$ et +28 000,00 FC', () {
+    expect(change().effectCents(Currency.usd), -1000);
+    expect(change().effectCents(Currency.cdf), 2800000);
+    final back = op(
+      kind: OpKind.change,
+      currency: Currency.cdf,
+      amount: 2800000,
+      toCurrency: Currency.usd,
+      toAmount: 1000,
+    );
+    expect(back.effectCents(Currency.cdf), -2800000);
+    expect(back.effectCents(Currency.usd), 1000);
+    final gone = change(status: OpStatus.deleted);
+    expect(gone.effectCents(Currency.usd), 0);
+    expect(gone.effectCents(Currency.cdf), 0);
+  });
+
+  test('aller-retour d\'un change et du lien de transfert', () {
+    final m = change(transferId: 't1').toMap();
+    expect(m['kind'], 'exchange');
+    expect(m['toCurrency'], 'CDF');
+    expect(m['toAmountCents'], 2800000);
+    expect(m['transferId'], 't1');
+    final back = Operation.fromMap('b1', 'o1', m);
+    expect(back.kind, OpKind.change);
+    expect(back.toCurrency, Currency.cdf);
+    expect(back.toAmountCents, 2800000);
+    expect(back.transferId, 't1');
+    expect(back.toMap(), m);
+  });
+
+  test('hors change et hors transfert, les trois clés sont nulles', () {
+    final m = op().toMap();
+    for (final key in ['transferId', 'toCurrency', 'toAmountCents']) {
+      expect(m.containsKey(key), isTrue);
+      expect(m[key], isNull);
+    }
+    final back = Operation.fromMap('b1', 'o1', m);
+    expect(back.transferId, isNull);
+    expect(back.toCurrency, isNull);
+    expect(back.toAmountCents, isNull);
+  });
+
+  test('ce qui se modifie et ce qui se supprime', () {
+    expect((op().canEdit, op().canDelete), (true, true));
+    expect((change().canEdit, change().canDelete), (false, true));
+    for (final o in [
+      op(transferId: 't1'),
+      op(status: OpStatus.deleted),
+      change(status: OpStatus.deleted),
+    ]) {
+      expect((o.canEdit, o.canDelete), (false, false));
+    }
+  });
+
+  test('libellé et montants d\'un change', () {
+    expect(
+      operationLabel(OpKind.change, 'T', 1000, Currency.usd),
+      'Change « T » de ${formatMoney(1000, Currency.usd)}',
+    );
+    expect(
+      change().amountText,
+      '${formatMoney(1000, Currency.usd)} → '
+      '${formatMoney(2800000, Currency.cdf)}',
+    );
+    expect(op().amountText, formatMoney(50000, Currency.usd));
   });
 
   test('toMap : clés du document', () {

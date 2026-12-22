@@ -64,6 +64,9 @@ Operation _op({DateTime? date, bool photo = false}) => Operation(
   lastAuditId: null,
   hasAttachment: photo,
   rev: 4,
+  transferId: null,
+  toCurrency: null,
+  toAmountCents: null,
 );
 
 class _Record {

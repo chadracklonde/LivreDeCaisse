@@ -67,6 +67,9 @@ void main() {
     expect(_allowed('isOperationShape', 'd.currency'), {
       for (final c in Currency.values) c.code,
     });
+    expect(_allowed('isOperationShape', 'd.toCurrency'), {
+      for (final c in Currency.values) c.code,
+    });
     expect(_allowed('isOperationShape', 'd.status'), {
       for (final s in OpStatus.values) s.name,
     });
@@ -75,6 +78,7 @@ void main() {
   test('les plafonds de montant et de taux sont ceux des règles', () {
     final shape = _body('isOperationShape');
     expect(shape, contains('d.amountCents <= $maxAmountCents\n'));
+    expect(shape, contains('d.toAmountCents <= $maxAmountCents)'));
     expect(shape, contains('d.rateX100 <= $maxRateX100\n'));
   });
 
@@ -100,6 +104,9 @@ void main() {
       lastAuditId: null,
       hasAttachment: false,
       rev: 1,
+      transferId: null,
+      toCurrency: null,
+      toAmountCents: null,
     );
     expect(operation.toMap().keys.toSet(), _strings(_body('opKeys')));
   });

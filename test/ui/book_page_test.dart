@@ -76,6 +76,9 @@ Operation _op(
   bool interim = false,
   bool photo = false,
   int hour = 8,
+  String? transferId,
+  Currency? toCurrency,
+  int? toAmount,
 }) => Operation(
   id: id,
   bookId: bookId,
@@ -96,7 +99,14 @@ Operation _op(
   lastAuditId: null,
   hasAttachment: photo,
   rev: 1,
+  transferId: transferId,
+  toCurrency: toCurrency,
+  toAmountCents: toAmount,
 );
+
+/// Change de 10,00 $ contre 28 000 FC.
+Operation _change(String id) =>
+    _op(id, kind: OpKind.change, toCurrency: Currency.cdf, toAmount: 2800000);
 
 class _RecordingOps extends OperationRepository {
   _RecordingOps(super.db, super.audit);
@@ -277,6 +287,31 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('un change montre ses deux montants, en couleur neutre', (
+      tester,
+    ) async {
+      await seed([
+        _change('x'),
+        _op('a', amount: 500),
+        _op('b', kind: OpKind.sortie, amount: 100),
+      ]);
+      await pumpPage(tester);
+      expect(
+        text(tester, 'amount-x'),
+        '${signedMoney(-1000, Currency.usd)} → '
+        '${signedMoney(2800000, Currency.cdf)}',
+      );
+      expect(text(tester, 'total-usd'), signedMoney(-600, Currency.usd));
+      expect(text(tester, 'total-cdf'), signedMoney(2800000, Currency.cdf));
+      final icon = tester.widget<Icon>(
+        find.descendant(of: k('op-x'), matching: find.byIcon(Icons.swap_horiz)),
+      );
+      expect(icon.semanticLabel, 'Change');
+      for (final other in ['amount-a', 'amount-b']) {
+        expect(icon.color, isNot(tester.widget<Text>(k(other)).style!.color));
+      }
     });
 
     testWidgets('solde du livre, au-dessus du total du mois, à jour', (
@@ -685,6 +720,33 @@ void main() {
         tester.widget<TextFormField>(k('op-title')).controller!.text,
         'Loyer',
       );
+    });
+
+    testWidgets('un change se supprime mais ne se modifie pas', (tester) async {
+      await seed([_change('x')]);
+      await pumpPage(tester);
+      await tapKey(tester, 'menu-x');
+      expect(find.text('Modifier'), findsNothing);
+      await tester.tap(find.text('Supprimer'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(
+          '${formatMoney(1000, Currency.usd)} → '
+          '${formatMoney(2800000, Currency.cdf)}',
+        ),
+        findsOneWidget,
+      );
+      await tapKey(tester, 'delete-confirm');
+      expect(ops.deleted.map((o) => o.id), ['x']);
+    });
+
+    testWidgets('une opération liée à un transfert n\'a pas d\'actions', (
+      tester,
+    ) async {
+      await seed([_op('t', transferId: 't1'), _op('a')]);
+      await pumpPage(tester);
+      expect(k('menu-a'), findsOneWidget);
+      expect(k('menu-t'), findsNothing);
     });
 
     Future<void> askDelete(WidgetTester tester) async {

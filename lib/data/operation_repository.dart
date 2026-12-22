@@ -163,6 +163,9 @@ class OperationRepository {
       lastAuditId: null,
       hasAttachment: photo != null,
       rev: 1,
+      transferId: null,
+      toCurrency: null,
+      toAmountCents: null,
     );
     _checkValues(op);
     _checkPhoto(photo);
@@ -270,6 +273,12 @@ class OperationRepository {
       );
     }
     if (before.status == OpStatus.deleted) throw _alreadyDeleted;
+    if (before.transferId != null) throw _linkedToTransfer;
+    if (before.kind == OpKind.change || after.kind == OpKind.change) {
+      throw const OperationException(
+        'Un change ne se modifie pas. Supprimez-le, puis refaites-le.',
+      );
+    }
     if (after.status == OpStatus.deleted) {
       throw const OperationException(
         'Une modification ne peut pas supprimer l\'opération.',
@@ -329,6 +338,7 @@ class OperationRepository {
   Future<void> delete(String ws, Member by, Operation op) async {
     _checkCanChange(by);
     if (op.status == OpStatus.deleted) throw _alreadyDeleted;
+    if (op.transferId != null) throw _linkedToTransfer;
     await _pending.track(_commitDelete(ws, by, op));
   }
 
@@ -346,7 +356,7 @@ class OperationRepository {
       detail:
           'Opération supprimée : « ${current.title} » '
           '(${_kindFr(current.kind)}, '
-          '${formatMoney(current.amountCents, current.currency)})',
+          '${current.amountText})',
     );
     await batch.commit();
   }
@@ -419,6 +429,11 @@ class OperationRepository {
     'Cette opération est déjà supprimée.',
   );
 
+  static const _linkedToTransfer = OperationException(
+    'Cette opération fait partie d\'un transfert : elle ne se modifie ni ne '
+    'se supprime seule.',
+  );
+
   /// Relit l'opération : l'écart de solde se calcule sur ce qui est stocké,
   /// et une version périmée est refusée plutôt que d'écraser l'autre.
   Future<Operation> _current(String ws, Operation seen) async {
@@ -449,6 +464,19 @@ class OperationRepository {
 
   /// Mêmes bornes que `isOperationShape` dans les règles.
   static void _checkValues(Operation op) {
+    final to = op.toCurrency, toAmount = op.toAmountCents;
+    final valid = op.kind == OpKind.change
+        ? to != null &&
+              to != op.currency &&
+              toAmount != null &&
+              toAmount >= 1 &&
+              toAmount <= maxAmountCents
+        : to == null && toAmount == null;
+    if (!valid) {
+      throw const OperationException(
+        'Un change demande deux devises différentes et deux montants valides.',
+      );
+    }
     if (op.amountCents < 1) {
       throw const OperationException('Le montant doit être supérieur à zéro.');
     }
@@ -542,6 +570,7 @@ class OperationRepository {
   static String _kindFr(OpKind k) => switch (k) {
     OpKind.entree => 'entrée',
     OpKind.sortie => 'sortie',
+    OpKind.change => 'change',
   };
 
   /// Titre raccourci pour que l'ancien et le nouveau tiennent dans le détail

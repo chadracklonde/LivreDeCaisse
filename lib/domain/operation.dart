@@ -1,10 +1,12 @@
 import 'member.dart';
 import 'money.dart';
 
-/// Sens d'une opération (`'in'` / `'out'` dans les documents).
+/// Sorte d'une opération (`'in'`, `'out'` ou `'exchange'` dans les documents).
+/// Un change USD↔CDF est une seule opération, à deux montants.
 enum OpKind {
   entree('in'),
-  sortie('out');
+  sortie('out'),
+  change('exchange');
 
   const OpKind(this.code);
 
@@ -40,6 +42,9 @@ class Operation {
     required this.lastAuditId,
     required this.hasAttachment,
     required this.rev,
+    required this.transferId,
+    required this.toCurrency,
+    required this.toAmountCents,
   });
 
   final String id, bookId, title, categoryId, note;
@@ -56,6 +61,28 @@ class Operation {
   final bool createdAsInterim, hasAttachment;
   final DateTime? updatedAt;
   final String? lastAuditId;
+
+  /// Transfert dont l'opération est une jambe ; `null` hors transfert.
+  final String? transferId;
+
+  /// Devise et montant reçus d'un change ([currency] et [amountCents] sont
+  /// donnés) ; `null` hors change.
+  final Currency? toCurrency;
+  final int? toAmountCents;
+
+  /// Un change se supprime mais ne se modifie pas ; une opération liée à un
+  /// transfert ne se modifie ni ne se supprime seule (`isOperationEdit`).
+  bool get canEdit => canDelete && kind != OpKind.change;
+  bool get canDelete => status == OpStatus.active && transferId == null;
+
+  /// Montant sans signe ; pour un change, les deux : `10,00 $ → 28 000 FC`.
+  String get amountText {
+    final from = formatMoney(amountCents, currency);
+    final to = toCurrency, toAmount = toAmountCents;
+    return to == null || toAmount == null
+        ? from
+        : '$from → ${formatMoney(toAmount, to)}';
+  }
 
   /// Document Firestore (sans `id` ni `bookId`, portés par le chemin).
   Map<String, Object?> toMap() => {
@@ -76,6 +103,9 @@ class Operation {
     'lastAuditId': lastAuditId,
     'hasAttachment': hasAttachment,
     'rev': rev,
+    'transferId': transferId,
+    'toCurrency': toCurrency?.code,
+    'toAmountCents': toAmountCents,
   };
 
   factory Operation.fromMap(
@@ -102,13 +132,23 @@ class Operation {
     lastAuditId: map['lastAuditId'] as String?,
     hasAttachment: map['hasAttachment'] as bool,
     rev: map['rev'] as int,
+    transferId: map['transferId'] as String?,
+    toCurrency: switch (map['toCurrency']) {
+      null => null,
+      final code => Currency.fromCode(code as String),
+    },
+    toAmountCents: map['toAmountCents'] as int?,
   );
 
-  /// Montant signé dans la devise [c] ; `0` pour l'autre devise ou si
-  /// l'opération est supprimée.
+  /// Montant signé dans la devise [c] ; `0` pour une devise que l'opération
+  /// ne touche pas, ou si elle est supprimée. Un change retire [amountCents]
+  /// de [currency] et ajoute [toAmountCents] à [toCurrency].
   int effectCents(Currency c) {
-    if (status == OpStatus.deleted || c != currency) return 0;
-    return kind == OpKind.entree ? amountCents : -amountCents;
+    if (status == OpStatus.deleted) return 0;
+    if (c == currency) {
+      return kind == OpKind.entree ? amountCents : -amountCents;
+    }
+    return c == toCurrency ? toAmountCents ?? 0 : 0;
   }
 }
 
@@ -124,6 +164,7 @@ String formatDay(DateTime day) {
 String _kindLabel(OpKind kind) => switch (kind) {
   OpKind.entree => 'Entrée',
   OpKind.sortie => 'Sortie',
+  OpKind.change => 'Change',
 };
 
 /// Nomme une opération dans un message : `Entrée « Loyer » de 120,00 $`.

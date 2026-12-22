@@ -428,12 +428,11 @@ class _BookPageState extends State<BookPage> {
         final entry = entries[i - 1];
         if (entry is DateTime) return _DayHeader(entry);
         final op = entry as Operation;
-        final active = op.status == OpStatus.active;
         return _OperationTile(
           op: op,
           onPhoto: op.hasAttachment ? () => _showPhoto(op) : null,
-          onEdit: canChange && active ? () => _edit(op) : null,
-          onDelete: canChange && active ? () => _delete(op) : null,
+          onEdit: canChange && op.canEdit ? () => _edit(op) : null,
+          onDelete: canChange && op.canDelete ? () => _delete(op) : null,
         );
       },
     );
@@ -625,14 +624,26 @@ class _OperationTile extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final deleted = op.status == OpStatus.deleted;
-    final isIn = op.kind == OpKind.entree;
-    final color = deleted
-        ? scheme.onSurfaceVariant
-        : isIn
-        ? (theme.brightness == Brightness.dark
-              ? const Color(0xFF81C784)
-              : const Color(0xFF1B5E20))
-        : scheme.error;
+    final (icon, kindLabel, kindColor) = switch (op.kind) {
+      OpKind.entree => (
+        Icons.arrow_downward,
+        'Entrée',
+        theme.brightness == Brightness.dark
+            ? const Color(0xFF81C784)
+            : const Color(0xFF1B5E20),
+      ),
+      OpKind.sortie => (Icons.arrow_upward, 'Sortie', scheme.error),
+      OpKind.change => (Icons.swap_horiz, 'Change', scheme.onSurface),
+    };
+    final color = deleted ? scheme.onSurfaceVariant : kindColor;
+    final to = op.toCurrency;
+    final amount = [
+      signedMoney(
+        op.kind == OpKind.entree ? op.amountCents : -op.amountCents,
+        op.currency,
+      ),
+      if (to != null) signedMoney(op.toAmountCents ?? 0, to),
+    ].join(' → ');
     final strike = deleted ? TextDecoration.lineThrough : null;
     final edit = onEdit, delete = onDelete;
     return Card(
@@ -640,11 +651,7 @@ class _OperationTile extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
         child: Row(
           children: [
-            Icon(
-              isIn ? Icons.arrow_downward : Icons.arrow_upward,
-              color: color,
-              semanticLabel: isIn ? 'Entrée' : 'Sortie',
-            ),
+            Icon(icon, color: color, semanticLabel: kindLabel),
             const SizedBox(width: 12),
             Expanded(
               child: Padding(
@@ -659,10 +666,7 @@ class _OperationTile extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      signedMoney(
-                        isIn ? op.amountCents : -op.amountCents,
-                        op.currency,
-                      ),
+                      amount,
                       key: Key('amount-${op.id}'),
                       style: theme.textTheme.titleMedium!.copyWith(
                         color: color,
@@ -695,7 +699,7 @@ class _OperationTile extends StatelessWidget {
                 icon: const Icon(Icons.attach_file),
                 onPressed: onPhoto,
               ),
-            if (edit != null && delete != null)
+            if (edit != null || delete != null)
               SizedBox(
                 key: Key('menu-${op.id}'),
                 width: 48,
@@ -704,11 +708,13 @@ class _OperationTile extends StatelessWidget {
                   tooltip: 'Actions pour ${op.title}',
                   onSelected: (action) => action(),
                   itemBuilder: (_) => [
-                    PopupMenuItem(value: edit, child: const Text('Modifier')),
-                    PopupMenuItem(
-                      value: delete,
-                      child: const Text('Supprimer'),
-                    ),
+                    if (edit != null)
+                      PopupMenuItem(value: edit, child: const Text('Modifier')),
+                    if (delete != null)
+                      PopupMenuItem(
+                        value: delete,
+                        child: const Text('Supprimer'),
+                      ),
                   ],
                 ),
               ),
@@ -802,7 +808,7 @@ class _DeleteDialogState extends State<_DeleteDialog> {
       scrollable: true,
       title: const Text("Supprimer l'opération ?"),
       content: Text(
-        '« ${op.title} » (${formatMoney(op.amountCents, op.currency)}) ne '
+        '« ${op.title} » (${op.amountText}) ne '
         'comptera plus dans le solde du livre. Cette action est définitive.',
       ),
       actions: [

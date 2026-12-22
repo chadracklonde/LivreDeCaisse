@@ -451,7 +451,8 @@ service cloud.firestore {
       return ['kind', 'title', 'currency', 'amountCents', 'rateX100', 'date',
               'categoryId', 'note', 'status', 'createdByUid', 'createdByName',
               'createdAt', 'createdAsInterim', 'updatedAt', 'lastAuditId',
-              'hasAttachment', 'rev'];
+              'hasAttachment', 'rev', 'transferId', 'toCurrency',
+              'toAmountCents'];
     }
 
     // Forme d'une opération (Operation.toMap). Les identifiants de catégorie
@@ -461,7 +462,7 @@ service cloud.firestore {
     function isOperationShape(d) {
       return d.keys().hasAll(opKeys())
         && d.keys().hasOnly(opKeys())
-        && d.kind in ['in', 'out']
+        && d.kind in ['in', 'out', 'exchange']
         && d.title is string
         && d.title.size() > 0
         && d.title.size() <= 120
@@ -469,6 +470,15 @@ service cloud.firestore {
         && d.amountCents is int
         && d.amountCents >= 1
         && d.amountCents <= 100000000000
+        // Un change va d'une devise à l'autre ; rien d'autre n'a de seconde
+        // devise.
+        && (d.kind == 'exchange'
+            ? (d.toCurrency in ['USD', 'CDF']
+               && d.toCurrency != d.currency
+               && d.toAmountCents is int
+               && d.toAmountCents >= 1
+               && d.toAmountCents <= 100000000000)
+            : (d.toCurrency == null && d.toAmountCents == null))
         && d.rateX100 is int
         && d.rateX100 >= 1
         && d.rateX100 <= 10000000
@@ -489,12 +499,16 @@ service cloud.firestore {
         && d.rev is int;
     }
 
-    // Montant signé dans la devise `currency` ; 0 pour l'autre devise ou pour
-    // une opération supprimée (Operation.effectCents).
+    // Montant signé dans la devise `currency` ; 0 pour une opération supprimée
+    // ou une devise qu'elle ne touche pas (Operation.effectCents). Un change
+    // retire amountCents de `currency` et ajoute toAmountCents à `toCurrency`,
+    // toujours différente ; ailleurs toCurrency est nulle (isOperationShape).
     function opEffect(d, currency) {
-      return d.status == 'deleted' || d.currency != currency
+      return d.status == 'deleted'
         ? 0
-        : (d.kind == 'in' ? d.amountCents : 0 - d.amountCents);
+        : (d.currency == currency
+            ? (d.kind == 'in' ? d.amountCents : 0 - d.amountCents)
+            : (d.toCurrency == currency ? d.toAmountCents : 0));
     }
 
     // Livre non archivé, dont les deux soldes bougent exactement de `usd` et
@@ -508,6 +522,8 @@ service cloud.firestore {
         && after.balanceCdfCents == before.balanceCdfCents + cdf;
     }
 
+    // Aucune saisie ne porte de transferId : une opération liée ne se corrige
+    // ni ne se supprime seule, un lien inventé la rendrait donc intouchable.
     function isOperationCreate(ws, b, op) {
       let d = request.resource.data;
       return canRecordIn(ws, b)
@@ -518,22 +534,28 @@ service cloud.firestore {
         && d.rev == 1
         && d.updatedAt == null
         && d.lastAuditId == null
+        && d.transferId == null
         && bookMovedBy(ws, b, op, opEffect(d, 'USD'), opEffect(d, 'CDF'));
     }
 
     // Modification ou suppression logique, toujours tracée. L'audit doit viser
     // ce livre aussi : un identifiant d'opération n'est unique que dans son
     // livre. Une suppression ne réécrit rien d'autre sur la ligne ; une
-    // opération supprimée ne change plus.
+    // opération supprimée ne change plus. Un change se supprime mais ne se
+    // modifie pas, et aucune opération ne le devient (toCurrency est figée).
+    // Une opération liée à un transfert ne bouge pas seule.
     function isOperationEdit(ws, b, op) {
       let d = request.resource.data;
       let old = resource.data;
       return isFinanceManager(ws)
         && hasBook(ws, b)
         && old.status == 'active'
+        && old.transferId == null
+        && (old.kind != 'exchange' || d.status == 'deleted')
         && isOperationShape(d)
         && !d.diff(old).affectedKeys().hasAny(
-             ['createdByUid', 'createdByName', 'createdAt', 'createdAsInterim'])
+             ['createdByUid', 'createdByName', 'createdAt', 'createdAsInterim',
+              'transferId', 'toCurrency', 'toAmountCents'])
         && (d.status != 'deleted'
             || d.diff(old).affectedKeys()
                  .hasOnly(['status', 'updatedAt', 'lastAuditId', 'rev']))

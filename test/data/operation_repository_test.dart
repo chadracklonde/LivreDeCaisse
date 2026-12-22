@@ -75,6 +75,9 @@ Operation _with(
   String? id,
   String? createdByName,
   bool? hasAttachment,
+  String? transferId,
+  Currency? toCurrency,
+  int? toAmountCents,
 }) => Operation(
   id: id ?? o.id,
   bookId: o.bookId,
@@ -95,6 +98,9 @@ Operation _with(
   lastAuditId: o.lastAuditId,
   hasAttachment: hasAttachment ?? o.hasAttachment,
   rev: o.rev,
+  transferId: transferId ?? o.transferId,
+  toCurrency: toCurrency ?? o.toCurrency,
+  toAmountCents: toAmountCents ?? o.toAmountCents,
 );
 
 Matcher get _refused => throwsA(
@@ -700,6 +706,91 @@ void main() {
       );
       await repo.edit(_ws, fin, before: o, after: _with(o, amountCents: 800));
       await expectUntouched(() => repo.delete(_ws, fin, o), operations: 1);
+    });
+  });
+
+  group('change et lien de transfert', () {
+    /// Change de 10,00 $ contre 28 000,00 FC, déjà compté dans le livre.
+    Future<Operation> seedChange() async {
+      final o = _with(
+        await op(await record()),
+        id: 'x',
+        kind: OpKind.change,
+        title: 'Change USD → CDF',
+        amountCents: 1000,
+        toCurrency: Currency.cdf,
+        toAmountCents: 2800000,
+      );
+      await db.doc('$_book/operations/x').set(o.toMap());
+      await db.doc(_book).update({
+        'balanceUsdCents': 500,
+        'balanceCdfCents': 2800000,
+      });
+      return o;
+    }
+
+    test('supprimer un change rend les deux montants', () async {
+      await repo.delete(_ws, fin, await seedChange());
+      expect(await balances(), [1500, 0]);
+      expect((await rawOp('x'))['status'], 'deleted');
+      expect(
+        (await audits()).single['detail'],
+        'Opération supprimée : « Change USD → CDF » (change, '
+        '${formatMoney(1000, Currency.usd)} → '
+        '${formatMoney(2800000, Currency.cdf)})',
+      );
+    });
+
+    test(
+      'un change ne se modifie pas, une entrée n\'en devient pas un',
+      () async {
+        final x = await seedChange();
+        await expectUntouched(
+          () => repo.edit(
+            _ws,
+            dir,
+            before: x,
+            after: _with(x, title: 'Autre'),
+          ),
+          operations: 2,
+        );
+        final o = await op(await record());
+        await expectUntouched(
+          () => repo.edit(
+            _ws,
+            dir,
+            before: o,
+            after: _with(
+              o,
+              kind: OpKind.change,
+              toCurrency: Currency.cdf,
+              toAmountCents: 1,
+            ),
+          ),
+          operations: 3,
+        );
+      },
+    );
+
+    test('record ne crée pas un change', () async {
+      await expectUntouched(() => record(kind: OpKind.change));
+    });
+
+    test('une opération liée ne se modifie ni ne se supprime', () async {
+      final id = await record();
+      await db.doc('$_book/operations/$id').update({'transferId': 't1'});
+      final o = await op(id);
+      expect(o.transferId, 't1');
+      await expectUntouched(() => repo.delete(_ws, dir, o), operations: 1);
+      await expectUntouched(
+        () => repo.edit(
+          _ws,
+          dir,
+          before: o,
+          after: _with(o, title: 'Autre'),
+        ),
+        operations: 1,
+      );
     });
   });
 

@@ -2169,8 +2169,19 @@ describe('13. Opérations', () => {
     lastAuditId: null,
     hasAttachment: false,
     rev: 1,
+    transferId: null,
+    toCurrency: null,
+    toAmountCents: null,
     ...over,
   });
+
+  /** Change de 10,00 $ contre 28 000,00 FC. */
+  const exchange = (uid, over = {}) =>
+    operation(uid, {
+      kind: 'exchange', title: 'Change USD → CDF', currency: 'USD',
+      amountCents: 1000, toCurrency: 'CDF', toAmountCents: 2800000,
+      categoryId: 'autre', ...over,
+    });
 
   const photo = (size = 1000, over = {}) => ({
     bytes: Blob.fromUint8Array(new Uint8Array(size).fill(7)),
@@ -2180,9 +2191,13 @@ describe('13. Opérations', () => {
 
   /** Montant signé par devise, comme Operation.effectCents en Dart. */
   function effect(op) {
-    const signed = op.kind === 'out' ? -op.amountCents : op.amountCents;
+    const signed = op.kind === 'in' ? op.amountCents : -op.amountCents;
     const cents = op.status === 'deleted' ? 0 : signed;
-    return op.currency === 'CDF' ? { usd: 0, cdf: cents } : { usd: cents, cdf: 0 };
+    const other =
+      op.kind === 'exchange' && op.status !== 'deleted' ? op.toAmountCents : 0;
+    return op.currency === 'CDF'
+      ? { usd: other, cdf: cents }
+      : { usd: cents, cdf: other };
   }
 
   /** Mise à jour du livre avec `increment` ; une devise à 0 n'est pas écrite. */
@@ -2217,6 +2232,8 @@ describe('13. Opérations', () => {
     opGone: operation('cai', {
       status: 'deleted', rev: 2, updatedAt: 1700000000001, lastAuditId: 'aGone',
     }),
+    opEx: exchange('cai'),
+    opLinked: operation('cai', { transferId: 't1' }),
   };
 
   /**
@@ -2835,6 +2852,241 @@ describe('13. Opérations', () => {
           )
           .commit(),
       );
+    });
+  });
+
+  describe('change USD-CDF', () => {
+    const recordEx = (over = {}, options = {}, uid = 'cai') =>
+      record(uid, { data: exchange(uid, over), ...options });
+
+    it('10,00 $ contre 28 000,00 FC : les deux soldes bougent', async () => {
+      await assertSucceeds(recordEx());
+      assert.deepEqual(await balances(), [0, 2800000]);
+    });
+
+    it('dans l\'autre sens aussi', async () => {
+      await assertSucceeds(
+        recordEx({
+          currency: 'CDF', amountCents: 2800000,
+          toCurrency: 'USD', toAmountCents: 1000,
+        }),
+      );
+      assert.deepEqual(await balances(), [2000, -2800000]);
+    });
+
+    it('qui saisit une opération saisit un change, personne d\'autre', async () => {
+      for (const uid of ['dir', 'fin', 'cai', 'intIn']) {
+        await assertSucceeds(recordEx({}, { id: `op-${uid}` }, uid));
+      }
+      for (const uid of ['cai2', 'rev', 'intPast', 'stranger']) {
+        await assertFails(recordEx({}, {}, uid));
+      }
+      await assertFails(recordEx({}, { b: 'b3' }));
+      await assertFails(recordEx({}, { b: 'b2' }));
+    });
+
+    it('avec photo', async () => {
+      await assertSucceeds(
+        recordEx({ hasAttachment: true }, { picture: photo() }),
+      );
+    });
+
+    it('mêmes devises : refusé, quel que soit le solde envoyé', async () => {
+      for (const [currency, key] of [['USD', 'usd'], ['CDF', 'cdf']]) {
+        const data = exchange('cai', { currency, toCurrency: currency });
+        for (const cents of [-1000, 2800000, 2799000, 0]) {
+          await assertFails(
+            record('cai', {
+              data, move: moveOf({ usd: 0, cdf: 0, [key]: cents }, 'opNew'),
+            }),
+          );
+        }
+      }
+    });
+
+    it('montants limites acceptés', async () => {
+      for (const [i, over] of [
+        { amountCents: 1 }, { amountCents: 100000000000 },
+        { toAmountCents: 1 }, { toAmountCents: 100000000000 },
+      ].entries()) {
+        await assertSucceeds(recordEx(over, { id: `op-${i}` }));
+      }
+    });
+
+    it('montant nul, négatif, énorme ou non entier : refusé', async () => {
+      for (const key of ['amountCents', 'toAmountCents']) {
+        for (const value of [0, -1, 100000000001, 1.5]) {
+          await assertFails(recordEx({ [key]: value }));
+        }
+        for (const value of [null, '1000']) {
+          for (const usd of [-1000, 0]) {
+            for (const cdf of [2800000, 1000, 0]) {
+              await assertFails(
+                recordEx({ [key]: value }, { move: moveOf({ usd, cdf }, 'opNew') }),
+              );
+            }
+          }
+        }
+      }
+    });
+
+    it('toCurrency absente ou inconnue : refusé', async () => {
+      for (const toCurrency of [null, 'EUR', 'cdf', '', 1, ['CDF']]) {
+        for (const cdf of [2800000, 0]) {
+          await assertFails(
+            recordEx({ toCurrency }, { move: moveOf({ usd: -1000, cdf }, 'opNew') }),
+          );
+        }
+      }
+    });
+
+    it('toCurrency ou toAmountCents sur une entrée ou une sortie : refusé', async () => {
+      for (const kind of ['in', 'out']) {
+        const usd = kind === 'in' ? 500 : -500;
+        for (const over of [
+          { toCurrency: 'CDF' }, { toCurrency: 'USD' }, { toCurrency: 'EUR' },
+          { toAmountCents: 900 }, { toAmountCents: 0 },
+          { toCurrency: 'CDF', toAmountCents: 900 },
+          { toCurrency: 'USD', toAmountCents: 900 },
+        ]) {
+          for (const cdf of [0, 900, -900]) {
+            await assertFails(
+              record('cai', {
+                data: operation('cai', { kind, ...over }),
+                move: moveOf({ usd, cdf }, 'opNew'),
+              }),
+            );
+          }
+        }
+      }
+    });
+
+    it('refusé si les soldes ne bougent pas des deux montants exacts', async () => {
+      const wrong = [
+        null,
+        { lastOpId: 'opNew' },
+        ...[
+          { usd: -1000, cdf: 0 }, { usd: 0, cdf: 2800000 },
+          { usd: 1000, cdf: 2800000 }, { usd: -1000, cdf: -2800000 },
+          { usd: 1000, cdf: -2800000 }, { usd: 2800000, cdf: -1000 },
+          { usd: -1000, cdf: 2800001 }, { usd: -1000, cdf: 2799999 },
+          { usd: -999, cdf: 2800000 }, { usd: -1001, cdf: 2800000 },
+        ].map((delta) => moveOf(delta, 'opNew')),
+      ];
+      for (const move of wrong) await assertFails(recordEx({}, { move }));
+      assert.deepEqual(await balances(), [1000, 0]);
+    });
+
+    it('la suppression rend les deux montants', async () => {
+      for (const [uid, b] of [['fin', 'b1'], ['dir', 'b3']]) {
+        await assertSucceeds(
+          change(uid, { status: 'deleted' }, { b, id: 'opEx', auditId: `a-${uid}` }),
+        );
+        assert.deepEqual(await balances(b), [2000, -2800000]);
+      }
+      const from = { ...SEEDED.opEx, status: 'deleted', rev: 2 };
+      await assertFails(
+        change('fin', { status: 'active' }, { id: 'opEx', from, auditId: 'aNew2' }),
+      );
+    });
+
+    it('suppression refusée si un seul des deux soldes est rendu', async () => {
+      for (const move of [
+        null,
+        { lastOpId: 'opEx' },
+        moveOf({ usd: 1000, cdf: 0 }, 'opEx'),
+        moveOf({ usd: 0, cdf: -2800000 }, 'opEx'),
+        moveOf({ usd: -1000, cdf: 2800000 }, 'opEx'),
+        moveOf({ usd: 1000, cdf: -2799999 }, 'opEx'),
+      ]) {
+        await assertFails(change('fin', { status: 'deleted' }, { id: 'opEx', move }));
+      }
+    });
+
+    it('suppression refusée sans audit, aux Caissiers, ou en réécrivant', async () => {
+      const gone = { status: 'deleted' };
+      await assertFails(change('fin', gone, { id: 'opEx', entry: null }));
+      await assertFails(change('dir', gone, { id: 'opEx', b: 'b2' }));
+      for (const uid of ['cai', 'cai2', 'intIn', 'intPast', 'rev']) {
+        await assertFails(change(uid, gone, { id: 'opEx' }));
+      }
+      for (const over of [
+        { toAmountCents: 1 }, { toCurrency: null }, { title: 'Autre' },
+        { transferId: 't1' }, { kind: 'in', toCurrency: null, toAmountCents: null },
+      ]) {
+        await assertFails(change('fin', { ...gone, ...over }, { id: 'opEx' }));
+      }
+    });
+
+    it('un change ne se modifie pas, même par le Directeur', async () => {
+      for (const uid of ['dir', 'fin']) {
+        for (const over of [
+          {}, { title: 'Autre' }, { note: 'n' }, { date: 1700092800000 },
+          { rateX100: 300000 }, { categoryId: 'transportLogistique' },
+          { amountCents: 800 }, { toAmountCents: 2900000 },
+          { currency: 'CDF', toCurrency: 'USD' }, { transferId: 't1' },
+          { kind: 'in', toCurrency: null, toAmountCents: null },
+          { kind: 'out', toCurrency: null, toAmountCents: null },
+        ]) {
+          await assertFails(change(uid, over, { id: 'opEx' }));
+        }
+        await assertFails(
+          change(uid, { hasAttachment: true }, { id: 'opEx', picture: photo() }),
+        );
+      }
+    });
+
+    it('un change ne se modifie pas non plus sans écriture du livre', async () => {
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(bookPath('b1')).update({ lastOpId: 'opEx' }),
+      );
+      await assertFails(
+        change('fin', { title: 'Autre' }, { id: 'opEx', move: null }),
+      );
+    });
+
+    it('une entrée ne devient pas un change', async () => {
+      for (const over of [
+        { kind: 'exchange', toCurrency: 'CDF', toAmountCents: 2800000 },
+        { toCurrency: 'CDF', toAmountCents: 2800000 },
+        { toCurrency: 'CDF' }, { toAmountCents: 1 },
+      ]) {
+        await assertFails(change('fin', over));
+      }
+      await assertFails(
+        change('fin', { kind: 'exchange' }, {
+          move: moveOf({ usd: -1000, cdf: 0 }, 'op1'),
+        }),
+      );
+    });
+  });
+
+  describe('lien de transfert', () => {
+    // L'envoi et la réception d'un transfert ouvriront leur propre chemin.
+    it('une saisie ne porte pas de transferId', async () => {
+      for (const transferId of ['t1', '', 1]) {
+        await assertFails(recordWith({ transferId }));
+        await assertFails(recordWith({ transferId }, 'dir'));
+        await assertFails(
+          record('cai', { data: exchange('cai', { transferId }) }),
+        );
+      }
+    });
+
+    it('une opération liée ne se modifie ni ne se supprime seule', async () => {
+      for (const uid of ['dir', 'fin']) {
+        for (const over of [
+          { status: 'deleted' }, { title: 'Autre' }, { amountCents: 800 },
+          { transferId: null }, { transferId: 't2' }, {},
+        ]) {
+          await assertFails(change(uid, over, { id: 'opLinked' }));
+        }
+      }
+    });
+
+    it('une modification n\'ajoute pas de lien', async () => {
+      await assertFails(change('fin', { transferId: 't1' }));
+      await assertFails(change('fin', { status: 'deleted', transferId: 't1' }));
     });
   });
 

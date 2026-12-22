@@ -270,6 +270,12 @@ const operation = (uid) => ({
   note: '', status: 'active', createdByUid: uid, createdByName: 'Nom',
   createdAt: 1700000000000, createdAsInterim: false, updatedAt: null,
   lastAuditId: null, hasAttachment: true, rev: 1,
+  transferId: null, toCurrency: null, toAmountCents: null,
+});
+
+/** Change de 5,00 $ contre 14 000,00 FC. */
+const exchange = (uid) => ({
+  ...operation(uid), kind: 'exchange', toCurrency: 'CDF', toAmountCents: 1400000,
 });
 
 const photo = () => ({
@@ -288,6 +294,17 @@ const createWithPhoto = (uid) => (db) =>
     .set(db.doc(`${BOOK}/operations/opNew`), operation(uid))
     .update(db.doc(BOOK), {
       balanceUsdCents: FieldValue.increment(500), lastOpId: 'opNew',
+    })
+    .set(db.doc(`${BOOK}/attachments/opNew`), photo());
+
+const exchangeWithPhoto = (uid) => (db) =>
+  db
+    .batch()
+    .set(db.doc(`${BOOK}/operations/opNew`), exchange(uid))
+    .update(db.doc(BOOK), {
+      balanceUsdCents: FieldValue.increment(-500),
+      balanceCdfCents: FieldValue.increment(1400000),
+      lastOpId: 'opNew',
     })
     .set(db.doc(`${BOOK}/attachments/opNew`), photo());
 
@@ -350,6 +367,40 @@ const BATCHES = [
     uid: 'dir',
     batch: createWithPhoto('dir'),
     writes: CREATE_WRITES,
+  },
+  {
+    name: 'le Caissier crée un change avec photo',
+    uid: 'cai',
+    batch: exchangeWithPhoto('cai'),
+    writes: CREATE_WRITES,
+  },
+  {
+    name: 'le Directeur crée un change avec photo',
+    uid: 'dir',
+    batch: exchangeWithPhoto('dir'),
+    writes: CREATE_WRITES,
+  },
+  {
+    name: 'le Directeur supprime un change, avec audit',
+    uid: 'dir',
+    batch: (db) =>
+      db
+        .batch()
+        .update(db.doc(`${BOOK}/operations/opEx`), {
+          status: 'deleted', updatedAt: 1700000000002, lastAuditId: 'aNew',
+          rev: 2,
+        })
+        .update(db.doc(BOOK), {
+          balanceUsdCents: FieldValue.increment(500),
+          balanceCdfCents: FieldValue.increment(-1400000),
+          lastOpId: 'opEx',
+        })
+        .set(db.doc(AUDIT), directorAudit('operationDeleted', 'opEx')),
+    writes: [
+      { match: 'operations', operation: 'update' },
+      BALANCE_MOVE,
+      { match: 'audit', operation: 'create' },
+    ],
   },
   {
     name: 'le Directeur modifie un livre, avec audit',
@@ -418,6 +469,7 @@ for (const [title, rules] of Object.entries(RULESETS)) {
           createdAt: 1700000000000, lastAuditId: 'aOld', lastOpId: 'opOther',
         });
         await db.doc(`${BOOK}/operations/op1`).set(operation('cai'));
+        await db.doc(`${BOOK}/operations/opEx`).set(exchange('cai'));
         await db.doc(`${BOOK}/attachments/op1`).set(photo());
       });
     });

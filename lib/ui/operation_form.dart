@@ -380,6 +380,9 @@ Operation _edited(Operation old, _Draft d) => Operation(
   lastAuditId: old.lastAuditId,
   hasAttachment: old.hasAttachment,
   rev: old.rev,
+  transferId: old.transferId,
+  toCurrency: old.toCurrency,
+  toAmountCents: old.toAmountCents,
 );
 
 /// Montant tel qu'on le saisirait (`1250,50`), relu par [parseAmount].
@@ -650,6 +653,8 @@ class _OperationFormState extends State<_OperationForm> {
       (OpKind.sortie, false) => 'Nouvelle sortie',
       (OpKind.entree, true) => "Modifier l'entrée",
       (OpKind.sortie, true) => 'Modifier la sortie',
+      // Jamais ouvert pour un change : il ne se modifie pas.
+      (OpKind.change, _) => 'Change',
     };
     final rate = formatMoney(widget.rateX100, Currency.cdf);
     final rateName = _editing ? "Taux de l'opération" : 'Taux du jour';
