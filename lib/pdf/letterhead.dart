@@ -1,0 +1,333 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:image/image.dart' as img;
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+
+import '../domain/organization.dart';
+import 'fonts.dart';
+
+// Papier à en-tête de la radio, relevé sur assets/source/modele_facture.pdf
+// (Letter) et ramené à l'A4. Points, origine en haut à gauche.
+
+const pageWidth = 595.28;
+const pageHeight = 841.89;
+
+/// Bords gauche et droit du tableau et des textes.
+const pageLeft = 57.0;
+const pageRight = 538.0;
+
+/// Images prêtes à dessiner.
+class PdfImages {
+  const PdfImages({required this.logo, this.stamp, this.signatures = const []});
+
+  final pw.ImageProvider logo;
+  final pw.ImageProvider? stamp;
+  final List<pw.ImageProvider?> signatures;
+}
+
+/// Plus grand côté des images embarquées, en pixels : environ 300 points par
+/// pouce à l'impression, sans alourdir le PDF.
+const _logoSide = 400, _sealSide = 600;
+
+/// `null` si l'image est illisible.
+pw.ImageProvider? _decode(Uint8List bytes, int maxSide) {
+  try {
+    final decoded = img.decodeImage(bytes);
+    if (decoded == null) return null;
+    if (math.max(decoded.width, decoded.height) <= maxSide) {
+      return pw.MemoryImage(bytes);
+    }
+    final wide = decoded.width >= decoded.height;
+    return pw.MemoryImage(
+      img.encodePng(
+        img.copyResize(
+          decoded,
+          width: wide ? maxSide : null,
+          height: wide ? null : maxSide,
+          interpolation: img.Interpolation.average,
+        ),
+      ),
+    );
+  } on Object {
+    // Une image abîmée ne doit pas empêcher de sortir la facture.
+    return null;
+  }
+}
+
+pw.ImageProvider? _bundledLogo;
+
+/// Logo du profil ou, à défaut (absent ou illisible), celui de l'application,
+/// comme `BrandLogo`. Le cachet et les signatures ne sont même pas lus si
+/// [seals] est faux.
+Future<PdfImages> loadPdfImages(
+  Branding branding, {
+  required bool seals,
+}) async {
+  final custom = branding.logo;
+  var logo = custom == null ? null : _decode(custom, _logoSide);
+  logo ??= _bundledLogo ??= _decode(
+    (await rootBundle.load('assets/brand/logo.png')).buffer.asUint8List(),
+    _logoSide,
+  )!;
+  if (!seals) return PdfImages(logo: logo);
+  final stamp = branding.stamp;
+  return PdfImages(
+    logo: logo,
+    stamp: stamp == null ? null : _decode(stamp, _sealSide),
+    signatures: [for (final s in branding.signatures) _decode(s, _sealSide)],
+  );
+}
+
+pw.Widget _image(
+  pw.ImageProvider image,
+  double left,
+  double top,
+  double width,
+  double height,
+) => pw.Positioned(
+  left: left,
+  top: top,
+  child: pw.Image(image, width: width, height: height, fit: pw.BoxFit.contain),
+);
+
+/// Double filet : un trait épais et un trait plus fin.
+List<pw.Widget> _doubleRule(double top) => [
+  boxAt(pageLeft - 1, top, pageRight - pageLeft + 2, 1),
+  boxAt(pageLeft - 1, top + 2.4, pageRight - pageLeft + 2, 2.6),
+];
+
+/// « Maniema » → « PROVINCE DU MANIEMA ».
+String _provinceLine(String province) {
+  final p = province.trim();
+  if (p.toLowerCase().startsWith('province')) return p.toUpperCase();
+  final elided = RegExp('^[aeiouyéèêh]', caseSensitive: false).hasMatch(p);
+  return "PROVINCE ${elided ? "DE L'" : 'DU '}$p".toUpperCase();
+}
+
+/// En-tête : logo à gauche, identité de la radio centrée, double filet.
+/// `bottom` : ordonnée sous le filet.
+({List<pw.Widget> widgets, double bottom}) buildHeader(
+  Organization org,
+  PdfFonts fonts,
+  pw.ImageProvider logo,
+) {
+  const center = 315.0;
+  const maxWidth = 2 * (pageRight - center);
+  final widgets = <pw.Widget>[_image(logo, 41, 16, 95, 95)];
+  var y = 24.0;
+  void add(String text, PdfFace face, double size, double advance) {
+    if (text.trim().isEmpty) return;
+    widgets.add(
+      textCenter(text.trim(), center, y, face, size, maxWidth: maxWidth),
+    );
+    y += advance;
+  }
+
+  add(org.country.toUpperCase(), fonts.regular, 11, 12.7);
+  if (org.province.trim().isNotEmpty) {
+    add(_provinceLine(org.province), fonts.regular, 11, 12.7);
+  }
+  add(
+    [
+      for (final s in [org.city, org.province])
+        if (s.trim().isNotEmpty) s.trim().toUpperCase(),
+    ].join('/'),
+    fonts.regular,
+    11,
+    12.7,
+  );
+
+  // « Radio … « RTC-MALI » asbl » : le nom, puis le sigle en grand et la forme
+  // juridique en petit.
+  final split = RegExp(r'^(.*?)\s*(«[^»]*»|"[^"]*"|“[^”]*”)\s*(.*)$')
+      .firstMatch(org.legalName.trim());
+  if (split == null) {
+    add(org.legalName.toUpperCase(), fonts.bold, 11, 14);
+  } else {
+    add(split.group(1)!.toUpperCase(), fonts.bold, 11, 13);
+    final sigle = split.group(2)!, form = split.group(3)!;
+    final tail = form.isEmpty ? '' : ' $form';
+    final sigleWidth = fonts.bold.width(sigle, 17);
+    final left = center - (sigleWidth + fonts.bold.width(tail, 9)) / 2;
+    widgets.add(textAt(sigle, left, y, fonts.bold, 17));
+    if (form.isNotEmpty) {
+      widgets.add(textAt(tail, left + sigleWidth, y + 7.4, fonts.bold, 9));
+    }
+    y += 19.5;
+  }
+  if (org.frequency.trim().isNotEmpty) {
+    add('Fréquence : ${org.frequency.trim()}', fonts.bold, 10.5, 13);
+  }
+  add(org.slogan, fonts.italic, 9.5, 12);
+  add(
+    [
+      if (org.rccm.trim().isNotEmpty) 'RCCM : ${org.rccm.trim()}',
+      if (org.idNat.trim().isNotEmpty) 'Id. Nat. : ${org.idNat.trim()}',
+      if (org.taxId.trim().isNotEmpty) 'N° Impôt : ${org.taxId.trim()}',
+    ].join('  |  '),
+    fonts.regular,
+    8.5,
+    11,
+  );
+
+  final rule = math.max(119.0, y + 4);
+  widgets.addAll(_doubleRule(rule));
+  return (widgets: widgets, bottom: rule + 5);
+}
+
+const _footerSize = 9.5;
+const _footerLine = 12.0;
+const _footerBottom = pageHeight - 40;
+
+/// Pied de page, posé en bas : siège à gauche, contacts à droite. `top` :
+/// ordonnée du filet.
+({List<pw.Widget> widgets, double top}) buildFooter(
+  Organization org,
+  PdfFonts fonts,
+) {
+  final face = fonts.regular;
+  List<String> wrap(String text, double width) =>
+      text.trim().isEmpty ? const [] : wrapText(text, face, _footerSize, width);
+
+  final indent = face.width('Siège : ', _footerSize);
+  final address = wrap(org.address, 215 - indent);
+  final links = RegExp(r'@|^www\.|^https?://');
+  final contacts = [
+    ...wrap(
+      org.phones.isEmpty ? '' : 'Contact : Tél : ${org.phones.join(' | ')}',
+      255,
+    ),
+    ...wrap(
+      org.emails.isEmpty
+          ? ''
+          : '${org.phones.isEmpty ? 'Contact : ' : ''}'
+                'E-mail : ${org.emails.join(' – ')}',
+      255,
+    ),
+    ...wrap(org.website, 255),
+  ];
+  final note = org.footerNote.trim().isEmpty
+      ? const <String>[]
+      : wrapText(org.footerNote, fonts.italic, 8.5, pageRight - pageLeft);
+
+  final rows = math.max(address.length, contacts.length);
+  final top = _footerBottom - note.length * 10.5 - rows * _footerLine - 9;
+  final widgets = _doubleRule(top);
+  var y = top + 9;
+  for (final (i, line) in address.indexed) {
+    if (i == 0) {
+      widgets.add(textAt('Siège :', pageLeft, y, face, _footerSize));
+    }
+    widgets.add(
+      textAt(line, pageLeft + indent, y + i * _footerLine, face, _footerSize),
+    );
+  }
+  for (final (i, line) in contacts.indexed) {
+    // Adresses en bleu, comme sur le modèle.
+    var x = pageRight - face.width(line, _footerSize);
+    for (final (k, word) in line.split(' ').indexed) {
+      final text = k == 0 ? word : ' $word';
+      widgets.add(
+        textAt(
+          word,
+          k == 0 ? x : x + face.width(' ', _footerSize),
+          y + i * _footerLine,
+          face,
+          _footerSize,
+          color: links.hasMatch(word) ? PdfColors.blue800 : PdfColors.black,
+        ),
+      );
+      x += face.width(text, _footerSize);
+    }
+  }
+  y += rows * _footerLine;
+  for (final (i, line) in note.indexed) {
+    widgets.add(
+      textCenter(line, pageWidth / 2, y + i * 10.5, fonts.italic, 8.5),
+    );
+  }
+  return (widgets: widgets, top: top);
+}
+
+/// Hauteur du bloc des signataires.
+const signOffHeight = 132.0;
+
+/// Largeur au plus d'un nom ou d'une fonction de signataire.
+const _signerWidth = 156.0;
+
+/// Mention, cachet, signatures, puis noms et fonctions. [top] : bas de ce qui
+/// précède.
+List<pw.Widget> buildSignOff(
+  Organization org,
+  String label,
+  PdfFonts fonts,
+  PdfImages images,
+  double top,
+) {
+  // Comme sur le modèle : deux signataires à gauche et à droite, le cachet
+  // entre les deux, contre le second.
+  final centers = org.signatories.length == 1 ? [455.0] : [135.0, 455.0];
+  final stamp = images.stamp;
+  return [
+    if (stamp != null) _image(stamp, 264, top + 42, 150, 88),
+    for (final (i, s) in images.signatures.take(centers.length).indexed)
+      if (s != null) _image(s, centers[i] - 80, top + 34, 160, 60),
+    textCenter(
+      label,
+      pageWidth / 2,
+      top + 22,
+      fonts.bold,
+      11,
+      maxWidth: pageRight - pageLeft,
+    ),
+    for (final (i, s) in org.signatories.indexed) ...[
+      textCenter(
+        s.name,
+        centers[i],
+        top + 88,
+        fonts.bold,
+        11,
+        maxWidth: _signerWidth,
+      ),
+      if (s.name.trim().isNotEmpty)
+        boxAt(
+          centers[i] - math.min(_signerWidth, fonts.bold.width(s.name, 11)) / 2,
+          top + 100.5,
+          math.min(_signerWidth, fonts.bold.width(s.name, 11)),
+          0.9,
+        ),
+      textCenter(
+        s.title,
+        centers[i],
+        top + 103,
+        fonts.boldItalic,
+        11,
+        maxWidth: _signerWidth,
+      ),
+    ],
+  ];
+}
+
+/// Filigrane « BROUILLON » en travers de la page.
+pw.Widget buildDraftWatermark(PdfFonts fonts) => pw.Positioned.fill(
+  child: pw.Center(
+    child: pw.Opacity(
+      opacity: 0.16,
+      child: pw.Transform.rotate(
+        angle: 0.9,
+        child: pw.Text(
+          'BROUILLON',
+          softWrap: false,
+          style: pw.TextStyle(
+            font: fonts.bold.font,
+            fontSize: 540 / fonts.bold.width('BROUILLON', 1),
+            color: PdfColors.red800,
+          ),
+        ),
+      ),
+    ),
+  ),
+);

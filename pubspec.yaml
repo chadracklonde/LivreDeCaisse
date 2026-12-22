@@ -40,6 +40,8 @@ dependencies:
   intl: ^0.20.3
   file_picker: ^13.6.3
   image: ^4.13.1
+  pdf: ^3.13.1
+  printing: ^5.15.1
 
 dev_dependencies:
   flutter_test:
@@ -68,6 +70,13 @@ flutter:
 
   assets:
     - assets/brand/logo.png
+    # Polices des PDF (licence OFL : assets/fonts/LICENSE.txt), lues par
+    # lib/pdf/fonts.dart.
+    - assets/fonts/LiberationSans-Regular.ttf
+    - assets/fonts/LiberationSans-Bold.ttf
+    - assets/fonts/LiberationSans-Italic.ttf
+    - assets/fonts/LiberationSans-BoldItalic.ttf
+    - assets/fonts/LICENSE.txt
 
   # To add assets to your application, add an assets section, like this:
   # assets:
