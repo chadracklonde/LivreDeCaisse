@@ -109,6 +109,14 @@ int? parseUnitPrice(String input, Currency currency) {
   return parseAmount(text, currency);
 }
 
+/// Montant tel qu'on le saisit, sans séparateur de milliers : `125050` →
+/// `1250,50`, `1000` → `10`. Relisible par [parseUnitPrice] et [parseAmount].
+String plainAmount(int cents) {
+  final frac = cents % 100;
+  final whole = '${cents ~/ 100}';
+  return frac == 0 ? whole : '$whole,${frac.toString().padLeft(2, '0')}';
+}
+
 /// Vrai si la saisie est un nombre bien formé au-dessus de [maxAmountCents].
 bool unitPriceTooHigh(String input) {
   final text = input.replaceAll(RegExp(r'\s'), '');

@@ -50,13 +50,6 @@ String directoryErrorMessage(Object error) {
   return "L'enregistrement a échoué. Réessayez.";
 }
 
-/// Prix sans séparateur de milliers, relisible par [parseUnitPrice].
-String _plainPrice(int cents) {
-  final frac = cents % 100;
-  final whole = '${cents ~/ 100}';
-  return frac == 0 ? whole : '$whole,${frac.toString().padLeft(2, '0')}';
-}
-
 /// Répertoire des clients et des articles (deux onglets). Réservé à ceux qui
 /// gèrent les documents : pour les autres, la page n'affiche qu'un message et
 /// ne lit rien.
@@ -538,7 +531,7 @@ class _ArticleDialogState extends State<_ArticleDialog> {
   late final _price = TextEditingController(
     text: widget.existing == null
         ? ''
-        : _plainPrice(widget.existing!.unitPriceCents),
+        : plainAmount(widget.existing!.unitPriceCents),
   );
   late Currency _currency = widget.existing?.currency ?? Currency.usd;
 
