@@ -39,6 +39,9 @@ class OperationUnconfirmedException implements Exception {
   String toString() => 'Opération non confirmée : $cause';
 }
 
+/// Ce que devient l'originale d'un déplacement, d'après le serveur.
+enum _Original { deletedByUs, deletedByOther, kept, missing }
+
 /// Opérations (`books/{b}/operations`) et photos (`books/{b}/attachments`).
 ///
 /// Chaque écriture part dans un seul lot avec le mouvement exact du solde du
@@ -263,7 +266,12 @@ class OperationRepository {
 
   /// Nom du livre, d'après cet appareil ; [OperationException] s'il est
   /// archivé ou introuvable.
-  Future<String?> _openBookName(String ws, String bookId) async {
+  Future<String?> _openBookName(
+    String ws,
+    String bookId, {
+    String archived =
+        'Ce livre est archivé : on ne peut plus y enregistrer d\'opération.',
+  }) async {
     final snap = await _book(
       ws,
       bookId,
@@ -273,9 +281,7 @@ class OperationRepository {
       throw const OperationException('Ce livre est introuvable.');
     }
     if (data['archived'] == true) {
-      throw const OperationException(
-        'Ce livre est archivé : on ne peut plus y enregistrer d\'opération.',
-      );
+      throw OperationException(archived);
     }
     return data['name'] as String?;
   }
@@ -297,6 +303,9 @@ class OperationRepository {
   /// [OperationException] l'en retire sans rien envoyer ; toute autre erreur,
   /// ou un cache trop lent, laisse les règles décider. Il peut rendre le nom du
   /// livre, utilisé si [bookName] manque.
+  ///
+  /// [move] : l'opération est la copie d'un déplacement. Acceptée, elle reste
+  /// en file : c'est la suppression de l'originale qui l'en sort.
   Future<void> commitCreation(
     WriteBatch batch,
     String ws,
@@ -305,6 +314,7 @@ class OperationRepository {
     String? label,
     Future<String?> Function()? localCheck,
     void Function()? onSent,
+    OutboxMove? move,
   }) async {
     final outbox = _outbox;
     Future<void> enqueue(String name) async {
@@ -326,6 +336,7 @@ class OperationRepository {
           dateLabel: formatDay(op.date),
           firedAtMs: op.createdAt.millisecondsSinceEpoch,
           byUid: op.createdByUid,
+          move: move,
         ),
       );
     }
@@ -362,7 +373,7 @@ class OperationRepository {
           Error.throwWithStackTrace(OperationUnconfirmedException(e), stack);
       }
     }
-    await outbox?.acknowledge(op.id);
+    if (move == null) await outbox?.acknowledge(op.id);
   }
 
   /// Après l'échec [error] d'une création : le serveur a-t-il l'opération ?
@@ -482,12 +493,14 @@ class OperationRepository {
     await _pending.track(_commitDelete(ws, by, op));
   }
 
-  /// [movedTo] : livre où l'opération vient d'être copiée, nommé au journal.
+  /// [movedTo] : livre où l'opération vient d'être copiée, nommé au journal ;
+  /// [auditId] : entrée d'audit réservée d'avance.
   Future<void> _commitDelete(
     String ws,
     Member by,
     Operation op, {
     Book? movedTo,
+    String? auditId,
   }) async {
     final current = await _current(ws, op);
     final what = movedTo == null
@@ -499,6 +512,7 @@ class OperationRepository {
       ws,
       by,
       current,
+      auditId: auditId,
       changes: {'status': OpStatus.deleted.name},
       effectAfter: (_) => 0,
       action: AuditAction.operationDeleted,
@@ -534,9 +548,7 @@ class OperationRepository {
     void Function()? onSent,
   }) async {
     _checkCanMove(by, op, target);
-    return _pending.track(
-      _copy(ws, by, op, target, 'Copie', sourceName, onSent),
-    );
+    return _pending.track(_copy(ws, by, op, target, sourceName, onSent));
   }
 
   /// Copie [op] dans [target], puis supprime l'originale en le traçant.
@@ -565,6 +577,15 @@ class OperationRepository {
         'du serveur.',
       );
     }
+    final open = _outbox?.openMove(op.bookId, op.id);
+    if (open != null) {
+      _moving.remove(key);
+      throw OperationException(
+        'Un déplacement de cette opération vers « ${open.bookName} » est déjà '
+        'parti de cet appareil. Vérifiez les deux livres : un second '
+        'déplacement la compterait deux fois.',
+      );
+    }
     try {
       await _pending.track(_move(ws, by, op, target, sourceName, onSent));
     } finally {
@@ -580,17 +601,15 @@ class OperationRepository {
     String? sourceName,
     void Function()? onSent,
   ) async {
+    final move = OutboxMove(
+      bookId: op.bookId,
+      opId: op.id,
+      auditId: _audit.newId(ws),
+    );
+    final String copyId;
     try {
       // Rend la main seulement quand le serveur a la copie.
-      await _copy(
-        ws,
-        by,
-        op,
-        target,
-        'Déplacement (originale conservée)',
-        sourceName,
-        onSent,
-      );
+      copyId = await _copy(ws, by, op, target, sourceName, onSent, move: move);
     } on OperationException {
       rethrow;
     } on OperationUnconfirmedException {
@@ -606,58 +625,146 @@ class OperationRepository {
       );
     }
     try {
-      await _commitDelete(ws, by, op, movedTo: target);
+      await _commitDelete(ws, by, op, movedTo: target, auditId: move.auditId);
     } catch (e) {
-      final deleted = await _isDeletedOnServer(ws, op, e);
-      if (deleted == true) return;
-      final problem = deleted == false
-          ? 'l\'originale n\'a pas pu être supprimée'
-          : 'la suppression de l\'originale n\'a pas pu être confirmée';
-      throw OperationException(
-        'L\'opération a été copiée, mais $problem. '
-        'Elle est peut-être comptée deux fois : vérifiez les deux livres et '
-        'supprimez celle qui est en trop, sans refaire le déplacement.',
+      final original = await _originalAfter(ws, move, e);
+      if (original != _Original.deletedByUs) {
+        await _keepMoveOpen(copyId, target.name, original);
+        throw OperationException(_moveFailure(original));
+      }
+    }
+    await _outbox?.acknowledge(copyId);
+  }
+
+  /// La copie existe, l'originale n'a pas été supprimée par ce déplacement :
+  /// la saisie reste signalée, même après un redémarrage. Sans réponse claire,
+  /// elle attend d'être jugée ([Outbox.reconcile]).
+  Future<void> _keepMoveOpen(
+    String copyId,
+    String targetName,
+    _Original? original,
+  ) async {
+    final outbox = _outbox;
+    if (original == null) {
+      outbox?.release(copyId);
+    } else {
+      await outbox?.refuse(
+        copyId,
+        toVerify: true,
+        notice: _notice(targetName, original),
       );
     }
   }
 
-  /// Après l'échec [error] d'une suppression : l'opération est-elle quand même
-  /// supprimée ? `null` si on ne peut pas le savoir. Comme pour une création,
-  /// un refus peut suivre une confirmation perdue.
-  Future<bool?> _isDeletedOnServer(
+  static String _moveFailure(_Original? original) {
+    const kept =
+        'L\'opération a été copiée, mais l\'originale n\'a pas pu être '
+        'supprimée';
+    return switch (original) {
+      null =>
+        'L\'opération a été copiée, mais la suppression de l\'originale n\'a '
+            'pas pu être confirmée. Elle est peut-être comptée deux fois : '
+            'vérifiez les deux livres, sans refaire le déplacement.',
+      _Original.deletedByOther =>
+        '$kept par ce déplacement — vérifiez les deux livres : elle a déjà été '
+            'supprimée ou déplacée autrement. La copie est peut-être en trop.',
+      _Original.missing =>
+        '$kept : elle est introuvable. Vérifiez les deux livres.',
+      _ =>
+        '$kept. Elle est comptée deux fois : vérifiez les deux livres et '
+            'supprimez celle qui est en trop, sans refaire le déplacement.',
+    };
+  }
+
+  static String _notice(String target, _Original original) =>
+      switch (original) {
+        _Original.deletedByOther =>
+          'Copiée dans « $target », mais l\'originale a été supprimée ou '
+              'déplacée autrement : la copie est peut-être en trop. Vérifiez '
+              'les deux livres.',
+        _Original.missing =>
+          'Copiée dans « $target », mais l\'originale est introuvable : '
+              'vérifiez les deux livres.',
+        _ => originalKeptNotice(target),
+      };
+
+  /// Pour [Outbox.reconcile] : `null` si le déplacement [e], dont la copie est
+  /// sur le serveur, a bien supprimé l'originale ; sinon, ce qu'il faut dire.
+  /// Lève une erreur si le serveur ne répond pas ou refuse la lecture.
+  Future<String?> moveNotice(String ws, OutboxEntry e) async {
+    final move = e.move;
+    if (move == null) return null;
+    final original = await _originalOnServer(ws, move);
+    return original == _Original.deletedByUs
+        ? null
+        : _notice(e.bookName, original);
+  }
+
+  /// État de l'originale après l'échec [error] de sa suppression ; `null` si
+  /// on ne peut pas le savoir. Comme pour une création, un refus peut suivre
+  /// une confirmation perdue.
+  Future<_Original?> _originalAfter(
     String ws,
-    Operation op,
+    OutboxMove move,
     Object error,
   ) async {
-    if (error is OperationException) return false;
     if (error is FirebaseException && _undecided.contains(error.code)) {
       return null;
     }
     try {
-      final snap = await _operations(
-        ws,
-        op.bookId,
-      ).doc(op.id).get(const GetOptions(source: Source.server));
-      if (snap.metadata.hasPendingWrites) return null;
-      return snap.data()?['status'] == OpStatus.deleted.name;
+      return await _originalOnServer(ws, move);
     } catch (_) {
-      return null;
+      if (error is! OperationException) return null;
+      // Refus de cet appareil : rien n'est parti.
+      return identical(error, _alreadyDeleted)
+          ? _Original.deletedByOther
+          : identical(error, _notFound)
+          ? _Original.missing
+          : _Original.kept;
     }
   }
 
+  /// « Supprimée » ne suffit pas : un autre déplacement, ou un collègue, a pu
+  /// le faire. Seule l'entrée d'audit réservée par [move] prouve que c'est lui.
+  Future<_Original> _originalOnServer(String ws, OutboxMove move) async {
+    final snap = await _operations(
+      ws,
+      move.bookId,
+    ).doc(move.opId).get(const GetOptions(source: Source.server));
+    if (snap.metadata.hasPendingWrites) {
+      throw StateError('Suppression pas encore confirmée : ${move.opId}');
+    }
+    final data = snap.data();
+    if (data == null) return _Original.missing;
+    if (data['status'] != OpStatus.deleted.name) return _Original.kept;
+    return data['lastAuditId'] == move.auditId
+        ? _Original.deletedByUs
+        : _Original.deletedByOther;
+  }
+
   /// Contrôles d'après cet appareil, lecture de la photo, puis envoi de la
-  /// copie. [action] ouvre le libellé montré si la copie est refusée plus tard.
+  /// copie ; [move] si l'originale doit être supprimée ensuite.
   Future<String> _copy(
     String ws,
     Member by,
     Operation op,
     Book target,
-    String action,
     String? sourceName,
-    void Function()? onSent,
-  ) async {
-    await _fromCache(() => _openBookName(ws, target.id));
-    final cachedName = await _fromCache(() => _openBookName(ws, op.bookId));
+    void Function()? onSent, {
+    OutboxMove? move,
+  }) async {
+    await _fromCache(
+      () => _openBookName(ws, target.id, archived: _targetArchived(target)),
+    );
+    final cachedName = await _fromCache(
+      () => _openBookName(
+        ws,
+        op.bookId,
+        archived:
+            'Le livre d\'origine est archivé : ses opérations ne se déplacent '
+            'ni ne se copient.',
+      ),
+    );
     // Une ligne périmée à l'écran serait copiée avec l'ancien montant.
     await _fromCache(() => _current(ws, op, source: Source.cache));
     final from = sourceName ?? cachedName;
@@ -679,7 +786,7 @@ class OperationRepository {
       rateX100: op.rateX100,
       date: op.date,
       categoryId: op.categoryId,
-      note: 'Copie de « ${op.title} » (livre $from, ${formatDay(op.date)})',
+      note: _copyNote(op, from),
       status: OpStatus.active,
       createdByUid: by.uid,
       createdByName: by.displayName,
@@ -706,24 +813,43 @@ class OperationRepository {
       ws,
       copy,
       target.name,
-      label: '$action : $label',
+      label: '${move == null ? 'Copie' : 'Déplacement'} : $label',
       onSent: onSent,
+      move: move,
     );
     return ref.id;
   }
 
+  /// Origine de la copie, puis la note d'origine, coupée à la limite.
+  static String _copyNote(Operation op, String from) {
+    final origin =
+        'Copie de « ${op.title} » (livre $from, ${formatDay(op.date)})';
+    final note = op.note.trim();
+    final full = note.isEmpty ? origin : '$origin — $note';
+    if (full.length <= _maxNoteLength) return full;
+    // Ne coupe pas un caractère écrit sur deux unités (émoji).
+    final split = (full.codeUnitAt(_maxNoteLength - 1) & 0xFC00) == 0xD800;
+    return full.substring(0, split ? _maxNoteLength - 1 : _maxNoteLength);
+  }
+
   Future<Uint8List> _photoToCopy(String ws, Operation op) async {
-    Uint8List? photo;
+    final Uint8List? photo;
     try {
       photo = await loadPhoto(ws, op.bookId, op.id).timeout(_photoReadLimit);
     } catch (_) {
       // Hors ligne et jamais ouverte ici, ou réseau trop lent.
+      throw const OperationException(
+        'La photo de cette opération n\'a pas pu être lue. Rien n\'a été '
+        'copié : réessayez avec une bonne connexion.',
+      );
     }
-    if (photo != null) return photo;
-    throw const OperationException(
-      'La photo de cette opération n\'a pas pu être lue. Rien n\'a été copié : '
-      'réessayez avec une bonne connexion.',
-    );
+    if (photo == null) {
+      throw const OperationException(
+        'La pièce jointe est introuvable : l\'opération ne peut pas être '
+        'copiée.',
+      );
+    }
+    return photo;
   }
 
   /// Contrôle [read] du cache : une [OperationException] passe ; un cache vide,
@@ -772,8 +898,9 @@ class OperationRepository {
     required int Function(Currency) effectAfter,
     required AuditAction action,
     required String detail,
+    String? auditId,
   }) {
-    final auditId = _audit.newId(ws);
+    auditId ??= _audit.newId(ws);
     batch.update(_operations(ws, current.bookId).doc(current.id), {
       ...changes,
       'updatedAt': dateToMs(DateTime.now()),
@@ -820,6 +947,14 @@ class OperationRepository {
     'Cette opération est déjà supprimée.',
   );
 
+  static const _notFound = OperationException(
+    'Cette opération est introuvable.',
+  );
+
+  static String _targetArchived(Book target) =>
+      'Le livre de destination « ${target.name} » est archivé : on ne peut plus '
+      'y enregistrer d\'opération.';
+
   static const _linkedToTransfer = OperationException(
     'Cette opération fait partie d\'un transfert : elle ne se modifie ni ne '
     'se supprime seule.',
@@ -837,9 +972,7 @@ class OperationRepository {
       seen.bookId,
     ).doc(seen.id).get(GetOptions(source: source));
     final data = snap.data();
-    if (data == null) {
-      throw const OperationException('Cette opération est introuvable.');
-    }
+    if (data == null) throw _notFound;
     final current = _operation(seen.bookId, seen.id, data);
     if (current.status == OpStatus.deleted) throw _alreadyDeleted;
     if (current.rev != seen.rev) {
@@ -885,10 +1018,7 @@ class OperationRepository {
       throw const OperationException('Vous n\'avez pas accès aux deux livres.');
     }
     if (target.archived) {
-      throw OperationException(
-        'Le livre « ${target.name} » est archivé : on ne peut plus y '
-        'enregistrer d\'opération.',
-      );
+      throw OperationException(_targetArchived(target));
     }
   }
 

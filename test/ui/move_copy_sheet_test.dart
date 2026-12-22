@@ -9,6 +9,7 @@ import 'package:livre_de_caisse/data/book_repository.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
+import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
@@ -471,8 +472,16 @@ class _FailingDelete extends OperationRepository {
     String? label,
     Future<String?> Function()? localCheck,
     void Function()? onSent,
+    OutboxMove? move,
   }) async {
-    await super.commitCreation(batch, ws, op, bookName, onSent: onSent);
+    await super.commitCreation(
+      batch,
+      ws,
+      op,
+      bookName,
+      onSent: onSent,
+      move: move,
+    );
     await _base.doc('$_books/b1/operations/a').update({'rev': 2});
   }
 }

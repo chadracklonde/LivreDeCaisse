@@ -5,6 +5,37 @@ import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Originale d'un déplacement dont l'entrée de la file est la copie.
+class OutboxMove {
+  const OutboxMove({
+    required this.bookId,
+    required this.opId,
+    required this.auditId,
+  });
+
+  static OutboxMove? _fromMap(Object? m) => switch (m) {
+    {
+      'bookId': final String bookId,
+      'opId': final String opId,
+      'auditId': final String auditId,
+    } =>
+      OutboxMove(bookId: bookId, opId: opId, auditId: auditId),
+    _ => null,
+  };
+
+  final String bookId, opId;
+
+  /// Entrée d'audit réservée à la suppression de l'originale : elle seule
+  /// prouve que c'est bien ce déplacement qui l'a supprimée.
+  final String auditId;
+
+  Map<String, Object?> _toMap() => {
+    'bookId': bookId,
+    'opId': opId,
+    'auditId': auditId,
+  };
+}
+
 /// Une création d'opération envoyée depuis cet appareil, décrite en clair :
 /// si elle est refusée, le document n'existe plus nulle part.
 class OutboxEntry {
@@ -17,6 +48,8 @@ class OutboxEntry {
     required this.firedAtMs,
     required this.byUid,
     this.toVerify = false,
+    this.move,
+    this.notice,
   });
 
   // Un champ ajouté plus tard doit rester facultatif ici, comme `toVerify` :
@@ -30,6 +63,8 @@ class OutboxEntry {
     firedAtMs: m['firedAtMs']! as int,
     byUid: m['byUid']! as String,
     toVerify: m['toVerify'] == true,
+    move: OutboxMove._fromMap(m['move']),
+    notice: m['notice'] as String?,
   );
 
   final String opId, bookId, bookName;
@@ -50,7 +85,13 @@ class OutboxEntry {
   /// ni confirmée ni refusée.
   final bool toVerify;
 
-  OutboxEntry _flagged() => OutboxEntry(
+  /// Renseigné si la saisie est la copie d'un déplacement.
+  final OutboxMove? move;
+
+  /// Ce qu'il faut vérifier, à la place du texte habituel.
+  final String? notice;
+
+  OutboxEntry _flagged(String? notice) => OutboxEntry(
     opId: opId,
     bookId: bookId,
     bookName: bookName,
@@ -59,6 +100,8 @@ class OutboxEntry {
     firedAtMs: firedAtMs,
     byUid: byUid,
     toVerify: true,
+    move: move,
+    notice: notice,
   );
 
   Map<String, Object?> _toMap() => {
@@ -70,8 +113,15 @@ class OutboxEntry {
     'firedAtMs': firedAtMs,
     'byUid': byUid,
     if (toVerify) 'toVerify': true,
+    if (move case final m?) 'move': m._toMap(),
+    'notice': ?notice,
   };
 }
+
+/// La copie est dans le livre [target], et l'originale compte encore.
+String originalKeptNotice(String target) =>
+    'Copiée dans « $target », mais l\'originale n\'a pas été supprimée : '
+    'vérifiez et supprimez-la si besoin.';
 
 /// File durable des créations d'opérations. Une saisie y entre avant l'envoi
 /// et en sort quand le serveur la confirme ; refusée, elle y reste jusqu'à ce
@@ -110,6 +160,15 @@ class Outbox {
     listener.onCancel = sub.cancel;
   });
 
+  /// Déplacement de l'opération [opId] du livre [bookId] encore sans réponse,
+  /// ou à vérifier : en lancer un autre ferait une copie de plus.
+  OutboxEntry? openMove(String bookId, String opId) {
+    for (final e in [...pending, ...refused.where((e) => e.toVerify)]) {
+      if (e.move?.bookId == bookId && e.move?.opId == opId) return e;
+    }
+    return null;
+  }
+
   /// À appeler avant l'envoi de la saisie.
   Future<void> add(OutboxEntry e) {
     _live.add(e.opId);
@@ -124,12 +183,17 @@ class Outbox {
   }
 
   /// Le serveur a refusé la saisie ou, si [toVerify], son auteur ne peut plus
-  /// savoir s'il l'a. Faux si elle n'était pas en attente.
-  Future<bool> refuse(String opId, {bool toVerify = false}) async {
+  /// savoir s'il l'a ; [notice] dit alors quoi vérifier. Faux si elle n'était
+  /// pas en attente.
+  Future<bool> refuse(
+    String opId, {
+    bool toVerify = false,
+    String? notice,
+  }) async {
     _live.remove(opId);
     final found = _pending.remove(opId);
     if (found == null) return false;
-    final e = toVerify ? found._flagged() : found;
+    final e = toVerify ? found._flagged(notice) : found;
     _refused[opId] = e;
     _changes.add(refused);
     await _write(e, refused: true);
@@ -144,11 +208,15 @@ class Outbox {
   /// saisie reste en attente pour un prochain appel. Seule exception : une
   /// lecture interdite alors que [stillSignedIn] dit l'auteur toujours
   /// connecté. Il a perdu l'accès au livre, et la saisie est « à vérifier ».
+  ///
+  /// La copie d'un déplacement ne suffit pas : [moveNotice] rend `null` si ce
+  /// déplacement a supprimé l'originale, sinon ce qu'il faut vérifier.
   Future<int> reconcile({
     required Future<void> Function() waitForPendingWrites,
     required Future<bool> Function(String bookId, String opId) existsOnServer,
     required String byUid,
     required bool Function() stillSignedIn,
+    Future<String?> Function(OutboxEntry e)? moveNotice,
   }) async {
     final left = [
       for (final e in pending)
@@ -176,7 +244,25 @@ class Outbox {
         continue;
       }
       if (exists) {
-        await acknowledge(e.opId);
+        String? notice;
+        if (e.move != null) {
+          try {
+            notice = moveNotice == null
+                ? originalKeptNotice(e.bookName)
+                : await moveNotice(e);
+          } on FirebaseException catch (error) {
+            // Livre d'origine fermé depuis : le doute est montré.
+            if (error.code != 'permission-denied' || !stillSignedIn()) continue;
+            notice = originalKeptNotice(e.bookName);
+          } catch (_) {
+            continue;
+          }
+        }
+        if (notice == null) {
+          await acknowledge(e.opId);
+        } else if (await refuse(e.opId, toVerify: true, notice: notice)) {
+          moved++;
+        }
       } else if (await refuse(e.opId)) {
         moved++;
       }

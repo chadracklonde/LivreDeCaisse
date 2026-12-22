@@ -7,6 +7,9 @@ import '../data/outbox.dart';
 const _msgRefused =
     "Cette saisie n'est pas dans le livre. Notez-la ou refaites-la avant de "
     'la fermer.';
+const _msgMoveRefused =
+    "Cette copie n'est pas dans le livre et l'originale n'a pas été supprimée. "
+    'Refaites le déplacement si besoin.';
 const _msgToVerify =
     "À vérifier : vous n'avez plus accès à ce livre. Demandez au Directeur si "
     'cette saisie y figure.';
@@ -164,7 +167,11 @@ class RefusedEntriesPage extends StatelessWidget {
             Text('Datée du ${e.dateLabel}', style: text.bodyMedium),
             const SizedBox(height: 4),
             Text(
-              e.toVerify ? _msgToVerify : _msgRefused,
+              e.toVerify
+                  ? e.notice ?? _msgToVerify
+                  : e.move != null
+                  ? _msgMoveRefused
+                  : _msgRefused,
               style: text.bodyMedium,
             ),
             Align(

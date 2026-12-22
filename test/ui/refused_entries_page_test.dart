@@ -61,6 +61,7 @@ OutboxEntry _entry(
   String by = 'dir',
   String bookName = 'Caisse principale',
   String? label,
+  OutboxMove? move,
 }) => OutboxEntry(
   opId: id,
   bookId: 'b1',
@@ -69,7 +70,10 @@ OutboxEntry _entry(
   dateLabel: '2$at/12/2026',
   firedAtMs: at,
   byUid: by,
+  move: move,
 );
+
+const _move = OutboxMove(bookId: 'b0', opId: 'o0', auditId: 'aud');
 
 void main() {
   late SharedPreferences prefs;
@@ -207,6 +211,20 @@ void main() {
       expect(find.text(_redo), findsNothing);
       expect(find.text(_toVerify), findsOneWidget);
     });
+  });
+
+  testWidgets('copie d\'un déplacement refusée : l\'originale compte encore', (
+    tester,
+  ) async {
+    final box = await restarted(refused: [_entry('a', move: _move)]);
+    await tester.pumpWidget(
+      LivreDeCaisseApp(
+        home: RefusedEntriesPage(outbox: box, uid: 'dir'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(_redo), findsNothing);
+    expect(find.textContaining('Refaites le déplacement'), findsOneWidget);
   });
 
   group('bandeau de la coquille', () {
@@ -472,6 +490,32 @@ void main() {
       await setStatus(tester, 'cai', 'active');
       await reopen(tester, _bob);
       expect(find.text(_two), findsOneWidget);
+    });
+
+    testWidgets('déplacement interrompu : jugé sur l\'audit de l\'originale', (
+      tester,
+    ) async {
+      final original = db.doc('workspaces/$ws/books/b0/operations/o0');
+      for (final (status, audit, text) in [
+        ('active', null, "l'originale n'a pas été supprimée"),
+        ('deleted', 'autre', 'la copie est peut-être en trop'),
+        ('deleted', 'aud', null),
+      ]) {
+        await original.set({'status': status, 'lastAuditId': audit});
+        final box = await restarted(pending: [_entry('a', move: _move)]);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await pumpApp(tester, box, check: (_, _) async => true);
+        expect(box.pending, isEmpty);
+        if (text == null) {
+          expect(box.refused, isEmpty);
+          expect(find.textContaining('à vérifier'), findsNothing);
+          continue;
+        }
+        await tester.tap(find.text('1 saisie à vérifier'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining(text), findsOneWidget);
+        await box.dismiss('a');
+      }
     });
 
     testWidgets('accès au livre retiré : « à vérifier », pas « refusée »', (

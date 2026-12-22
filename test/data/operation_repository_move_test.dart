@@ -58,6 +58,7 @@ Operation _op({
   bool photo = false,
   String? transferId,
   int rev = 3,
+  String note = 'Ancienne note',
 }) => Operation(
   id: 'op1',
   bookId: 'b1',
@@ -68,7 +69,7 @@ Operation _op({
   rateX100: 284550,
   date: DateTime.utc(2026, 12, 5),
   categoryId: 'loyerLocaux',
-  note: 'Ancienne note',
+  note: note,
   status: status,
   createdByUid: 'cai',
   createdByName: 'Nom cai',
@@ -88,8 +89,14 @@ class _Db extends GatedFirestore {
   int commits = 0;
   final failures = <int, Object>{};
 
+  /// Lots enregistrés dont la réponse est quand même une erreur.
+  final lateFailures = <int, Object>{};
+
   /// Appelé avant chaque lot, avec son rang.
   Future<void> Function(int n)? before;
+
+  /// Appelé après l'enregistrement de chaque lot, avant sa réponse.
+  Future<void> Function(int n)? after;
 
   @override
   WriteBatch batch() => _Batch(this, super.batch());
@@ -108,6 +115,9 @@ class _Batch implements WriteBatch {
     final failure = _db.failures[n];
     if (failure != null) throw failure;
     await _inner.commit();
+    await _db.after?.call(n);
+    final late = _db.lateFailures[n];
+    if (late != null) throw late;
   }
 
   @override
@@ -120,6 +130,15 @@ class _Batch implements WriteBatch {
   @override
   void update<T>(DocumentReference<T> document, T data) =>
       _inner.update<T>(document, data);
+}
+
+/// Photo absente du cache, sans réseau.
+class _NoPhoto extends OperationRepository {
+  _NoPhoto(super.db, super.audit);
+
+  @override
+  Future<Uint8List?> loadPhoto(String ws, String bookId, String opId) async =>
+      throw _error('unavailable');
 }
 
 FirebaseException _error(String code) =>
@@ -218,7 +237,7 @@ void main() {
         'rateX100': 284550,
         'date': DateTime.utc(2026, 12, 5).millisecondsSinceEpoch,
         'categoryId': 'loyerLocaux',
-        'note': 'Copie de « Loyer » (livre Caisse, 05/12/2026)',
+        'note': 'Copie de « Loyer » (livre Caisse, 05/12/2026) — Ancienne note',
         'status': 'active',
         'createdByUid': 'fin',
         'createdByName': 'Nom fin',
@@ -248,13 +267,40 @@ void main() {
       expect(await docs('$_dst/attachments'), isEmpty);
     });
 
+    test('note : sans note d\'origine, ou coupée à 500 caractères', () async {
+      const origin = 'Copie de « Loyer » (livre Caisse, 05/12/2026)';
+      final start = '$origin — '.length;
+      for (final (note, expected) in [
+        ('', origin),
+        ('n' * 500, '$origin — ${'n' * (500 - start)}'),
+        // Un émoji à cheval sur la limite tombe en entier.
+        ('${'n' * (499 - start)}\u{1F600}', '$origin — ${'n' * (499 - start)}'),
+      ]) {
+        final op = _op(note: note);
+        await seed(op);
+        final id = await repo.copyTo(_ws, fin, op, target: target);
+        expect((await doc('$_dst/operations/$id'))['note'], expected);
+      }
+    });
+
+    test('photo illisible hors ligne : conseille une connexion', () async {
+      final op = _op(photo: true);
+      await seed(op);
+      final offline = _NoPhoto(db, cash.audit);
+      await expectLater(
+        offline.copyTo(_ws, fin, op, target: target),
+        _says('réessayez avec une bonne connexion'),
+      );
+      expect(db.commits, 0);
+    });
+
     test('photo introuvable : rien n\'est copié sans elle', () async {
       final op = _op(photo: true);
       await seed(op);
       await db.doc('$_src/attachments/op1').delete();
       await expectLater(
         repo.copyTo(_ws, fin, op, target: target),
-        _says('photo'),
+        _says('La pièce jointe est introuvable'),
       );
       expect(db.commits, 0);
       expect(box.pending, isEmpty);
@@ -322,7 +368,7 @@ void main() {
       expect(cash.pendingWrites.current, 1);
       expect(
         box.pending.single.label,
-        startsWith('Déplacement (originale conservée) : Sortie « Loyer »'),
+        startsWith('Déplacement : Sortie « Loyer »'),
       );
       await expectOriginalUntouched(op);
 
@@ -376,8 +422,15 @@ void main() {
         );
         expect(db.commits, before + 1);
         await expectOriginalUntouched(op);
+
+        // Rien ne prouve que la copie manque : pas de second déplacement.
+        await expectLater(
+          repo.moveTo(_ws, fin, op, target: target),
+          _says('déjà parti de cet appareil'),
+        );
+        expect(db.commits, before + 1);
+        await box.acknowledge(box.pending.single.opId);
       }
-      expect(box.pending, hasLength(2));
     });
 
     test('envoi en erreur mais copie sur le serveur : on continue', () async {
@@ -401,6 +454,18 @@ void main() {
       expect(await balances(_dst), [18500, 900]);
       await expectOriginalUntouched(op);
       expect(cash.pendingWrites.current, 0);
+      // Le signalement survit au message et bloque un second déplacement.
+      final e = box.refused.single;
+      expect(e.toVerify, isTrue);
+      expect(e.notice, originalKeptNotice('Studio'));
+      await expectLater(
+        repo.moveTo(_ws, fin, op, target: target),
+        _says('déjà parti de cet appareil'),
+      );
+      expect(db.commits, 2);
+      await box.dismiss(e.opId);
+      await repo.moveTo(_ws, fin, op, target: target);
+      expect((await doc(_original))['status'], 'deleted');
     });
 
     test('originale modifiée pendant la copie : pas supprimée', () async {
@@ -428,16 +493,169 @@ void main() {
           'confirmée',
         ),
       );
+      // En attente d'être jugée, pas encore signalée.
+      expect(box.pending, hasLength(1));
+      expect(box.refused, isEmpty);
     });
 
-    test('réponse perdue, originale bien supprimée : réussi', () async {
+    test('réponse perdue, supprimée par ce déplacement : réussi', () async {
       final op = _op();
       await seed(op);
-      db.failures[2] = _error('permission-denied');
-      db.before = (n) async {
-        if (n == 2) await db.doc(_original).update({'status': 'deleted'});
-      };
+      // Le lot passe, mais sa réponse est un refus.
+      db.lateFailures[2] = _error('permission-denied');
       await repo.moveTo(_ws, fin, op, target: target);
+      expect((await doc(_original))['status'], 'deleted');
+      expect(await balances(_src), [10000, 700]);
+      expect(box.pending, isEmpty);
+      expect(box.refused, isEmpty);
+    });
+
+    const byOther = '$_notDeleted par ce déplacement';
+
+    test('supprimée par quelqu\'un d\'autre : la copie est signalée', () async {
+      final op = _op();
+      // Avant la relecture, puis entre la relecture et le lot.
+      for (final at in [1, 2]) {
+        await seed(op);
+        db.commits = 0;
+        db.failures[2] = _error('permission-denied');
+        db.before = (n) async {
+          if (n != at) return;
+          await db.doc(_original).update({
+            'status': 'deleted',
+            'lastAuditId': 'autre',
+            'rev': 4,
+          });
+        };
+        final before = (await docs('$_dst/operations')).length;
+        await expectLater(
+          repo.moveTo(_ws, fin, op, target: target),
+          throwsA(
+            isA<OperationException>()
+                .having((e) => e.messageFr, 'messageFr', contains(byOther))
+                .having(
+                  (e) => e.messageFr,
+                  'messageFr',
+                  isNot(contains('comptée deux fois')),
+                ),
+          ),
+        );
+        expect(await docs('$_dst/operations'), hasLength(before + 1));
+        final e = box.refused.single;
+        expect(e.notice, contains('la copie est peut-être en trop'));
+        await box.dismiss(e.opId);
+      }
+    });
+
+    test('originale introuvable après la copie', () async {
+      final op = _op();
+      await seed(op);
+      db.before = (n) async {
+        if (n == 1) await db.doc(_original).delete();
+      };
+      await expectLater(
+        repo.moveTo(_ws, fin, op, target: target),
+        _says('elle est introuvable'),
+      );
+    });
+
+    test(
+      'deux déplacements simultanés : le second signale le double',
+      () async {
+        final op = _op();
+        await seed(op);
+        final other = OperationRepository(db, cash.audit);
+        db.failures[2] = _error('permission-denied');
+        db.before = (n) async {
+          // Juste avant notre suppression, le Directeur déplace aussi.
+          if (n == 2) await other.moveTo(_ws, dir, op, target: target);
+        };
+        await expectLater(
+          repo.moveTo(_ws, fin, op, target: target),
+          _says(byOther),
+        );
+        expect(await docs('$_dst/operations'), hasLength(2));
+        expect(await balances(_src), [10000, 700]);
+        expect(box.refused.single.toVerify, isTrue);
+      },
+    );
+  });
+
+  group('application fermée pendant un déplacement', () {
+    /// Redémarre et juge la file, comme la coquille de l'application.
+    Future<(Outbox, OperationRepository)> restart() async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final next = Outbox(prefs);
+      final ops = OperationRepository(db, cash.audit, outbox: next);
+      await next.reconcile(
+        waitForPendingWrites: () async {},
+        existsOnServer: (b, o) => ops.existsOnServer(_ws, b, o),
+        byUid: 'fin',
+        stillSignedIn: () => true,
+        moveNotice: (e) => ops.moveNotice(_ws, e),
+      );
+      return (next, ops);
+    }
+
+    test('la copie est arrivée, pas la suppression : signalé', () async {
+      final op = _op();
+      await seed(op);
+      // La copie est acceptée ; la suppression ne répond jamais.
+      db.before = (n) async {
+        if (n == 2) await Completer<void>().future;
+      };
+      unawaited(repo.moveTo(_ws, fin, op, target: target));
+      await pumpEventQueue();
+      expect(await docs('$_dst/operations'), hasLength(1));
+
+      db.before = null;
+      final (next, ops) = await restart();
+      expect(next.pending, isEmpty);
+      final e = next.refused.single;
+      expect(e.toVerify, isTrue);
+      expect(e.notice, originalKeptNotice('Studio'));
+      await expectLater(
+        ops.moveTo(_ws, fin, op, target: target),
+        _says('déjà parti de cet appareil'),
+      );
+      expect(await docs('$_dst/operations'), hasLength(1));
+      // Et encore après un autre redémarrage, jusqu'à la fermeture.
+      final (last, _) = await restart();
+      expect(last.refused.single.notice, originalKeptNotice('Studio'));
+    });
+
+    test('avant le jugement, un second déplacement est refusé', () async {
+      final op = _op();
+      await seed(op);
+      db.before = (_) => Completer<void>().future;
+      unawaited(repo.moveTo(_ws, fin, op, target: target));
+      await pumpEventQueue();
+      final next = Outbox(await SharedPreferences.getInstance());
+      await expectLater(
+        OperationRepository(
+          db,
+          cash.audit,
+          outbox: next,
+        ).moveTo(_ws, fin, op, target: target),
+        _says('déjà parti de cet appareil'),
+      );
+      expect(db.commits, 1);
+    });
+
+    test('la suppression est passée aussi : rien à signaler', () async {
+      final op = _op();
+      await seed(op);
+      db.after = (n) async {
+        if (n == 2) await Completer<void>().future;
+      };
+      unawaited(repo.moveTo(_ws, fin, op, target: target));
+      await pumpEventQueue();
+      expect((await doc(_original))['status'], 'deleted');
+      expect(box.pending, hasLength(1));
+      final (next, _) = await restart();
+      expect(next.pending, isEmpty);
+      expect(next.refused, isEmpty);
     });
   });
 
@@ -501,7 +719,11 @@ void main() {
         await db.doc(path).update({'archived': true});
         await expectLater(
           repo.moveTo(_ws, dir, op, target: target),
-          _says('archivé'),
+          _says(
+            path == _dst
+                ? 'Le livre de destination « Studio » est archivé'
+                : "Le livre d'origine est archivé",
+          ),
         );
         await db.doc(path).update({'archived': false});
       }

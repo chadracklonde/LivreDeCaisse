@@ -83,6 +83,84 @@ void main() {
       expect(e.byUid, 'cai');
     });
 
+    group('copie d\'un déplacement', () {
+      const move = OutboxMove(bookId: 'b0', opId: 'o0', auditId: 'aud');
+      final entry = OutboxEntry(
+        opId: 'a',
+        bookId: 'b1',
+        bookName: 'Studio',
+        label: 'Déplacement : x',
+        dateLabel: '21/12/2026',
+        firedAtMs: 1,
+        byUid: 'cai',
+        move: move,
+      );
+
+      Future<Outbox> judged(Future<String?> Function(OutboxEntry)? n) async {
+        await Outbox(prefs).add(entry);
+        final box = await restart();
+        await box.reconcile(
+          waitForPendingWrites: sent,
+          existsOnServer: (_, _) async => true,
+          byUid: 'cai',
+          stillSignedIn: () => true,
+          moveNotice: n,
+        );
+        return box;
+      }
+
+      test('relue après un redémarrage, puis confirmée', () async {
+        OutboxMove? asked;
+        final box = await judged((e) async {
+          asked = e.move;
+          return null;
+        });
+        expect(
+          (asked!.bookId, asked!.opId, asked!.auditId),
+          ('b0', 'o0', 'aud'),
+        );
+        expect(box.pending, isEmpty);
+        expect(box.refused, isEmpty);
+        expect(box.openMove('b0', 'o0'), isNull);
+      });
+
+      test('sans preuve ou livre d\'origine fermé : à vérifier', () async {
+        for (final n in <Future<String?> Function(OutboxEntry)?>[
+          null,
+          (_) async => throw FirebaseException(
+            plugin: 'cloud_firestore',
+            code: 'permission-denied',
+          ),
+        ]) {
+          await judged(n);
+          final box = await restart();
+          expect(box.refused.single.notice, originalKeptNotice('Studio'));
+          expect(box.openMove('b0', 'o0'), isNotNull);
+          expect(box.openMove('b1', 'o0'), isNull);
+          await box.dismiss('a');
+          expect(box.openMove('b0', 'o0'), isNull);
+        }
+      });
+
+      test('serveur muet : reste en attente et bloque', () async {
+        final box = await judged(
+          (_) async => throw FirebaseException(
+            plugin: 'cloud_firestore',
+            code: 'unavailable',
+          ),
+        );
+        expect(_ids(box.pending), ['a']);
+        expect(box.openMove('b0', 'o0'), isNotNull);
+      });
+
+      test('copie refusée : ne bloque pas un nouvel essai', () async {
+        final box = Outbox(prefs);
+        await box.add(entry);
+        await box.refuse('a');
+        expect(box.openMove('b0', 'o0'), isNull);
+      });
+    });
+
     test('redémarrage, opération présente : retirée sans bruit', () async {
       await Outbox(prefs).add(_entry('a'));
       final box = await restart();

@@ -150,6 +150,8 @@ class _HomeShellState extends State<HomeShell> {
         ),
         byUid: uid,
         stillSignedIn: () => mounted && widget.me.uid == uid,
+        moveNotice: (e) =>
+            widget.cash.operations.moveNotice(widget.workspaceId, e),
       );
     } finally {
       _reconciling = false;
