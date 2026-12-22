@@ -453,6 +453,149 @@ describe('Clôtures : suppression', () => {
   });
 });
 
+describe('Clôtures : nombres à virgule flottante, par l\'API REST', () => {
+  // Le SDK écrit tout nombre entier comme un entier ; un autre client peut
+  // envoyer 10000.0 (doubleValue), égal à 10000 pour les règles, mais que
+  // l'application ne sait pas relire. Voir aussi rules.test.js.
+  const root = 'projects/demo-livre-de-caisse/databases/(default)/documents';
+  const double = (v) => ({ double: v });
+
+  const valueOf = (v) => {
+    if (v === null) return { nullValue: null };
+    if (typeof v === 'string') return { stringValue: v };
+    if (typeof v === 'boolean') return { booleanValue: v };
+    if (typeof v === 'number') return { integerValue: String(v) };
+    if ('double' in v) return { doubleValue: v.double };
+    return { mapValue: { fields: fieldsOf(v) } };
+  };
+  const fieldsOf = (data) => Object.fromEntries(
+    Object.entries(data).map(([k, v]) => [k, valueOf(v)]),
+  );
+
+  /** Jeton non signé, accepté par l'émulateur, avec les règles appliquées. */
+  const token = (uid) => {
+    const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    const claims = { user_id: uid, sub: uid, email: `${uid}@radio.cd` };
+    return `${part({ alg: 'none', typ: 'JWT' })}.${part(claims)}.`;
+  };
+
+  async function commit(uid, writes) {
+    const res = await fetch(
+      `http://${process.env.FIRESTORE_EMULATOR_HOST}/v1/${root}:commit`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token(uid)}`,
+        },
+        body: JSON.stringify({ writes }),
+      },
+    );
+    return res.status;
+  }
+
+  const submitRest = (over = {}) => commit('cai', [{
+    update: {
+      name: `${root}/${closurePath('b1', 'cNew')}`,
+      fields: fieldsOf(closure('cai', over)),
+    },
+    currentDocument: { exists: false },
+  }]);
+
+  /** Étape sur cSub par le Chargé, avec son entrée d'audit. */
+  const stepRest = (action, base, over) => {
+    const data = { ...base, lastAuditId: 'aNew', rev: 2, ...over };
+    return commit('fin', [
+      {
+        update: {
+          name: `${root}/${closurePath('b1', 'cSub')}`,
+          fields: fieldsOf(data),
+        },
+        updateMask: { fieldPaths: Object.keys(data) },
+        currentDocument: { exists: true },
+      },
+      {
+        update: {
+          name: `${root}/${auditPath('aNew')}`,
+          fields: fieldsOf({
+            uid: 'fin', name: 'Nom', role: 'chargeFinances', asInterim: false,
+            action, bookId: 'b1', targetId: 'cSub', detail: 'Clôture',
+          }),
+        },
+        updateTransforms: [
+          { fieldPath: 'at', setToServerValue: 'REQUEST_TIME' },
+        ],
+        currentDocument: { exists: false },
+      },
+    ]);
+  };
+  const validateRest = (over = {}) => stepRest('closureValidated', {
+    status: 'validated', validatedByUid: 'fin', validatedByName: 'Nom',
+    validatedAtMs: 1700000000002,
+    validatedBalanceUsdCents: 10000, validatedBalanceCdfCents: 20000,
+  }, over);
+  const removeRest = (over = {}) =>
+    stepRest('closureDeleted', { status: 'deleted' }, over);
+
+  /** Champs de la soumission, réécrits à l'identique mais en virgule. */
+  const SUBMITTED = {
+    expectedUsdCents: double(10000), expectedCdfCents: double(20000),
+    countedUsdCents: double(9500), countedCdfCents: double(20000),
+    submittedAtMs: double(1700000000000),
+    billsUsd: { 50: double(1), 20: 2, 5: 1 },
+  };
+  const CASES = [
+    ['soumission', submitRest, {
+      ...SUBMITTED,
+      rev: double(1),
+    }],
+    ['validation', validateRest, {
+      ...SUBMITTED,
+      rev: double(2),
+      validatedAtMs: double(1700000000002),
+      validatedBalanceUsdCents: double(10000),
+      validatedBalanceCdfCents: double(20000),
+    }],
+    ['suppression', removeRest, { ...SUBMITTED, rev: double(2) }],
+  ];
+  for (const [step, send, fields] of CASES) {
+    it(`contrôle : ${step} en entiers acceptée`, async () => {
+      assert.equal(await send(), 200);
+    });
+    for (const [field, value] of Object.entries(fields)) {
+      it(`${step} refusée : ${field} à virgule`, async () => {
+        assert.equal(await send({ [field]: value }), 403);
+      });
+    }
+  }
+
+  for (const [step, send] of [
+    ['validation', validateRest], ['suppression', removeRest],
+  ]) {
+    it(`${step} : chaque coupure reste un entier`, async () => {
+      const billsUsd = { 100: 1, 50: 1, 20: 1, 10: 1, 5: 1, 1: 1 };
+      const billsCdf = {
+        20000: 1, 10000: 1, 5000: 1, 1000: 1, 500: 1, 200: 1, 100: 1, 50: 1,
+      };
+      await admin((db) => db.doc(closurePath('b1', 'cSub')).update({
+        billsUsd, countedUsdCents: 18600, billsCdf, countedCdfCents: 3685000,
+      }));
+      for (const [field, bills] of Object.entries({ billsUsd, billsCdf })) {
+        for (const v of Object.keys(bills)) {
+          const forged = { [field]: { ...bills, [v]: double(1) } };
+          assert.equal(await send(forged), 403, `${field} ${v}`);
+        }
+      }
+      assert.equal(await send({ billsUsd, billsCdf }), 200);
+    });
+  }
+
+  it('contrôle : le détail CDF en entiers passe, à virgule non', async () => {
+    assert.equal(await submitRest({ billsCdf: { 100: double(2) } }), 403);
+    assert.equal(await submitRest({ billsCdf: { 100: 2 } }), 200);
+  });
+});
+
 describe('Clôtures : journal et lecture', () => {
   it('un Caissier ne crée pas d\'entrée d\'audit de clôture', async () => {
     const entry = (uid, action) => as(uid).doc(auditPath('aSeul')).set({
