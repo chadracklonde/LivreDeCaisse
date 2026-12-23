@@ -17,6 +17,7 @@ import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/payment_repository.dart';
+import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/doc_settings.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/member.dart';
@@ -1277,6 +1278,20 @@ void main() {
       expect(find.textContaining(': ce document est annulé :'), findsOneWidget);
     });
 
+    testWidgets('seul un paiement annulé est connu, non confirmé : ni « En '
+        'attente », ni « En retard »', (tester) async {
+      payments.answer = () =>
+          Stream.value(Loaded([pay(cancelled: true)], fromCache: true));
+      final d = await put(doc(dueMs: day(2026, 12, 1)));
+      await pump(tester, d, payments: payments);
+      expect(find.text('Paiements non chargés'), findsOneWidget);
+      expect(key('settlement-badge-d1'), findsNothing);
+      expect(find.text('En attente'), findsNothing);
+      expect(find.text('En retard'), findsNothing);
+      expect(key('payments-remaining'), findsNothing);
+      expect(key('payment-p1'), findsOneWidget);
+    });
+
     testWidgets('paiement du cache : état montré sans « En retard », devise '
         'bloquée', (tester) async {
       payments.answer = () => Stream.value(Loaded([pay()], fromCache: true));
@@ -1293,6 +1308,181 @@ void main() {
             .onSelectionChanged,
         isNull,
       );
+    });
+
+    String plain(String? s) =>
+        (s ?? '').replaceAll(RegExp('[\u00a0\u202f]'), ' ');
+    String? warning(WidgetTester tester) =>
+        key('detail-payment-warning').evaluate().isEmpty
+        ? null
+        : plain(tester.widget<Text>(key('detail-payment-warning')).data);
+
+    Future<void> putBook() => db
+        .doc('workspaces/$_ws/books/b1')
+        .set(
+          Book(
+            id: 'b1',
+            name: 'Caisse principale',
+            type: BookType.caisseEspeces,
+            color: 0xFF1565C0,
+            archived: false,
+            openingUsdCents: 0,
+            openingCdfCents: 0,
+            balanceUsdCents: 0,
+            balanceCdfCents: 0,
+            createdAt: DateTime.utc(2026),
+          ).toCreateMap(lastAuditId: 'a0'),
+        );
+
+    testWidgets('annuler le seul paiement : « En attente », boutons suivis', (
+      tester,
+    ) async {
+      await putBook();
+      final d = await put(doc());
+      await putPayment(pay(amountCents: 10000));
+      await pump(tester, d);
+      expect(badge('Payée'), findsOneWidget);
+      expect(find.text('Encaisser un autre paiement'), findsOneWidget);
+      await tapAction(tester, 'payment-cancel-p1');
+      await tester.enterText(key('payment-cancel-reason'), 'Erreur');
+      await tapAction(tester, 'payment-cancel-yes');
+      expect(badge('En attente'), findsOneWidget);
+      expect(find.text('Encaisser'), findsOneWidget);
+      expect(key('payment-cancel-p1'), findsNothing);
+    });
+
+    testWidgets('payée deux fois : excédent exact, puis un des deux annulé', (
+      tester,
+    ) async {
+      await putBook();
+      final d = await put(doc());
+      await putPayment(pay(amountCents: 10000));
+      await putPayment(pay(id: 'p2', amountCents: 10000));
+      await pump(tester, d);
+      Finder over() => find.descendant(
+        of: key('overpaid-badge-d1'),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Text &&
+              plain(w.data) == 'Payé en trop de 100,00 \$ — à examiner',
+        ),
+      );
+      expect(over(), findsOneWidget);
+      expect(key('excess-accept'), findsOneWidget);
+      await tapAction(tester, 'payment-cancel-p2');
+      await tester.enterText(key('payment-cancel-reason'), 'Doublon');
+      await tapAction(tester, 'payment-cancel-yes');
+      expect(key('overpaid-badge-d1'), findsNothing);
+      expect(key('excess-accept'), findsNothing);
+      expect(badge('Payée'), findsOneWidget);
+    });
+
+    testWidgets('payée en trop : le Caissier voit la pastille, pas le bouton', (
+      tester,
+    ) async {
+      final d = await put(doc());
+      await putPayment(pay(amountCents: 12000));
+      await pump(tester, d, me: _cai);
+      expect(key('overpaid-badge-d1'), findsOneWidget);
+      expect(key('excess-accept'), findsNothing);
+    });
+
+    testWidgets('facture annulée avec un paiement actif : avertie, sans '
+        'pastille d\'excédent', (tester) async {
+      final d = await put(doc(status: DocStatus.cancelled));
+      await putPayment(pay(amountCents: 12000));
+      await pump(tester, d);
+      expect(warning(tester), contains('annulée'));
+      expect(warning(tester), contains('paiement'));
+      expect(key('overpaid-badge-d1'), findsNothing);
+      expect(key('payment-add'), findsNothing);
+      await putPayment(pay(amountCents: 12000, cancelled: true));
+      await settleStreams(tester);
+      expect(warning(tester), isNull);
+    });
+
+    testWidgets('paiement d\'une autre devise : averti, non compté', (
+      tester,
+    ) async {
+      final d = await put(doc());
+      await pump(tester, d);
+      expect(warning(tester), isNull);
+      await putPayment(pay(creditCurrency: Currency.cdf));
+      await settleStreams(tester);
+      expect(warning(tester), contains('ne le compte pas'));
+      expect(badge('En attente'), findsOneWidget);
+    });
+
+    testWidgets(
+      '« Annuler le document » refusé tant qu\'un paiement est actif',
+      (tester) async {
+        const refusal = "annulez d'abord les paiements de cette facture.";
+        final d = await put(doc());
+        await putPayment(pay());
+        await pump(tester, d);
+        await tapAction(tester, 'detail-cancel');
+        expect(key('confirm-cancel-yes'), findsNothing);
+        expect(find.textContaining(refusal), findsOneWidget);
+        expect((await raw('d1'))['status'], 'pending');
+        expect(await audits(), isEmpty);
+      },
+    );
+
+    testWidgets('un paiement arrive pendant la question : rien n\'est annulé', (
+      tester,
+    ) async {
+      final d = await put(doc());
+      await pump(tester, d);
+      await tapAction(tester, 'detail-cancel');
+      expect(find.textContaining('peuvent manquer sur cet'), findsNothing);
+      await putPayment(pay());
+      await settleStreams(tester);
+      await tester.tap(key('confirm-cancel-yes'));
+      await settleStreams(tester);
+      expect(find.textContaining("annulez d'abord"), findsOneWidget);
+      expect((await raw('d1'))['status'], 'pending');
+    });
+
+    testWidgets('paiements non confirmés : le dialogue d\'annulation le dit', (
+      tester,
+    ) async {
+      payments.answer = silent;
+      final d = await put(doc());
+      await pump(tester, d, payments: payments);
+      await tapAction(tester, 'detail-cancel');
+      expect(
+        find.textContaining(
+          'Des paiements récents peuvent manquer sur cet appareil.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('échéance écrite si la facture en porte une', (tester) async {
+      final d = await put(doc(dueMs: day(2027, 1, 15)));
+      await pump(tester, d);
+      expect(find.text('Échéance'), findsOneWidget);
+      expect(find.text('15/01/2027'), findsOneWidget);
+      await put(d.copyWith(dueMs: null));
+      await settleStreams(tester);
+      expect(find.text('Échéance'), findsNothing);
+    });
+
+    testWidgets('écran tourné pendant la question : l\'annulation part', (
+      tester,
+    ) async {
+      await putBook();
+      final d = await put(doc());
+      await putPayment(pay());
+      await pump(tester, d, size: const Size(700, 1200));
+      await tapAction(tester, 'payment-cancel-p1');
+      await tester.enterText(key('payment-cancel-reason'), 'Erreur');
+      tester.view.physicalSize = const Size(1200, 700);
+      await tester.pumpAndSettle();
+      await tester.tap(key('payment-cancel-yes'));
+      await settleStreams(tester);
+      final p = (await db.doc('workspaces/$_ws/payments/p1').get()).data()!;
+      expect(p['status'], 'cancelled');
     });
 
     testWidgets('profil et paiements incertains : le dialogue dit les deux', (

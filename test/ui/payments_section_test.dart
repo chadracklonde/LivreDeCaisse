@@ -1,0 +1,780 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'package:livre_de_caisse/app.dart';
+import 'package:livre_de_caisse/data/audit_log.dart';
+import 'package:livre_de_caisse/data/book_repository.dart';
+import 'package:livre_de_caisse/data/loaded.dart';
+import 'package:livre_de_caisse/data/operation_repository.dart';
+import 'package:livre_de_caisse/data/payment_repository.dart';
+import 'package:livre_de_caisse/data/pending_writes.dart';
+import 'package:livre_de_caisse/data/rate_repository.dart';
+import 'package:livre_de_caisse/domain/book.dart';
+import 'package:livre_de_caisse/domain/document.dart';
+import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/money.dart';
+import 'package:livre_de_caisse/domain/payment.dart';
+import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/ui/payments_section.dart';
+
+import '../domain/doc_fixtures.dart';
+import '../domain/payment_fixtures.dart';
+import '../helpers/gated_firestore.dart';
+
+const _ws = 'w1';
+const _root = 'workspaces/$_ws';
+final _now = DateTime(2026, 12, 22, 12);
+
+Member _m(
+  Role role, {
+  List<String> books = const ['b1'],
+  DateTime? from,
+  DateTime? until,
+}) => Member(
+  uid: role.name,
+  displayName: 'Awa',
+  email: 'awa@radio.cd',
+  role: role,
+  bookIds: role == Role.directeur ? const [] : books,
+  interimFrom: from,
+  interimUntil: until,
+);
+
+final _dir = _m(Role.directeur);
+final _fin = _m(Role.chargeFinances);
+final _cai = _m(Role.caissier);
+final _interim = _m(
+  Role.caissierInterim,
+  from: DateTime.utc(2026, 12, 1),
+  until: DateTime.utc(2027, 1, 30),
+);
+final _interimOver = _m(
+  Role.caissierInterim,
+  from: DateTime.utc(2026, 11, 1),
+  until: DateTime.utc(2026, 11, 30),
+);
+
+Book _book(String id, String name) => Book(
+  id: id,
+  name: name,
+  type: BookType.caisseEspeces,
+  color: 0xFF1565C0,
+  archived: false,
+  openingUsdCents: 100000,
+  openingCdfCents: 0,
+  balanceUsdCents: 100000,
+  balanceCdfCents: 0,
+  createdAt: DateTime.utc(2026, 1, 1),
+);
+
+/// Compte les abonnements aux livres.
+class _Books extends BookRepository {
+  _Books(super.db, super.audit);
+
+  int asked = 0;
+
+  @override
+  Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) {
+    asked++;
+    return super.watchBooksLoaded(ws, me);
+  }
+}
+
+String _plain(String s) => s.replaceAll(RegExp('[\u00a0\u202f]'), ' ');
+
+void main() {
+  late GatedFirestore db;
+  late _Books books;
+  late RateRepository rates;
+  late PaymentRepository payments;
+  late ValueNotifier<Document> invoice;
+  late ValueNotifier<Member> me;
+  late ValueNotifier<bool> confirmed;
+
+  setUp(() async {
+    db = GatedFirestore();
+    final audit = AuditLog(db);
+    final pending = PendingWrites();
+    books = _Books(db, audit);
+    rates = RateRepository(db, audit);
+    payments = PaymentRepository(
+      db,
+      pending,
+      operations: OperationRepository(db, audit, pending: pending),
+      now: () => _now,
+    );
+    // Facture de 180,00 $.
+    invoice = ValueNotifier(doc(lines: [line(100, 18000)]));
+    me = ValueNotifier(_dir);
+    confirmed = ValueNotifier(true);
+    for (final b in [_book('b1', 'Caisse principale'), _book('b2', 'Studio')]) {
+      await db
+          .doc('$_root/books/${b.id}')
+          .set(b.toCreateMap(lastAuditId: 'a0'));
+    }
+  });
+
+  Future<void> put(Payment p) =>
+      db.doc('$_root/payments/${p.id}').set(p.toMap());
+
+  Future<void> settle(WidgetTester tester) async {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> pump(
+    WidgetTester tester, {
+    Size size = const Size(400, 2400),
+    double scale = 1,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = scale;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    final list = payments.watchForDocs(_ws, ['d1']);
+    await tester.pumpWidget(
+      LivreDeCaisseApp(
+        key: UniqueKey(),
+        home: Scaffold(
+          body: StreamBuilder(
+            stream: list,
+            builder: (_, snap) => ListenableBuilder(
+              listenable: Listenable.merge([invoice, me, confirmed]),
+              builder: (_, _) => ListView(
+                children: [
+                  PaymentsSection(
+                    invoice: invoice.value,
+                    payments: snap.data?.value ?? const [],
+                    confirmed: snap.hasData && confirmed.value,
+                    me: me.value,
+                    workspaceId: _ws,
+                    repository: payments,
+                    books: books,
+                    rates: rates,
+                    now: () => _now,
+                  ),
+                  // De quoi faire sortir la section de l'écran.
+                  const SizedBox(height: 4000),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+  }
+
+  Finder k(String key) => find.byKey(Key(key));
+
+  Future<void> tapKey(WidgetTester tester, String key) async {
+    await tester.ensureVisible(k(key));
+    await tester.pumpAndSettle();
+    await tester.tap(k(key));
+    await tester.pumpAndSettle();
+  }
+
+  /// Textes affichés sous [key], espaces ordinaires.
+  List<String> texts(WidgetTester tester, String key) => [
+    for (final t in tester.widgetList<Text>(
+      find.descendant(of: k(key), matching: find.byType(Text), matchRoot: true),
+    ))
+      _plain(t.data ?? ''),
+  ];
+
+  bool enabled(WidgetTester tester, String key) =>
+      tester.widget<ButtonStyleButton>(k(key)).onPressed != null;
+
+  Finder saying(String part) => find.byWidgetPredicate(
+    (w) => w is Text && _plain(w.data ?? '').contains(part),
+  );
+
+  Future<Payment> stored(String id) async =>
+      Payment.fromMap(id, (await db.doc('$_root/payments/$id').get()).data()!);
+
+  Future<int> balance() async =>
+      (await db.doc('$_root/books/b1').get()).data()!['balanceUsdCents'] as int;
+
+  Future<int> operations() async =>
+      (await db.collection('$_root/books/b1/operations').get()).size;
+
+  Future<void> cancelWith(WidgetTester tester, String id, String reason) async {
+    await tapKey(tester, 'payment-cancel-$id');
+    await tester.enterText(k('payment-cancel-reason'), reason);
+    await tapKey(tester, 'payment-cancel-yes');
+    await settle(tester);
+  }
+
+  group('lignes', () {
+    testWidgets('date, montant, mode, payeur, livre, encaisseur', (
+      tester,
+    ) async {
+      await put(
+        pay(
+          amountCents: 8000,
+          payer: 'ONG Lumière',
+          method: PaymentMethod.mobileMoney,
+          createdByName: 'Marie',
+          createdAsInterim: true,
+        ),
+      );
+      await pump(tester);
+      expect(texts(tester, 'payment-p1'), [
+        '15/12/2026 — 80,00 \$',
+        'Mobile money · Caisse principale',
+        'Payeur : ONG Lumière',
+        'Encaissé par Marie (intérim)',
+        'Annuler le paiement',
+      ]);
+      expect(texts(tester, 'payments-remaining'), [
+        'Reste à payer : 100,00 \$',
+      ]);
+    });
+
+    testWidgets('autre devise : le montant retiré de la facture est écrit', (
+      tester,
+    ) async {
+      await put(pay(currency: Currency.cdf, amountCents: 28455000, payer: ''));
+      await pump(tester);
+      final row = texts(tester, 'payment-p1');
+      expect(row.first, '15/12/2026 — 284 550 FC');
+      expect(row[1], 'Retiré de la facture : 100,00 \$');
+      expect(row.where((t) => t.startsWith('Payeur')), isEmpty);
+    });
+
+    testWidgets('annulé : barré, avec qui, quand et pourquoi', (tester) async {
+      await put(
+        pay(
+          cancelled: true,
+          cancelledByName: 'Jean',
+          cancelledAsInterim: true,
+          cancelReason: 'erreur de saisie',
+          cancelledAtMs: day(2026, 12, 1),
+          cancelStampedAt: DateTime.utc(2026, 12, 22, 10),
+        ),
+      );
+      await pump(tester);
+      final row = texts(tester, 'payment-p1');
+      expect(
+        row,
+        contains('Annulé le 22/12/2026 par Jean (intérim) : erreur de saisie'),
+      );
+      final amount = tester.widget<Text>(
+        find.descendant(of: k('payment-p1'), matching: saying('50,00')),
+      );
+      expect(amount.style!.decoration, TextDecoration.lineThrough);
+      expect(k('payment-cancel-p1'), findsNothing);
+      expect(texts(tester, 'payments-remaining'), [
+        'Reste à payer : 180,00 \$',
+      ]);
+    });
+
+    testWidgets(
+      'annulé, pas encore envoyé : la date est celle de l\'appareil',
+      (tester) async {
+        final p = pay(cancelled: true, cancelledAtMs: day(2026, 12, 20));
+        await db.doc('$_root/payments/p1').set({
+          ...p.toMap(),
+          'cancelStampedAt': null,
+        });
+        await pump(tester);
+        expect(
+          texts(tester, 'payment-p1'),
+          contains(
+            'Annulé le 20/12/2026 (date de cet appareil, pas encore confirmée '
+            'par le serveur) par Chargé : Erreur de saisie',
+          ),
+        );
+      },
+    );
+
+    testWidgets('du plus ancien au plus récent, puis le reste', (tester) async {
+      await put(pay(id: 'p2', amountCents: 3000, dateMs: day(2026, 12, 18)));
+      await put(pay(id: 'p1', amountCents: 2000, dateMs: day(2026, 12, 16)));
+      await put(pay(id: 'p3', dateMs: day(2026, 12, 17), cancelled: true));
+      await pump(tester);
+      final ys = [
+        for (final key in [
+          'payment-p1',
+          'payment-p3',
+          'payment-p2',
+          'payments-remaining',
+        ])
+          tester.getTopLeft(k(key)).dy,
+      ];
+      expect(ys, [...ys]..sort());
+      expect(texts(tester, 'payments-remaining'), [
+        'Reste à payer : 130,00 \$',
+      ]);
+    });
+
+    testWidgets('livre fermé au lecteur : « Autre livre », sans son nom', (
+      tester,
+    ) async {
+      me.value = _cai;
+      await put(pay(bookId: 'b2'));
+      await pump(tester);
+      expect(texts(tester, 'payment-p1'), contains('Espèces · Autre livre'));
+      expect(find.textContaining('Studio'), findsNothing);
+      expect(k('payment-cancel-p1'), findsNothing);
+    });
+
+    testWidgets('livre retiré pendant l\'affichage : son nom disparaît', (
+      tester,
+    ) async {
+      me.value = _cai;
+      await put(pay());
+      await pump(tester);
+      expect(find.textContaining('Caisse principale'), findsOneWidget);
+      me.value = _m(Role.caissier, books: const []);
+      await settle(tester);
+      expect(find.textContaining('Caisse principale'), findsNothing);
+      expect(texts(tester, 'payment-p1'), contains('Espèces · Autre livre'));
+      expect(k('payment-cancel-p1'), findsNothing);
+    });
+
+    testWidgets('livre ouvert pendant l\'affichage : nom et bouton arrivent', (
+      tester,
+    ) async {
+      me.value = _cai;
+      await put(pay(bookId: 'b2'));
+      await pump(tester);
+      me.value = _m(Role.caissier, books: const ['b1', 'b2']);
+      await settle(tester);
+      expect(texts(tester, 'payment-p1'), contains('Espèces · Studio'));
+      expect(enabled(tester, 'payment-cancel-p1'), isTrue);
+    });
+
+    testWidgets('un seul abonnement aux livres', (tester) async {
+      await put(pay());
+      await pump(tester);
+      await put(pay(id: 'p2'));
+      await settle(tester);
+      expect(books.asked, 1);
+    });
+
+    testWidgets('aucun paiement : on le dit, seulement si c\'est confirmé', (
+      tester,
+    ) async {
+      await pump(tester);
+      expect(find.text('Aucun paiement enregistré.'), findsOneWidget);
+      confirmed.value = false;
+      await tester.pumpAndSettle();
+      expect(find.text('Aucun paiement enregistré.'), findsNothing);
+      expect(k('payments-remaining'), findsNothing);
+      expect(k('payments-unconfirmed'), findsOneWidget);
+    });
+  });
+
+  group('encaisser', () {
+    for (final (name, member, visible) in [
+      ('Directeur', _dir, true),
+      ('Chargé', _fin, true),
+      ('Caissier', _cai, true),
+      ('intérim en période', _interim, true),
+      ('intérim hors période', _interimOver, false),
+    ]) {
+      testWidgets('$name : boutons ${visible ? 'visibles' : 'absents'}', (
+        tester,
+      ) async {
+        me.value = member;
+        await put(pay());
+        await pump(tester);
+        final found = visible ? findsOneWidget : findsNothing;
+        expect(k('payment-add'), found);
+        expect(k('payment-cancel-p1'), found);
+      });
+    }
+
+    testWidgets(
+      'absent d\'une facture annulée, d\'une pro forma, d\'un devis',
+      (tester) async {
+        await put(pay());
+        for (final d in [
+          doc(status: DocStatus.cancelled),
+          doc(type: DocType.proforma),
+          doc(type: DocType.quote),
+        ]) {
+          invoice.value = d;
+          await pump(tester);
+          expect(k('payment-add'), findsNothing, reason: '${d.type}');
+        }
+      },
+    );
+
+    testWidgets('ouvre la feuille avec le reste ; payée : « un autre »', (
+      tester,
+    ) async {
+      await put(pay(amountCents: 8000));
+      await pump(tester);
+      expect(find.text('Encaisser'), findsOneWidget);
+      await tapKey(tester, 'payment-add');
+      expect(texts(tester, 'pay-remaining'), ['Reste à payer : 100,00 \$']);
+      await tapKey(tester, 'pay-cancel');
+      await put(pay(id: 'p2', amountCents: 10000));
+      await settle(tester);
+      expect(find.text('Encaisser un autre paiement'), findsOneWidget);
+      expect(enabled(tester, 'payment-add'), isTrue);
+    });
+
+    testWidgets('paiements non confirmés : désactivé, avec la raison', (
+      tester,
+    ) async {
+      confirmed.value = false;
+      await put(pay());
+      await pump(tester);
+      expect(enabled(tester, 'payment-add'), isFalse);
+      expect(k('payments-unconfirmed'), findsOneWidget);
+      expect(texts(tester, 'payments-remaining'), [
+        'Reste à payer : 130,00 \$ (provisoire)',
+      ]);
+      confirmed.value = true;
+      await tester.pumpAndSettle();
+      expect(enabled(tester, 'payment-add'), isTrue);
+      expect(k('payments-unconfirmed'), findsNothing);
+    });
+  });
+
+  group('annuler', () {
+    const warned = 'Le Directeur et le Chargé des finances en seront avertis.';
+
+    testWidgets('le Caissier : texte, motif obligatoire, contre-écriture', (
+      tester,
+    ) async {
+      me.value = _cai;
+      await put(pay(amountCents: 18000));
+      await pump(tester);
+      await tapKey(tester, 'payment-cancel-p1');
+      expect(
+        saying(
+          '180,00 \$ sortiront du livre « Caisse principale » aujourd\'hui. '
+          'Le paiement reste visible, marqué annulé.',
+        ),
+        findsOneWidget,
+      );
+      expect(saying(warned), findsOneWidget);
+      for (final blank in ['', '  ', '\u00a0 \u00a0']) {
+        await tester.enterText(k('payment-cancel-reason'), blank);
+        await tapKey(tester, 'payment-cancel-yes');
+        expect(find.text('Indiquez le motif.'), findsOneWidget);
+      }
+      expect((await stored('p1')).isActive, isTrue);
+      await tester.enterText(k('payment-cancel-reason'), ' erreur ');
+      await tapKey(tester, 'payment-cancel-yes');
+      await settle(tester);
+      final p = await stored('p1');
+      expect((p.isActive, p.cancelReason), (false, 'erreur'));
+      expect(p.cancelledByUid, _cai.uid);
+      expect(await balance(), 100000 - 18000);
+      expect(k('payment-cancel-p1'), findsNothing);
+      expect(saying('Paiement de 180,00 \$ annulé'), findsOneWidget);
+    });
+
+    testWidgets('l\'intérimaire est prévenu aussi, pas le Directeur', (
+      tester,
+    ) async {
+      await put(pay());
+      for (final (member, found) in [
+        (_interim, findsOneWidget),
+        (_fin, findsNothing),
+        (_dir, findsNothing),
+      ]) {
+        me.value = member;
+        await pump(tester);
+        await tapKey(tester, 'payment-cancel-p1');
+        expect(saying(warned), found, reason: member.role.name);
+      }
+    });
+
+    testWidgets('« Garder le paiement » n\'écrit rien', (tester) async {
+      await put(pay());
+      await pump(tester);
+      await tapKey(tester, 'payment-cancel-p1');
+      await tester.enterText(k('payment-cancel-reason'), 'x');
+      await tapKey(tester, 'payment-cancel-no');
+      expect((await stored('p1')).isActive, isTrue);
+      expect(await operations(), 0);
+    });
+
+    testWidgets('livre archivé : dit quoi faire, sans rien écrire', (
+      tester,
+    ) async {
+      await db.doc('$_root/books/b1').update({'archived': true});
+      await put(pay());
+      await pump(tester);
+      await tapKey(tester, 'payment-cancel-p1');
+      expect(k('payment-cancel-reason'), findsNothing);
+      expect(
+        saying('le Directeur doit le désarchiver avant d\'annuler ce paiement'),
+        findsOneWidget,
+      );
+      expect((await stored('p1')).isActive, isTrue);
+      expect(await operations(), 0);
+    });
+
+    testWidgets('livre archivé ou droit perdu pendant la question', (
+      tester,
+    ) async {
+      me.value = _cai;
+      await put(pay());
+      await pump(tester);
+      await tapKey(tester, 'payment-cancel-p1');
+      await db.doc('$_root/books/b1').update({'archived': true});
+      await settle(tester);
+      await tester.enterText(k('payment-cancel-reason'), 'x');
+      await tapKey(tester, 'payment-cancel-yes');
+      await settle(tester);
+      expect(saying('désarchiver'), findsOneWidget);
+      await tester.tap(find.text('Fermer'));
+      await tester.pumpAndSettle();
+
+      await db.doc('$_root/books/b1').update({'archived': false});
+      await settle(tester);
+      await tapKey(tester, 'payment-cancel-p1');
+      me.value = _m(Role.caissier, books: const []);
+      await settle(tester);
+      await tester.enterText(k('payment-cancel-reason'), 'x');
+      await tapKey(tester, 'payment-cancel-yes');
+      await settle(tester);
+      expect(saying('vous n\'avez pas accès au livre'), findsOneWidget);
+      expect((await stored('p1')).isActive, isTrue);
+      expect(await operations(), 0);
+    });
+
+    testWidgets('annulé ailleurs pendant la question : refusé, dit', (
+      tester,
+    ) async {
+      await put(pay());
+      await pump(tester);
+      await tapKey(tester, 'payment-cancel-p1');
+      await put(pay(cancelled: true));
+      await settle(tester);
+      await tester.enterText(k('payment-cancel-reason'), 'x');
+      await tapKey(tester, 'payment-cancel-yes');
+      await settle(tester);
+      expect(saying('ce paiement est déjà annulé'), findsOneWidget);
+      expect(await operations(), 0);
+    });
+
+    testWidgets('pendant l\'envoi : bouton désactivé, et on le dit', (
+      tester,
+    ) async {
+      final gate = db.gate = Completer<void>();
+      await put(pay());
+      await pump(tester);
+      await cancelWith(tester, 'p1', 'x');
+      expect(enabled(tester, 'payment-cancel-p1'), isFalse);
+      expect(
+        saying('Hors ligne, elle partira au retour du réseau'),
+        findsOneWidget,
+      );
+      gate.complete();
+      await settle(tester);
+      expect((await stored('p1')).isActive, isFalse);
+      expect(k('payment-cancel-p1'), findsNothing);
+      expect(saying('Hors ligne, elle partira'), findsNothing);
+    });
+
+    testWidgets(
+      'fiche rouverte pendant l\'envoi : le second essai est refusé',
+      (tester) async {
+        final gate = db.gate = Completer<void>();
+        await put(pay());
+        await pump(tester);
+        await cancelWith(tester, 'p1', 'x');
+        await pump(tester);
+        await cancelWith(tester, 'p1', 'y');
+        expect(
+          saying('annulation de ce paiement est déjà en cours d\'envoi'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+        gate.complete();
+        await settle(tester);
+        expect((await stored('p1')).cancelReason, 'x');
+        expect(await operations(), 1);
+      },
+    );
+
+    testWidgets('refus du serveur : dit, et le bouton revient', (tester) async {
+      final gate = db.gate = Completer<void>();
+      await put(pay());
+      await pump(tester);
+      await cancelWith(tester, 'p1', 'x');
+      gate.completeError(
+        FirebaseException(plugin: 'firestore', code: 'permission-denied'),
+      );
+      await settle(tester);
+      expect(saying('Vérifiez aussi la date et l\'heure'), findsOneWidget);
+      expect(enabled(tester, 'payment-cancel-p1'), isTrue);
+    });
+
+    testWidgets('section sortie de l\'écran pendant la question : rien n\'est '
+        'perdu', (tester) async {
+      await put(pay());
+      await pump(tester, size: const Size(400, 800));
+      await tapKey(tester, 'payment-cancel-p1');
+      await tester.enterText(k('payment-cancel-reason'), 'x');
+      tester
+          .state<ScrollableState>(
+            find.byType(Scrollable, skipOffstage: false).first,
+          )
+          .position
+          .jumpTo(3000);
+      await tester.pumpAndSettle();
+      await tester.tap(k('payment-cancel-yes'));
+      await settle(tester);
+      expect((await stored('p1')).isActive, isFalse);
+    });
+
+    testWidgets('facture annulée avec un paiement : il s\'annule encore', (
+      tester,
+    ) async {
+      invoice.value = doc(status: DocStatus.cancelled);
+      await put(pay());
+      await pump(tester);
+      expect(k('payments-remaining'), findsNothing);
+      await cancelWith(tester, 'p1', 'x');
+      expect((await stored('p1')).isActive, isFalse);
+    });
+  });
+
+  group('excédent', () {
+    /// 200,00 $ reçus sur 180,00 $. Le plus récent n'est pas le dernier saisi
+    /// et un paiement d'une autre devise de facture est plus récent encore.
+    Future<void> overpaid() async {
+      await put(pay(id: 'p2', amountCents: 8000, dateMs: day(2026, 12, 20)));
+      await put(
+        pay(
+          id: 'p1',
+          amountCents: 12000,
+          dateMs: day(2026, 12, 16),
+          createdAt: day(2026, 12, 21),
+        ),
+      );
+      await put(
+        pay(id: 'p3', creditCurrency: Currency.cdf, dateMs: day(2026, 12, 21)),
+      );
+      await put(pay(id: 'p4', cancelled: true, dateMs: day(2026, 12, 22)));
+    }
+
+    for (final (member, visible) in [
+      (_dir, true),
+      (_fin, true),
+      (_cai, false),
+      (_interim, false),
+    ]) {
+      testWidgets('${member.role.name} : bouton ${visible ? 'vu' : 'absent'}', (
+        tester,
+      ) async {
+        me.value = member;
+        await overpaid();
+        await pump(tester);
+        expect(k('excess-accept'), visible ? findsOneWidget : findsNothing);
+      });
+    }
+
+    testWidgets('accepté sur le paiement actif le plus récent, en entier', (
+      tester,
+    ) async {
+      me.value = _fin;
+      await overpaid();
+      await pump(tester);
+      await tapKey(tester, 'excess-accept');
+      expect(
+        saying(
+          '20,00 \$ resteront en avoir pour ce client. Rien n\'est remboursé.',
+        ),
+        findsOneWidget,
+      );
+      await tapKey(tester, 'excess-no');
+      expect((await stored('p2')).excessAcceptedCents, isNull);
+      await tapKey(tester, 'excess-accept');
+      await tapKey(tester, 'excess-yes');
+      await settle(tester);
+      expect((await stored('p2')).excessAcceptedCents, 2000);
+      expect((await stored('p1')).excessAcceptedCents, isNull);
+      expect((await stored('p3')).excessAcceptedCents, isNull);
+      expect(k('excess-accept'), findsNothing);
+      expect(texts(tester, 'excess-accepted'), [
+        'Accepté le 22/12/2026 par Awa.',
+      ]);
+      // Un nouvel excédent rallume la demande.
+      await put(pay(id: 'p5', amountCents: 500, dateMs: day(2026, 12, 22)));
+      await settle(tester);
+      expect(k('excess-accept'), findsOneWidget);
+      expect(k('excess-accepted'), findsNothing);
+    });
+
+    testWidgets('l\'excédent change pendant la question : rien n\'est écrit', (
+      tester,
+    ) async {
+      await overpaid();
+      await pump(tester);
+      await tapKey(tester, 'excess-accept');
+      await put(pay(id: 'p5', amountCents: 500));
+      await settle(tester);
+      await tapKey(tester, 'excess-yes');
+      await settle(tester);
+      expect(saying('l\'excédent a changé'), findsOneWidget);
+      for (final id in ['p1', 'p2', 'p5']) {
+        expect((await stored(id)).excessAcceptedCents, isNull);
+      }
+    });
+
+    testWidgets('non confirmés : désactivé ; à l\'envoi : désactivé', (
+      tester,
+    ) async {
+      confirmed.value = false;
+      await overpaid();
+      await pump(tester);
+      expect(enabled(tester, 'excess-accept'), isFalse);
+      expect(k('payments-unconfirmed'), findsOneWidget);
+      confirmed.value = true;
+      await tester.pumpAndSettle();
+      final gate = db.gate = Completer<void>();
+      await tapKey(tester, 'excess-accept');
+      await tapKey(tester, 'excess-yes');
+      await settle(tester);
+      expect(enabled(tester, 'excess-accept'), isFalse);
+      gate.completeError(
+        FirebaseException(plugin: 'firestore', code: 'permission-denied'),
+      );
+      await settle(tester);
+      expect(saying('accord refusé'), findsOneWidget);
+      expect(enabled(tester, 'excess-accept'), isTrue);
+    });
+  });
+
+  for (final scale in [1.0, 1.6]) {
+    testWidgets('petit écran, échelle $scale : rien ne déborde', (
+      tester,
+    ) async {
+      final long = 'Organisation de très longue dénomination ' * 3;
+      me.value = _cai;
+      await put(
+        pay(
+          currency: Currency.cdf,
+          amountCents: maxAmountCents,
+          payer: long,
+          createdByName: long,
+          createdAsInterim: true,
+        ),
+      );
+      await put(pay(id: 'p2', cancelled: true, cancelReason: 'x' * 200));
+      await pump(tester, size: const Size(320, 640), scale: scale);
+      expect(tester.takeException(), isNull);
+      await tapKey(tester, 'payment-cancel-p1');
+      expect(tester.takeException(), isNull);
+      for (final key in ['payment-cancel-no', 'payment-cancel-yes']) {
+        expect(tester.getSize(k(key)).height, greaterThanOrEqualTo(48));
+      }
+    });
+  }
+}
