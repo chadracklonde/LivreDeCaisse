@@ -74,19 +74,19 @@ bool _sameMember(Member? a, Member? b) {
 /// Arrête la base locale puis efface son cache. Sur le web, l'effacement peut
 /// ne pas être pris en charge : l'erreur est absorbée par `SessionGuard`.
 class FirestoreLocalWipe implements LocalWipe {
-  FirestoreLocalWipe(this._db, {this.onWiped});
+  FirestoreLocalWipe(this._db, {required this.onWiped});
 
   final FirebaseFirestore _db;
 
   /// Appelé après un effacement réussi seulement : sinon, les écritures en
   /// attente sont encore là et peuvent partir.
-  final void Function()? onWiped;
+  final void Function() onWiped;
 
   @override
   Future<void> wipe() async {
     await _db.terminate();
     await _db.clearPersistence();
-    onWiped?.call();
+    onWiped();
   }
 }
 
