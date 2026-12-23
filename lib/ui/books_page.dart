@@ -39,6 +39,7 @@ class BooksPage extends StatefulWidget {
     required this.rates,
     required this.onOpenBook,
     this.now = DateTime.now,
+    this.summary,
     super.key,
   });
 
@@ -49,6 +50,10 @@ class BooksPage extends StatefulWidget {
   final RateRepository rates;
   final void Function(Book) onOpenBook;
   final DateTime Function() now;
+
+  /// Chiffres et alertes des factures, sous l'argent en transit. Ils ne
+  /// dépendent pas des livres : une lecture impossible ne les cache pas.
+  final Widget? summary;
 
   @override
   State<BooksPage> createState() => _BooksPageState();
@@ -127,6 +132,12 @@ class _BooksPageState extends State<BooksPage> {
     }
   }
 
+  /// La clé garde le résumé quand une ligne apparaît ou part au-dessus de lui.
+  Widget? get _summary => switch (widget.summary) {
+    final s? => KeyedSubtree(key: const Key('books-summary'), child: s),
+    null => null,
+  };
+
   bool get _canManage => widget.me.can(Permission.manageBooks, widget.now());
 
   @override
@@ -138,7 +149,10 @@ class _BooksPageState extends State<BooksPage> {
           stream: _books,
           builder: (context, snap) {
             if (snap.hasError) {
-              return const _Message(_msgLoadError);
+              return ListView(
+                padding: const EdgeInsets.all(16),
+                children: [const _Message(_msgLoadError), ?_summary],
+              );
             }
             final loaded = snap.data;
             if (loaded == null) {
@@ -182,6 +196,7 @@ class _BooksPageState extends State<BooksPage> {
             onCurrency: _setCurrency,
           ),
         _InTransit(snap: transit),
+        ?_summary,
         const SizedBox(height: 8),
         if (_isDirector)
           SwitchListTile(

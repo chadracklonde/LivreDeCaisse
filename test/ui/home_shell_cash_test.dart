@@ -17,6 +17,7 @@ import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/member_session.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/outbox.dart';
+import 'package:livre_de_caisse/data/payment_repository.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
 import 'package:livre_de_caisse/data/team_repository.dart';
 import 'package:livre_de_caisse/data/workspace_repository.dart';
@@ -28,6 +29,7 @@ import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
+import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
@@ -35,13 +37,16 @@ import 'package:livre_de_caisse/ui/app_root.dart';
 import 'package:livre_de_caisse/ui/audit_page.dart';
 import 'package:livre_de_caisse/ui/book_page.dart';
 import 'package:livre_de_caisse/ui/books_page.dart';
+import 'package:livre_de_caisse/ui/cancelled_payments_page.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
 import 'package:livre_de_caisse/ui/documents_page.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/organization_page.dart';
+import 'package:livre_de_caisse/ui/receivables_page.dart';
 import 'package:livre_de_caisse/ui/refused_entries_page.dart';
 
 import '../domain/doc_fixtures.dart';
+import '../domain/payment_fixtures.dart';
 import '../helpers/fake_auth_service.dart';
 import '../helpers/gated_firestore.dart';
 
@@ -93,6 +98,61 @@ class _Rates extends RateRepository {
   }
 }
 
+/// Compte les requêtes d'annulations, et peut y répondre une erreur.
+class _Payments extends PaymentRepository {
+  _Payments(super.db, super.pending, {required super.operations});
+  int cancelledWatches = 0, open = 0;
+  bool failing = false;
+
+  @override
+  Stream<Loaded<List<Payment>>> watchCancelled(
+    String ws, {
+    required int sinceMs,
+    int limit = 50,
+  }) {
+    cancelledWatches++;
+    if (failing) return Stream.error(StateError('refusé'));
+    final source = super.watchCancelled(ws, sinceMs: sinceMs, limit: limit);
+    late StreamController<Loaded<List<Payment>>> out;
+    StreamSubscription<Loaded<List<Payment>>>? sub;
+    return (out = StreamController(
+      onListen: () {
+        open++;
+        sub = source.listen(out.add, onError: out.addError);
+      },
+      onCancel: () {
+        open--;
+        return sub?.cancel();
+      },
+    )).stream;
+  }
+}
+
+/// Compte les abonnements ouverts à la liste des documents.
+class _CountedDocs extends DocumentRepository {
+  _CountedDocs(FirebaseFirestore db)
+    : super(db, AuditLog(db), DirectoryRepository(db));
+  int asked = 0, open = 0;
+
+  @override
+  Stream<Loaded<List<Document>>> watch(String ws, {int limit = 150}) {
+    asked++;
+    final source = super.watch(ws, limit: limit);
+    late StreamController<Loaded<List<Document>>> out;
+    StreamSubscription<Loaded<List<Document>>>? sub;
+    return (out = StreamController(
+      onListen: () {
+        open++;
+        sub = source.listen(out.add, onError: out.addError);
+      },
+      onCancel: () {
+        open--;
+        return sub?.cancel();
+      },
+    )).stream;
+  }
+}
+
 /// Un document dont le test dicte l'arrivée.
 class _SlowDocs extends DocumentRepository {
   _SlowDocs(FirebaseFirestore db)
@@ -131,6 +191,8 @@ void main() {
   late CashServices cash;
   late _Books books;
   late _Rates rates;
+  late _Payments payments;
+  late _CountedDocs documents;
   late _FakeWipe wipe;
   late String ws;
 
@@ -142,15 +204,17 @@ void main() {
     final real = CashServices.fromFirestore(db);
     books = _Books(db, real.audit, pending: real.pendingWrites);
     rates = _Rates(db, real.audit, pending: real.pendingWrites);
+    payments = _Payments(db, real.pendingWrites, operations: real.operations);
+    documents = _CountedDocs(db);
     cash = CashServices(
       books: books,
       operations: real.operations,
       transfers: real.transfers,
-      payments: real.payments,
+      payments: payments,
       closures: real.closures,
       rates: rates,
       directory: real.directory,
-      documents: real.documents,
+      documents: documents,
       audit: real.audit,
       pendingWrites: real.pendingWrites,
     );
@@ -164,6 +228,7 @@ void main() {
     Size size = _desktop,
     double textScale = 1,
     LinkState link = LinkState.online,
+    Stream<LinkState> Function()? links,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -183,7 +248,7 @@ void main() {
             organizations: OrganizationRepository(db),
             team: TeamRepository(db),
             cash: cash,
-            link: () => Stream.value(link),
+            link: links ?? () => Stream.value(link),
             pendingWrites: () => cash.pendingWrites.count,
             waitForPendingWrites: () async {},
           ),
@@ -288,6 +353,11 @@ void main() {
     expect(find.byType(BookPage), findsOneWidget);
   }
 
+  /// Les écritures attendent de vraies minuteries, que `pump` ne fait pas
+  /// avancer.
+  Future<T> runReal<T>(WidgetTester tester, Future<T> Function() body) async =>
+      (await tester.runAsync(body)) as T;
+
   String textOf(WidgetTester tester, String key) =>
       _norm(tester.widget<Text>(find.byKey(Key(key))).data!);
 
@@ -312,6 +382,15 @@ void main() {
           'Journal',
         ]);
         expect(find.byType(BooksPage), findsOneWidget);
+        // Les factures passent avant les livres : il faut défiler.
+        await tester.dragUntilVisible(
+          find.byKey(const Key('new-book')),
+          find.descendant(
+            of: find.byType(BooksPage),
+            matching: find.byType(ListView),
+          ),
+          const Offset(0, -60),
+        );
         expect(find.byKey(const Key('new-book')), findsOneWidget);
         expect(find.byKey(const Key('rate-edit')), findsOneWidget);
       });
@@ -1408,6 +1487,293 @@ void main() {
       await flow(tester);
       expect(find.byType(DocumentDetailPage), findsNothing);
       expect(find.byType(BooksPage), findsOneWidget);
+    });
+  });
+
+  group('tableau de bord', () {
+    const badge = Key('nav-home-badge');
+    const alertKey = Key('alert-cancelled-payments');
+    final bob = Member(
+      uid: 'cai',
+      displayName: 'Bob',
+      email: _cai.email,
+      role: Role.caissier,
+      bookIds: const ['b1'],
+    );
+    const awa = Member(
+      uid: 'dir',
+      displayName: 'Awa',
+      email: 'directeur@radio.cd',
+      role: Role.directeur,
+    );
+
+    setUp(() async {
+      await putBook('b1', 'Caisse principale', usd: 100000);
+      await putBook('b2', 'Réserve secrète');
+      await db.doc('workspaces/$ws/documents/d1').set(doc().toMap());
+    });
+
+    /// Encaisse 50 $ sur la facture d1, puis l'annule au nom de [by].
+    Future<String> cancelOne(Member by) async {
+      final all = await books.watchBooksLoaded(ws, awa).first;
+      final book = all.value.firstWhere((b) => b.id == 'b1');
+      final id = await payments.record(
+        ws,
+        by,
+        invoice: doc(),
+        book: book,
+        method: PaymentMethod.cash,
+        currency: Currency.usd,
+        amountCents: 5000,
+        creditCents: 5000,
+        rateX100: 280000,
+        date: DateTime.now(),
+      );
+      final snap = await db.doc('workspaces/$ws/payments/$id').get();
+      await payments.cancel(
+        ws,
+        by,
+        Payment.fromMap(id, snap.data()!),
+        book: book,
+        reason: 'Erreur de saisie',
+      );
+      return id;
+    }
+
+    String count(WidgetTester tester) => tester
+        .widget<Text>(
+          find.descendant(
+            of: find.byKey(badge).first,
+            matching: find.byType(Text),
+          ),
+        )
+        .data!;
+
+    Future<void> openAlert(WidgetTester tester) async {
+      await tester.scrollUntilVisible(
+        find.byKey(alertKey),
+        100,
+        scrollable: find
+            .descendant(
+              of: find.byType(BooksPage),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(alertKey));
+      await tester.pumpAndSettle();
+      expect(find.byType(CancelledPaymentsPage), findsOneWidget);
+    }
+
+    for (final (size, user, role) in [
+      (_phone, _dir, null),
+      (_desktop, _cai, Role.chargeFinances),
+    ]) {
+      testWidgets('annulation par un autre : pastille sur tous les onglets, '
+          'éteinte une fois vue, même après un redémarrage '
+          '(${role?.name ?? 'directeur'})', (tester) async {
+        if (role != null) await putMember(role, bookIds: ['b1']);
+        final id = await runReal(
+          tester,
+          () => cancelOne(
+            Member(
+              uid: 'autre',
+              displayName: 'Bob',
+              email: 'autre@radio.cd',
+              role: Role.caissier,
+              bookIds: const ['b1'],
+            ),
+          ),
+        );
+        await pumpApp(tester, user: user, size: size);
+        expect(count(tester), '1');
+        await go(tester, 'Documents');
+        expect(count(tester), '1');
+        await go(tester, 'Accueil');
+        await openAlert(tester);
+        final line = find.byKey(Key('cancelled-$id'));
+        expect(line, findsOneWidget);
+        expect(
+          find.descendant(
+            of: line,
+            matching: find.textContaining('Caisse principale'),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(find.byKey(badge), findsNothing);
+        expect(find.byKey(alertKey), findsNothing);
+
+        await pumpApp(tester, user: user, size: size);
+        expect(find.byKey(badge), findsNothing);
+
+        // Reçue plus tard, d'un téléphone longtemps hors ligne : à voir.
+        await db
+            .doc('workspaces/$ws/payments/tard')
+            .set(
+              pay(
+                id: 'tard',
+                cancelled: true,
+                cancelledByUid: 'autre',
+                cancelledAtMs: 0,
+                cancelStampedAt: DateTime.now().toUtc(),
+              ).toMap(),
+            );
+        await tester.pumpAndSettle();
+        expect(count(tester), '1');
+      });
+    }
+
+    testWidgets('chacun sa liste « vu » sur le même appareil ; ses propres '
+        'annulations ne comptent pas', (tester) async {
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await runReal(tester, () => cancelOne(awa));
+      await pumpApp(tester);
+      expect(find.byKey(badge), findsNothing);
+      await pumpApp(tester, user: _cai);
+      expect(count(tester), '1');
+    });
+
+    testWidgets('mémoire de l\'appareil illisible : à voir, sans erreur', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({'vu_annulations_${ws}_dir': 3});
+      await runReal(tester, () => cancelOne(bob));
+      await pumpApp(tester);
+      expect(count(tester), '1');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Caissier et intérimaire : ni alerte, ni pastille, ni requête, '
+        'ni livre fermé', (tester) async {
+      await runReal(tester, () => cancelOne(awa));
+      for (final role in [Role.caissier, Role.caissierInterim]) {
+        await putMember(
+          role,
+          bookIds: ['b1'],
+          from: yesterday,
+          until: tomorrow,
+        );
+        await pumpApp(tester, user: _cai);
+        expect(find.byKey(badge), findsNothing);
+        expect(find.byKey(alertKey), findsNothing);
+        expect(find.byKey(const Key('book-b2')), findsNothing);
+        expect(find.byKey(const Key('dash-tocollect-USD')), findsOneWidget);
+      }
+      expect(payments.cancelledWatches, 0);
+    });
+
+    testWidgets('membre sans livre : les factures s\'affichent', (
+      tester,
+    ) async {
+      await putMember(Role.caissier);
+      await pumpApp(tester, user: _cai);
+      expect(find.byKey(const Key('dash-tocollect-USD')), findsOneWidget);
+    });
+
+    testWidgets('rôle retiré, page ouverte : elle se ferme et la requête '
+        's\'arrête', (tester) async {
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await runReal(tester, () => cancelOne(awa));
+      await pumpApp(tester, user: _cai);
+      expect(payments.open, 1);
+      await openAlert(tester);
+      await putMember(Role.caissier, bookIds: ['b1']);
+      await tester.pumpAndSettle();
+      expect(find.byType(CancelledPaymentsPage), findsNothing);
+      expect(find.byKey(badge), findsNothing);
+      expect(payments.open, 0);
+    });
+
+    testWidgets('annulations illisibles : dit à l\'accueil, relues au retour '
+        'du réseau', (tester) async {
+      final link = StreamController<LinkState>.broadcast();
+      addTearDown(link.close);
+      const unavailable = Key('alert-cancelled-unavailable');
+      payments.failing = true;
+      await pumpApp(tester, links: () => link.stream);
+      expect(find.byKey(unavailable), findsOneWidget);
+      payments.failing = false;
+      link.add(LinkState.online);
+      await tester.pumpAndSettle();
+      expect(find.byKey(unavailable), findsNothing);
+      expect(payments.cancelledWatches, 2);
+      link.add(LinkState.online);
+      await tester.pumpAndSettle();
+      expect(payments.cancelledWatches, 2);
+    });
+
+    testWidgets('« À encaisser » : aucun abonnement de plus ; quitter '
+        'l\'accueil les coupe ; la révocation ferme la page', (tester) async {
+      await putMember(Role.caissier, bookIds: ['b1']);
+      await pumpApp(tester, user: _cai);
+      expect((documents.asked, documents.open), (1, 1));
+      final button = find.byKey(const Key('open-receivables'));
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.byType(ReceivablesPage), findsOneWidget);
+      expect(find.byKey(const Key('receivable-d1')), findsOneWidget);
+      expect((documents.asked, documents.open), (1, 1));
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await go(tester, 'Documents');
+      expect((documents.asked, documents.open), (2, 1));
+      await go(tester, 'Accueil');
+      expect((documents.asked, documents.open), (3, 1));
+
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await db.doc('workspaces/$ws/members/cai').update({'status': 'revoked'});
+      await tester.pumpAndSettle();
+      expect(find.byType(ReceivablesPage), findsNothing);
+      expect(find.text(_msgRevoked), findsOneWidget);
+      expect(documents.open, 0);
+    });
+
+    testWidgets('la facture s\'ouvre depuis « À encaisser », une seule fois', (
+      tester,
+    ) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('net.nfet.printing'),
+        (call) async => throw PlatformException(code: 'absent'),
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('net.nfet.printing'),
+          null,
+        ),
+      );
+      await pumpApp(tester);
+      final button = find.byKey(const Key('open-receivables'));
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      final row = find.byKey(const Key('receivable-d1'));
+      await tester.tap(row);
+      await tester.tap(row, warnIfMissed: false);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(
+        find.byType(DocumentDetailPage, skipOffstage: false),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('360 px, texte à 200 % : aucun débordement', (tester) async {
+      await runReal(tester, () => cancelOne(bob));
+      await pumpApp(tester, size: _phone, textScale: 2);
+      expect(find.byTooltip('Se déconnecter'), findsOneWidget);
+      await openAlert(tester);
+      expect(tester.takeException(), isNull);
     });
   });
 

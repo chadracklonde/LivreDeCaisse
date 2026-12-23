@@ -49,16 +49,41 @@ class ClosureRepository {
       .orderBy('submittedAtMs', descending: true)
       .limit(limit)
       .snapshots(includeMetadataChanges: true)
-      .map((snap) {
-        final list = [
-          for (final d in snap.docs) ?_readable(bookId, d.id, d.data()),
-        ];
-        return Loaded(
-          list,
-          fromCache: snap.metadata.isFromCache,
-          skipped: snap.docs.length - list.length,
-        );
-      });
+      .map((snap) => _page(bookId, snap));
+
+  /// Clôtures du livre qui attendent une validation, de la plus récente à la
+  /// plus ancienne, [limit] au plus.
+  Stream<Loaded<List<Closure>>> watchSubmitted(
+    String ws,
+    String bookId, {
+    int limit = 20,
+  }) =>
+      // Triées ici : un `orderBy` demanderait un index composé.
+      _closures(ws, bookId)
+          .where('status', isEqualTo: ClosureStatus.submitted.name)
+          .limit(limit)
+          .snapshots(includeMetadataChanges: true)
+          .map((snap) {
+            final page = _page(bookId, snap);
+            page.value.sort(
+              (a, b) => b.submittedAtMs.compareTo(a.submittedAtMs),
+            );
+            return page;
+          });
+
+  static Loaded<List<Closure>> _page(
+    String bookId,
+    QuerySnapshot<Map<String, dynamic>> snap,
+  ) {
+    final list = [
+      for (final d in snap.docs) ?_readable(bookId, d.id, d.data()),
+    ];
+    return Loaded(
+      list,
+      fromCache: snap.metadata.isFromCache,
+      skipped: snap.docs.length - list.length,
+    );
+  }
 
   /// Clôture lisible, ou `null` si le document est illisible : il est ignoré au
   /// lieu de faire échouer le flux.

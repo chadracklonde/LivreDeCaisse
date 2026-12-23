@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../domain/document.dart';
 import '../domain/payment.dart';
+import '../domain/settlement.dart';
 import 'document_repository.dart';
 import 'loaded.dart';
 import 'payment_repository.dart';
@@ -72,6 +73,21 @@ class InvoicesSnapshot {
   final bool partial;
 
   final Set<String> _confirmedIds;
+
+  /// Il peut manquer des documents, ou en rester de périmés, sans compter ceux
+  /// d'au-delà de [limit].
+  bool get documentsUncertain {
+    final l = documents;
+    return l == null || stale || l.fromCache || l.incomplete || l.skipped > 0;
+  }
+
+  /// En retard à coup sûr : paiements confirmés, et aucun imputé dans une autre
+  /// devise que celle de la facture. De l'argent est alors entré, et « en
+  /// retard » serait peut-être faux. [s] est le règlement de [invoice].
+  bool isLate(Document invoice, Settlement s, int todayMs) =>
+      paymentsConfirmedFor(invoice.id) &&
+      !s.mismatched &&
+      isOverdue(invoice, s, todayMs);
 
   /// Même certitude que [paymentsConfirmed], pour la seule facture [docId].
   bool paymentsConfirmedFor(String docId) => _confirmedIds.contains(docId);
