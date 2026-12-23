@@ -969,8 +969,11 @@ class _HomeState extends State<_Home> {
         ..addListener(_keepRateGaps)
         ..start();
 
-  /// Garde les écarts vus dont le paiement est encore là. Une liste partielle ne
-  /// prouve pas une disparition : rien n'est alors oublié.
+  /// Garde les écarts vus dont le paiement est encore là. Sur une liste venue du
+  /// cache ou non confirmée, rien n'est fait. La limite de 150 documents, elle,
+  /// n'arrête rien : la marque d'un paiement au-delà des documents chargés
+  /// s'efface après 30 jours, et son écart est de nouveau à examiner si « Voir
+  /// plus » le recharge. C'est accepté : l'alerte revient, elle ne se perd pas.
   void _keepRateGaps() {
     final snapshot = _invoices.snapshot;
     if (snapshot.documentsUncertain || !snapshot.paymentsConfirmed) return;

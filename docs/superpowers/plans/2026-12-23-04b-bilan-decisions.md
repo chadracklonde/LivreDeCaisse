@@ -149,7 +149,7 @@ Les questions gardent leur texte d'origine ; la réponse et ce qui en a été fa
 2. **PDF remis au client** : un paiement imputé dans une autre devise s'y imprime « non déduit : à vérifier », alors qu'un excédent à examiner (D5) n'y figure pas, car c'est une question interne. Garder cette ligne ou la retirer aussi ?
    - **Répondu : « à toi de prendre la bonne décision ».** La ligne reste, sans « à vérifier » : « non déduit du reste » (R54).
 3. **50 annulations au plus** dans l'alerte et la page ; au-delà, elles sont seulement sur la fiche de chaque facture. Est-ce suffisant ?
-   - **Répondu : pas de limite, si cela ne touche pas l'offre gratuite.** Une limite reste, bien plus haute : 300 (R55). Sans elle, une ouverture pourrait lire un nombre illimité de documents.
+   - **Répondu : pas de limite, si cela ne touche pas l'offre gratuite.** Une limite reste, bien plus haute : 300 (R55). Sans elle, une ouverture lirait toutes celles des 30 derniers jours, sans plafond.
 4. **7 jours** pour envoyer les saisies d'un intérim terminé : est-ce la bonne durée ?
    - **Répondu : le délai se choisit à l'ajout de l'intérimaire.** De 0 à 30 jours, 7 par défaut, modifiable ensuite.
 5. **Factures à examiner** : quand il y en a plusieurs, voulez-vous une ligne par facture à l'accueil, au lieu d'une alerte groupée ?
@@ -184,7 +184,7 @@ Plan : `2026-12-23-04c-reponses-du-proprietaire.md`. Construit et testé, **pas 
 |---|---|---|
 | R54 | PDF du client : « à vérifier » disparaît de la ligne d'un paiement dans l'autre devise ; « non déduit du reste » reste | Le client lit « non déduit » sans savoir que la radio vérifie |
 | R55 | Limite des annulations : 50 → 300. Sur 30 jours, à moins de 10 opérations par jour, aucun effet sur l'offre gratuite | Au pire 300 lectures à une ouverture |
-| R56 | « Payée (non confirmé) » et « Partiellement payée (non confirmé) » tant que le serveur n'a pas confirmé les paiements : fiche, liste, lignes à examiner. Le PDF ne change pas. Remplace R52 pour l'affichage | Une pastille plus longue |
+| R56 | « Payée (non confirmé) » et « Partiellement payée (non confirmé) » tant que le serveur n'a pas confirmé les paiements : fiche, liste, lignes à examiner. Sur ces lignes, « Facture annulée avec un paiement » et « À vérifier : paiement imputé dans une autre devise que la facture » finissent aussi par « (non confirmé) ». Le PDF ne change pas. Remplace R52 pour l'affichage | Une pastille plus longue |
 | R57 | Aucune limite du taux dans les règles : il est fixé à la main, et une limite refuserait les paiements faits hors ligne à l'ancien taux | Une application modifiée peut enregistrer un faux taux sans alerte. Risque accepté |
 | R58 | Écart de taux « vu » par personne et par appareil ; aucune règle ne change | Deux responsables marquent chacun de leur côté, et une personne sur chacun de ses appareils |
 | R59 | Trois détails du plan confirmés : « vu » se renouvelle tant que le paiement est chargé, sinon s'efface après 30 jours (300 marques au plus) ; cinq lignes à l'accueil ; dans le livre, la phrase « annulez le paiement » ne disparaît que si la contre-écriture est dans le mois affiché | Une marque qui dure, sans danger ; un appui pour la sixième facture ; une phrase inutile sur un vieux paiement annulé |
