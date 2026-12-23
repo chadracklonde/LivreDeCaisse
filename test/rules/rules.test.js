@@ -884,6 +884,10 @@ describe('7. Adhésion', () => {
       await assertFails(claimWithGrace(undefined, 30));
       await assertSucceeds(claimWithGrace(undefined, undefined));
     });
+
+    // Une application d'avant le champ recopie une fiche sans lui.
+    it('invitation à 7, fiche sans le champ : acceptée', () =>
+      assertSucceeds(claimWithGrace(7, undefined)));
   });
 
   it('refuse une autre adresse que celle de l\'invitation', async () => {

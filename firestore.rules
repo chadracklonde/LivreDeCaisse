@@ -540,9 +540,12 @@ service cloud.firestore {
     //   opération d'un paiement ................................. 14
     //   opération d'une annulation de paiement .................. 13
     //   opération d'un envoi, d'une réception ............... 17, 16
-    //   paiement : encaisser, annuler ....................... 39, 78
-    // Le délai lu dans la fiche (interimGraceDays), présent ou absent, ne coûte
-    // rien à la clôture, et une condition à un paiement ou à un envoi.
+    //   paiement : encaisser, annuler ....................... 38, 78
+    // Le délai lu dans la fiche (interimGraceDays), présent ou absent, coûte une
+    // condition à un paiement ou à un envoi ; à la clôture, rien en période (le
+    // pire cas), mais une en délai de grâce.
+    // Une nouvelle mesure donne une condition de plus que cette échelle (12 pour
+    // la clôture) : l'écart, inexpliqué, est du côté prudent.
     // Sans intérimaire : modification d'une opération 13, annulation d'un
     // transfert 28, validation d'une clôture 54, suppression 70.
     // Sous 10, ne plus rien ajouter sans alléger d'abord.
