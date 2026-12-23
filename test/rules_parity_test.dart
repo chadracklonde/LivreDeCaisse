@@ -83,14 +83,22 @@ void main() {
   });
 
   test('le délai de grâce de l\'intérim est celui des règles', () {
-    // Une seule ligne : _body attend une accolade fermante à part.
     expect(
       _rules,
       contains(
-        'function interimGraceMs() '
-        '{ return ${interimSyncGrace.inMilliseconds}; }',
+        "m.get('interimGraceDays', ${interimSyncGrace.inDays}) "
+        '* ${Duration.millisecondsPerDay}',
       ),
     );
+    expect(_body('isGraceDays'), contains('<= $maxInterimGraceDays'));
+    // Toute autre lecture du champ a le même défaut.
+    final defaults = {
+      for (final m in RegExp(
+        r"get\('interimGraceDays', (\w+)\)",
+      ).allMatches(_rules))
+        m.group(1),
+    };
+    expect(defaults, {'${interimSyncGrace.inDays}'});
   });
 
   test('les plafonds de montant et de taux sont ceux des règles', () {

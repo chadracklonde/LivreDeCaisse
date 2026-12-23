@@ -330,10 +330,13 @@ describe('Clôtures : soumission', () => {
 // Le plus grand document valide, par l'appelant le plus coûteux : l'ajout d'une
 // condition aux règles peut le refuser en dépassant 1000 expressions par requête.
 describe('Clôtures : la plus grande passe pour un intérimaire', () => {
-  for (const [name, { from, until }] of Object.entries({
+  for (const [name, { from, until, grace }] of Object.entries({
     'en période': { from: -20 * 24 * HOUR, until: 24 * HOUR },
     'en délai de grâce': { from: -20 * 24 * HOUR, until: -24 * HOUR },
-  })) {
+  }).flatMap(([name, period]) => [
+    [name, period],
+    [`${name}, délai de 30 jours`, { ...period, grace: 30 }],
+  ])) {
     it(name, async () => {
       const uid = 'intIn';
       const displayName = 'x'.repeat(100);
@@ -343,6 +346,7 @@ describe('Clôtures : la plus grande passe pour un intérimaire', () => {
           role: 'caissierInterim', bookIds: [...bookIds, 'b1'], from, until,
         }),
         displayName,
+        ...(grace !== undefined && { interimGraceDays: grace }),
       }));
       await assertSucceeds(as(uid).doc(closurePath('b1', 'cBig')).set(
         closure(uid, {

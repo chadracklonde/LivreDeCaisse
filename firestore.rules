@@ -79,15 +79,24 @@ service cloud.firestore {
     }
 
     // Délai laissé, après la fin d'un intérim, pour envoyer ce qui a été saisi
-    // hors ligne pendant la période : 7 jours (interimSyncGrace en Dart).
-    function interimGraceMs() { return 604800000; }
+    // hors ligne pendant la période : `interimGraceDays`, en jours entiers, 0 à
+    // 30, choisi par le Directeur (fiche ou invitation). Champ absent : 7 jours
+    // (interimSyncGrace et maxInterimGraceDays en Dart).
+    function isGraceDays(d) {
+      return d.get('interimGraceDays', 7) is int
+        && d.get('interimGraceDays', 7) >= 0
+        && d.get('interimGraceDays', 7) <= 30;
+    }
 
     // Saisie d'un intérimaire : `at`, l'heure donnée par l'appareil, est dans
     // sa période, et l'envoi arrive avant la fin du délai de grâce. Toujours
     // vraie hors intérim ; fausse pour un intérim sans période.
     //
     // Limite connue : un intérimaire qui recule l'horloge de son appareil peut
-    // encore saisir pendant ces 7 jours. Le révoquer coupe tout de suite.
+    // encore saisir pendant ce délai. Le révoquer coupe tout de suite.
+    //
+    // Le délai est calculé ici, sans fonction à part : elle coûterait une
+    // expression de plus (marge : voir canRecordIn).
     function wroteInInterim(m, at) {
       return m.role != 'caissierInterim'
         || (m.get('interimFrom', null) is int
@@ -96,7 +105,8 @@ service cloud.firestore {
             && at >= m.interimFrom
             && at < m.interimUntil
             && request.time.toMillis() >= m.interimFrom
-            && request.time.toMillis() < m.interimUntil + interimGraceMs());
+            && request.time.toMillis()
+                 < m.interimUntil + m.get('interimGraceDays', 7) * 86400000);
     }
 
     // Membre actif : non révoqué et, s'il est intérimaire, dans sa période.
@@ -137,8 +147,8 @@ service cloud.firestore {
       return v == null || (v is int && (v == was || isDateMs(v)));
     }
 
-    // Période d'intérim (fiche ou invitation) à chaque modification : absente
-    // ou en entiers.
+    // Période et délai d'intérim (fiche ou invitation) à chaque modification :
+    // absents ou en entiers.
     //
     // À vérifier même quand la période ne change pas, comme tout nombre d'un
     // document modifié : pour les règles 9500.0 == 9500, donc `affectedKeys`
@@ -148,7 +158,8 @@ service cloud.firestore {
       return isInterimDate(d.get('interimFrom', null),
                            old.get('interimFrom', null))
         && isInterimDate(d.get('interimUntil', null),
-                         old.get('interimUntil', null));
+                         old.get('interimUntil', null))
+        && isGraceDays(d);
     }
 
     function memberKeys() {
@@ -169,17 +180,19 @@ service cloud.firestore {
     }
 
     // Forme d'une fiche membre à sa création (Member.toMap, plus inviteCode
-    // à l'adhésion). Les dates y sont nulles (Directeur) ou celles de
-    // l'invitation (claimMatchesInvite), bornées à sa création.
+    // à l'adhésion et, s'il est choisi, le délai d'intérim). Les dates y sont
+    // nulles (Directeur) ou celles de l'invitation (claimMatchesInvite),
+    // bornées à sa création.
     function isMemberShape(d) {
       return d.keys().hasAll(memberKeys())
-        && d.keys().hasOnly(memberKeys().concat(['inviteCode']))
+        && d.keys().hasOnly(memberKeys().concat(['inviteCode', 'interimGraceDays']))
         && isDisplayName(d.displayName)
         && d.email is string
         && (d.phone == null || (d.phone is string && d.phone.size() <= 32))
         && d.bookIds is list
         && (d.interimFrom == null || d.interimFrom is int)
-        && (d.interimUntil == null || d.interimUntil is int);
+        && (d.interimUntil == null || d.interimUntil is int)
+        && isGraceDays(d);
     }
 
     function inviteKeys() {
@@ -187,10 +200,11 @@ service cloud.firestore {
               'interimFrom', 'interimUntil', 'claimedByUid'];
     }
 
-    // Forme d'une invitation (Invite.toMap). Jamais de rôle Directeur.
+    // Forme d'une invitation (Invite.toMap ; délai d'intérim facultatif).
+    // Jamais de rôle Directeur.
     function isInviteShape(d) {
       return d.keys().hasAll(inviteKeys())
-        && d.keys().hasOnly(inviteKeys())
+        && d.keys().hasOnly(inviteKeys().concat(['interimGraceDays']))
         && d.email is string
         && d.email.size() > 0
         && d.email == d.email.lower()
@@ -203,6 +217,7 @@ service cloud.firestore {
         && (d.role != 'caissierInterim'
             || (d.interimFrom is int && d.interimUntil is int
                 && d.interimUntil > d.interimFrom))
+        && isGraceDays(d)
         && (d.claimedByUid == null || d.claimedByUid is string);
     }
 
@@ -287,7 +302,8 @@ service cloud.firestore {
         && d.status == 'active'
         && d.bookIds == before.bookIds
         && d.interimFrom == before.interimFrom
-        && d.interimUntil == before.interimUntil;
+        && d.interimUntil == before.interimUntil
+        && d.get('interimGraceDays', 7) == before.get('interimGraceDays', 7);
     }
 
     // Côté invitation : seul passage pending -> used, par la personne
@@ -317,7 +333,8 @@ service cloud.firestore {
         && uid != request.auth.uid
         && resource.data.role != 'directeur'
         && d.diff(resource.data).affectedKeys()
-             .hasOnly(['role', 'status', 'bookIds', 'interimFrom', 'interimUntil'])
+             .hasOnly(['role', 'status', 'bookIds', 'interimFrom',
+                       'interimUntil', 'interimGraceDays'])
         && isGrantableRole(d.role)
         && isStatus(d.status)
         && d.bookIds is list
@@ -516,14 +533,16 @@ service cloud.firestore {
     // budget.test.js remplace le marqueur par deux lectures de plus.
     // Marge mesurée ici sous la limite de 1000 expressions par requête, en
     // conditions simples (`d.champ != 'x'`), avec les plus grands documents
-    // valides. Le pire appelant est l'intérimaire EN PÉRIODE : il coûte 4
+    // valides. Le pire appelant est l'intérimaire EN PÉRIODE : il coûte 3 ou 4
     // conditions de plus qu'en délai de grâce, car un `set` évalue aussi
     // `allow update`, qui va alors plus loin.
     //   soumission d'une clôture ................................ 11
-    //   opération d'un paiement ................................. 15
+    //   opération d'un paiement ................................. 14
     //   opération d'une annulation de paiement .................. 13
-    //   opération d'un envoi, d'une réception ............... 18, 16
+    //   opération d'un envoi, d'une réception ............... 17, 16
     //   paiement : encaisser, annuler ....................... 39, 78
+    // Le délai lu dans la fiche (interimGraceDays), présent ou absent, ne coûte
+    // rien à la clôture, et une condition à un paiement ou à un envoi.
     // Sans intérimaire : modification d'une opération 13, annulation d'un
     // transfert 28, validation d'une clôture 54, suppression 70.
     // Sous 10, ne plus rien ajouter sans alléger d'abord.

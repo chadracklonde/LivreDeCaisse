@@ -34,7 +34,9 @@ const ROLES = {
   dir: 'directeur', fin: 'chargeFinances', cai: 'caissier',
   int: 'caissierInterim',
 };
-const PERIOD = { interimFrom: NOW - DAY, interimUntil: NOW + DAY };
+const PERIOD = {
+  interimFrom: NOW - DAY, interimUntil: NOW + DAY, interimGraceDays: 7,
+};
 const memberDoc = (uid, role, over = {}) => ({
   displayName: 'Nom', email: `${uid}@radio.cd`, phone: null, role,
   status: 'active', interimFrom: null, interimUntil: null,

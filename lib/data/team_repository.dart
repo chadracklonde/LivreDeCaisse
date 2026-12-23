@@ -16,8 +16,8 @@ class CannotModifyDirector implements Exception {
 
 /// Gestion de l'équipe par le Directeur. Chaque écriture ne touche que les
 /// champs que les règles de sécurité lui permettent de changer sur la fiche
-/// d'un autre membre : role, status, interimFrom, interimUntil (et bookIds,
-/// géré au plan 2).
+/// d'un autre membre : role, status, interimFrom, interimUntil,
+/// interimGraceDays (et bookIds, géré au plan 2).
 class TeamRepository {
   TeamRepository(this._db);
 
@@ -77,7 +77,8 @@ class TeamRepository {
   }
 
   /// Change le rôle (jamais vers Directeur). Quitter l'intérim efface la
-  /// période ; pour passer en intérim avec sa période, voir [setInterim].
+  /// période et le délai ; pour passer en intérim avec sa période, voir
+  /// [setInterim].
   Future<void> setRole(String ws, String uid, Role role) async {
     if (role == Role.directeur) {
       throw ArgumentError.value(role, 'role', 'On ne nomme pas de Directeur');
@@ -88,21 +89,25 @@ class TeamRepository {
       if (role != Role.caissierInterim) ...{
         'interimFrom': null,
         'interimUntil': null,
+        'interimGraceDays': FieldValue.delete(),
       },
     });
   }
 
   /// Période d'intérim : début inclus, fin exclue, en millisecondes UTC.
   /// Réservée aux membres « Caissier par intérim » (ArgumentError sinon).
+  /// [graceDays] : délai d'envoi après la fin, de 0 à [maxInterimGraceDays].
   Future<void> setInterimWindow(
     String ws,
     String uid,
     DateTime from,
-    DateTime until,
-  ) async {
+    DateTime until, {
+    int graceDays = 7,
+  }) async {
     if (!until.isAfter(from)) {
       throw ArgumentError.value(until, 'until', 'La fin doit suivre le début');
     }
+    checkGraceDays(graceDays);
     final member = await _editable(ws, uid);
     if (member.role != Role.caissierInterim) {
       throw ArgumentError.value(
@@ -114,25 +119,29 @@ class TeamRepository {
     await _members(ws).doc(uid).update({
       'interimFrom': dateToMs(from),
       'interimUntil': dateToMs(until),
+      'interimGraceDays': graceDays,
     });
   }
 
-  /// Passe un membre en « Caissier par intérim » avec sa période, en une
-  /// seule écriture (rôle et bornes ensemble).
+  /// Passe un membre en « Caissier par intérim » avec sa période et son délai
+  /// d'envoi, en une seule écriture.
   Future<void> setInterim(
     String ws,
     String uid,
     DateTime from,
-    DateTime until,
-  ) async {
+    DateTime until, {
+    int graceDays = 7,
+  }) async {
     if (!until.isAfter(from)) {
       throw ArgumentError.value(until, 'until', 'La fin doit suivre le début');
     }
+    checkGraceDays(graceDays);
     await _editable(ws, uid);
     await _members(ws).doc(uid).update({
       'role': Role.caissierInterim.name,
       'interimFrom': dateToMs(from),
       'interimUntil': dateToMs(until),
+      'interimGraceDays': graceDays,
     });
   }
 

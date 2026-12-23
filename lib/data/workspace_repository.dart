@@ -86,11 +86,13 @@ class WorkspaceRepository {
     List<String> bookIds = const [],
     DateTime? interimFrom,
     DateTime? interimUntil,
+    int graceDays = 7,
   }) async {
     if (role == Role.directeur) {
       throw ArgumentError.value(role, 'role', 'Le Directeur ne s\'invite pas');
     }
     DateTime? from, until;
+    int? grace;
     if (role == Role.caissierInterim) {
       if (interimFrom == null || interimUntil == null) {
         throw ArgumentError('L\'intérim exige un début et une fin');
@@ -102,8 +104,10 @@ class WorkspaceRepository {
           'La fin doit suivre le début',
         );
       }
+      checkGraceDays(graceDays);
       from = interimFrom;
       until = interimUntil;
+      grace = graceDays;
     }
     final invites = _db
         .collection('workspaces')
@@ -122,6 +126,7 @@ class WorkspaceRepository {
       bookIds: List.of(bookIds),
       interimFrom: from,
       interimUntil: until,
+      interimGraceDays: grace,
     );
     await invites.doc(code).set(invite.toMap());
     return invite;
@@ -178,6 +183,7 @@ class WorkspaceRepository {
       bookIds: invite.bookIds,
       interimFrom: invite.interimFrom,
       interimUntil: invite.interimUntil,
+      interimGraceDays: invite.interimGraceDays,
     );
     // `inviteCode` permet aux règles de sécurité de retrouver l'invitation et
     // de vérifier que la fiche lui est identique (firestore.rules).

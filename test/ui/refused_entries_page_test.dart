@@ -253,13 +253,14 @@ void main() {
     }
 
     /// Intérim du 1er au 22 décembre ; envoi possible jusqu'au 29.
-    Member interim([Role role = Role.caissierInterim]) => Member(
+    Member interim([Role role = Role.caissierInterim, int? days]) => Member(
       uid: 'dir',
       displayName: 'Awa',
       email: 'a@radio.cd',
       role: role,
       interimFrom: DateTime.utc(2026, 12, 1),
       interimUntil: DateTime.utc(2026, 12, 22),
+      interimGraceDays: days,
     );
     int at(int month, int day) =>
         DateTime.utc(2026, month, day).millisecondsSinceEpoch;
@@ -334,6 +335,51 @@ void main() {
         );
         expect(find.text(_redo), findsOneWidget);
         expect(find.text(ended), shown ? findsOneWidget : findsNothing);
+      });
+    }
+
+    for (final (days, until) in [
+      (0, 'si elles sont envoyées avant la fin'),
+      (1, "jusqu'à 1 jour après la fin"),
+      (3, "jusqu'à 3 jours après la fin"),
+    ]) {
+      testWidgets('intérim, délai de $days : le texte le dit', (tester) async {
+        final box = await restarted(
+          refused: [_entry('a', firedAtMs: at(12, 23))],
+        );
+        await pump(
+          tester,
+          box,
+          me: interim(Role.caissierInterim, days),
+          textScale: 1.6,
+        );
+        expect(
+          find.text(
+            'Votre intérim est terminé : seules les saisies faites pendant '
+            'votre période sont acceptées, $until. '
+            'Remettez-la à un responsable.',
+          ),
+          findsOneWidget,
+        );
+      });
+    }
+
+    for (final (day, shown) in [(24, false), (26, true)]) {
+      testWidgets('délai de 3 jours, le $day/12 : '
+          '${shown ? 'passé' : 'en cours'}', (tester) async {
+        final box = await restarted(
+          refused: [_entry('a', firedAtMs: at(12, 10))],
+        );
+        await pump(
+          tester,
+          box,
+          me: interim(Role.caissierInterim, 3),
+          now: DateTime.utc(2026, 12, day),
+        );
+        expect(
+          find.textContaining('Votre intérim est terminé'),
+          shown ? findsOneWidget : findsNothing,
+        );
       });
     }
 

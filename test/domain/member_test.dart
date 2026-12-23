@@ -7,6 +7,7 @@ import 'package:livre_de_caisse/domain/role.dart';
 Member interim({
   MemberStatus status = MemberStatus.active,
   Role role = Role.caissierInterim,
+  int? graceDays,
 }) => Member(
   uid: 'u1',
   displayName: 'Awa',
@@ -15,6 +16,7 @@ Member interim({
   status: status,
   interimFrom: DateTime.utc(2026, 12, 21),
   interimUntil: DateTime.utc(2026, 12, 28),
+  interimGraceDays: graceDays,
 );
 
 void main() {
@@ -44,6 +46,46 @@ void main() {
     // Le délai ne vaut que pour l'envoi : rien de nouveau après la fin.
     expect(m.interimActiveAt(DateTime.utc(2026, 12, 22)), isFalse);
     expect(m.can(Permission.recordCash, DateTime.utc(2026, 12, 22)), isFalse);
+  });
+
+  test('le dernier jour suit le délai de la fiche', () {
+    expect(
+      interim(graceDays: 0).interimSyncDeadline,
+      DateTime.utc(2026, 12, 28),
+    );
+    expect(
+      interim(graceDays: 30).interimSyncDeadline,
+      DateTime.utc(2027, 1, 27),
+    );
+    expect(interim().graceDays, 7);
+    expect(interim(graceDays: 0).graceDays, 0);
+  });
+
+  test('délai : écrit seulement s\'il existe, relu tel quel', () {
+    expect(interim().toMap().containsKey('interimGraceDays'), isFalse);
+    expect(Member.fromMap('u', interim().toMap()).interimGraceDays, isNull);
+    expect(
+      Member.fromMap('u', interim(graceDays: 3).toMap()).interimGraceDays,
+      3,
+    );
+    Invite invite(int? days) => Invite(
+      code: 'C1',
+      email: 'a@b.cd',
+      createdByUid: 'dir',
+      role: Role.caissierInterim,
+      interimGraceDays: days,
+    );
+    expect(invite(null).toMap().containsKey('interimGraceDays'), isFalse);
+    expect(invite(null).graceDays, 7);
+    expect(Invite.fromMap('C1', invite(3).toMap()).interimGraceDays, 3);
+  });
+
+  test('texte du délai', () {
+    expect([0, 1, 7].map(graceText), [
+      "jusqu'à la fin de la période",
+      "jusqu'à 1 jour après la fin",
+      "jusqu'à 7 jours après la fin",
+    ]);
   });
 
   test('sans fin d\'intérim : pas de dernier jour', () {

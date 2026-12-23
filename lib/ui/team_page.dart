@@ -19,6 +19,10 @@ const _msgEmail = 'Saisissez une adresse e-mail valide.';
 const _msgDatesRequired =
     "Choisissez les dates de début et de fin de l'intérim.";
 const _msgDatesOrder = "La fin de l'intérim doit suivre son début.";
+const _msgGrace = 'Entrez un nombre de jours de 0 à $maxInterimGraceDays.';
+const _helpGrace =
+    'Jours laissés après la fin pour envoyer les saisies faites hors ligne, '
+    'de 0 à $maxInterimGraceDays.';
 const _msgTeamUnavailable = "L'équipe est indisponible pour le moment.";
 
 /// Choisit une date ; renvoie null si l'utilisateur annule.
@@ -62,9 +66,105 @@ String _date(DateTime d) {
   return '${two(l.day)}/${two(l.month)}/${l.year}';
 }
 
-String _period(DateTime? from, DateTime? until) {
+/// Période d'un intérim et, si [graceDays] est donné, jusqu'à quand envoyer.
+String _period(DateTime? from, DateTime? until, {int? graceDays}) {
   if (from == null || until == null) return 'Période non définie';
-  return 'Intérim du ${_date(from)} au ${_date(until)} (non inclus)';
+  return [
+    'Intérim du ${_date(from)} au ${_date(until)} (non inclus)',
+    if (graceDays != null) 'Envoi possible ${graceText(graceDays)}',
+  ].join(' · ');
+}
+
+/// Délai d'envoi saisi, ou `null` s'il n'est pas permis.
+int? _parseGrace(String text) {
+  final days = int.tryParse(text);
+  return days == null || days < 0 || days > maxInterimGraceDays ? null : days;
+}
+
+/// Champ du délai d'envoi, en jours : chiffres seulement.
+class _GraceField extends StatelessWidget {
+  const _GraceField({
+    required this.controller,
+    required this.fieldKey,
+    this.error,
+    this.onSubmitted,
+  });
+
+  final Key fieldKey;
+  final TextEditingController controller;
+  final String? error;
+  final VoidCallback? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    key: fieldKey,
+    controller: controller,
+    keyboardType: TextInputType.number,
+    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+    decoration: InputDecoration(
+      labelText: "Délai d'envoi (jours)",
+      helperText: _helpGrace,
+      helperMaxLines: 6,
+      errorText: error,
+      errorMaxLines: 4,
+    ),
+    onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
+  );
+}
+
+/// Demande le délai d'envoi d'un intérim ; rend `null` si annulé.
+class _GraceDialog extends StatefulWidget {
+  const _GraceDialog({required this.initial});
+
+  final int initial;
+
+  @override
+  State<_GraceDialog> createState() => _GraceDialogState();
+}
+
+class _GraceDialogState extends State<_GraceDialog> {
+  late final _days = TextEditingController(text: '${widget.initial}');
+  String? _error;
+
+  @override
+  void dispose() {
+    _days.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final days = _parseGrace(_days.text);
+    if (days == null) {
+      setState(() => _error = _msgGrace);
+      return;
+    }
+    Navigator.of(context).pop(days);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text("Délai d'envoi"),
+    content: _GraceField(
+      fieldKey: const Key('interim-grace'),
+      controller: _days,
+      error: _error,
+      onSubmitted: _save,
+    ),
+    actions: [
+      TextButton(
+        style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Annuler'),
+      ),
+      FilledButton(
+        key: const Key('interim-grace-ok'),
+        style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+        onPressed: _save,
+        child: const Text('Enregistrer'),
+      ),
+    ],
+  );
 }
 
 const _grantable = [Role.chargeFinances, Role.caissier, Role.caissierInterim];
@@ -97,6 +197,9 @@ class _TeamPageState extends State<TeamPage> {
   late Stream<Loaded<List<Member>>> _members;
 
   final _email = TextEditingController();
+  final _inviteGrace = TextEditingController(
+    text: '${interimSyncGrace.inDays}',
+  );
   Role _inviteRole = Role.caissier;
   DateTime? _inviteFrom, _inviteUntil;
   bool _inviting = false;
@@ -135,6 +238,7 @@ class _TeamPageState extends State<TeamPage> {
   @override
   void dispose() {
     _email.dispose();
+    _inviteGrace.dispose();
     super.dispose();
   }
 
@@ -216,10 +320,12 @@ class _TeamPageState extends State<TeamPage> {
     }
   }
 
-  /// Demande le début puis la fin ; null si annulé ou si l'ordre est faux.
-  Future<(DateTime, DateTime)?> _askPeriod(
+  /// Demande le début, la fin, puis le délai d'envoi ; null si annulé ou si
+  /// l'ordre est faux.
+  Future<(DateTime, DateTime, int)?> _askPeriod(
     DateTime? from,
     DateTime? until,
+    int graceDays,
   ) async {
     final start = await _pick(
       context,
@@ -232,18 +338,23 @@ class _TeamPageState extends State<TeamPage> {
       initial: until?.toLocal() ?? start.add(const Duration(days: 7)),
       help: "Fin de l'intérim (jour non inclus)",
     );
-    if (end == null) return null;
+    if (end == null || !mounted) return null;
     if (!end.isAfter(start)) {
       _snack(_msgDatesOrder);
       return null;
     }
-    return (start, end);
+    final days = await showDialog<int>(
+      context: context,
+      builder: (_) => _GraceDialog(initial: graceDays),
+    );
+    if (days == null || !mounted) return null;
+    return (start, end, days);
   }
 
   Future<void> _changeRole(Member m, Role role) async {
     if (role == m.role) return;
     if (role == Role.caissierInterim) {
-      final period = await _askPeriod(null, null);
+      final period = await _askPeriod(null, null, interimSyncGrace.inDays);
       if (period == null) return;
       await _run(
         m.uid,
@@ -252,6 +363,7 @@ class _TeamPageState extends State<TeamPage> {
           m.uid,
           period.$1,
           period.$2,
+          graceDays: period.$3,
         ),
       );
     } else {
@@ -263,7 +375,7 @@ class _TeamPageState extends State<TeamPage> {
   }
 
   Future<void> _editPeriod(Member m) async {
-    final period = await _askPeriod(m.interimFrom, m.interimUntil);
+    final period = await _askPeriod(m.interimFrom, m.interimUntil, m.graceDays);
     if (period == null) return;
     await _run(
       m.uid,
@@ -272,6 +384,7 @@ class _TeamPageState extends State<TeamPage> {
         m.uid,
         period.$1,
         period.$2,
+        graceDays: period.$3,
       ),
     );
   }
@@ -302,6 +415,7 @@ class _TeamPageState extends State<TeamPage> {
     }
     final interim = _inviteRole == Role.caissierInterim;
     final from = _inviteFrom, until = _inviteUntil;
+    final grace = _parseGrace(_inviteGrace.text);
     if (interim) {
       if (from == null || until == null) {
         setState(() => _inviteError = _msgDatesRequired);
@@ -309,6 +423,10 @@ class _TeamPageState extends State<TeamPage> {
       }
       if (!until.isAfter(from)) {
         setState(() => _inviteError = _msgDatesOrder);
+        return;
+      }
+      if (grace == null) {
+        setState(() => _inviteError = _msgGrace);
         return;
       }
     }
@@ -325,6 +443,7 @@ class _TeamPageState extends State<TeamPage> {
         role: _inviteRole,
         interimFrom: interim ? from : null,
         interimUntil: interim ? until : null,
+        graceDays: interim ? grace! : interimSyncGrace.inDays,
       );
       if (!mounted) return;
       setState(() {
@@ -332,6 +451,7 @@ class _TeamPageState extends State<TeamPage> {
         _email.clear();
         _inviteFrom = null;
         _inviteUntil = null;
+        _inviteGrace.text = '${interimSyncGrace.inDays}';
       });
     } catch (_) {
       if (mounted) setState(() => _inviteError = _msgGeneric);
@@ -377,7 +497,12 @@ class _TeamPageState extends State<TeamPage> {
       if (isDirector || revoked) m.role.labelFr,
       revoked ? 'Révoqué' : 'Actif',
       if (m.role == Role.caissierInterim)
-        _period(m.interimFrom, m.interimUntil),
+        _period(
+          m.interimFrom,
+          m.interimUntil,
+          // Révoqué, il n'envoie plus rien.
+          graceDays: revoked ? null : m.graceDays,
+        ),
     ].join(' · ');
     return Card(
       child: Padding(
@@ -501,7 +626,11 @@ class _TeamPageState extends State<TeamPage> {
                           [
                             i.role.labelFr,
                             if (i.role == Role.caissierInterim)
-                              _period(i.interimFrom, i.interimUntil),
+                              _period(
+                                i.interimFrom,
+                                i.interimUntil,
+                                graceDays: i.graceDays,
+                              ),
                             'Code : ${i.code}',
                           ].join(' · '),
                         ),
@@ -606,6 +735,11 @@ class _TeamPageState extends State<TeamPage> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 12),
+              _GraceField(
+                fieldKey: const Key('invite-grace'),
+                controller: _inviteGrace,
               ),
             ],
             if (_inviteError != null) ...[

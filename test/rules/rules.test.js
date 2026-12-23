@@ -83,6 +83,10 @@ function invite({
   };
 }
 
+/** Délais d'intérim permis et refusés (interimGraceDays). */
+const GRACE_OK = [0, 7, 30];
+const GRACE_BAD = [-1, 31, 2.5, '7', null, true];
+
 const ws = (id = WS) => `workspaces/${id}`;
 const memberPath = (uid, id = WS) => `${ws(id)}/members/${uid}`;
 const invitePath = (code, id = WS) => `${ws(id)}/invites/${code}`;
@@ -607,6 +611,58 @@ describe('5. Modification des membres', () => {
     );
   });
 
+  describe('délai d\'envoi de l\'intérim (interimGraceDays)', () => {
+    const setGrace = (uid, n) =>
+      as(uid).doc(memberPath('intIn')).update({ interimGraceDays: n });
+
+    it('le Directeur le fixe de 0 à 30, en entier', async () => {
+      for (const n of GRACE_OK) await assertSucceeds(setGrace('dir', n));
+      for (const n of GRACE_BAD) await assertFails(setGrace('dir', n));
+    });
+
+    it('le Directeur le retire', async () => {
+      await assertSucceeds(setGrace('dir', 3));
+      await assertSucceeds(
+        setGrace('dir', firebase.firestore.FieldValue.delete()),
+      );
+    });
+
+    it('l\'intérimaire en période ne le change pas, seul ou avec son nom', async () => {
+      const mine = as('intIn').doc(memberPath('intIn'));
+      // Fiche sans le champ, puis avec un délai de 3 jours.
+      for (const n of [undefined, 3]) {
+        if (n !== undefined) await assertSucceeds(setGrace('dir', n));
+        await assertFails(mine.update({ interimGraceDays: 30 }));
+        await assertFails(
+          mine.update({ displayName: 'Autre', interimGraceDays: 30 }),
+        );
+      }
+      await assertFails(
+        mine.update({ interimGraceDays: firebase.firestore.FieldValue.delete() }),
+      );
+      await assertSucceeds(mine.update({ displayName: 'Autre' }));
+    });
+
+    it('l\'intérimaire hors période ne le change pas', () =>
+      assertFails(
+        as('intPast').doc(memberPath('intPast')).update({ interimGraceDays: 30 }),
+      ));
+
+    it('le Chargé des finances et le Caissier ne le changent pas', async () => {
+      await assertFails(setGrace('fin', 30));
+      await assertFails(setGrace('cai', 30));
+    });
+
+    it('fiche sans le champ : renommage et révocation acceptés', async () => {
+      await assertSucceeds(
+        as('intIn').doc(memberPath('intIn')).update({ displayName: 'Autre' }),
+      );
+      await assertSucceeds(
+        as('dir').doc(memberPath('intIn')).update({ status: 'revoked' }),
+      );
+    });
+  });
+
   it('le Directeur supprime la fiche d\'un autre membre, pas les autres', async () => {
     await assertFails(as('fin').doc(memberPath('cai')).delete());
     await assertSucceeds(as('dir').doc(memberPath('cai')).delete());
@@ -788,6 +844,46 @@ describe('7. Adhésion', () => {
         }),
       }).commit(),
     );
+  });
+
+  describe('délai d\'envoi : celui de l\'invitation', () => {
+    /** Adhésion à CODEINTERI ; `undefined` : sans le champ. */
+    async function claimWithGrace(invited, claimed) {
+      const field = (n) => (n === undefined ? {} : { interimGraceDays: n });
+      let data;
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const ref = ctx.firestore().doc(invitePath('CODEINTERI'));
+        await ref.update(field(invited));
+        data = (await ref.get()).data();
+      });
+      return claimBatch(as('u3', 'paul@radio.cd'), {
+        uid: 'u3',
+        code: 'CODEINTERI',
+        memberData: {
+          ...member({
+            displayName: 'Paul',
+            email: 'paul@radio.cd',
+            role: 'caissierInterim',
+            bookIds: data.bookIds,
+            interimFrom: data.interimFrom,
+            interimUntil: data.interimUntil,
+          }),
+          ...field(claimed),
+        },
+      }).commit();
+    }
+
+    it('invitation de 3 jours : 3 accepté, toute autre valeur refusée', async () => {
+      for (const n of [30, 7, undefined]) {
+        await assertFails(claimWithGrace(3, n));
+      }
+      await assertSucceeds(claimWithGrace(3, 3));
+    });
+
+    it('invitation sans le champ : 30 refusé, sans le champ accepté', async () => {
+      await assertFails(claimWithGrace(undefined, 30));
+      await assertSucceeds(claimWithGrace(undefined, undefined));
+    });
   });
 
   it('refuse une autre adresse que celle de l\'invitation', async () => {
@@ -1189,6 +1285,32 @@ describe('8. Invitations', () => {
     );
   });
 
+  it('délai d\'envoi d\'une invitation : 0 à 30, en entier', async () => {
+    const now = Date.now();
+    const created = (n) =>
+      as('dir').doc(invitePath(`DELAI${String(n)}`)).set({
+        ...newInvite({
+          role: 'caissierInterim',
+          interimFrom: now,
+          interimUntil: now + 7 * 24 * HOUR,
+        }),
+        interimGraceDays: n,
+      });
+    const updated = (n) =>
+      as('dir').doc(invitePath('CODEINTERI')).update({ interimGraceDays: n });
+    for (const setGrace of [created, updated]) {
+      for (const n of GRACE_OK) await assertSucceeds(setGrace(n));
+      for (const n of GRACE_BAD) await assertFails(setGrace(n));
+    }
+  });
+
+  it('l\'invité ne change pas le délai de son invitation', () =>
+    assertFails(
+      as('stranger', 'paul@radio.cd')
+        .doc(invitePath('CODEINTERI'))
+        .update({ interimGraceDays: 30 }),
+    ));
+
   it('le Directeur ne peut pas créer d\'invitation Directeur', async () => {
     await assertFails(
       as('dir').doc(invitePath('NOUVEAU003')).set(newInvite({ role: 'directeur' })),
@@ -1421,6 +1543,26 @@ describe('11. Équipe : écritures du dépôt et invitations en attente', () => 
         role: 'caissierInterim',
         interimFrom: now,
         interimUntil: now + 7 * 24 * HOUR,
+      }),
+    );
+  });
+
+  it('délai : fixé avec le rôle et la période, effacé avec eux', async () => {
+    const now = Date.now();
+    await assertSucceeds(
+      as('dir').doc(memberPath('cai')).update({
+        role: 'caissierInterim',
+        interimFrom: now,
+        interimUntil: now + HOUR,
+        interimGraceDays: 3,
+      }),
+    );
+    await assertSucceeds(
+      as('dir').doc(memberPath('cai')).update({
+        role: 'caissier',
+        interimFrom: null,
+        interimUntil: null,
+        interimGraceDays: firebase.firestore.FieldValue.delete(),
       }),
     );
   });

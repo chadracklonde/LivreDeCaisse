@@ -15,9 +15,16 @@ const _msgMoveRefused =
 const _msgPaymentRefused =
     "Cette écriture n'a pas été acceptée : ni la facture ni le livre n'ont "
     'changé. Ouvrez la facture, vérifiez, puis refaites-la si besoin.';
-const _msgInterimRule =
-    'les saisies faites pendant votre période sont acceptées, '
-    "jusqu'à 7 jours après la fin. Remettez-la à un responsable.";
+
+/// Règle d'envoi d'un intérim, pour un délai de [days] jours après la fin.
+String _interimRule(int days) {
+  final until = days == 0
+      ? 'si elles sont envoyées avant la fin'
+      : graceText(days);
+  return 'les saisies faites pendant votre période sont acceptées, $until. '
+      'Remettez-la à un responsable.';
+}
+
 const _msgToVerify =
     "À vérifier : vous n'avez plus accès à ce livre. Demandez au Directeur si "
     'cette saisie y figure.';
@@ -154,8 +161,8 @@ class RefusedEntriesPage extends StatelessWidget {
     if (inPeriod && today.isBefore(deadline)) return null;
     // Une saisie d'avant la période peut être refusée pendant celle-ci.
     return today.isBefore(until)
-        ? 'Seules $_msgInterimRule'
-        : 'Votre intérim est terminé : seules $_msgInterimRule';
+        ? 'Seules ${_interimRule(m.graceDays)}'
+        : 'Votre intérim est terminé : seules ${_interimRule(m.graceDays)}';
   }
 
   @override

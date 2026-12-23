@@ -1270,12 +1270,17 @@ void main() {
   group('saisies d\'un intérim terminé', () {
     const readOnly = 'lecture seule';
 
+    /// Services de la dernière coquille montée par `pumpInterim`.
+    late CashServices shellCash;
+
     /// Coquille d'un intérimaire dont la période finit le 22/12/2026.
     Future<Outbox> pumpInterim(
       WidgetTester tester, {
       required List<(String uid, DateTime firedAt)> pending,
       DateTime? now,
       LinkState link = LinkState.offline,
+      int? graceDays,
+      double textScale = 1,
     }) async {
       final box = Outbox(await SharedPreferences.getInstance());
       for (final (i, (uid, at)) in pending.indexed) {
@@ -1293,9 +1298,12 @@ void main() {
       }
       final outbox = Outbox(await SharedPreferences.getInstance());
       final services = CashServices.fromFirestore(db, outbox: outbox);
+      shellCash = services;
       tester.view.physicalSize = _phone;
       tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = textScale;
       addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpWidget(
         LivreDeCaisseApp(
           home: HomeShell(
@@ -1306,6 +1314,7 @@ void main() {
               role: Role.caissierInterim,
               interimFrom: DateTime(2026, 12, 1),
               interimUntil: DateTime(2026, 12, 22),
+              interimGraceDays: graceDays,
             ),
             workspaceId: ws,
             onSignOut: () {},
@@ -1340,6 +1349,96 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining(readOnly), findsNothing);
+    });
+
+    testWidgets('délai de 3 jours : la date suit le délai', (tester) async {
+      await pumpInterim(tester, pending: [('cai', inside)], graceDays: 3);
+      expect(
+        find.textContaining('Connectez-vous avant le 25/12/2026.'),
+        findsOneWidget,
+      );
+    });
+
+    final during = DateTime(2026, 12, 21, 16);
+
+    testWidgets('délai de 0 jour, encore en période : prévenu avant la fin', (
+      tester,
+    ) async {
+      await pumpInterim(
+        tester,
+        pending: [('cai', inside)],
+        graceDays: 0,
+        now: during,
+        textScale: 1.6,
+      );
+      expect(
+        find.textContaining('Connectez-vous avant le 22/12/2026.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining(readOnly), findsNothing);
+    });
+
+    testWidgets('délai de 0 jour : une saisie faite à l\'instant prévient', (
+      tester,
+    ) async {
+      final outbox = await pumpInterim(
+        tester,
+        pending: [],
+        graceDays: 0,
+        now: during,
+      );
+      final pendingWrites = shellCash.pendingWrites;
+      await outbox.add(
+        OutboxEntry(
+          opId: 'o9',
+          bookId: 'b1',
+          bookName: 'Caisse',
+          label: 'Entrée',
+          dateLabel: '21/12/2026',
+          firedAtMs: inside.millisecondsSinceEpoch,
+          byUid: 'cai',
+        ),
+      );
+      final sent = Completer<void>();
+      unawaited(pendingWrites.track(sent.future));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Connectez-vous avant le 22/12/2026.'),
+        findsOneWidget,
+      );
+      await outbox.acknowledge('o9');
+      sent.complete();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Connectez-vous avant'), findsNothing);
+    });
+
+    testWidgets('délai de 0 jour, en période, file vide : aucun bandeau', (
+      tester,
+    ) async {
+      await pumpInterim(tester, pending: [], graceDays: 0, now: during);
+      expect(find.textContaining('Connectez-vous avant'), findsNothing);
+      expect(find.textContaining(readOnly), findsNothing);
+    });
+
+    testWidgets('délai de 0 jour, période finie : lecture seule', (
+      tester,
+    ) async {
+      await pumpInterim(tester, pending: [('cai', inside)], graceDays: 0);
+      expect(find.textContaining(readOnly), findsOneWidget);
+      expect(find.textContaining("l'envoi"), findsNothing);
+    });
+
+    testWidgets('délai de 7 jours, en période : aucun bandeau', (tester) async {
+      for (final days in [null, 7]) {
+        await pumpInterim(
+          tester,
+          pending: [('cai', inside)],
+          graceDays: days,
+          now: during,
+        );
+        expect(find.textContaining("l'envoi"), findsNothing);
+        expect(find.textContaining(readOnly), findsNothing);
+      }
     });
 
     testWidgets('une seule : au singulier', (tester) async {

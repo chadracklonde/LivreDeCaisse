@@ -272,8 +272,9 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  /// L'accueil d'un intérimaire dont la période est finie dit ce qui reste à
-  /// envoyer : il est redessiné quand la file a pu changer.
+  /// L'accueil d'un intérimaire dit ce qui reste à envoyer quand sa période est
+  /// finie, ou avant si son délai est de 0 jour : il est redessiné quand la
+  /// file a pu changer.
   void _refreshInterim() {
     if (mounted && widget.me.role == Role.caissierInterim) setState(() {});
   }
@@ -947,14 +948,18 @@ class _HomeState extends State<_Home> {
     );
   }
 
-  /// Saisies de l'intérim terminé que le serveur peut encore accepter, et
-  /// jusqu'à quand ; `null` s'il n'y en a pas ou si le délai est passé.
+  /// Saisies de l'intérim que le serveur peut encore accepter, et jusqu'à
+  /// quand ; `null` s'il n'y en a pas ou si le délai est passé. Dit après la
+  /// fin de la période, ou dès son début si le délai est de 0 jour : ce qui
+  /// attend encore à la fin serait perdu.
   String? _unsentNotice() {
     final me = widget.me;
-    final until = me.interimUntil, deadline = me.interimSyncDeadline;
-    if (until == null || deadline == null) return null;
+    if (me.role != Role.caissierInterim) return null;
+    final since = me.graceDays == 0 ? me.interimFrom : me.interimUntil;
+    final deadline = me.interimSyncDeadline;
+    if (since == null || deadline == null) return null;
     final today = widget.now();
-    if (today.isBefore(until) || !today.isBefore(deadline)) return null;
+    if (today.isBefore(since) || !today.isBefore(deadline)) return null;
     final n = [
       for (final e in widget.cash.outbox?.pending ?? const <OutboxEntry>[])
         if (e.byUid == me.uid &&
@@ -978,7 +983,7 @@ class _HomeState extends State<_Home> {
     final _Home(:me, :workspaceId, :cash, :now) = widget;
     final readOnly =
         me.role == Role.caissierInterim && !me.interimActiveAt(now());
-    final unsent = readOnly ? _unsentNotice() : null;
+    final unsent = _unsentNotice();
     return Column(
       children: [
         _RateHeader(
@@ -987,7 +992,7 @@ class _HomeState extends State<_Home> {
           rates: cash.rates,
           now: now,
         ),
-        if (readOnly)
+        if (readOnly || unsent != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(

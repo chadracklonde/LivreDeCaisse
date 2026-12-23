@@ -81,6 +81,7 @@ void main() {
     expect(data['role'], 'caissier');
     expect(data['interimFrom'], isNull);
     expect(data['interimUntil'], isNull);
+    expect(data.containsKey('interimGraceDays'), isFalse);
     await repo.setRole(_ws, 'cai', Role.chargeFinances);
     expect((await raw('cai'))['role'], 'chargeFinances');
   });
@@ -213,8 +214,49 @@ void main() {
     });
   });
 
+  group('délai d\'envoi de l\'intérim', () {
+    final from = DateTime.utc(2027, 3, 1), until = DateTime.utc(2027, 3, 8);
+    for (final (name, uid, write) in [
+      ('setInterim', 'cai', () => repo.setInterim),
+      ('setInterimWindow', 'int', () => repo.setInterimWindow),
+    ]) {
+      test('$name : 7 jours par défaut, sinon le délai choisi', () async {
+        await write()(_ws, uid, from, until);
+        expect((await raw(uid))['interimGraceDays'], 7);
+        for (final n in [0, 3, 30]) {
+          await write()(_ws, uid, from, until, graceDays: n);
+          expect((await raw(uid))['interimGraceDays'], n);
+        }
+      });
+
+      test('$name : hors de 0 à 30, rien n\'est écrit', () async {
+        final before = await raw(uid);
+        for (final n in [-1, 31]) {
+          await expectLater(
+            write()(_ws, uid, from, until, graceDays: n),
+            throwsArgumentError,
+          );
+        }
+        expect(await raw(uid), before);
+      });
+    }
+
+    test('quitter l\'intérim efface le délai', () async {
+      await repo.setInterimWindow(_ws, 'int', from, until, graceDays: 3);
+      await repo.setRole(_ws, 'int', Role.caissier);
+      expect((await raw('int')).containsKey('interimGraceDays'), isFalse);
+    });
+  });
+
   test('ne modifie que des champs permis par les règles', () async {
     final before = await raw('int');
+    await repo.setInterimWindow(
+      _ws,
+      'int',
+      DateTime.utc(2027, 1, 1),
+      DateTime.utc(2027, 1, 8),
+      graceDays: 3,
+    );
     await repo.setRole(_ws, 'int', Role.caissier);
     await repo.revoke(_ws, 'int');
     final after = await raw('int');
@@ -224,6 +266,7 @@ void main() {
       'bookIds',
       'interimFrom',
       'interimUntil',
+      'interimGraceDays',
     };
     for (final key in {...before.keys, ...after.keys}) {
       if (!allowed.contains(key)) expect(after[key], before[key], reason: key);
