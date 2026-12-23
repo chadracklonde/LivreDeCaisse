@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/book_repository.dart';
 import '../data/directory_repository.dart';
 import '../data/document_repository.dart';
+import '../data/invoices_source.dart';
 import '../data/loaded.dart';
 import '../data/organization_repository.dart';
 import '../data/payment_repository.dart';
@@ -16,7 +17,10 @@ import '../domain/link_state.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart' show dayStart, formatDay;
+import '../domain/payment.dart';
 import '../domain/permission.dart';
+import '../domain/settlement.dart';
+import 'dashboard_panel.dart' show InvoicesRetry;
 import 'directory_pages.dart';
 import 'doc_settings_sheet.dart';
 import 'document_detail_page.dart';
@@ -24,10 +28,11 @@ import 'document_form.dart';
 import 'numbering_sheet.dart';
 import 'offline_notice.dart';
 import 'pdf_preview_pane.dart';
+import 'settlement_badge.dart';
 import 'team_page.dart' show PickDate;
 
 /// Nombre de documents lus d'un coup, et dont « Voir plus » en ajoute autant.
-const documentsPageSize = 150;
+const documentsPageSize = InvoicesSource.pageSize;
 
 const _msgNotLoaded =
     'Documents non chargés : lecture impossible pour le moment. '
@@ -40,13 +45,79 @@ const _msgNoMatch = 'Aucun document ne correspond à cette recherche.';
 /// Largeur maximale du contenu : au-delà, la liste reste lisible.
 const _maxContentWidth = 900.0;
 
-/// Libellés des statuts dans le filtre (le genre dépend du type).
-String _filterStatusLabel(DocStatus s) => switch (s) {
-  DocStatus.pending => 'En attente',
-  DocStatus.sent => 'Envoyé(e)',
-  DocStatus.accepted => 'Accepté(e)',
-  DocStatus.cancelled => 'Annulé(e)',
-};
+/// Choix du filtre de statut. Les quatre premiers se calculent d'après les
+/// paiements d'une facture ; les autres sont stockés dans le document.
+enum _StatusFilter {
+  unpaid('En attente'),
+  partial('Partiellement payée'),
+  paid('Payée'),
+  overdue('En retard'),
+  sent('Envoyé(e)', DocStatus.sent),
+  accepted('Accepté(e)', DocStatus.accepted),
+  cancelled('Annulé(e)', DocStatus.cancelled);
+
+  const _StatusFilter(this.label, [this.stored]);
+
+  final String label;
+
+  /// Statut stocké ; `null` pour un état de règlement.
+  final DocStatus? stored;
+
+  /// Le genre est connu quand seules les factures sont montrées.
+  String labelFor(DocType? type) =>
+      this == cancelled && type == DocType.invoice ? 'Annulée' : label;
+
+  static List<_StatusFilter> choicesFor(DocType? type) => switch (type) {
+    DocType.invoice => const [unpaid, partial, paid, overdue, cancelled],
+    DocType.proforma || DocType.quote => const [sent, accepted, cancelled],
+    null => const [unpaid, sent, accepted, cancelled],
+  };
+}
+
+/// Ce que la liste dit du règlement d'une facture.
+class _Paid {
+  const _Paid(this.settlement, {required this.known, required this.overdue});
+
+  final Settlement settlement;
+
+  /// Faux si rien n'est imputé sur la facture et que le serveur n'a pas confirmé
+  /// ses paiements : « inconnu » n'est pas « impayée ».
+  final bool known;
+
+  /// En retard à coup sûr : voir [InvoicesSnapshot.isLate].
+  final bool overdue;
+
+  bool matches(_StatusFilter f) =>
+      known &&
+      switch (f) {
+        _StatusFilter.unpaid => settlement.status == SettlementStatus.unpaid,
+        _StatusFilter.partial => settlement.status == SettlementStatus.partial,
+        _StatusFilter.paid => settlement.status == SettlementStatus.paid,
+        _StatusFilter.overdue => overdue,
+        _ => false,
+      };
+
+  /// Les mêmes mots que les pastilles, pour un lecteur d'écran.
+  String spoken(Currency currency) {
+    final s = settlement;
+    if (!known) {
+      return [
+        'paiements non chargés',
+        if (s.mismatched) 'à vérifier',
+      ].join(', ');
+    }
+    return [
+      s.status.labelFr,
+      if (overdue) 'en retard',
+      if (s.mismatched) 'à vérifier',
+      if (s.overpaidCents > 0)
+        s.excessToReview
+            ? 'payé en trop de ${formatMoney(s.overpaidCents, currency)}, à '
+                  'examiner'
+            : 'trop-perçu (avoir) : ${formatMoney(s.overpaidCents, currency)}',
+    ].join(', ');
+  }
+}
 
 const _monthNamesFr = [
   'janvier',
@@ -116,16 +187,7 @@ class DocumentsPage extends StatefulWidget {
 }
 
 class _DocumentsPageState extends State<DocumentsPage> {
-  /// Limite demandée, et limite qui a produit [_loaded] : les deux diffèrent
-  /// entre « Voir plus » et la réponse, la mention des 150 suit la seconde.
-  int _limit = documentsPageSize;
-  int _loadedLimit = documentsPageSize;
-  Loaded<List<Document>>? _loaded;
-  bool _failed = false;
-
-  /// Une lecture a échoué alors que des lignes étaient déjà là : on les garde.
-  bool _stale = false;
-  StreamSubscription<Loaded<List<Document>>>? _sub;
+  late InvoicesSource _source;
 
   /// Fiche à jour du membre pour les pages posées sur le `Navigator`, hors de
   /// cette page : elles ne se reconstruisent pas avec elle.
@@ -133,7 +195,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
 
   final _query = TextEditingController();
   DocType? _type;
-  DocStatus? _status;
+  _StatusFilter? _status;
   String? _month;
   bool _showCancelled = false;
 
@@ -143,7 +205,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
   @override
   void initState() {
     super.initState();
-    _subscribe();
+    _source = _newSource()..start();
   }
 
   @override
@@ -157,55 +219,30 @@ class _DocumentsPageState extends State<DocumentsPage> {
       });
     }
     if (old.documents != widget.documents ||
+        old.payments != widget.payments ||
         old.workspaceId != widget.workspaceId) {
-      _loaded = null;
-      _failed = false;
-      _subscribe();
+      _source.dispose();
+      _source = _newSource()..start();
     }
   }
 
   @override
   void dispose() {
-    unawaited(_sub?.cancel());
+    _source.dispose();
     _member.dispose();
     _query.dispose();
     super.dispose();
   }
 
-  void _subscribe() {
-    unawaited(_sub?.cancel());
-    final limit = _limit;
-    _sub = widget.documents
-        .watch(widget.workspaceId, limit: limit)
-        .listen(
-          (l) {
-            if (!mounted) return;
-            setState(() {
-              _loaded = l;
-              _loadedLimit = limit;
-              _failed = false;
-              _stale = false;
-            });
-          },
-          onError: (Object _) {
-            if (!mounted) return;
-            setState(() {
-              if (_loaded == null) {
-                _failed = true;
-              } else {
-                // Une lecture plus large a échoué : les lignes déjà reçues
-                // restent, avec leur limite.
-                _stale = true;
-                _limit = _loadedLimit;
-              }
-            });
-          },
-        );
-  }
+  InvoicesSource _newSource() => InvoicesSource(
+    documents: widget.documents,
+    payments: widget.payments,
+    workspaceId: widget.workspaceId,
+    limit: documentsPageSize,
+  )..addListener(_onSource);
 
-  void _loadMore() {
-    setState(() => _limit += documentsPageSize);
-    _subscribe();
+  void _onSource() {
+    if (mounted) setState(() {});
   }
 
   // ----------------------------------------------------------------- Actions
@@ -243,7 +280,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
             payments: widget.payments,
             books: widget.books,
             rates: widget.rates,
-            listLimit: _loadedLimit,
+            listLimit: _source.snapshot.limit,
             pickDate: widget.pickDate,
             previewBuilder: widget.previewBuilder,
             link: widget.link,
@@ -263,7 +300,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
           Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) => Scaffold(
-                appBar: AppBar(title: const Text('Clients et articles')),
+                appBar: AppBar(title: const Text('Clients, tiers et articles')),
                 body: DirectoryPage(
                   me: widget.me,
                   workspaceId: widget.workspaceId,
@@ -305,14 +342,20 @@ class _DocumentsPageState extends State<DocumentsPage> {
   Widget build(BuildContext context) {
     // Le menu « Nouveau document » reste là dans tous les états : créer ne
     // dépend pas de la lecture de la liste.
-    Widget state(Widget message) =>
-        ListView(children: [if (_canManage) _toolbar(context), message]);
-    if (_failed) {
+    Widget state(Widget message) => ListView(
+      children: [
+        if (_canManage) _toolbar(context),
+        message,
+        InvoicesRetry(_source),
+      ],
+    );
+    final snapshot = _source.snapshot;
+    if (snapshot.failed) {
       return state(
         const _Message(_msgNotLoaded, key: Key('documents-not-loaded')),
       );
     }
-    final loaded = _loaded;
+    final loaded = snapshot.documents;
     if (loaded == null) {
       return state(
         const Padding(
@@ -337,7 +380,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
         ),
       );
     }
-    return _list(context, loaded);
+    return _list(context, snapshot, loaded);
   }
 
   Widget _toolbar(BuildContext context) {
@@ -402,7 +445,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
               PopupMenuItem(
                 key: Key('menu-directory'),
                 value: 'directory',
-                child: Text('Clients et articles'),
+                child: Text('Clients, tiers et articles'),
               ),
               PopupMenuItem(
                 key: Key('menu-numbering'),
@@ -421,23 +464,60 @@ class _DocumentsPageState extends State<DocumentsPage> {
     );
   }
 
-  Widget _list(BuildContext context, Loaded<List<Document>> loaded) {
+  /// Règlement d'une facture ; `null` pour les autres documents et pour une
+  /// facture annulée, dont `settlementOf` ne sait rien.
+  _Paid? _paidOf(Document d, InvoicesSnapshot snapshot, int today) {
+    if (d.type != DocType.invoice || d.status == DocStatus.cancelled) {
+      return null;
+    }
+    final payments = snapshot.byDoc[d.id] ?? const <Payment>[];
+    final confirmed = snapshot.paymentsConfirmedFor(d.id);
+    final s = settlementOf(d, payments);
+    return _Paid(
+      s,
+      known: confirmed || s.creditedCents > 0,
+      overdue: snapshot.isLate(d, s, today),
+    );
+  }
+
+  Widget _list(
+    BuildContext context,
+    InvoicesSnapshot snapshot,
+    Loaded<List<Document>> loaded,
+  ) {
     final all = loaded.value;
     final months = monthKeysOf(all);
     final month = months.contains(_month) ? _month : null;
-    final statuses = _type?.statuses ?? DocStatus.values;
+    final today = _todayMs;
+    final statuses = _StatusFilter.choicesFor(_type);
     final status = statuses.contains(_status) ? _status : null;
-    final shown = filterDocuments(
+    var shown = filterDocuments(
       all,
       query: _query.text,
       type: _type,
-      status: status,
+      status: status?.stored,
       monthKey: month,
-      includeCancelled: _showCancelled || status == DocStatus.cancelled,
+      includeCancelled: _showCancelled || status == _StatusFilter.cancelled,
     );
     final duplicates = duplicateIds(all);
-    final today = _todayMs;
-    final limited = all.length + loaded.skipped >= _loadedLimit;
+    // Factures dont on ne sait pas si elles répondent au filtre : le dire,
+    // plutôt que de les ranger ou de les taire.
+    var unknown = 0;
+    if (status != null && status.stored == null) {
+      shown = shown.where((d) {
+        final paid = _paidOf(d, snapshot, today);
+        if (paid == null) return false;
+        if (paid.matches(status)) return true;
+        if (status == _StatusFilter.overdue
+            ? !snapshot.paymentsConfirmedFor(d.id) &&
+                  !paid.settlement.mismatched &&
+                  isOverdue(d, paid.settlement, today)
+            : !paid.known) {
+          unknown++;
+        }
+        return false;
+      }).toList();
+    }
 
     final header = <Widget>[
       if (_canManage) _toolbar(context),
@@ -446,7 +526,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
           padding: EdgeInsets.symmetric(horizontal: 16),
           child: OfflineNotice(),
         ),
-      if (_stale)
+      if (snapshot.stale)
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: Text(
@@ -464,6 +544,18 @@ class _DocumentsPageState extends State<DocumentsPage> {
             key: const Key('documents-skipped'),
           ),
         ),
+      if (!snapshot.paymentsConfirmed)
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Text(
+            'Des paiements récents peuvent manquer.',
+            key: Key('documents-payments-stale'),
+          ),
+        ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: InvoicesRetry(_source),
+      ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
         child: TextField(
@@ -485,15 +577,24 @@ class _DocumentsPageState extends State<DocumentsPage> {
         value: _showCancelled,
         onChanged: (v) => setState(() => _showCancelled = v),
       ),
-      if (shown.isEmpty)
+      if (unknown > 0)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Text(
+            '$unknown facture(s) aux paiements non confirmés ne sont pas dans '
+            'ce filtre.',
+            key: const Key('documents-unknown-note'),
+          ),
+        )
+      else if (shown.isEmpty)
         const _Message(_msgNoMatch, key: Key('documents-no-match')),
     ];
     final footer = <Widget>[
-      if (limited) ...[
+      if (snapshot.limitReached) ...[
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: Text(
-            'Les $_loadedLimit documents les plus récents sont affichés.',
+            'Les ${snapshot.limit} documents les plus récents sont affichés.',
             key: const Key('limit-note'),
           ),
         ),
@@ -510,7 +611,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
               style: const ButtonStyle(
                 minimumSize: WidgetStatePropertyAll(Size(64, 48)),
               ),
-              onPressed: _loadMore,
+              onPressed: _source.loadMore,
               child: const Text('Voir plus'),
             ),
           ),
@@ -533,6 +634,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
               final d = shown[i];
               return _DocumentTile(
                 document: d,
+                paid: _paidOf(d, snapshot, today),
                 duplicate: duplicates.contains(d.id),
                 expired: d.status == DocStatus.sent && isExpired(d, today),
                 onTap: () => _open(d),
@@ -548,8 +650,8 @@ class _DocumentsPageState extends State<DocumentsPage> {
   Widget _filters(
     List<String> months,
     String? month,
-    List<DocStatus> statuses,
-    DocStatus? status,
+    List<_StatusFilter> statuses,
+    _StatusFilter? status,
   ) {
     Widget dropdown<T>({
       required Key key,
@@ -607,14 +709,12 @@ class _DocumentsPageState extends State<DocumentsPage> {
               ),
               SizedBox(
                 width: width,
-                child: dropdown<DocStatus>(
+                child: dropdown<_StatusFilter>(
                   key: const Key('filter-status'),
                   label: 'Statut',
                   value: status,
                   allLabel: 'Tous les statuts',
-                  options: [
-                    for (final s in statuses) (s, _filterStatusLabel(s)),
-                  ],
+                  options: [for (final s in statuses) (s, s.labelFor(_type))],
                   onChanged: (v) => setState(() => _status = v),
                 ),
               ),
@@ -766,24 +866,67 @@ class ExpiredBadge extends StatelessWidget {
   }
 }
 
+/// Pastille d'une facture dont les paiements ne sont pas encore connus.
+class _UnknownPaymentsBadge extends StatelessWidget {
+  const _UnknownPaymentsBadge(this.id);
+
+  final String id;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DocBadge(
+      'Paiements non chargés',
+      key: Key('payments-unknown-badge-$id'),
+      background: scheme.surfaceContainerHighest,
+      foreground: scheme.onSurfaceVariant,
+    );
+  }
+}
+
+/// Pastille « À vérifier » : un paiement est imputé dans une autre devise que
+/// celle de la facture, il n'est pas compté dans son règlement.
+class _MismatchedBadge extends StatelessWidget {
+  const _MismatchedBadge(this.id);
+
+  final String id;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DocBadge(
+      'À vérifier',
+      key: Key('mismatched-badge-$id'),
+      background: scheme.errorContainer,
+      foreground: scheme.onErrorContainer,
+      icon: Icons.warning_amber,
+    );
+  }
+}
+
 /// Titre d'un document : `Facture n° 145/DR-RTCMALI/2026`.
 String documentTitle(Document d) => '${d.type.label} n° ${d.number}';
 
 class _DocumentTile extends StatelessWidget {
   const _DocumentTile({
     required this.document,
+    required this.paid,
     required this.duplicate,
     required this.expired,
     required this.onTap,
   });
 
   final Document document;
+
+  /// `null` si le document n'a pas de règlement : son statut s'affiche.
+  final _Paid? paid;
   final bool duplicate, expired;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final d = document;
+    final paid = this.paid;
     final theme = Theme.of(context);
     final cancelled = d.status == DocStatus.cancelled;
     final muted = cancelled ? theme.colorScheme.onSurfaceVariant : null;
@@ -796,7 +939,8 @@ class _DocumentTile extends StatelessWidget {
       button: true,
       label:
           '${documentTitle(d)}, $client, $date, $total, '
-          '${d.status.labelFor(d.type)}${flags.isEmpty ? '' : ', $flags'}',
+          '${paid?.spoken(d.currency) ?? d.status.labelFor(d.type)}'
+          '${flags.isEmpty ? '' : ', $flags'}',
       excludeSemantics: true,
       onTap: onTap,
       child: Card(
@@ -861,7 +1005,25 @@ class _DocumentTile extends StatelessWidget {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(date, style: theme.textTheme.bodySmall),
-                      StatusBadge(d),
+                      if (paid == null)
+                        StatusBadge(d)
+                      else if (!paid.known) ...[
+                        _UnknownPaymentsBadge(d.id),
+                        if (paid.settlement.mismatched) _MismatchedBadge(d.id),
+                      ] else ...[
+                        if (paid.settlement.mismatched) _MismatchedBadge(d.id),
+                        SettlementBadge(
+                          paid.settlement,
+                          docId: d.id,
+                          overdue: paid.overdue,
+                        ),
+                        if (paid.settlement.overpaidCents > 0)
+                          OverpaidBadge(
+                            paid.settlement,
+                            d.currency,
+                            docId: d.id,
+                          ),
+                      ],
                       if (duplicate) DuplicateBadge(d.id),
                       if (expired) ExpiredBadge(d.id),
                     ],

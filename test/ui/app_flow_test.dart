@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/auth_service.dart';
@@ -98,6 +99,7 @@ void main() {
   late List<String> log;
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     log = [];
     db = FakeFirebaseFirestore();
     auth = _LoggingAuth(log);

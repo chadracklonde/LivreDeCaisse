@@ -128,6 +128,18 @@ class _Rates extends RateRepository {
       loaded ?? super.watchCurrentLoaded(ws);
 }
 
+class _Summary extends StatefulWidget {
+  const _Summary();
+
+  @override
+  State<_Summary> createState() => _SummaryState();
+}
+
+class _SummaryState extends State<_Summary> {
+  @override
+  Widget build(BuildContext context) => const Text('FACTURES');
+}
+
 void main() {
   late FakeFirebaseFirestore db;
   late _RecordingBooks books;
@@ -152,7 +164,7 @@ void main() {
     await seed(_book('b3', 'Ancien livre', usd: 100000, archived: true));
   });
 
-  Widget app(Member me, {Widget Function(Widget)? wrap}) => LivreDeCaisseApp(
+  Widget app(Member me, {Widget? summary}) => LivreDeCaisseApp(
     home: Scaffold(
       body: BooksPage(
         me: me,
@@ -162,6 +174,7 @@ void main() {
         rates: rates,
         onOpenBook: opened.add,
         now: () => DateTime.utc(2026, 12, 21),
+        summary: summary,
       ),
     ),
   );
@@ -170,11 +183,12 @@ void main() {
     WidgetTester tester,
     Member me, {
     Size size = const Size(800, 1000),
+    Widget? summary,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(app(me));
+    await tester.pumpWidget(app(me, summary: summary));
     await tester.pumpAndSettle();
   }
 
@@ -193,6 +207,49 @@ void main() {
     expect(find.text('Ancien livre'), findsNothing);
     expect(find.textContaining(formatMoney(7777, Currency.usd)), findsNothing);
     expect(find.byKey(const Key('new-book')), findsNothing);
+  });
+
+  group('résumé des factures', () {
+    const summary = _Summary();
+
+    testWidgets('sous le solde et l\'argent en transit, avant les livres', (
+      tester,
+    ) async {
+      await pumpPage(tester, _dir, summary: summary);
+      double top(Finder f) => tester.getTopLeft(f).dy;
+      final y = top(find.byType(_Summary));
+      expect(y, greaterThan(top(find.text('Solde consolidé'))));
+      expect(y, lessThan(top(find.byKey(const Key('book-b1')))));
+    });
+
+    testWidgets('membre sans livre : affiché quand même', (tester) async {
+      await pumpPage(tester, _m('cai', Role.caissier), summary: summary);
+      expect(find.byType(_Summary), findsOneWidget);
+    });
+
+    testWidgets('livres illisibles : affiché quand même', (tester) async {
+      books.loaded = Stream.error(StateError('refusé'));
+      await pumpPage(tester, _dir, summary: summary);
+      expect(
+        find.text('Impossible de charger les livres. Réessayez.'),
+        findsOneWidget,
+      );
+      expect(find.byType(_Summary), findsOneWidget);
+    });
+
+    testWidgets('l\'avis hors ligne qui part ne le recrée pas', (tester) async {
+      final ctrl = StreamController<Loaded<List<Book>>>();
+      addTearDown(ctrl.close);
+      books.loaded = ctrl.stream;
+      ctrl.add(Loaded([_book('b1', 'Caisse')], fromCache: true));
+      await pumpPage(tester, _dir, summary: summary);
+      expect(find.byType(OfflineNotice), findsOneWidget);
+      final state = tester.state(find.byType(_Summary));
+      ctrl.add(Loaded([_book('b1', 'Caisse')]));
+      await tester.pumpAndSettle();
+      expect(find.byType(OfflineNotice), findsNothing);
+      expect(tester.state(find.byType(_Summary)), same(state));
+    });
   });
 
   testWidgets('état vide pour un membre sans livre', (tester) async {

@@ -5,10 +5,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/cash_services.dart';
 import '../data/document_outbox.dart';
+import '../data/invoices_source.dart';
 import '../data/loaded.dart';
 import '../data/organization_repository.dart';
 import '../data/outbox.dart';
 import '../data/rate_repository.dart';
+import '../data/seen_cancellations.dart';
 import '../data/team_repository.dart';
 import '../data/workspace_repository.dart';
 import '../domain/book.dart';
@@ -18,18 +20,22 @@ import '../domain/link_state.dart';
 import '../domain/member.dart';
 import '../domain/operation.dart' show formatDay;
 import '../domain/organization.dart';
+import '../domain/payment.dart';
 import '../domain/permission.dart';
 import '../domain/role.dart';
 import 'audit_page.dart';
 import 'book_page.dart';
 import 'books_page.dart';
 import 'brand_logo.dart';
+import 'cancelled_payments_page.dart';
 import 'connection_banner.dart';
+import 'dashboard_panel.dart';
 import 'document_detail_page.dart';
 import 'documents_page.dart';
 import 'operation_form.dart' show discardOperationBars;
 import 'organization_page.dart';
 import 'rate_sheet.dart';
+import 'receivables_page.dart';
 import 'refused_documents_page.dart';
 import 'refused_entries_page.dart';
 import 'team_page.dart';
@@ -118,7 +124,10 @@ class _HomeShellState extends State<HomeShell> {
           onError: (Object _) {},
         );
     _outboxLinkSub = widget.link().listen((state) {
-      if (state == LinkState.online) unawaited(_reconcileOutbox());
+      if (state != LinkState.online) return;
+      unawaited(_reconcileOutbox());
+      // Un abonnement en erreur ne reprend pas de lui-même.
+      if (_cancelledFailed) _watchCancelled();
     }, onError: (Object _) {});
     // Un envoi à l'issue inconnue peut être jugé dès qu'il est fini, même si le
     // réseau ne change plus.
@@ -128,6 +137,104 @@ class _HomeShellState extends State<HomeShell> {
       before = count;
       _refreshInterim();
     }, onError: (Object _) {});
+    _followCancellations();
+  }
+
+  // ------------------------------------------------- Annulations de paiements
+
+  /// Annulations récentes, tous livres confondus ; `null` avant la première
+  /// réponse. Suivies ici pour que la pastille vive sur tous les onglets.
+  final _cancelled = ValueNotifier<Loaded<List<Payment>>?>(null);
+  StreamSubscription<Loaded<List<Payment>>>? _cancelledSub;
+  bool _cancelledFailed = false;
+
+  /// Ce que ce membre a déjà vu ; `null` s'il n'a pas à être averti.
+  SeenCancellations? _seen;
+  Route<void>? _cancelledRoute;
+
+  /// Directeur et Chargé des finances seulement (décision D1) : pour les autres,
+  /// rien n'est demandé.
+  void _followCancellations() {
+    if (!widget.me.can(Permission.editOrDeleteCash, widget.now())) return;
+    final seen = _seen = SeenCancellations(
+      uid: widget.me.uid,
+      workspaceId: widget.workspaceId,
+    )..addListener(_redraw);
+    unawaited(seen.load());
+    _watchCancelled();
+  }
+
+  void _redraw() {
+    if (mounted) setState(() {});
+  }
+
+  void _watchCancelled() {
+    unawaited(_cancelledSub?.cancel());
+    _cancelledSub = widget.cash.payments
+        .watchCancelled(
+          widget.workspaceId,
+          sinceMs: widget
+              .now()
+              .subtract(const Duration(days: cancelledWindowDays))
+              .millisecondsSinceEpoch,
+          limit: cancelledLimit,
+        )
+        .listen(
+          (l) {
+            _cancelledFailed = false;
+            _cancelled.value = l;
+            _redraw();
+          },
+          onError: (Object _) {
+            _cancelledFailed = true;
+            // Ce qui est déjà reçu reste, sans être donné pour complet.
+            if (_cancelled.value case final last?) {
+              _cancelled.value = Loaded(
+                last.value,
+                fromCache: true,
+                skipped: last.skipped,
+              );
+            }
+            _redraw();
+          },
+        );
+  }
+
+  void _stopCancellations() {
+    unawaited(_cancelledSub?.cancel());
+    _cancelledSub = null;
+    _cancelledFailed = false;
+    _seen?.dispose();
+    _seen = null;
+  }
+
+  int get _unseenCancellations =>
+      _seen?.unseenCount(_cancelled.value?.value ?? const [], widget.now()) ??
+      0;
+
+  void _openCancellations() {
+    final seen = _seen;
+    if (seen == null || !(_route?.isCurrent ?? true)) return;
+    final route = _cancelledRoute = MaterialPageRoute<void>(
+      builder: (_) => CancelledPaymentsPage(
+        cancelled: _cancelled,
+        seen: seen,
+        books: () =>
+            widget.cash.books.watchBooksLoaded(widget.workspaceId, _me.value),
+        onOpenInvoice: (id) => unawaited(_openInvoice(id)),
+      ),
+    );
+    unawaited(_navigator.push(route));
+  }
+
+  /// Ferme la page des annulations et ce qu'elle a ouvert.
+  void _closeCancellations() {
+    final route = _cancelledRoute;
+    _cancelledRoute = null;
+    if (route == null || !route.isActive) return;
+    _navigator
+      ..popUntil((r) => r == route)
+      ..pop();
   }
 
   StreamSubscription<LinkState>? _outboxLinkSub;
@@ -232,6 +339,18 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void didUpdateWidget(HomeShell old) {
     super.didUpdateWidget(old);
+    if (old.me.uid != widget.me.uid ||
+        old.me.role != widget.me.role ||
+        old.workspaceId != widget.workspaceId ||
+        old.cash != widget.cash) {
+      _stopCancellations();
+      _followCancellations();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _closeCancellations();
+        _cancelled.value = null;
+      });
+    }
     if (old.me == widget.me) return;
     // Après l'image en cours : prévenir la page du livre pendant une
     // construction est interdit.
@@ -254,6 +373,8 @@ class _HomeShellState extends State<HomeShell> {
     unawaited(_brandingSub?.cancel());
     unawaited(_outboxLinkSub?.cancel());
     unawaited(_outboxPendingSub?.cancel());
+    _stopCancellations();
+    _cancelled.dispose();
     _me.dispose();
     super.dispose();
   }
@@ -324,6 +445,11 @@ class _HomeShellState extends State<HomeShell> {
       return;
     }
     _pushDocument(invoice);
+  }
+
+  /// Depuis l'accueil : un double appui n'ouvre pas deux fois la facture.
+  void _openDocument(Document document) {
+    if (_route?.isCurrent ?? true) _pushDocument(document);
   }
 
   void _pushDocument(Document document) => unawaited(
@@ -400,26 +526,46 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  /// Icône d'une entrée ; celle des documents porte le nombre de refus.
-  Widget _icon(_Dest d, IconData icon) => d != _Dest.documents
-      ? Icon(icon)
-      : StreamBuilder<int>(
-          stream: _refusedDocuments,
-          builder: (context, snap) {
-            final n = snap.data ?? 0;
-            return Badge(
-              key: const Key('refused-documents-badge'),
-              isLabelVisible: n > 0,
-              label: Text(
-                '$n',
-                semanticsLabel: n == 1
-                    ? '1 document refusé ou illisible'
-                    : '$n documents refusés ou illisibles',
-              ),
-              child: Icon(icon),
-            );
-          },
-        );
+  /// Icône d'une entrée ; celle des documents porte le nombre de refus, celle de
+  /// l'accueil les paiements annulés à voir. Les retards n'y sont pas : souvent
+  /// durables, ils la laisseraient toujours allumée.
+  Widget _icon(_Dest d, IconData icon) => switch (d) {
+    _Dest.home => _homeIcon(icon),
+    _Dest.documents => _documentsIcon(icon),
+    _ => Icon(icon),
+  };
+
+  Widget _homeIcon(IconData icon) {
+    final n = _unseenCancellations;
+    if (n == 0) return Icon(icon);
+    final capped = cancellationsCapped(_cancelled.value);
+    return Badge(
+      key: const Key('nav-home-badge'),
+      label: Text(
+        capped ? '$n+' : '$n',
+        semanticsLabel: cancelledToSeeText(n, capped: capped),
+      ),
+      child: Icon(icon),
+    );
+  }
+
+  Widget _documentsIcon(IconData icon) => StreamBuilder<int>(
+    stream: _refusedDocuments,
+    builder: (context, snap) {
+      final n = snap.data ?? 0;
+      return Badge(
+        key: const Key('refused-documents-badge'),
+        isLabelVisible: n > 0,
+        label: Text(
+          '$n',
+          semanticsLabel: n == 1
+              ? '1 document refusé ou illisible'
+              : '$n documents refusés ou illisibles',
+        ),
+        child: Icon(icon),
+      );
+    },
+  );
 
   /// Vrai du premier appui sur « Se déconnecter » jusqu'à la décision.
   bool _signingOut = false;
@@ -477,6 +623,15 @@ class _HomeShellState extends State<HomeShell> {
           workspaceId: widget.workspaceId,
           cash: widget.cash,
           onOpenBook: _openBook,
+          unseenCancellations: _unseenCancellations,
+          cancellationsUnavailable:
+              _seen != null &&
+              (_cancelledFailed || (_cancelled.value?.skipped ?? 0) > 0),
+          cancellationsCapped: cancellationsCapped(_cancelled.value),
+          onOpenCancellations: _openCancellations,
+          onOpenDocuments: () => setState(() => _selected = _Dest.documents),
+          onOpenInvoice: _openDocument,
+          onPushInvoice: _pushDocument,
           now: widget.now,
         );
       case _Dest.documents:
@@ -554,11 +709,19 @@ class _HomeShellState extends State<HomeShell> {
               ],
             ),
             actions: [
-              TextButton.icon(
-                onPressed: _signOut,
-                icon: const Icon(Icons.logout),
-                label: const Text('Se déconnecter'),
-              ),
+              // Téléphone étroit et très grand texte : le libellé déborderait.
+              if (!wide && MediaQuery.textScalerOf(context).scale(10) > 15)
+                IconButton(
+                  onPressed: _signOut,
+                  icon: const Icon(Icons.logout),
+                  tooltip: 'Se déconnecter',
+                )
+              else
+                TextButton.icon(
+                  onPressed: _signOut,
+                  icon: const Icon(Icons.logout),
+                  label: const Text('Se déconnecter'),
+                ),
             ],
           ),
           body: Column(
@@ -702,13 +865,22 @@ class _SignOutDialog extends StatelessWidget {
   }
 }
 
-/// Accueil : taux du jour, puis les livres du membre.
-class _Home extends StatelessWidget {
+/// Accueil : taux du jour, soldes, factures et alertes, puis les livres du
+/// membre. Il possède les factures et leurs paiements, que « À encaisser »
+/// partage : la page se pose dessus, et il reste monté.
+class _Home extends StatefulWidget {
   const _Home({
     required this.me,
     required this.workspaceId,
     required this.cash,
     required this.onOpenBook,
+    required this.unseenCancellations,
+    required this.cancellationsUnavailable,
+    required this.cancellationsCapped,
+    required this.onOpenCancellations,
+    required this.onOpenDocuments,
+    required this.onOpenInvoice,
+    required this.onPushInvoice,
     required this.now,
   });
 
@@ -716,17 +888,75 @@ class _Home extends StatelessWidget {
   final String workspaceId;
   final CashServices cash;
   final void Function(Book) onOpenBook;
+  final int unseenCancellations;
+  final bool cancellationsUnavailable, cancellationsCapped;
+  final VoidCallback onOpenCancellations, onOpenDocuments;
+
+  /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
+  final void Function(Document) onOpenInvoice, onPushInvoice;
   final DateTime Function() now;
+
+  @override
+  State<_Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<_Home> {
+  late InvoicesSource _invoices;
+
+  @override
+  void initState() {
+    super.initState();
+    _invoices = _newInvoices();
+  }
+
+  @override
+  void didUpdateWidget(_Home old) {
+    super.didUpdateWidget(old);
+    if (old.cash.documents != widget.cash.documents ||
+        old.cash.payments != widget.cash.payments ||
+        old.workspaceId != widget.workspaceId) {
+      _invoices.dispose();
+      _invoices = _newInvoices();
+    }
+  }
+
+  @override
+  void dispose() {
+    _invoices.dispose();
+    super.dispose();
+  }
+
+  InvoicesSource _newInvoices() => InvoicesSource(
+    documents: widget.cash.documents,
+    payments: widget.cash.payments,
+    workspaceId: widget.workspaceId,
+  )..start();
+
+  void _openReceivables() {
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ReceivablesPage(
+            invoices: _invoices,
+            onOpen: widget.onPushInvoice,
+            now: widget.now,
+          ),
+        ),
+      ),
+    );
+  }
 
   /// Saisies de l'intérim terminé que le serveur peut encore accepter, et
   /// jusqu'à quand ; `null` s'il n'y en a pas ou si le délai est passé.
   String? _unsentNotice() {
+    final me = widget.me;
     final until = me.interimUntil, deadline = me.interimSyncDeadline;
     if (until == null || deadline == null) return null;
-    final today = now();
+    final today = widget.now();
     if (today.isBefore(until) || !today.isBefore(deadline)) return null;
     final n = [
-      for (final e in cash.outbox?.pending ?? const <OutboxEntry>[])
+      for (final e in widget.cash.outbox?.pending ?? const <OutboxEntry>[])
         if (e.byUid == me.uid &&
             me.interimActiveAt(
               DateTime.fromMillisecondsSinceEpoch(e.firedAtMs, isUtc: true),
@@ -745,6 +975,7 @@ class _Home extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final _Home(:me, :workspaceId, :cash, :now) = widget;
     final readOnly =
         me.role == Role.caissierInterim && !me.interimActiveAt(now());
     final unsent = readOnly ? _unsentNotice() : null;
@@ -773,8 +1004,23 @@ class _Home extends StatelessWidget {
             books: cash.books,
             transfers: cash.transfers,
             rates: cash.rates,
-            onOpenBook: onOpenBook,
+            onOpenBook: widget.onOpenBook,
             now: now,
+            summary: DashboardPanel(
+              invoices: _invoices,
+              me: me,
+              workspaceId: workspaceId,
+              cash: cash,
+              unseenCancellations: widget.unseenCancellations,
+              cancellationsUnavailable: widget.cancellationsUnavailable,
+              cancellationsCapped: widget.cancellationsCapped,
+              onOpenCancellations: widget.onOpenCancellations,
+              onOpenReceivables: _openReceivables,
+              onOpenDocuments: widget.onOpenDocuments,
+              onOpenInvoice: widget.onOpenInvoice,
+              onOpenBook: widget.onOpenBook,
+              now: now,
+            ),
           ),
         ),
       ],

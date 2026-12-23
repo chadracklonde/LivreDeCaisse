@@ -476,6 +476,35 @@ void main() {
       },
     );
 
+    test('à valider : les soumises seulement, au plus [limit]', () async {
+      final base = await stored(await submit());
+      final col = db.collection('$_root/books/b1/closures');
+      await col.doc(base.id).delete();
+      for (final (id, at, status) in [
+        ('c1', 1, 'submitted'),
+        ('c2', 2, 'validated'),
+        ('c3', 3, 'submitted'),
+        ('c4', 4, 'deleted'),
+      ]) {
+        await col.doc(id).set({
+          ...base.toMap(),
+          'submittedAtMs': at,
+          'status': status,
+        });
+      }
+      await col.doc('bad').set({...base.toMap(), 'rev': 'x'});
+      final all = await repo.watchSubmitted(_ws, 'b1').first;
+      expect([for (final c in all.value) c.id], ['c3', 'c1']);
+      expect((all.skipped, all.fromCache), (1, false));
+      final one = await repo.watchSubmitted(_ws, 'b1', limit: 1).first;
+      expect(one.value.length + one.skipped, 1);
+
+      // Validée ailleurs, elle sort de la liste.
+      await col.doc('c3').update({'status': 'validated'});
+      final after = await repo.watchSubmitted(_ws, 'b1').first;
+      expect([for (final c in after.value) c.id], ['c1']);
+    });
+
     test('dit si la liste vient du cache', () async {
       final scripted = ScriptedFirestore();
       final seen = <Loaded<List<Closure>>>[];

@@ -15,6 +15,7 @@ import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart';
 import '../domain/permission.dart';
+import '../domain/settlement.dart' show defaultDueDays;
 import '../pdf/pdf_actions.dart';
 import '../pdf/pdf_inputs.dart';
 import '../pdf/quote_pdf.dart' show defaultQuoteTitle;
@@ -199,6 +200,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
   Document? get _base => widget.editing ?? widget.template;
   bool get _isEditing => widget.editing != null;
   bool get _isQuote => widget.type == DocType.quote;
+  bool get _isInvoice => widget.type == DocType.invoice;
 
   /// Document annulé : lecture seule.
   bool get _cancelledEditing => widget.editing?.status == DocStatus.cancelled;
@@ -223,6 +225,9 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
   bool _currencySwitched = false;
   late int _dateMs;
   int? _validUntilMs;
+
+  /// Échéance facultative, pour une facture seulement.
+  int? _dueMs;
   String? _clientId;
   bool _discountOn = false;
   late bool _showWords;
@@ -264,6 +269,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     _currency = b?.currency ?? Currency.cdf;
     _dateMs = b?.dateMs ?? _todayMs();
     _validUntilMs = b?.validUntilMs;
+    _dueMs = b?.dueMs;
     _clientId = b?.clientId;
     _client.text = b?.clientName ?? '';
     _number.text = b?.number ?? '';
@@ -313,7 +319,13 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
       widget.directory
           .watchClients(ws)
           .listen(
-            (Loaded<List<Client>> l) => setState(() => _clients = l.value),
+            // Une facture va à un client : pas aux tiers seulement fournisseurs.
+            (Loaded<List<Client>> l) => setState(
+              () => _clients = [
+                for (final c in l.value)
+                  if (c.kind != ClientKind.supplier) c,
+              ],
+            ),
             onError: (Object _) {},
           ),
     );
@@ -407,6 +419,15 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     if (ms == null || !mounted) return;
     setState(() {
       _validUntilMs = ms;
+      _dirty = true;
+    });
+  }
+
+  Future<void> _pickDue() async {
+    final ms = await _pick(_dueMs ?? _dateMs, 'Échéance de la facture');
+    if (ms == null || !mounted || ms == _dueMs) return;
+    setState(() {
+      _dueMs = ms;
       _dirty = true;
     });
   }
@@ -517,6 +538,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
       subject: _isQuote ? _subject.text.trim() : '',
       intro: _isQuote ? _intro.text.trim() : '',
       validUntilMs: _isQuote ? _validUntilMs : null,
+      dueMs: _isInvoice ? _dueMs : null,
       discountCents: 0,
       showWords: _showWords,
       footnote: _footnote.text.trim(),
@@ -555,6 +577,15 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
       return 'Le numéro ne peut pas dépasser $maxNumberLength caractères.';
     }
     return null;
+  }
+
+  /// L'échéance peut précéder la facture parce qu'on l'a choisie ainsi, ou
+  /// parce que la date de la facture a été avancée ensuite.
+  String? _dueError() {
+    final due = _dueMs;
+    return _isInvoice && due != null && due < _dateMs
+        ? DocumentInvalid(DocumentIssue.badDueDate).messageFr
+        : null;
   }
 
   String? _clientError() {
@@ -629,6 +660,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     final lines = _linesError();
     return (_numberPending ? _msgNumberPending : null) ??
         _numberError() ??
+        _dueError() ??
         _clientError() ??
         _textsError() ??
         lines ??
@@ -1024,6 +1056,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
                   ),
                 ),
               ],
+              if (_isInvoice) ..._dueField(en),
               _gap(),
               TypeaheadField<Client>(
                 key: const Key('doc-client'),
@@ -1114,6 +1147,53 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
         ),
       ),
     );
+  }
+
+  List<Widget> _dueField(bool en) {
+    final due = _dueMs;
+    final error = _dueError();
+    return [
+      _gap(),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          OutlinedButton.icon(
+            key: const Key('doc-due'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 56)),
+            onPressed: en ? _pickDue : null,
+            icon: const Icon(Icons.event_available),
+            label: Text(
+              due == null
+                  ? 'Échéance (facultative) : sinon $defaultDueDays jours'
+                  : 'Échéance : ${_day(due)}',
+            ),
+          ),
+          if (due != null && en)
+            IconButton(
+              key: const Key('doc-due-clear'),
+              tooltip: "Retirer l'échéance",
+              icon: const Icon(Icons.clear),
+              onPressed: () => setState(() {
+                _dueMs = null;
+                _dirty = true;
+              }),
+            ),
+        ],
+      ),
+      if (error != null) ...[
+        const SizedBox(height: 4),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            error,
+            key: const Key('doc-due-error'),
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+      ],
+    ];
   }
 
   List<Widget> _quoteHeader(bool en) => [
