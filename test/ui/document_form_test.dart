@@ -16,6 +16,7 @@ import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/domain/article.dart';
 import 'package:livre_de_caisse/domain/client.dart';
 import 'package:livre_de_caisse/domain/document.dart';
+import 'package:livre_de_caisse/domain/document_ops.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
@@ -274,9 +275,16 @@ void main() {
 
   Future<void> seed(Document d) => db.doc('$_docs/${d.id}').set(d.toMap());
 
-  Future<void> seedClient(String id, String name) => db
-      .doc('workspaces/$_ws/clients/$id')
-      .set({'name': name, 'address': '', 'phone': '', 'kind': 'customer'});
+  Future<void> seedClient(
+    String id,
+    String name, [
+    ClientKind kind = ClientKind.customer,
+  ]) => db.doc('workspaces/$_ws/clients/$id').set({
+    'name': name,
+    'address': '',
+    'phone': '',
+    'kind': kind.name,
+  });
 
   Future<void> fillValidInvoice(WidgetTester tester) async {
     await setClient(tester, 'Étoile ONG');
@@ -502,6 +510,18 @@ void main() {
       final saved = (await stored()).single;
       expect(saved.clientId, 'c1');
       expect(saved.clientName, 'Étoile ONG');
+    });
+
+    testWidgets('les fournisseurs seuls ne sont pas proposés', (tester) async {
+      await seedClient('c1', 'Kindu Radio');
+      await seedClient('c2', 'Kindu Papeterie', ClientKind.supplier);
+      await seedClient('c3', 'Kindu Services', ClientKind.both);
+      await open(tester);
+      await tester.enterText(field('doc-client'), 'kindu');
+      await tester.pumpAndSettle();
+      expect(find.text('Kindu Radio'), findsOneWidget);
+      expect(find.text('Kindu Services'), findsOneWidget);
+      expect(find.text('Kindu Papeterie'), findsNothing);
     });
 
     testWidgets('modifier le nom après un choix oublie l\'identifiant', (
@@ -768,6 +788,7 @@ void main() {
     ) async {
       await open(tester);
       await fillValidInvoice(tester);
+      await tester.ensureVisible(find.text('USD'));
       await tester.tap(find.text('USD'));
       await tester.pumpAndSettle();
       expect(textOf(tester, 'total-total'), formatMoney(2000, Currency.usd));
@@ -1097,6 +1118,188 @@ void main() {
       await tester.enterText(field('doc-intro'), 'x' * 501);
       await tester.pump();
       expect(canSave(tester), isFalse);
+    });
+  });
+
+  group('échéance', () {
+    const empty = 'Échéance (facultative) : sinon 30 jours';
+    const tooEarly =
+        'L\'échéance ne peut pas être avant la date de la facture.';
+
+    /// Sélecteur qui rend les jours donnés, dans l'ordre, et note ce qu'on
+    /// lui demande.
+    PickDate picks(List<DateTime?> days, [List<(DateTime, String)>? asked]) {
+      final left = [...days];
+      return (context, {required initial, required help}) async {
+        asked?.add((initial, help));
+        return left.removeAt(0);
+      };
+    }
+
+    Future<void> fill(WidgetTester tester) async {
+      await fillValidInvoice(tester);
+      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.pump();
+    }
+
+    testWidgets('n\'existe que pour une facture', (tester) async {
+      await open(tester);
+      expect(find.byKey(const Key('doc-due')), findsOneWidget);
+      expect(find.text(empty), findsOneWidget);
+      expect(find.byKey(const Key('doc-due-clear')), findsNothing);
+    });
+
+    for (final type in [DocType.proforma, DocType.quote]) {
+      testWidgets('absente : ${type.name}', (tester) async {
+        await open(tester, type: type);
+        expect(find.byKey(const Key('doc-due')), findsNothing);
+        expect(find.textContaining('Échéance'), findsNothing);
+      });
+    }
+
+    testWidgets('facultative : sans choix, rien n\'est enregistré', (
+      tester,
+    ) async {
+      await open(tester);
+      await fill(tester);
+      await save(tester);
+      expect((await stored()).single.dueMs, isNull);
+    });
+
+    testWidgets('la date choisie s\'affiche et s\'écrit à minuit UTC', (
+      tester,
+    ) async {
+      final asked = <(DateTime, String)>[];
+      await open(
+        tester,
+        pickDate: picks([DateTime(2027, 1, 15, 18), null], asked),
+      );
+      await fill(tester);
+      await tapVisible(tester, 'doc-due');
+      expect(asked.single, (DateTime(2026, 12, 22), 'Échéance de la facture'));
+      expect(find.text('Échéance : 15/01/2027'), findsOneWidget);
+      // Fermer le sélecteur sans choisir ne change rien.
+      await tapVisible(tester, 'doc-due');
+      expect(asked.last.$1, DateTime(2027, 1, 15));
+      expect(find.text('Échéance : 15/01/2027'), findsOneWidget);
+      await save(tester);
+      expect((await stored()).single.dueMs, day(2027, 1, 15));
+    });
+
+    testWidgets('retirer l\'échéance', (tester) async {
+      await open(tester, pickDate: picks([DateTime(2027, 1, 15)]));
+      await fill(tester);
+      await tapVisible(tester, 'doc-due');
+      expect(
+        tester.getSize(find.byKey(const Key('doc-due-clear'))).shortestSide,
+        greaterThanOrEqualTo(48),
+      );
+      expect(find.byTooltip('Retirer l\'échéance'), findsOneWidget);
+      await tapVisible(tester, 'doc-due-clear');
+      expect(find.text(empty), findsOneWidget);
+      await save(tester);
+      expect((await stored()).single.dueMs, isNull);
+    });
+
+    testWidgets('avant la date de la facture : refusée ; le jour même : '
+        'acceptée', (tester) async {
+      await open(
+        tester,
+        pickDate: picks([DateTime(2026, 12, 21), DateTime(2026, 12, 22)]),
+      );
+      await fill(tester);
+      expect(canSave(tester), isTrue);
+      await tapVisible(tester, 'doc-due');
+      expect(find.text(tooEarly), findsOneWidget);
+      expect(find.text('Pour enregistrer : $tooEarly'), findsOneWidget);
+      expect(canSave(tester), isFalse);
+      await save(tester);
+      expect(await stored(), isEmpty);
+
+      await tapVisible(tester, 'doc-due');
+      expect(find.text(tooEarly), findsNothing);
+      expect(canSave(tester), isTrue);
+      await save(tester);
+      expect((await stored()).single.dueMs, day(2026, 12, 22));
+    });
+
+    testWidgets('date de la facture avancée après l\'échéance : refusée', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        pickDate: picks([DateTime(2026, 12, 24), DateTime(2026, 12, 28)]),
+      );
+      await fill(tester);
+      await tapVisible(tester, 'doc-due');
+      expect(canSave(tester), isTrue);
+      await tapVisible(tester, 'doc-date');
+      expect(find.text(tooEarly), findsOneWidget);
+      expect(canSave(tester), isFalse);
+      await save(tester);
+      expect(await stored(), isEmpty);
+    });
+
+    testWidgets('modifier reprend l\'échéance, et peut la retirer', (
+      tester,
+    ) async {
+      final d = doc(
+        id: 'e1',
+        number: '145/DR/2026',
+        clientName: 'Étoile ONG',
+        dueMs: day(2026, 12, 31),
+      );
+      await seed(d);
+      await open(tester, editing: d);
+      expect(find.text('Échéance : 31/12/2026'), findsOneWidget);
+      await tapVisible(tester, 'doc-due-clear');
+      await save(tester);
+      final saved = (await stored()).single;
+      expect(saved.dueMs, isNull);
+      expect(saved.rev, 2);
+    });
+
+    testWidgets('dupliquer reprend l\'échéance, décalée avec la date', (
+      tester,
+    ) async {
+      final copy = duplicateOf(
+        doc(clientName: 'Étoile ONG', dueMs: day(2026, 12, 31)),
+        number: '146/DR/2026',
+        dateMs: day(2026, 12, 22),
+      );
+      await open(tester, template: copy);
+      expect(find.text('Échéance : 07/01/2027'), findsOneWidget);
+      await save(tester);
+      expect((await stored()).single.dueMs, day(2027, 1, 7));
+    });
+
+    testWidgets('choisir une échéance compte comme une saisie', (tester) async {
+      await open(tester, pickDate: picks([DateTime(2027, 1, 15)]));
+      await tapVisible(tester, 'doc-due');
+      await tester.tap(find.byKey(const Key('doc-close')));
+      await tester.pumpAndSettle();
+      expect(find.text('Abandonner cette saisie ?'), findsOneWidget);
+    });
+
+    testWidgets('facture annulée : l\'échéance se lit sans se changer', (
+      tester,
+    ) async {
+      final d = doc(
+        id: 'e1',
+        clientName: 'Étoile ONG',
+        status: DocStatus.cancelled,
+        dueMs: day(2026, 12, 31),
+      );
+      await seed(d);
+      await open(tester, editing: d);
+      expect(find.text('Échéance : 31/12/2026'), findsOneWidget);
+      expect(find.byKey(const Key('doc-due-clear')), findsNothing);
+      expect(
+        tester
+            .widget<OutlinedButton>(find.byKey(const Key('doc-due')))
+            .onPressed,
+        isNull,
+      );
     });
   });
 
@@ -1480,6 +1683,18 @@ void main() {
           await tester.pump();
           expect(tester.takeException(), isNull);
         });
+
+        testWidgets('$name : échéance refusée', (tester) async {
+          await open(
+            tester,
+            template: doc(id: '', dueMs: day(2026, 12, 1)),
+            size: size,
+            scale: scale,
+          );
+          expect(find.byKey(const Key('doc-due-error')), findsOneWidget);
+          expect(find.byKey(const Key('doc-due-clear')), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        });
       }
     }
 
@@ -1488,6 +1703,7 @@ void main() {
       for (final k in [
         'doc-close',
         'doc-date',
+        'doc-due',
         'doc-preview',
         'doc-cancel',
         'doc-save',
