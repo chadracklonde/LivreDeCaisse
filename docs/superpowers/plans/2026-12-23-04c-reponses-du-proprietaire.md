@@ -22,6 +22,7 @@
 | R56 | « Payée (non confirmé) » et « Partiellement payée (non confirmé) » tant que le serveur n'a pas confirmé les paiements. PDF inchangé. | Une pastille plus longue. |
 | R57 | **Aucune limite de `rateX100` dans les règles. Rien à construire.** Le taux est fixé à la main, selon son évolution ; une limite refuserait les paiements faits hors ligne à l'ancien taux. | Une application modifiée peut enregistrer un faux taux sans alerte. Risque accepté et écrit dans le bilan. |
 | R58 | L'alerte d'écart de taux a une liste « vu » **par personne et par appareil**. Aucune règle ne change. | Deux responsables marquent chacun de leur côté, et une personne aussi sur chacun de ses appareils. |
+| R61 | Ajoutée à la relecture de la tâche 3 : la facture annulée avec un paiement est le **premier** motif et la première ligne. | Aucun : ce motif ne se combine avec aucun autre. |
 
 Choix faits à la lecture du code :
 
@@ -352,7 +353,8 @@ git commit -m "Paiements annulés toujours accessibles, 300 au plus ; écart de 
 - Produces :
 
 ```dart
-enum ReviewReason { overpaid, mismatched, rateGap, cancelledPaid }
+// R61 : la facture annulée avec un paiement passe en premier.
+enum ReviewReason { cancelledPaid, overpaid, mismatched, rateGap }
 
 class InvoiceReview {
   final Document invoice;
@@ -384,24 +386,24 @@ class InvoicesToReviewPage extends StatefulWidget {
 
 | Motif | Texte |
 |---|---|
+| `cancelledPaid` | `Facture annulée avec un paiement` |
 | `overpaid` | `Payée en trop de 20,00 $ — à examiner` |
 | `mismatched` | `À vérifier : paiement imputé dans une autre devise que la facture` |
 | `rateGap` | `Paiement à écart de taux — à examiner` |
-| `cancelledPaid` | `Facture annulée avec un paiement` |
 
 - [ ] **Step 1: Tests du domaine qui échouent**
 
 ```dart
 expect([for (final r in review) (r.invoice.id, r.reasons)], [
+  ('annulee', [ReviewReason.cancelledPaid]),
   ('trop', [ReviewReason.overpaid]),
   ('deux', [ReviewReason.overpaid, ReviewReason.rateGap]),
   ('devise', [ReviewReason.mismatched]),
   ('taux', [ReviewReason.rateGap]),
-  ('annulee', [ReviewReason.cancelledPaid]),
 ]);
 ```
 
-Ordre : premier motif, puis ordre reçu. Aussi : excédent accepté → absente ; excédent à examiner et autre devise → les deux motifs ; écart vu → absente, ou sans ce motif s'il y en a un autre ; deux écarts dont un vu → présente ; devis, pro forma et facture saine → absents ; facture annulée → seul `cancelledPaid` ; `manager: false` → seulement `annulee`.
+Ordre : premier motif, puis ordre reçu (R61, corrigé à la relecture : `annulee` venait en dernier, et disparaissait de l'accueil derrière cinq autres factures). Aussi : excédent accepté → absente ; excédent à examiner et autre devise → les deux motifs ; écart vu → absente, ou sans ce motif s'il y en a un autre ; deux écarts dont un vu → présente ; devis, pro forma et facture saine → absents ; facture annulée → seul `cancelledPaid` ; `manager: false` → seulement `annulee`.
 
 - [ ] **Step 2: Lancer, écrire, relancer** — `flutter test test/domain/invoice_review_test.dart`, FAIL puis PASS.
 
