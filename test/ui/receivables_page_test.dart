@@ -258,6 +258,33 @@ void main() {
     await tester.tap(find.byKey(const Key('receivables-overdue-filter')));
     await tester.pumpAndSettle();
     expect(row('retard'), findsNothing);
+    // Écartée du filtre, mais dite : elle est peut-être en retard.
+    expect(find.text('Aucune facture en retard.'), findsNothing);
+    final note = find.byKey(const Key('receivables-mismatched-note'));
+    expect(
+      tester.widget<Text>(note).data,
+      '1 facture à vérifier n\'est pas dans ce filtre.',
+    );
+    await emit(
+      tester,
+      [late10, yesterday],
+      paid: [
+        pay(docId: 'retard', creditCurrency: Currency.cdf),
+        pay(id: 'p2', docId: 'hier', creditCurrency: Currency.cdf),
+      ],
+    );
+    expect(
+      tester.widget<Text>(note).data,
+      '2 factures à vérifier ne sont pas dans ce filtre.',
+    );
+    // Pas encore échue : elle n'a rien à faire dans ce filtre.
+    await emit(
+      tester,
+      [soon],
+      paid: [pay(docId: 'bientot', creditCurrency: Currency.cdf)],
+    );
+    expect(note, findsNothing);
+    expect(find.text('Aucune facture en retard.'), findsOneWidget);
   });
 
   testWidgets('le total dit les factures à vérifier comptées en entier ; pas '

@@ -67,6 +67,10 @@ class _ReceivablesPageState extends State<ReceivablesPage> {
               )
               .length
         : 0;
+    // Peut-être en retard aussi : un paiement est imputé dans une autre devise.
+    final toCheck = _lateOnly
+        ? all.where((r) => r.overdue && r.settlement.mismatched).length
+        : 0;
 
     final theme = Theme.of(context).textTheme;
     final sums = <Currency, int>{};
@@ -111,7 +115,15 @@ class _ReceivablesPageState extends State<ReceivablesPage> {
           'filtre.',
           key: const Key('receivables-unknown-note'),
         ),
-      if (shown.isEmpty && unknown == 0) _empty(snapshot, all.isEmpty),
+      if (toCheck > 0)
+        Text(
+          toCheck == 1
+              ? "1 facture à vérifier n'est pas dans ce filtre."
+              : '$toCheck factures à vérifier ne sont pas dans ce filtre.',
+          key: const Key('receivables-mismatched-note'),
+        ),
+      if (shown.isEmpty && unknown == 0 && toCheck == 0)
+        _empty(snapshot, all.isEmpty),
     ];
     return Align(
       alignment: Alignment.topCenter,
