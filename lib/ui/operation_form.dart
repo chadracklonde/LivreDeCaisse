@@ -434,6 +434,7 @@ Operation _edited(Operation old, _Draft d) => Operation(
   hasAttachment: old.hasAttachment,
   rev: old.rev,
   transferId: old.transferId,
+  paymentId: old.paymentId,
   toCurrency: old.toCurrency,
   toAmountCents: old.toAmountCents,
 );

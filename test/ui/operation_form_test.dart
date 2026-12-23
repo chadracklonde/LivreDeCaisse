@@ -45,30 +45,32 @@ final _book = Book(
   createdAt: DateTime.utc(2026, 1, 1),
 );
 
-Operation _op({DateTime? date, bool photo = false}) => Operation(
-  id: 'o1',
-  bookId: 'b1',
-  kind: OpKind.sortie,
-  title: 'Carburant',
-  currency: Currency.cdf,
-  amountCents: 125050,
-  rateX100: 270000,
-  date: dayStart(date ?? DateTime(2026, 12, 3)),
-  categoryId: 'transportLogistique',
-  note: 'groupe électrogène',
-  status: OpStatus.active,
-  createdByUid: 'x',
-  createdByName: 'Jean',
-  createdAt: DateTime.utc(2026, 12, 3, 9),
-  createdAsInterim: true,
-  updatedAt: null,
-  lastAuditId: null,
-  hasAttachment: photo,
-  rev: 4,
-  transferId: null,
-  toCurrency: null,
-  toAmountCents: null,
-);
+Operation _op({DateTime? date, bool photo = false, String? paymentId}) =>
+    Operation(
+      id: 'o1',
+      bookId: 'b1',
+      kind: OpKind.sortie,
+      title: 'Carburant',
+      currency: Currency.cdf,
+      amountCents: 125050,
+      rateX100: 270000,
+      date: dayStart(date ?? DateTime(2026, 12, 3)),
+      categoryId: 'transportLogistique',
+      note: 'groupe électrogène',
+      status: OpStatus.active,
+      createdByUid: 'x',
+      createdByName: 'Jean',
+      createdAt: DateTime.utc(2026, 12, 3, 9),
+      createdAsInterim: true,
+      updatedAt: null,
+      lastAuditId: null,
+      hasAttachment: photo,
+      rev: 4,
+      transferId: null,
+      paymentId: paymentId,
+      toCurrency: null,
+      toAmountCents: null,
+    );
 
 class _Record {
   _Record(this.op, this.photo);
@@ -915,6 +917,12 @@ void main() {
       expect(e.after.id, 'o1');
       expect(e.after.bookId, 'b1');
       expect(e.photo, isNull);
+    });
+
+    testWidgets('le lien avec un paiement est gardé', (tester) async {
+      await openForm(tester, existing: _op(paymentId: 'p1'));
+      await tapKey(tester, 'op-save');
+      expect(ops.edits.single.after.paymentId, 'p1');
     });
 
     testWidgets('même jour rechoisi : date inchangée ; autre jour pris', (
