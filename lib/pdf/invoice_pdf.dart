@@ -162,6 +162,11 @@ Future<Uint8List> buildInvoicePdf({
         fonts,
       ),
     if (doc.footnote.trim().isNotEmpty) PdfNote(doc.footnote, fonts),
+    // Le total seul se lirait « rien n'est payé » ; un brouillon ne le sait pas.
+    if (doc.type == DocType.invoice &&
+        payments.isEmpty &&
+        isDraftPdf(doc, draft: draft))
+      PdfNote('Paiements non joints à cette copie.', fonts),
   ];
 
   return renderTablePdf(

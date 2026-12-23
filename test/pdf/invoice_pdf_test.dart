@@ -470,6 +470,43 @@ void main() {
       }
     });
 
+    test(
+      'brouillon de facture sans ses paiements : on le dit, rien de plus',
+      () async {
+        const note = 'Paiements non joints à cette copie.';
+        Future<String> textOf(
+          DocType type, {
+          bool draft = true,
+          DocStatus? status,
+          List<Payment> payments = const [],
+        }) async => pageTexts(
+          await build(
+            doc(type: type, status: status),
+            draft: draft,
+            payments: payments,
+          ),
+        ).join(' ');
+
+        final draft = await textOf(DocType.invoice);
+        expect(note.allMatches(draft), hasLength(1));
+        expect(draft, isNot(contains('Reste à payer')));
+        expect(draft, isNot(contains('Payé')));
+        expect(
+          await textOf(DocType.invoice, payments: [pay()]),
+          isNot(contains(note)),
+        );
+        expect(
+          await textOf(DocType.invoice, draft: false),
+          isNot(contains(note)),
+        );
+        expect(
+          await textOf(DocType.invoice, status: DocStatus.cancelled),
+          isNot(contains(note)),
+        );
+        expect(await textOf(DocType.proforma), isNot(contains(note)));
+      },
+    );
+
     test('annulé : « ANNULÉE » sur chaque page, pas sinon', () async {
       final cancelled = bigDoc(DocType.invoice)
           .copyWith(status: DocStatus.cancelled);
