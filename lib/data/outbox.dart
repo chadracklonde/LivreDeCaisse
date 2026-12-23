@@ -52,6 +52,7 @@ class OutboxEntry {
     this.notice,
     this.closure = false,
     this.docId,
+    this.details,
   });
 
   // Un champ ajouté plus tard doit rester facultatif ici, comme `toVerify` :
@@ -69,6 +70,7 @@ class OutboxEntry {
     notice: m['notice'] as String?,
     closure: m['closure'] == true,
     docId: m['docId'] as String?,
+    details: m['details'] as String?,
   );
 
   /// [opId] : identifiant de l'opération, ou de la clôture si [closure].
@@ -102,6 +104,10 @@ class OutboxEntry {
   /// Facture de la saisie, pour un paiement ou son annulation.
   final String? docId;
 
+  /// Reste de la saisie d'un paiement, une ligne par champ, pour la refaire
+  /// sans la retrouver de mémoire.
+  final String? details;
+
   OutboxEntry _flagged(String? notice) => OutboxEntry(
     opId: opId,
     bookId: bookId,
@@ -115,6 +121,7 @@ class OutboxEntry {
     notice: notice,
     closure: closure,
     docId: docId,
+    details: details,
   );
 
   Map<String, Object?> _toMap() => {
@@ -130,6 +137,7 @@ class OutboxEntry {
     'notice': ?notice,
     if (closure) 'closure': true,
     'docId': ?docId,
+    'details': ?details,
   };
 }
 

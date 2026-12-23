@@ -733,11 +733,31 @@ void main() {
           _plain(e.label),
           'Paiement de 180,00 \$ sur la facture $_number',
         );
+        expect(e.details, 'Mode : Espèces\nPayeur : Jean\nNote : Solde');
         expect(await count('payments'), 0);
         expect(await count('books/b1/operations'), 0);
         expect(await balances(), [10000, 20000]);
       },
     );
+
+    test('en file : montant retiré si la devise change ; ni payeur ni note '
+        'vides', () async {
+      gated.gate = Completer<void>();
+      final done = record(
+        currency: Currency.cdf,
+        amountCents: 10000000,
+        creditCents: 3514,
+        payer: '',
+        note: ' ',
+      );
+      await pumpEventQueue();
+      expect(
+        _plain(Outbox(prefs).pending.single.details!),
+        'Retiré de la facture : 35,14 \$\nMode : Espèces',
+      );
+      gated.gate!.complete();
+      await done;
+    });
 
     test('annulation refusée : le paiement reste actif', () async {
       final p = await stored(await record());

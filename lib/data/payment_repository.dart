@@ -313,6 +313,7 @@ class PaymentRepository {
         book,
         p,
         label: 'Paiement de ${_what(p)}',
+        details: _details(p),
         localCheck: () => _checkInvoice(ws, invoice),
         onSent: onSent,
       ),
@@ -534,6 +535,7 @@ class PaymentRepository {
     Book book,
     Payment p, {
     required String label,
+    String? details,
     required Future<String?> Function() localCheck,
     void Function()? onSent,
   }) {
@@ -553,6 +555,7 @@ class PaymentRepository {
         book.name,
         label: label,
         docId: p.docId,
+        details: details,
         localCheck: localCheck,
         onSent: onSent,
       ),
@@ -564,6 +567,15 @@ class PaymentRepository {
   /// `180,00 $ sur la facture 145/DR/2026`.
   static String _what(Payment p) =>
       '${formatMoney(p.amountCents, p.currency)} sur la facture ${p.docNumber}';
+
+  /// Ce que le libellé et la date ne disent pas, avec les mots de la fiche.
+  static String _details(Payment p) => [
+    if (p.currency != p.creditCurrency)
+      'Retiré de la facture : ${formatMoney(p.creditCents, p.creditCurrency)}',
+    'Mode : ${p.method.labelFr}',
+    if (p.payer.isNotEmpty) 'Payeur : ${p.payer}',
+    if (p.note.isNotEmpty) 'Note : ${p.note}',
+  ].join('\n');
 
   // --------------------------------------------------------------- Contrôles
 

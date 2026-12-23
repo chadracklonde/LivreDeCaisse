@@ -483,6 +483,7 @@ class _FailingDelete extends OperationRepository {
     void Function()? onSent,
     OutboxMove? move,
     String? docId,
+    String? details,
   }) async {
     await super.commitCreation(
       batch,

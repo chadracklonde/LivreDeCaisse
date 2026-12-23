@@ -432,7 +432,7 @@ void main() {
       expect((e.opId, e.toVerify), ('a', false));
     });
 
-    test('la facture d\'un paiement est gardée, même à vérifier ; une entrée '
+    test('la facture et la saisie d\'un paiement sont gardées, même à vérifier ; une entrée '
         'd\'avant se relit sans elle', () async {
       final box = Outbox(prefs);
       await box.add(
@@ -445,14 +445,25 @@ void main() {
           firedAtMs: 1,
           byUid: 'cai',
           docId: 'd1',
+          details: 'Mode : Espèces\nPayeur : ONG',
         ),
       );
       await box.add(_entry('a', at: 2));
-      expect(prefs.getString('outbox.a'), isNot(contains('docId')));
+      expect(
+        prefs.getString('outbox.a'),
+        allOf(isNot(contains('docId')), isNot(contains('details'))),
+      );
       final again = await restart();
-      expect([for (final e in again.pending) e.docId], ['d1', null]);
+      expect(
+        [for (final e in again.pending) (e.docId, e.details)],
+        [('d1', 'Mode : Espèces\nPayeur : ONG'), (null, null)],
+      );
       await again.refuse('p', toVerify: true);
-      expect((await restart()).refused.single.docId, 'd1');
+      final kept = (await restart()).refused.single;
+      expect(
+        (kept.docId, kept.details),
+        ('d1', 'Mode : Espèces\nPayeur : ONG'),
+      );
     });
 
     test('release : la saisie peut être jugée sans redémarrer', () async {

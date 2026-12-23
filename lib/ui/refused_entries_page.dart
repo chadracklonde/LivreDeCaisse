@@ -205,6 +205,12 @@ class RefusedEntriesPage extends StatelessWidget {
             const SizedBox(height: 4),
             Text(e.bookName, style: text.bodyMedium),
             Text('Datée du ${e.dateLabel}', style: text.bodyMedium),
+            if (e.details case final details?)
+              Text(
+                details,
+                key: Key('refused-details-${e.opId}'),
+                style: text.bodyMedium,
+              ),
             const SizedBox(height: 4),
             Text(
               e.toVerify

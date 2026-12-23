@@ -350,7 +350,8 @@ class OperationRepository {
   /// en file : c'est la suppression de l'originale qui l'en sort.
   ///
   /// [docId] : facture que l'opération encaisse ou rembourse
-  /// (`PaymentRepository`), pour l'ouvrir depuis un refus.
+  /// (`PaymentRepository`), pour l'ouvrir depuis un refus. [details] : ce qu'il
+  /// faudrait ressaisir en plus du libellé.
   Future<void> commitCreation(
     WriteBatch batch,
     String ws,
@@ -361,6 +362,7 @@ class OperationRepository {
     void Function()? onSent,
     OutboxMove? move,
     String? docId,
+    String? details,
   }) async {
     final outbox = _outbox;
     Future<void> enqueue(String name) async {
@@ -384,6 +386,7 @@ class OperationRepository {
           byUid: op.createdByUid,
           move: move,
           docId: docId,
+          details: details,
         ),
       );
     }

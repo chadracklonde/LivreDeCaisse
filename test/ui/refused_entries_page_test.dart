@@ -63,6 +63,7 @@ OutboxEntry _entry(
   String? label,
   OutboxMove? move,
   String? docId,
+  String? details,
   int? firedAtMs,
 }) => OutboxEntry(
   opId: id,
@@ -74,6 +75,7 @@ OutboxEntry _entry(
   byUid: by,
   move: move,
   docId: docId,
+  details: details,
 );
 
 const _move = OutboxMove(bookId: 'b0', opId: 'o0', auditId: 'aud');
@@ -274,6 +276,27 @@ void main() {
       expect(tester.getSize(open).height, greaterThanOrEqualTo(48));
       await tester.tap(open);
       expect(opened, ['d1']);
+    });
+
+    testWidgets('paiement refusé : la saisie est rappelée, pour la refaire', (
+      tester,
+    ) async {
+      final details = [
+        'Retiré de la facture : 35,14 \$',
+        'Mode : Mobile money',
+        'Payeur : ${'Organisation au nom très long ' * 4}',
+        'Note : ${'reçu remis au gardien ' * 20}',
+      ].join('\n');
+      final box = await restarted(
+        refused: [
+          _entry('a', docId: 'd1', details: details),
+          _entry('b'),
+        ],
+      );
+      await pump(tester, box, textScale: 2);
+      expect(find.text(details), findsOneWidget);
+      expect(find.byKey(const Key('refused-details-a')), findsOneWidget);
+      expect(find.byKey(const Key('refused-details-b')), findsNothing);
     });
 
     testWidgets('saisie sans facture : rien ne change', (tester) async {
