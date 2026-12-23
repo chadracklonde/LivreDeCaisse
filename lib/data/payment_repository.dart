@@ -36,7 +36,7 @@ class PaymentRepository {
   final DateTime Function() _now;
 
   /// Paiements dont l'annulation est en cours d'envoi, hors ligne compris.
-  final _cancelling = <String>{};
+  var _cancelling = <String>{};
 
   /// Signalé quand une annulation vient d'être remise à Firestore.
   final _handedOver = StreamController<void>.broadcast();
@@ -379,7 +379,8 @@ class PaymentRepository {
         'cancelStampedAt': FieldValue.serverTimestamp(),
       });
     final key = '$ws/${p.id}';
-    if (!_cancelling.add(key)) {
+    final cancelling = _cancelling;
+    if (!cancelling.add(key)) {
       throw const OperationException(
         'L\'annulation de ce paiement est déjà en cours d\'envoi.',
       );
@@ -404,9 +405,14 @@ class PaymentRepository {
         ),
       );
     } finally {
-      _cancelling.remove(key);
+      cancelling.remove(key);
     }
   }
+
+  /// À appeler quand la base locale est effacée : les annulations en attente
+  /// sont perdues avec elle, et doivent pouvoir être refaites. Une réponse
+  /// tardive ne touche que l'ancienne liste.
+  void forgetCancellations() => _cancelling = {};
 
   /// Accepte l'excédent total [excessCents] de la facture, dans la devise de
   /// celle-ci ; l'accord est posé sur [p], sans toucher à la caisse. Directeur

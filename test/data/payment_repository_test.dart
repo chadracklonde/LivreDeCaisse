@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
+import 'package:livre_de_caisse/data/member_session.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
 import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/data/payment_repository.dart';
@@ -99,6 +100,19 @@ String _plain(String s) => s.replaceAll(RegExp('[\u00a0\u202f]'), ' ');
 
 FirebaseException _error(String code) =>
     FirebaseException(plugin: 'cloud_firestore', code: code);
+
+/// Base dont l'effacement peut être refusé.
+class _Wipeable extends FakeFirebaseFirestore {
+  bool refused = false;
+
+  @override
+  Future<void> terminate() async {}
+
+  @override
+  Future<void> clearPersistence() async {
+    if (refused) throw _error('failed-precondition');
+  }
+}
 
 void main() {
   late SharedPreferences prefs;
@@ -761,6 +775,35 @@ void main() {
       expect(await count('books/b1/operations'), 2);
       // Une réussite aussi : le refus vient alors du paiement lui-même.
       await expectLater(cancel(p), _refused('déjà annulé'));
+    });
+
+    test('données locales effacées à la déconnexion : l\'annulation perdue se '
+        'refait', () async {
+      final p = await stored(await record());
+      final lost = gated.gate = Completer<void>();
+      final first = cancel(p);
+      await pumpEventQueue();
+      final wipe = _Wipeable();
+      final local = FirestoreLocalWipe(wipe, onWiped: repo.forgetCancellations);
+      // Effacement refusé : l'écriture peut encore partir, elle reste suivie.
+      wipe.refused = true;
+      await expectLater(local.wipe(), throwsA(isA<FirebaseException>()));
+      await expectLater(cancel(p), _refused('déjà en cours'));
+
+      wipe.refused = false;
+      await local.wipe();
+      final again = gated.gate = Completer<void>();
+      final second = cancel(p);
+      await pumpEventQueue();
+      // La réponse tardive de l'ancienne ne libère pas la nouvelle.
+      final failed = expectLater(first, _refused('Action refusée'));
+      lost.completeError(_error('permission-denied'));
+      await failed;
+      await expectLater(cancel(p), _refused('déjà en cours'));
+      again.complete();
+      await second;
+      expect((await stored(p.id)).isActive, isFalse);
+      expect(await balances(), [10000, 20000]);
     });
 
     test('réponse perdue, opération présente : rien n\'est refusé', () async {
