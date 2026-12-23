@@ -32,6 +32,7 @@ import 'package:livre_de_caisse/ui/document_form.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
+import '../helpers/scripted_firestore.dart';
 
 const _ws = 'w1';
 final _noon = DateTime(2026, 12, 22, 12);
@@ -1330,36 +1331,63 @@ void main() {
         },
       );
 
-      testWidgets('non confirmés : exporté quand même, ni paiement ni reste', (
-        tester,
-      ) async {
-        payments.answer = () =>
-            Stream.value(Loaded([pay(amountCents: 10000)], fromCache: true));
-        final d = await put(doc());
-        await pump(tester, d, payments: payments);
-        await tester.pump(const Duration(seconds: 3));
-        // La personne sait ce qui manquera au PDF avant de l'exporter.
-        expect(
-          tester.widget<Text>(key('detail-preview-note')).data,
-          'Aperçu provisoire. $missing',
-        );
-        await tapAction(tester, 'detail-share');
-        await tester.pump(const Duration(seconds: 3));
-        await tester.pumpAndSettle();
-        expect(
-          find.descendant(
-            of: key('pdf-incomplete-dialog'),
-            matching: find.text(missing),
-          ),
-          findsOneWidget,
-        );
-        await tapAction(tester, 'pdf-incomplete-cancel');
-        for (final t in await pdfTexts(tester, anyway: true)) {
-          expect(t, contains('Total 100 USD'));
-          expect(t, isNot(contains('Payé le')));
-          expect(t, isNot(contains('Reste à payer')));
-        }
-      });
+      final full = pay(amountCents: 10000);
+      for (final (name, answer)
+          in <(String, Stream<Loaded<List<Payment>>> Function())>[
+            ('du cache', () => Stream.value(Loaded([full], fromCache: true))),
+            (
+              'en attente du serveur',
+              () {
+                final f = ScriptedFirestore()
+                  ..emitQuery('workspaces/$_ws/payments', {
+                    'p1': full.toMap(),
+                  }, pending: true);
+                return CashServices.fromFirestore(f).payments
+                    .watchForDocs(_ws, ['d1']);
+              },
+            ),
+            (
+              'dont un illisible',
+              () => Stream.value(Loaded([full], skipped: 1)),
+            ),
+            (
+              'en erreur après une réponse',
+              () async* {
+                yield Loaded([full]);
+                throw StateError('x');
+              },
+            ),
+          ]) {
+        testWidgets('$name : exporté quand même, ni paiement ni reste', (
+          tester,
+        ) async {
+          payments.answer = answer;
+          final d = await put(doc());
+          await pump(tester, d, payments: payments);
+          await tester.pump(const Duration(seconds: 3));
+          // La personne sait ce qui manquera au PDF avant de l'exporter.
+          expect(
+            tester.widget<Text>(key('detail-preview-note')).data,
+            'Aperçu provisoire. $missing',
+          );
+          await tapAction(tester, 'detail-share');
+          await tester.pump(const Duration(seconds: 3));
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(
+              of: key('pdf-incomplete-dialog'),
+              matching: find.text(missing),
+            ),
+            findsOneWidget,
+          );
+          await tapAction(tester, 'pdf-incomplete-cancel');
+          for (final t in await pdfTexts(tester, anyway: true)) {
+            expect(t, contains('Total 100 USD'));
+            expect(t, isNot(contains('Payé')));
+            expect(t, isNot(contains('Reste à payer')));
+          }
+        });
+      }
     });
 
     const notLoaded =
@@ -1472,6 +1500,39 @@ void main() {
       expect(key('payments-remaining'), findsNothing);
       expect(key('payment-p1'), findsOneWidget);
     });
+
+    testWidgets(
+      'paiement que le serveur n\'a pas encore accepté : la page le dit '
+      'provisoire, puis confirmé',
+      (tester) async {
+        final f = ScriptedFirestore();
+        void answer({required bool pending}) => f.emitQuery(
+          'workspaces/$_ws/payments',
+          {'p1': pay(amountCents: 4000).toMap()},
+          pending: pending,
+        );
+        answer(pending: true);
+        final d = await put(doc());
+        await pump(tester, d, payments: CashServices.fromFirestore(f).payments);
+        expect(key('payments-unconfirmed'), findsOneWidget);
+        expect(
+          tester.widget<Text>(key('payments-remaining')).data,
+          endsWith('(provisoire)'),
+        );
+        expect(
+          tester.widget<Text>(key('detail-preview-note')).data,
+          'Aperçu provisoire. $missing',
+        );
+        answer(pending: false);
+        await tester.pumpAndSettle();
+        expect(key('payments-unconfirmed'), findsNothing);
+        expect(key('detail-preview-note'), findsNothing);
+        expect(
+          tester.widget<Text>(key('payments-remaining')).data,
+          isNot(contains('provisoire')),
+        );
+      },
+    );
 
     testWidgets('paiement du cache : état montré sans « En retard », devise '
         'bloquée', (tester) async {

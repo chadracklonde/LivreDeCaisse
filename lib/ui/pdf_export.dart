@@ -8,7 +8,7 @@ const _msgIncomplete =
     "d'en manquer. Réessayez, ou exportez-le tel quel.";
 
 /// Dit d'un aperçu ou d'un PDF dont les paiements ne sont pas confirmés.
-const msgPaymentsMayMiss =
+const msgPaymentsUnconfirmedExport =
     'Les paiements ne sont pas confirmés : le PDF sort sans les paiements ni '
     'le reste à payer.';
 
@@ -29,7 +29,7 @@ Future<PdfInputs?> pdfInputsForExport(
   while (!inputs.complete) {
     final text = [
       if (!inputs.profileComplete) _msgIncomplete,
-      if (!inputs.paymentsConfirmed) msgPaymentsMayMiss,
+      if (!inputs.paymentsConfirmed) msgPaymentsUnconfirmedExport,
     ].join('\n\n');
     if (!context.mounted) return null;
     final choice = await showDialog<_Export>(

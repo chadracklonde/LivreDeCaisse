@@ -839,7 +839,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
             inputs.profileComplete
                 ? 'Aperçu provisoire.'
                 : _msgPreviewIncomplete,
-            if (!inputs.paymentsConfirmed) msgPaymentsMayMiss,
+            if (!inputs.paymentsConfirmed) msgPaymentsUnconfirmedExport,
           ].join(' '),
         ),
       if (inputs.brandingDenied)

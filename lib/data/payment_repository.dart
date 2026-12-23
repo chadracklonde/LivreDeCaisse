@@ -170,6 +170,10 @@ class PaymentRepository {
 
   /// Paiements des factures [docIds] (1 à [maxDocIds]), annulés compris, du plus
   /// ancien au plus récent. Un paiement illisible est compté dans `skipped`.
+  ///
+  /// Un paiement ou une annulation de cet appareil que le serveur n'a pas encore
+  /// accepté compte comme non confirmé : `isFromCache` seul est alors faux, et
+  /// un refus ferait mentir un PDF déjà remis au client.
   Stream<Loaded<List<Payment>>> watchForDocs(String ws, List<String> docIds) {
     if (docIds.isEmpty || docIds.length > maxDocIds) {
       throw ArgumentError.value(
@@ -187,7 +191,7 @@ class PaymentRepository {
           page.list.sort(_byDate);
           return Loaded(
             page.list,
-            fromCache: page.fromCache,
+            fromCache: page.fromCache || snap.metadata.hasPendingWrites,
             skipped: page.skipped,
           );
         });

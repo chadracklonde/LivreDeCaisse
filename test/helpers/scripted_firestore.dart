@@ -49,14 +49,18 @@ class ScriptedFirestore implements FirebaseFirestore {
   StreamController<Object> _at(String path) =>
       _streams.putIfAbsent(path, StreamController<Object>.new);
 
+  /// [pending] : une écriture de cet appareil attend encore la réponse du
+  /// serveur. Sur un abonnement déjà synchronisé, Firestore donne alors
+  /// [cache] à faux.
   void emitQuery(
     String path,
     Map<String, JsonMap> docs, {
     bool cache = false,
+    bool pending = false,
   }) => _at(path).add(
     _QuerySnap([
       for (final e in docs.entries) _QueryDoc(e.key, e.value, cache),
-    ], _Meta(cache)),
+    ], _Meta(cache, hasPendingWrites: pending)),
   );
 
   void emitDoc(String path, JsonMap? data, {bool cache = false}) =>

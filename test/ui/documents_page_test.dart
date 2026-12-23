@@ -29,6 +29,7 @@ import 'package:livre_de_caisse/ui/offline_notice.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
+import '../helpers/scripted_firestore.dart';
 
 const _ws = 'w1';
 
@@ -750,6 +751,28 @@ void main() {
       expect(inTile('a', 'Partiellement payée'), findsOneWidget);
       expect(inTile('a', 'En retard'), findsNothing);
       expect(find.byKey(stale), findsOneWidget);
+    });
+
+    testWidgets('annulation en attente du serveur : ni « En attente », ni « En '
+        'retard », et la liste le dit', (tester) async {
+      final f = ScriptedFirestore();
+      void answer({required bool pending}) => f.emitQuery(
+        'workspaces/$_ws/payments',
+        {'p1': pay(docId: 'a', cancelled: true).toMap()},
+        pending: pending,
+      );
+      answer(pending: true);
+      await put(doc(id: 'a', dateMs: day(2026, 11, 1)));
+      await pump(tester, from: CashServices.fromFirestore(f).payments);
+      expect(inTile('a', none), findsOneWidget);
+      expect(inTile('a', 'En attente'), findsNothing);
+      expect(inTile('a', 'En retard'), findsNothing);
+      expect(find.byKey(stale), findsOneWidget);
+      answer(pending: false);
+      await tester.pumpAndSettle();
+      expect(inTile('a', 'En attente'), findsOneWidget);
+      expect(inTile('a', 'En retard'), findsOneWidget);
+      expect(find.byKey(stale), findsNothing);
     });
 
     testWidgets('cache : un paiement annulé seul ne dit pas « En attente »', (

@@ -921,6 +921,14 @@ void main() {
         expect(ids(seen.last), ['w', 'sent']);
       });
 
+      test('une écriture en attente ici ne met pas en doute la liste des '
+          'annulations reçues', () async {
+        scripted.emitQuery(_payments, {'sent': sent}, pending: true);
+        await pumpEventQueue();
+        expect(ids(seen.single), ['sent']);
+        expect(seen.single.fromCache, isFalse);
+      });
+
       test('cache en erreur : la liste principale suffit', () async {
         scripted.emitDocError(cache, StateError('cache'));
         scripted.emitQuery(_payments, {'sent': sent}, cache: true);
@@ -1053,6 +1061,29 @@ void main() {
       final l = await repo.watchForDocs(_ws, ['d1', 'd2']).first;
       expect([for (final p in l.value) p.id], ['a', 'b', 'c']);
       expect(l.skipped, 1);
+    });
+
+    test('un paiement ou une annulation que le serveur n\'a pas accepté n\'est '
+        'pas confirmé', () async {
+      final scripted = ScriptedFirestore();
+      final seen = <Loaded<List<Payment>>>[];
+      addTearDown(
+        CashServices.fromFirestore(scripted).payments
+            .watchForDocs(_ws, ['d1'])
+            .listen(seen.add)
+            .cancel,
+      );
+      for (final (p, pending) in [
+        (pay(), true),
+        (pay(), false),
+        (pay(cancelled: true), true),
+        (pay(cancelled: true), false),
+      ]) {
+        scripted.emitQuery(_payments, {'p1': p.toMap()}, pending: pending);
+        await pumpEventQueue();
+        expect(seen.last.fromCache, pending);
+        expect(seen.last.value.single.isActive, p.isActive);
+      }
     });
   });
 
