@@ -13,9 +13,11 @@ import 'package:livre_de_caisse/data/directory_repository.dart';
 import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/data/payment_repository.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
+import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/directory_pages.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
@@ -26,6 +28,7 @@ import 'package:livre_de_caisse/ui/numbering_sheet.dart';
 import 'package:livre_de_caisse/ui/offline_notice.dart';
 
 import '../domain/doc_fixtures.dart';
+import '../domain/payment_fixtures.dart';
 
 const _ws = 'w1';
 
@@ -63,12 +66,31 @@ class _Docs extends DocumentRepository {
   }
 }
 
+/// Peut dicter la réponse aux paiements demandés.
+class _Payments implements PaymentRepository {
+  _Payments(this._real);
+
+  final PaymentRepository _real;
+  final asked = <List<String>>[];
+  Stream<Loaded<List<Payment>>> Function(List<String> ids)? answer;
+
+  @override
+  Stream<Loaded<List<Payment>>> watchForDocs(String ws, List<String> docIds) {
+    asked.add(docIds);
+    return answer?.call(docIds) ?? _real.watchForDocs(ws, docIds);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   late FakeFirebaseFirestore db;
   late DirectoryRepository directory;
   late _Docs docs;
   late OrganizationRepository orgs;
   late CashServices cash;
+  late _Payments payments;
   var created = 0;
 
   setUp(() {
@@ -77,6 +99,7 @@ void main() {
     docs = _Docs(db, AuditLog(db), directory, now: () => _noon);
     orgs = OrganizationRepository(db);
     cash = CashServices.fromFirestore(db);
+    payments = _Payments(cash.payments);
     created = 0;
   });
 
@@ -127,7 +150,7 @@ void main() {
                 documents: docs,
                 directory: directory,
                 organizations: orgs,
-                payments: cash.payments,
+                payments: payments,
                 books: cash.books,
                 rates: cash.rates,
                 previewBuilder: fakeView,
@@ -417,6 +440,370 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(DocumentDetailPage), findsOneWidget);
     });
+  });
+
+  group('règlement des factures', () {
+    Future<void> paid(Payment p) =>
+        db.doc('workspaces/$_ws/payments/${p.id}').set(p.toMap());
+
+    Finder inTile(String id, String text) =>
+        find.descendant(of: tile(id), matching: find.textContaining(text));
+
+    String plain(String s) => s.replaceAll(RegExp('[\u00a0\u202f]'), ' ');
+
+    /// Libellé lu par un lecteur d'écran pour cette ligne.
+    String spoken(WidgetTester tester, String id) => plain(
+      tester
+          .widget<Semantics>(
+            find.ancestor(of: tile(id), matching: find.byType(Semantics)).first,
+          )
+          .properties
+          .label!,
+    );
+
+    Future<void> choose(WidgetTester tester, String key, String text) async {
+      await tester.tap(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(text).last);
+      await tester.pumpAndSettle();
+    }
+
+    const none = 'Paiements non chargés';
+    const stale = Key('documents-payments-stale');
+    const unknownNote = Key('documents-unknown-note');
+
+    /// Factures de 100,00 $ ; le 22/12/2026, celle du 01/11 est en retard.
+    Future<void> seedAll() async {
+      final old = day(2026, 11, 1);
+      await put(doc(id: 'attente', number: '1/X'));
+      await put(doc(id: 'partielle', number: '2/X'));
+      await put(doc(id: 'payee', number: '3/X', dateMs: old));
+      await put(doc(id: 'retard', number: '4/X', dateMs: old));
+      await put(doc(id: 'trop', number: '5/X'));
+      await put(
+        doc(
+          id: 'annulee',
+          number: '6/X',
+          dateMs: old,
+          status: DocStatus.cancelled,
+        ),
+      );
+      await put(doc(id: 'proforma', number: '7/X', type: DocType.proforma));
+      await paid(pay(id: 'p1', docId: 'partielle'));
+      await paid(pay(id: 'p2', docId: 'payee', amountCents: 10000));
+      await paid(pay(id: 'p3', docId: 'trop', amountCents: 12000));
+      await paid(pay(id: 'p4', docId: 'annulee', amountCents: 12000));
+      await paid(pay(id: 'p5', docId: 'attente', cancelled: true));
+    }
+
+    testWidgets('pastilles : en attente, partielle, payée, en retard, payée en '
+        'trop', (tester) async {
+      await seedAll();
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('show-cancelled')));
+      await tester.pumpAndSettle();
+      for (final (id, status, late) in [
+        ('attente', 'En attente', false),
+        ('partielle', 'Partiellement payée', false),
+        ('payee', 'Payée', false),
+        ('retard', 'En attente', true),
+        ('trop', 'Payée', false),
+      ]) {
+        expect(
+          find.descendant(of: tile(id), matching: find.text(status)),
+          findsOneWidget,
+          reason: id,
+        );
+        expect(
+          inTile(id, 'En retard'),
+          late ? findsOneWidget : findsNothing,
+          reason: id,
+        );
+        expect(
+          find.byKey(Key('overpaid-badge-$id')),
+          id == 'trop' ? findsOneWidget : findsNothing,
+        );
+      }
+      expect(inTile('trop', 'à examiner'), findsOneWidget);
+      expect(spoken(tester, 'retard'), endsWith('En attente, en retard'));
+      expect(
+        spoken(tester, 'trop'),
+        allOf(contains('Payée'), contains('payé en trop de 20,00')),
+      );
+      expect(find.byKey(stale), findsNothing);
+
+      // Annulée : aucune pastille de règlement, malgré son paiement.
+      expect(find.byKey(const Key('settlement-badge-annulee')), findsNothing);
+      expect(find.byKey(const Key('overpaid-badge-annulee')), findsNothing);
+      expect(inTile('annulee', 'En retard'), findsNothing);
+      expect(inTile('annulee', 'Annulée'), findsOneWidget);
+      expect(spoken(tester, 'annulee'), endsWith('Annulée'));
+      // Pro forma : son propre statut.
+      expect(find.byKey(const Key('settlement-badge-proforma')), findsNothing);
+      expect(inTile('proforma', 'Envoyée'), findsOneWidget);
+    });
+
+    testWidgets('trop-perçu accepté : dit en avoir', (tester) async {
+      await put(doc(id: 'a'));
+      await paid(
+        pay(docId: 'a', amountCents: 12000, excessAcceptedCents: 2000),
+      );
+      await pump(tester);
+      expect(inTile('a', 'Trop-perçu (avoir)'), findsOneWidget);
+      expect(spoken(tester, 'a'), contains('trop-perçu (avoir) : 20,00'));
+    });
+
+    testWidgets('un paiement arrive : la pastille suit', (tester) async {
+      await put(doc(id: 'a'));
+      await pump(tester);
+      expect(inTile('a', 'En attente'), findsOneWidget);
+      await paid(pay(docId: 'a', amountCents: 10000));
+      await tester.pumpAndSettle();
+      expect(inTile('a', 'Payée'), findsOneWidget);
+      expect(inTile('a', 'En attente'), findsNothing);
+    });
+
+    testWidgets('échéance : le jour même n\'est pas en retard, la veille '
+        'oui ; sans échéance, 30 jours', (tester) async {
+      await put(doc(id: 'jour', number: '1/X', dueMs: day(2026, 12, 22)));
+      await put(doc(id: 'veille', number: '2/X', dueMs: day(2026, 12, 21)));
+      await put(doc(id: 'j30', number: '3/X', dateMs: day(2026, 11, 22)));
+      await put(doc(id: 'j31', number: '4/X', dateMs: day(2026, 11, 21)));
+      await pump(tester);
+      expect(inTile('jour', 'En retard'), findsNothing);
+      expect(inTile('veille', 'En retard'), findsOneWidget);
+      expect(inTile('j30', 'En retard'), findsNothing);
+      expect(inTile('j31', 'En retard'), findsOneWidget);
+    });
+
+    testWidgets('paiement imputé dans une autre devise : « À vérifier »', (
+      tester,
+    ) async {
+      await put(doc(id: 'a', number: '1/X'));
+      await put(doc(id: 'b', number: '2/X'));
+      await put(doc(id: 'c', number: '3/X', status: DocStatus.cancelled));
+      for (final id in ['a', 'c']) {
+        await paid(pay(id: 'p$id', docId: id, creditCurrency: Currency.cdf));
+      }
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('show-cancelled')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('mismatched-badge-a')),
+          matching: find.text('À vérifier'),
+        ),
+        findsOneWidget,
+      );
+      expect(spoken(tester, 'a'), contains('à vérifier'));
+      expect(inTile('b', 'À vérifier'), findsNothing);
+      expect(inTile('c', 'À vérifier'), findsNothing);
+    });
+
+    group('filtre de statut', () {
+      testWidgets('factures : les cinq états', (tester) async {
+        await seedAll();
+        await pump(tester);
+        await choose(tester, 'filter-type', 'Facture');
+        await tester.tap(find.byKey(const Key('filter-status')));
+        await tester.pumpAndSettle();
+        final items = tester
+            .widgetList<DropdownMenuItem<Object?>>(
+              find.byWidgetPredicate((w) => w is DropdownMenuItem),
+            )
+            .map((i) => (i.child as Text).data)
+            .toSet();
+        expect(
+          items,
+          containsAll([
+            'En attente',
+            'Partiellement payée',
+            'Payée',
+            'En retard',
+            'Annulée',
+          ]),
+        );
+        expect(items, isNot(contains('Envoyé(e)')));
+        await tester.tap(find.text('Tous les statuts').last);
+        await tester.pumpAndSettle();
+
+        for (final (label, ids) in [
+          ('En attente', {'attente', 'retard'}),
+          ('Partiellement payée', {'partielle'}),
+          ('Payée', {'payee', 'trop'}),
+          ('En retard', {'retard'}),
+          ('Annulée', {'annulee'}),
+        ]) {
+          await choose(tester, 'filter-status', label);
+          for (final id in [
+            'attente',
+            'partielle',
+            'payee',
+            'retard',
+            'trop',
+            'annulee',
+            'proforma',
+          ]) {
+            expect(
+              tile(id),
+              ids.contains(id) ? findsOneWidget : findsNothing,
+              reason: '$label : $id',
+            );
+          }
+        }
+      });
+
+      testWidgets('tous les types, « En attente » : les factures impayées '
+          'seulement', (tester) async {
+        await seedAll();
+        await pump(tester);
+        await choose(tester, 'filter-status', 'En attente');
+        expect(tile('attente'), findsOneWidget);
+        expect(tile('retard'), findsOneWidget);
+        expect(tile('payee'), findsNothing);
+        expect(tile('partielle'), findsNothing);
+        expect(tile('proforma'), findsNothing);
+      });
+
+      testWidgets('factures aux paiements inconnus : comptées à part, jamais '
+          'rangées', (tester) async {
+        final old = day(2026, 11, 1);
+        await put(doc(id: 'a', number: '1/X'));
+        await put(doc(id: 'b', number: '2/X', dateMs: old));
+        await put(doc(id: 'c', number: '3/X', dateMs: old));
+        payments.answer = (_) =>
+            Stream.value(Loaded([pay(docId: 'c')], fromCache: true));
+        await pump(tester);
+        await choose(tester, 'filter-type', 'Facture');
+        expect(find.byKey(unknownNote), findsNothing);
+        await choose(tester, 'filter-status', 'En attente');
+        for (final id in ['a', 'b', 'c']) {
+          expect(tile(id), findsNothing);
+        }
+        expect(
+          find.text(
+            '2 facture(s) aux paiements non confirmés ne sont pas dans ce '
+            'filtre.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('documents-no-match')), findsNothing);
+        // « En retard » n'est jamais affirmé sans confirmation.
+        await choose(tester, 'filter-status', 'En retard');
+        expect(tile('b'), findsNothing);
+        expect(tile('c'), findsNothing);
+        expect(find.textContaining('2 facture(s) aux'), findsOneWidget);
+        await choose(tester, 'filter-status', 'Annulée');
+        expect(find.byKey(unknownNote), findsNothing);
+        expect(find.byKey(const Key('documents-no-match')), findsOneWidget);
+      });
+    });
+
+    for (final (label, answer)
+        in <(String, Stream<Loaded<List<Payment>>> Function())>[
+          ('pas encore reçus', () => StreamController<Never>().stream),
+          ('en erreur', () => Stream.error(StateError('refusé'))),
+          (
+            'cache vide',
+            () =>
+                Stream.value(const Loaded<List<Payment>>([], fromCache: true)),
+          ),
+          (
+            'illisibles',
+            () => Stream.value(const Loaded<List<Payment>>([], skipped: 1)),
+          ),
+        ]) {
+      testWidgets('paiements $label : « non chargés », jamais « En attente » '
+          'ni « En retard »', (tester) async {
+        await put(doc(id: 'a', number: '1/X', dateMs: day(2026, 11, 1)));
+        await put(doc(id: 'q', number: '2/X', type: DocType.proforma));
+        payments.answer = (_) => answer();
+        await pump(tester);
+        expect(inTile('a', none), findsOneWidget);
+        expect(inTile('a', 'En attente'), findsNothing);
+        expect(inTile('a', 'En retard'), findsNothing);
+        expect(spoken(tester, 'a'), endsWith('paiements non chargés'));
+        expect(inTile('q', none), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('documents-list')),
+            matching: find.byKey(stale),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Des paiements récents peuvent manquer.'),
+          findsOneWidget,
+        );
+      });
+    }
+
+    testWidgets('paiements du cache : montrés, sans « En retard »', (
+      tester,
+    ) async {
+      await put(doc(id: 'a', dateMs: day(2026, 11, 1)));
+      payments.answer = (_) =>
+          Stream.value(Loaded([pay(docId: 'a')], fromCache: true));
+      await pump(tester);
+      expect(inTile('a', 'Partiellement payée'), findsOneWidget);
+      expect(inTile('a', 'En retard'), findsNothing);
+      expect(find.byKey(stale), findsOneWidget);
+    });
+
+    testWidgets('cache : un paiement annulé seul ne dit pas « En attente »', (
+      tester,
+    ) async {
+      await put(doc(id: 'a'));
+      payments.answer = (_) => Stream.value(
+        Loaded([pay(docId: 'a', cancelled: true)], fromCache: true),
+      );
+      await pump(tester);
+      expect(inTile('a', none), findsOneWidget);
+      expect(inTile('a', 'En attente'), findsNothing);
+    });
+
+    testWidgets('sans facture : rien à signaler ni à lire', (tester) async {
+      await put(doc(id: 'q', type: DocType.proforma));
+      await pump(tester);
+      expect(payments.asked, isEmpty);
+      expect(find.byKey(stale), findsNothing);
+    });
+
+    for (final width in [400.0, 1000.0]) {
+      for (final scale in [1.0, 1.6]) {
+        testWidgets('toutes les pastilles tiennent : $width, échelle $scale', (
+          tester,
+        ) async {
+          await put(
+            doc(
+              id: 'a',
+              currency: Currency.cdf,
+              clientName: 'Organisation de très longue dénomination ' * 3,
+              lines: [line(100, 100)],
+              dueMs: day(2026, 12, 16),
+            ),
+          );
+          await put(doc(id: 'b', dueMs: day(2026, 12, 16)));
+          await paid(
+            pay(
+              id: 'p1',
+              docId: 'a',
+              currency: Currency.cdf,
+              creditCurrency: Currency.cdf,
+              amountCents: 99999999999,
+            ),
+          );
+          await paid(pay(id: 'p2', docId: 'a'));
+          await paid(pay(id: 'p3', docId: 'b', creditCurrency: Currency.cdf));
+          await pump(tester, size: Size(width, 2400), scale: scale);
+          await choose(tester, 'filter-type', 'Facture');
+          expect(tester.takeException(), isNull);
+          expect(find.byKey(const Key('mismatched-badge-a')), findsOneWidget);
+          expect(find.byKey(const Key('overpaid-badge-a')), findsOneWidget);
+          expect(inTile('b', 'En retard'), findsOneWidget);
+        });
+      }
+    }
   });
 
   testWidgets('aucun chiffre au-dessus de la liste', (tester) async {
