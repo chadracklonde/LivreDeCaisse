@@ -124,6 +124,11 @@ const documentPath = (id) => `${WS}/documents/${id}`;
 const withFiche = (id, data) => ({
   [documentPath(id)]: data, [fichePath(id)]: ficheOf(data),
 });
+/** Fiche seule, retirée ou visible : un retrait n'écrit pas le document. */
+const HIDDEN = { withdrawn: true, withdrawAuditId: 'aOld' };
+const NO_VALIDITY = ficheOf(docDoc('invoice', { validUntilMs: null }));
+/** Entiers d'une fiche ; `validUntilMs` seul peut être nul. */
+const FICHE_INTS = ['dateMs', 'amountCents', 'validUntilMs', 'discountCents', 'rev'];
 const entry = (uid, action, targetId, bookId = 'b1') => ({
   uid, name: 'Nom', role: ROLES[uid], asInterim: false, action, bookId,
   targetId, detail: '',
@@ -144,6 +149,15 @@ const SEED = {
   [transfer('t1')]: SEEDED_TRANSFER,
   ...withFiche('invoice', docDoc('invoice')),
   ...withFiche('quote', docDoc('quote')),
+  [fichePath('hidden')]: ficheOf(docDoc('invoice'), HIDDEN),
+  [fichePath('noDate')]: NO_VALIDITY,
+  [fichePath('noDateHidden')]: { ...NO_VALIDITY, ...HIDDEN },
+  // État impossible, pour prouver que `null` n'y passe pas (fin du fichier).
+  ...Object.fromEntries(FICHE_INTS.flatMap((field) => [
+    [fichePath(`null-${field}`), ficheOf(docDoc('invoice'), { [field]: null })],
+    [fichePath(`nullHidden-${field}`),
+      ficheOf(docDoc('invoice'), { [field]: null, ...HIDDEN })],
+  ])),
   [payment('p1')]: payDoc(ACCEPTED),
   [payment('p2')]: payDoc(),
   [op('b1', 'opPaid')]: payOp('p1'),
@@ -159,6 +173,16 @@ const moved = (id, usd, cdf = 0) => ({
   balanceCdfCents: BOOK.balanceCdfCents + cdf, lastOpId: id,
 });
 const step2 = { updatedAt: 1700000000001, lastAuditId: 'aNew', rev: 2 };
+
+/** Lot qui retire ou rétablit la fiche `id`, déjà dans SEED. */
+const toggleOf = (id, withdrawn, uid = 'fin') => ({
+  [fichePath(id)]: {
+    ...SEED[fichePath(id)], withdrawn, withdrawAuditId: 'aNew',
+  },
+  [audit]: entry(
+    uid, withdrawn ? 'verificationWithdrawn' : 'verificationRestored', id, null,
+  ),
+});
 
 const STEPS = [
   ['livre : création', 'dir', {
@@ -282,6 +306,10 @@ const STEPS = [
       [audit]: entry('fin', 'documentCancelled', type, null),
     }],
   ]),
+  ['fiche : retrait', 'fin', toggleOf('invoice', true)],
+  ['fiche : rétablissement', 'dir', toggleOf('hidden', false, 'dir')],
+  ['fiche sans validité : retrait', 'dir', toggleOf('noDate', true, 'dir')],
+  ['fiche sans validité : rétablissement', 'fin', toggleOf('noDateHidden', false)],
   ['article', 'fin', {
     [`${WS}/articles/a1`]: {
       designation: 'Spot', unit: '', unitPriceCents: 10000, currency: 'USD',
@@ -400,3 +428,20 @@ for (const [step, uid, docs] of STEPS) {
     }
   });
 }
+
+describe('Fiche : `null` déjà stocké à la place d\'un entier', () => {
+  for (const field of FICHE_INTS) {
+    const status = field === 'validUntilMs' ? 200 : 403;
+    const verdict = status === 200 ? 'permis' : 'refusé';
+    it(`${verdict} : retrait puis rétablissement, ${field}`, async () => {
+      assert.equal(
+        await commit('fin', toggleOf(`null-${field}`, true)), status,
+      );
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(audit).delete());
+      assert.equal(
+        await commit('fin', toggleOf(`nullHidden-${field}`, false)), status,
+      );
+    });
+  }
+});

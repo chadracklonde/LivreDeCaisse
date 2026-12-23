@@ -1157,7 +1157,7 @@ service cloud.firestore {
     // publique comprise, pour le plus grand document et le Chargé des finances :
     // 22 conditions simples à la création, 26 à la modification, 23 à
     // l'annulation. Ne pas descendre sous 13. Les écritures de la fiche
-    // elle-même, retrait compris, en gardent plus de 110.
+    // elle-même, retrait compris, en gardent plus de 100.
     function isDocumentShape(d) {
       return d.keys().hasAll(documentKeys())
         && d.keys().hasOnly(documentKeys())
@@ -1343,12 +1343,19 @@ service cloud.firestore {
 
     // Retirer la fiche au public, ou la rétablir : Directeur ou Chargé des
     // finances, avec une entrée d'audit de ce lot. Rien d'autre ne change.
+    // Les entiers inchangés sont vérifiés aussi (voir isInterimInt) : réécrits
+    // à virgule, ils rendraient la fiche illisible.
     function isVerificationToggle(id) {
       let d = request.resource.data;
       return d.diff(resource.data).affectedKeys()
              .hasOnly(['withdrawn', 'withdrawAuditId'])
         && d.withdrawn is bool
         && d.withdrawn != resource.data.withdrawn
+        && d.dateMs is int
+        && d.amountCents is int
+        && (d.validUntilMs == null || d.validUntilMs is int)
+        && d.discountCents is int
+        && d.rev is int
         && isFinanceManager(d.ws)
         && auditCreatedWith(d.ws, d.withdrawAuditId, id)
         && auditActionIs(d.ws, d.withdrawAuditId, withdrawAction(d.withdrawn));
