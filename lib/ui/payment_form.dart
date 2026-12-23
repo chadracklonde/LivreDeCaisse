@@ -24,9 +24,11 @@ const _msgBooksError = 'Impossible de charger les livres. Réessayez.';
 const _msgChooseBook = 'Choisissez le livre.';
 const _msgTooSmall = 'Ce montant est trop petit pour cette facture.';
 
-// Mêmes textes que `exchange_form.dart`, où ils sont privés.
+// Textes de `exchange_form.dart`, où ils sont privés ; le premier parle ici de
+// paiement.
 const _msgNoRateSet =
-    "Fixez d'abord le taux du jour : sans lui, aucun change ne s'enregistre.";
+    "Fixez d'abord le taux du jour : sans lui, aucun paiement ne "
+    "s'enregistre.";
 const _msgAskRate =
     "Aucun taux du jour n'est fixé. Demandez au Directeur ou au Chargé des "
     'finances de le fixer.';
@@ -188,14 +190,21 @@ class _PaymentFormState extends State<_PaymentForm> {
       if (!b.archived) b,
   ];
 
-  /// Le livre choisi, sinon le seul livre ouvert. Une liste incomplète peut en
-  /// cacher un autre : rien n'est alors choisi à la place de la personne.
+  /// Vrai si aucun livre ne manque à coup sûr : ni attendu, ni illisible.
+  bool get _booksComplete => !_books!.incomplete && _books!.skipped == 0;
+
+  /// Le livre choisi ; tant que rien n'a été choisi, le seul livre ouvert.
+  ///
+  /// Un livre choisi qui disparaît (archivé, accès retiré) n'est jamais
+  /// remplacé : l'argent irait dans un livre que personne n'a désigné. Une
+  /// liste du cache suffit pour préchoisir : sinon il faudrait choisir à chaque
+  /// saisie hors ligne, et un second livre reçu ensuite annule ce choix.
   String? get _bookId {
-    final choices = _choices;
-    if (choices.any((b) => b.id == _pickedId)) return _pickedId;
-    return choices.length == 1 && !_books!.incomplete
-        ? choices.single.id
-        : null;
+    final choices = _choices, picked = _pickedId;
+    if (picked != null) {
+      return choices.any((b) => b.id == picked) ? picked : null;
+    }
+    return choices.length == 1 && _booksComplete ? choices.single.id : null;
   }
 
   bool get _ready => _hasRate && _choices.isNotEmpty;
@@ -210,8 +219,10 @@ class _PaymentFormState extends State<_PaymentForm> {
     );
     _rateSub = widget.rate().listen(
       (l) => setState(() {
+        final before = _rateX100;
         _rate = l;
-        _recompute();
+        // Le flux répète le même taux quand le serveur confirme le cache.
+        if (_rateX100 != before) _recompute();
       }),
       onError: (Object _) => setState(() => _rateFailed = true),
     );
@@ -268,6 +279,9 @@ class _PaymentFormState extends State<_PaymentForm> {
     setState(() {
       _currency = currency;
       _creditTyped = false;
+      // Seul un changement de devise propose de nouveau un montant effacé : un
+      // taux reçu pendant la frappe ne remplit pas le champ.
+      if (_amount.text.trim().isEmpty) _amountTyped = false;
       _recompute();
     });
   }
@@ -476,10 +490,7 @@ class _PaymentFormState extends State<_PaymentForm> {
         child: DropdownButtonFormField<String>(
           // Recréé quand la liste change : un livre retiré ou archivé pendant
           // la saisie n'est plus choisi.
-          key: ValueKey((
-            choices.map((b) => b.id).join('/'),
-            _books!.incomplete,
-          )),
+          key: ValueKey((choices.map((b) => b.id).join('/'), _booksComplete)),
           initialValue: _bookId,
           isExpanded: true,
           decoration: const InputDecoration(
@@ -525,9 +536,8 @@ class _PaymentFormState extends State<_PaymentForm> {
         _currency,
         'Montant reçu (${_currency.code})',
         validator: _validateAmount,
-        onChanged: (text) => setState(() {
-          // Effacé, il pourra de nouveau être proposé.
-          _amountTyped = text.trim().isNotEmpty;
+        onChanged: (_) => setState(() {
+          _amountTyped = true;
           if (!_creditTyped && _converted) {
             _credit.text = _proposal(_computedCredit ?? 0);
           }

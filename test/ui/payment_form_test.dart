@@ -295,8 +295,56 @@ void main() {
     await tester.pumpAndSettle();
     expect(choice<String>(tester, 'pay-book'), isNull);
     await pick(tester, 'pay-book', 'Studio');
-    // Le livre choisi est archivé pendant la saisie.
+    // Le livre choisi est archivé pendant la saisie : l'argent n'irait pas de
+    // lui-même dans l'autre livre, il faut choisir de nouveau.
     c.add(Loaded([_b1, _book('b2', 'Studio', archived: true)]));
+    await tester.pumpAndSettle();
+    expect(choice<String>(tester, 'pay-book'), isNull);
+    await tapKey(tester, 'pay-save');
+    expect(find.text('Choisissez le livre.'), findsOneWidget);
+    expect(await stored(), isEmpty);
+    await pick(tester, 'pay-book', 'Caisse principale');
+    await tapKey(tester, 'pay-save');
+    expect((await stored()).single.bookId, 'b1');
+  });
+
+  testWidgets('livre choisi disparu de la liste : rien ne le remplace', (
+    tester,
+  ) async {
+    final c = StreamController<Loaded<List<Book>>>();
+    addTearDown(c.close);
+    books.answer = () => c.stream;
+    await openForm(tester, settle: false);
+    c.add(Loaded([_b1, _b2]));
+    await tester.pumpAndSettle();
+    await pick(tester, 'pay-book', 'Studio');
+    // Accès retiré : le dépôt l'ôte sans dire que la liste est incomplète.
+    c.add(Loaded([_b1]));
+    await tester.pumpAndSettle();
+    expect(choice<String>(tester, 'pay-book'), isNull);
+    await tapKey(tester, 'pay-save');
+    expect(await stored(), isEmpty);
+  });
+
+  testWidgets('aucun choix fait et un seul livre reste : il est préchoisi', (
+    tester,
+  ) async {
+    final c = StreamController<Loaded<List<Book>>>();
+    addTearDown(c.close);
+    books.answer = () => c.stream;
+    await openForm(tester, settle: false);
+    c.add(Loaded([_b1, _b2]));
+    await tester.pumpAndSettle();
+    expect(choice<String>(tester, 'pay-book'), isNull);
+    c.add(Loaded([_b1]));
+    await tester.pumpAndSettle();
+    expect(choice<String>(tester, 'pay-book'), 'b1');
+    // Un livre illisible est peut-être l'autre livre ouvert.
+    c.add(Loaded([_b1], skipped: 1));
+    await tester.pumpAndSettle();
+    expect(choice<String>(tester, 'pay-book'), isNull);
+    // Hors ligne, le seul livre de cet appareil reste proposé.
+    c.add(Loaded([_b1], fromCache: true));
     await tester.pumpAndSettle();
     expect(choice<String>(tester, 'pay-book'), 'b1');
   });
@@ -413,6 +461,76 @@ void main() {
     expect((await stored()).single.rateX100, 200000);
   });
 
+  testWidgets('un montant effacé ne revient pas avec le taux', (tester) async {
+    final c = StreamController<Loaded<ExchangeRate?>>();
+    addTearDown(c.close);
+    rates.answer = () => c.stream;
+    await openForm(tester, settle: false);
+    c.add(Loaded(_rate(), fromCache: true));
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'pay-currency-cdf');
+    await enter(tester, 'pay-amount', '');
+    // Le serveur confirme le même taux, puis en envoie un autre.
+    for (final rate in [_rate(), _rate(280000)]) {
+      c.add(Loaded(rate));
+      await tester.pumpAndSettle();
+      expect(value(tester, 'pay-amount'), '');
+      expect(value(tester, 'pay-credit'), '');
+    }
+    // Changer de devise le propose de nouveau, et il suit alors le taux.
+    await tapKey(tester, 'pay-currency-usd');
+    expect(value(tester, 'pay-amount'), '100');
+    await tapKey(tester, 'pay-currency-cdf');
+    expect(value(tester, 'pay-amount'), '280000');
+    c.add(Loaded(_rate()));
+    await tester.pumpAndSettle();
+    expect(value(tester, 'pay-amount'), '284550');
+  });
+
+  testWidgets('le même taux reçu de nouveau ne réécrit aucun champ', (
+    tester,
+  ) async {
+    final c = StreamController<Loaded<ExchangeRate?>>();
+    addTearDown(c.close);
+    rates.answer = () => c.stream;
+    await openForm(tester, settle: false);
+    c.add(Loaded(_rate(), fromCache: true));
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'pay-currency-cdf');
+    var writes = 0;
+    for (final key in ['pay-amount', 'pay-credit']) {
+      final field = tester.widget<EditableText>(input(key)).controller;
+      // Réécrire le texte déplacerait le curseur.
+      field.selection = const TextSelection.collapsed(offset: 1);
+      field.addListener(() => writes++);
+    }
+    c.add(Loaded(_rate()));
+    await tester.pumpAndSettle();
+    expect(writes, 0);
+  });
+
+  testWidgets('facture en francs payée en dollars', (tester) async {
+    await openForm(
+      tester,
+      invoice: _invoice(totalCents: 28455000, currency: Currency.cdf),
+      paid: const [],
+    );
+    await tapKey(tester, 'pay-currency-usd');
+    expect(value(tester, 'pay-amount'), '100');
+    expect(value(tester, 'pay-credit'), '284550');
+    await enter(tester, 'pay-amount', '50');
+    expect(value(tester, 'pay-credit'), '142275');
+    expect(text(tester, 'pay-rate'), 'Taux effectif : 1 \$ = 2 845,50 FC');
+    await enter(tester, 'pay-credit', '140000');
+    expect(text(tester, 'pay-rate'), 'Taux effectif : 1 \$ = 2 800 FC');
+    expect(k('pay-warning'), findsNothing); // Moins de 5 %.
+    await tapKey(tester, 'pay-save');
+    final p = (await stored()).single;
+    expect((p.currency, p.amountCents), (Currency.usd, 5000));
+    expect((p.creditCurrency, p.creditCents), (Currency.cdf, 14000000));
+    expect(p.rateX100, 284550);
+  });
+
   testWidgets('montant trop petit pour la devise de la facture', (
     tester,
   ) async {
@@ -512,7 +630,7 @@ void main() {
     rates.answer = () => Stream.value(const Loaded(null));
     await expectBlocked(
       _dir,
-      "Fixez d'abord le taux du jour : sans lui, aucun change ne "
+      "Fixez d'abord le taux du jour : sans lui, aucun paiement ne "
       "s'enregistre.",
     );
     await expectBlocked(
