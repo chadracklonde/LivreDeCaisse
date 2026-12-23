@@ -825,6 +825,59 @@ void main() {
       expect(find.descendant(of: k('op-p'), matching: linked), findsOneWidget);
     });
 
+    group('paiement annulé dans le mois', () {
+      final linked = find.text(
+        'Lié à une facture : annulez le paiement depuis la facture.',
+      );
+
+      testWidgets('entrée et contre-écriture : la phrase n\'est nulle part, '
+          'même si la recherche cache la contre-écriture', (tester) async {
+        await seed([
+          _op('p', title: 'Encaissement', paymentId: 'p1'),
+          _op('r', title: 'Retour', paymentId: 'p1', kind: OpKind.sortie),
+        ]);
+        await pumpPage(tester);
+        expect(k('op-p'), findsOneWidget);
+        expect(k('op-r'), findsOneWidget);
+        expect(linked, findsNothing);
+        await tester.enterText(k('op-search'), 'encaissement');
+        await tester.pumpAndSettle();
+        expect(k('op-p'), findsOneWidget);
+        expect(k('op-r'), findsNothing);
+        expect(linked, findsNothing);
+      });
+
+      testWidgets('deux paiements dont un annulé : une seule fois', (
+        tester,
+      ) async {
+        await seed([
+          _op('p', paymentId: 'p1'),
+          _op('r', paymentId: 'p1', kind: OpKind.sortie),
+          _op('q', paymentId: 'p2'),
+        ]);
+        await pumpPage(tester);
+        expect(linked, findsOneWidget);
+        expect(
+          find.descendant(of: k('op-q'), matching: linked),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('contre-écriture un autre mois : la phrase reste', (
+        tester,
+      ) async {
+        await seed([
+          _op('p', paymentId: 'p1', date: DateTime.utc(2026, 11, 10)),
+          _op('r', paymentId: 'p1', kind: OpKind.sortie),
+        ]);
+        await pumpPage(tester);
+        await tapKey(tester, 'month-prev');
+        expect(k('op-p'), findsOneWidget);
+        expect(k('op-r'), findsNothing);
+        expect(linked, findsOneWidget);
+      });
+    });
+
     Future<void> askDelete(WidgetTester tester) async {
       await tapKey(tester, 'menu-a');
       await tester.tap(find.text('Supprimer'));

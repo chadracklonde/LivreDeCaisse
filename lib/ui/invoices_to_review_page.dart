@@ -126,6 +126,7 @@ class _InvoicesToReviewPageState extends State<InvoicesToReviewPage> {
             return InvoiceReviewTile(
               r,
               key: Key('review-${r.invoice.id}'),
+              confirmed: snapshot.paymentsConfirmedFor(r.invoice.id),
               onOpen: _open,
               gapSeen: !gapToSee.contains(r.invoice.id),
             );

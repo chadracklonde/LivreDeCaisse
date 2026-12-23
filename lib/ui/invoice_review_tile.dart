@@ -3,18 +3,24 @@ import 'package:material_ui/material_ui.dart';
 import '../domain/document.dart';
 import '../domain/invoice_review.dart';
 import '../domain/money.dart';
+import 'settlement_badge.dart';
 
 /// Une facture à examiner : son numéro, son total, son client, et un motif par
 /// ligne. La même à l'accueil et dans « Factures à examiner ».
 class InvoiceReviewTile extends StatelessWidget {
   const InvoiceReviewTile(
     this.review, {
+    required this.confirmed,
     required this.onOpen,
     this.gapSeen = false,
     super.key,
   });
 
   final InvoiceReview review;
+
+  /// Le serveur a confirmé les paiements de la facture. Sinon, la ligne dit le
+  /// règlement connu, sans le donner pour certain.
+  final bool confirmed;
   final void Function(Document) onOpen;
 
   /// Tous les écarts de taux de la facture ont déjà été vus.
@@ -31,6 +37,13 @@ class InvoiceReviewTile extends StatelessWidget {
       'Paiement à écart de taux — ${gapSeen ? 'déjà vu' : 'à examiner'}',
     ReviewReason.cancelledPaid => 'Facture annulée avec un paiement',
   };
+
+  /// Une facture annulée ne se règle plus ; sans rien d'imputé, il n'y a pas de
+  /// règlement à dire.
+  bool get _unsure =>
+      !confirmed &&
+      review.invoice.status != DocStatus.cancelled &&
+      review.settlement.creditedCents > 0;
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +64,8 @@ class InvoiceReviewTile extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (d.clientName.isNotEmpty) Text(d.clientName),
+            if (_unsure)
+              Text(settlementLabel(review.settlement, confirmed: false)),
             for (final r in review.reasons) Text(_reason(r)),
           ],
         ),

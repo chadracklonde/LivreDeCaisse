@@ -43,8 +43,8 @@ const _msgPreviewIncomplete =
 const _msgNoSeals =
     'Vos droits ne permettent pas de lire le logo, le cachet ni les '
     'signatures : le PDF sera produit sans eux.';
-const _msgPaymentsNotLoaded =
-    'Les paiements de cette facture ne sont pas encore chargés. Réessayez '
+const _msgPaymentsUnconfirmed =
+    'Les paiements de cette facture ne sont pas encore confirmés. Réessayez '
     'quand la connexion est revenue.';
 const _msgActivePayments = "Annulez d'abord les paiements de cette facture.";
 const _msgCancelledWithPayment =
@@ -400,7 +400,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     final known = await _paymentsKnown();
     if (!mounted || !_routeFree || _frozen()) return;
     if (!known) {
-      _fail(ScaffoldMessenger.maybeOf(context), _msgPaymentsNotLoaded);
+      _fail(ScaffoldMessenger.maybeOf(context), _msgPaymentsUnconfirmed);
       return;
     }
     final d = _doc;
@@ -810,6 +810,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
             SettlementBadge(
               settlement,
               docId: d.id,
+              confirmed: inputs.paymentsConfirmed,
               // Même règle que `InvoicesSnapshot.isLate` : de l'argent est entré
               // dans l'autre devise, « en retard » serait peut-être faux.
               overdue:

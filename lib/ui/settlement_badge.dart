@@ -4,6 +4,14 @@ import '../domain/money.dart';
 import '../domain/settlement.dart';
 import 'documents_page.dart' show DocBadge;
 
+/// Règlement [s] en toutes lettres. Tant que le serveur n'a pas [confirmed] les
+/// paiements, « Payée » et « Partiellement payée » le disent ; « En attente » ne
+/// s'appuie sur aucun paiement, il n'y a rien à confirmer.
+String settlementLabel(Settlement s, {required bool confirmed}) =>
+    confirmed || s.status == SettlementStatus.unpaid
+    ? s.status.labelFr
+    : '${s.status.labelFr} (non confirmé)';
+
 /// Pastille du règlement d'une facture, à la place de `StatusBadge` ; une
 /// facture annulée garde la sienne. [overdue] (`isOverdue`) ajoute « En
 /// retard ».
@@ -12,12 +20,16 @@ class SettlementBadge extends StatelessWidget {
     this.settlement, {
     required this.docId,
     this.overdue = false,
+    this.confirmed = true,
     super.key,
   });
 
   final Settlement settlement;
   final String docId;
   final bool overdue;
+
+  /// Le serveur a confirmé les paiements de la facture.
+  final bool confirmed;
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +49,11 @@ class SettlementBadge extends StatelessWidget {
       spacing: 8,
       runSpacing: 4,
       children: [
-        DocBadge(settlement.status.labelFr, background: bg, foreground: fg),
+        DocBadge(
+          settlementLabel(settlement, confirmed: confirmed),
+          background: bg,
+          foreground: fg,
+        ),
         if (overdue)
           DocBadge(
             'En retard',

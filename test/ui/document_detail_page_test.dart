@@ -1470,7 +1470,7 @@ void main() {
               contains(
                 'Payé le 20/12/2026 (Espèces, 100 000 FC) -35,14 USD '
                 'Reste à payer 64,86 USD '
-                'Paiement (autre devise) non déduit : à vérifier 142 275 CDF',
+                'Paiement (autre devise) non déduit du reste 142 275 CDF',
               ),
             );
             expect('Payé le'.allMatches(t), hasLength(1));
@@ -1541,7 +1541,7 @@ void main() {
     });
 
     const notLoaded =
-        'les paiements de cette facture ne sont pas encore chargés. Réessayez '
+        'les paiements de cette facture ne sont pas encore confirmés. Réessayez '
         'quand la connexion est revenue.';
 
     /// Flux muets, à fermer par le test.
@@ -1664,6 +1664,7 @@ void main() {
         answer(pending: true);
         final d = await put(doc());
         await pump(tester, d, payments: CashServices.fromFirestore(f).payments);
+        expect(badge('Partiellement payée (non confirmé)'), findsOneWidget);
         expect(key('payments-unconfirmed'), findsOneWidget);
         expect(
           tester.widget<Text>(key('payments-remaining')).data,
@@ -1675,6 +1676,7 @@ void main() {
         );
         answer(pending: false);
         await tester.pumpAndSettle();
+        expect(badge('Partiellement payée'), findsOneWidget);
         expect(key('payments-unconfirmed'), findsNothing);
         expect(key('detail-preview-note'), findsNothing);
         expect(
@@ -1689,7 +1691,7 @@ void main() {
       payments.answer = () => Stream.value(Loaded([pay()], fromCache: true));
       final d = await put(doc(dueMs: day(2026, 12, 1)));
       await pump(tester, d, payments: payments);
-      expect(badge('Partiellement payée'), findsOneWidget);
+      expect(badge('Partiellement payée (non confirmé)'), findsOneWidget);
       expect(badge('En retard'), findsNothing);
       await tapEdit(tester);
       await tester.pump(const Duration(seconds: 3));
@@ -1701,6 +1703,43 @@ void main() {
         isNull,
       );
     });
+
+    testWidgets(
+      '400 px, texte à 160 % : les pastilles non confirmées tiennent, '
+      'avec le trop-perçu et « À vérifier »',
+      (tester) async {
+        final other = pay(id: 'x', creditCurrency: Currency.cdf);
+        var paid = <Payment>[];
+        payments.answer = () => Stream.value(Loaded(paid, fromCache: true));
+        final d = await put(doc(dueMs: day(2026, 12, 1)));
+        for (final (cents, label) in [
+          (4000, 'Partiellement payée (non confirmé)'),
+          (99999999999, 'Payée (non confirmé)'),
+        ]) {
+          paid = [pay(amountCents: cents), other];
+          await tester.pumpWidget(const SizedBox.shrink());
+          await pump(
+            tester,
+            d,
+            payments: payments,
+            size: const Size(400, 2400),
+            scale: 1.6,
+          );
+          expect(tester.takeException(), isNull);
+          expect(badge(label), findsOneWidget);
+          expect(key('mismatched-badge-d1'), findsOneWidget);
+          expect(
+            key('overpaid-badge-d1'),
+            cents > 10000 ? findsOneWidget : findsNothing,
+          );
+          for (final k in ['settlement-badge-d1', 'mismatched-badge-d1']) {
+            expect(tester.getRect(key(k)).right, lessThanOrEqualTo(400));
+          }
+          final edit = tester.getSize(key('detail-edit'));
+          expect(edit.height, greaterThanOrEqualTo(48));
+        }
+      },
+    );
 
     String plain(String? s) =>
         (s ?? '').replaceAll(RegExp('[\u00a0\u202f]'), ' ');

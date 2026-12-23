@@ -611,6 +611,44 @@ void main() {
       expect(actions, ['facture a']);
     });
 
+    testWidgets('paiements non confirmés : la ligne dit le règlement, sauf '
+        'facture annulée ou sans rien d\'imputé ; confirmés, rien de plus', (
+      tester,
+    ) async {
+      await pump(tester, scale: 1.6);
+      final list = [
+        doc(id: 'a'),
+        doc(id: 'b'),
+        doc(id: 'm'),
+        doc(id: 'x', status: DocStatus.cancelled),
+      ];
+      final other = pay(id: '3', docId: 'b', creditCurrency: Currency.cdf);
+      final paid = [
+        pay(id: '1', docId: 'a', amountCents: 12000),
+        pay(id: '2', docId: 'b'),
+        other,
+        pay(id: '4', docId: 'm', creditCurrency: Currency.cdf),
+        pay(id: '5', docId: 'x', amountCents: 10000),
+      ];
+      const full = '| Payée (non confirmé) |';
+      const part = '| Partiellement payée (non confirmé) |';
+      await emit(tester, list, paid: paid, paidFromCache: true);
+      expect(alert(tester, 'alert-review-a'), contains(full));
+      expect(alert(tester, 'alert-review-b'), contains(part));
+      for (final id in ['m', 'x']) {
+        expect(
+          alert(tester, 'alert-review-$id'),
+          isNot(contains('non confirmé')),
+          reason: id,
+        );
+      }
+      expect(tester.takeException(), isNull);
+      await emit(tester, list, paid: paid);
+      expect(find.byType(InvoiceReviewTile), findsNWidgets(4));
+      expect(find.textContaining('non confirmé'), findsNothing);
+      expect(find.textContaining('Partiellement'), findsNothing);
+    });
+
     testWidgets('écarts de taux vus : la ligne part quand tous le sont, un '
         'lien les rouvre, et elle revient', (tester) async {
       final prefs = FlakyPrefs();

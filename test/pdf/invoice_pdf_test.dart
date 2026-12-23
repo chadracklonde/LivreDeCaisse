@@ -703,11 +703,7 @@ void main() {
       expect(sums(invoice, [on20(8000), other]), [
         ('Payé le 20/12/2026 (Espèces)', '-80 USD', false),
         ('Reste à payer', '100 USD', true),
-        (
-          'Paiement (autre devise) non déduit : à vérifier',
-          '284 550 CDF',
-          false,
-        ),
+        ('Paiement (autre devise) non déduit du reste', '284 550 CDF', false),
       ]);
       expect(
         sums(invoice, [
@@ -717,7 +713,7 @@ void main() {
         [
           ('Reste à payer', '180 USD', true),
           (
-            '2 paiements (autre devise) non déduits : à vérifier',
+            '2 paiements (autre devise) non déduits du reste',
             '287 395,50 CDF',
             false,
           ),
@@ -751,13 +747,14 @@ void main() {
         fits(label(m, maxAmountCents - 1), tableCols[3]);
       }
       for (final n in [1, 2, 10, 40]) {
-        fits(
-          paymentSums(doc(), [
-            for (var i = 0; i < n; i++)
-              pay(id: 'p$i', creditCurrency: Currency.cdf),
-          ]).last.label,
-          tableCols[2],
-        );
+        final last = paymentSums(doc(), [
+          for (var i = 0; i < n; i++)
+            pay(id: 'p$i', creditCurrency: Currency.cdf),
+        ]).last.label;
+        // « À vérifier » est une question interne : le client ne la lit pas.
+        expect(last, endsWith('du reste'));
+        expect(last, isNot(contains('vérifier')));
+        fits(last, tableCols[2]);
       }
     });
 

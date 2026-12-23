@@ -77,13 +77,20 @@ enum _StatusFilter {
 
 /// Ce que la liste dit du règlement d'une facture.
 class _Paid {
-  const _Paid(this.settlement, {required this.known, required this.overdue});
+  const _Paid(
+    this.settlement, {
+    required this.confirmed,
+    required this.overdue,
+  });
 
   final Settlement settlement;
 
+  /// Le serveur a confirmé les paiements de la facture.
+  final bool confirmed;
+
   /// Faux si rien n'est imputé sur la facture et que le serveur n'a pas confirmé
   /// ses paiements : « inconnu » n'est pas « impayée ».
-  final bool known;
+  bool get known => confirmed || settlement.creditedCents > 0;
 
   /// En retard à coup sûr : voir [InvoicesSnapshot.isLate].
   final bool overdue;
@@ -108,7 +115,7 @@ class _Paid {
       ].join(', ');
     }
     return [
-      s.status.labelFr,
+      settlementLabel(s, confirmed: confirmed),
       if (overdue) 'en retard',
       if (s.mismatched) 'à vérifier',
       if (s.overpaidCents > 0)
@@ -477,11 +484,10 @@ class _DocumentsPageState extends State<DocumentsPage> {
       return null;
     }
     final payments = snapshot.byDoc[d.id] ?? const <Payment>[];
-    final confirmed = snapshot.paymentsConfirmedFor(d.id);
     final s = settlementOf(d, payments);
     return _Paid(
       s,
-      known: confirmed || s.creditedCents > 0,
+      confirmed: snapshot.paymentsConfirmedFor(d.id),
       overdue: snapshot.isLate(d, s, today),
     );
   }
@@ -1022,6 +1028,7 @@ class _DocumentTile extends StatelessWidget {
                           paid.settlement,
                           docId: d.id,
                           overdue: paid.overdue,
+                          confirmed: paid.confirmed,
                         ),
                         if (paid.settlement.overpaidCents > 0)
                           OverpaidBadge(

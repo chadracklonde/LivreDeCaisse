@@ -278,31 +278,34 @@ class _DashboardPanelState extends State<DashboardPanel>
   }
 
   /// Les premières factures à examiner, une ligne chacune, puis « Voir tout ».
-  Widget _reviewRows(List<InvoiceReview> review, {required bool partial}) =>
-      Column(
-        key: const Key('alert-review'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final r in review.take(maxReviewRows))
-            InvoiceReviewTile(
-              r,
-              key: Key('alert-review-${r.invoice.id}'),
-              onOpen: widget.onOpenInvoice,
+  Widget _reviewRows(
+    List<InvoiceReview> review,
+    InvoicesSnapshot snapshot,
+  ) => Column(
+    key: const Key('alert-review'),
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final r in review.take(maxReviewRows))
+        InvoiceReviewTile(
+          r,
+          key: Key('alert-review-${r.invoice.id}'),
+          confirmed: snapshot.paymentsConfirmedFor(r.invoice.id),
+          onOpen: widget.onOpenInvoice,
+        ),
+      if (review.length > maxReviewRows)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            key: const Key('review-see-all'),
+            style: _minHeight,
+            onPressed: widget.onOpenReview,
+            child: Text(
+              'Voir tout (${snapshot.partial ? 'au moins ' : ''}${review.length})',
             ),
-          if (review.length > maxReviewRows)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                key: const Key('review-see-all'),
-                style: _minHeight,
-                onPressed: widget.onOpenReview,
-                child: Text(
-                  'Voir tout (${partial ? 'au moins ' : ''}${review.length})',
-                ),
-              ),
-            ),
-        ],
-      );
+          ),
+        ),
+    ],
+  );
 
   /// Factures dont tous les écarts de taux ont été marqués vus. Aucune tant que
   /// la mémoire de l'appareil n'a pas répondu.
@@ -354,7 +357,7 @@ class _DashboardPanelState extends State<DashboardPanel>
     // Les documents non lus sont les plus anciens, donc souvent en retard.
     final atLeast = snapshot.partial ? 'Au moins ' : '';
     return [
-      if (review.isNotEmpty) _reviewRows(review, partial: snapshot.partial),
+      if (review.isNotEmpty) _reviewRows(review, snapshot),
       if (lateCount > 0 && _can(Permission.collectPayment))
         _Alert(
           key: const Key('alert-overdue'),

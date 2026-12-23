@@ -559,6 +559,13 @@ class _BookPageState extends State<BookPage> {
           : _Message(all.isEmpty ? _msgEmpty : _msgNoMatch);
     }
 
+    // Paiements annulés dans le mois affiché, d'après leur contre-écriture ; la
+    // recherche n'y change rien. Annulé un autre mois, un paiement garde sa
+    // phrase : le savoir coûterait une lecture de plus.
+    final cancelledPayments = {
+      for (final op in all ?? const <Operation>[])
+        if (op.kind == OpKind.sortie) ?op.paymentId,
+    };
     final canChange = _may(Permission.editOrDeleteCash);
     return ListView.builder(
       padding: const EdgeInsets.all(16),
@@ -579,6 +586,7 @@ class _BookPageState extends State<BookPage> {
         final op = entry as Operation;
         return _OperationTile(
           op: op,
+          paymentCancelled: cancelledPayments.contains(op.paymentId),
           onPhoto: op.hasAttachment ? () => _showPhoto(op) : null,
           onEdit: canChange && op.canEdit ? () => _edit(op) : null,
           onMove: canChange && op.canMove ? () => _moveOrCopy(op) : null,
@@ -821,6 +829,7 @@ class _DayHeader extends StatelessWidget {
 class _OperationTile extends StatelessWidget {
   _OperationTile({
     required this.op,
+    required this.paymentCancelled,
     required this.onPhoto,
     required this.onEdit,
     required this.onMove,
@@ -828,6 +837,9 @@ class _OperationTile extends StatelessWidget {
   }) : super(key: Key('op-${op.id}'));
 
   final Operation op;
+
+  /// Le paiement lié est déjà annulé : il n'y a plus rien à annuler.
+  final bool paymentCancelled;
   final VoidCallback? onPhoto, onEdit, onMove, onDelete;
 
   @override
@@ -891,8 +903,10 @@ class _OperationTile extends StatelessWidget {
                     ),
                     if (op.note.isNotEmpty)
                       Text(op.note, style: theme.textTheme.bodySmall),
-                    // Pas sur la contre-écriture d'un paiement déjà annulé.
-                    if (op.paymentId != null && op.kind == OpKind.entree)
+                    // Ni sur la contre-écriture, ni sur un paiement déjà annulé.
+                    if (op.paymentId != null &&
+                        op.kind == OpKind.entree &&
+                        !paymentCancelled)
                       Text(_msgPaymentLinked, style: theme.textTheme.bodySmall),
                     if (deleted)
                       Text(

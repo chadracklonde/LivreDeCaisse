@@ -243,6 +243,21 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('paiements non confirmés : la ligne dit le règlement ; '
+      'confirmés, elle ne le dit plus', (tester) async {
+    await pump(tester, scale: 1.6);
+    final list = [doc(id: 'a'), doc(id: 'x', status: DocStatus.cancelled)];
+    final paid = [tooMuch('a'), pay(docId: 'x', amountCents: 10000)];
+    final label = find.text('Payée (non confirmé)');
+    await emit(tester, list, paid: paid, paidFromCache: true);
+    expect(label, findsOneWidget);
+    expect(find.descendant(of: row('a'), matching: label), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await emit(tester, list, paid: paid);
+    expect(find.byType(InvoiceReviewTile), findsNWidgets(2));
+    expect(find.textContaining('non confirmé'), findsNothing);
+  });
+
   testWidgets('mémoire de l\'appareil pas encore lue : ni écart montré, ni '
       '« aucune » certain', (tester) async {
     await pump(tester, loadGaps: false);
@@ -372,6 +387,7 @@ void main() {
       expect(tester.getSize(row('d$i')).height, greaterThanOrEqualTo(48));
       expect(tester.getRect(row('d$i')).right, lessThanOrEqualTo(400));
     }
+    expect(find.text('Payée (non confirmé)'), findsWidgets);
     await tester.scrollUntilVisible(key('review-load-more'), 300);
     expect(tester.takeException(), isNull);
   });
