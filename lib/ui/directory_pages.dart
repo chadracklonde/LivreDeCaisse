@@ -21,7 +21,7 @@ const _msgClientsNotLoaded =
 const _msgArticlesNotLoaded =
     'Articles non chargés : lecture impossible pour le moment. '
     'Réessayez plus tard.';
-const _msgNameRequired = 'Saisissez le nom du client.';
+const _msgNameRequired = 'Saisissez le nom.';
 const _msgNameTooLong = 'Le nom ne peut pas dépasser 120 caractères.';
 const _msgAddressTooLong = "L'adresse ne peut pas dépasser 300 caractères.";
 const _msgPhoneTooLong =
@@ -55,9 +55,9 @@ String directoryErrorMessage(Object error) {
   return "L'enregistrement a échoué. Réessayez.";
 }
 
-/// Répertoire des clients, des tiers et des articles (deux onglets). Réservé à ceux qui
-/// gèrent les documents : pour les autres, la page n'affiche qu'un message et
-/// ne lit rien.
+/// Répertoire des clients, des tiers et des articles (deux onglets). Réservé à
+/// ceux qui gèrent les documents : pour les autres, la page n'affiche qu'un
+/// message et ne lit rien.
 ///
 /// Les enregistrements ne bloquent pas : hors ligne, le dépôt ne répond qu'au
 /// retour du réseau. Le formulaire se ferme dès la validation (l'écriture en
@@ -103,11 +103,11 @@ class DirectoryPage extends StatelessWidget {
                 _DirectoryTab<Client>(
                   suffix: 'clients',
                   stream: () => directory.watchClients(workspaceId),
-                  addLabel: 'Ajouter un client',
-                  searchLabel: 'Rechercher un client',
+                  addLabel: 'Ajouter un tiers',
+                  searchLabel: 'Rechercher un tiers',
                   emptyText:
-                      'Aucun client enregistré. Ajoutez le premier avec '
-                      '« Ajouter un client ».',
+                      'Aucun tiers enregistré. Ajoutez le premier avec '
+                      '« Ajouter un tiers ».',
                   notLoadedText: _msgClientsNotLoaded,
                   idOf: (c) => c.id,
                   nameOf: (c) => c.name,
@@ -122,7 +122,7 @@ class DirectoryPage extends StatelessWidget {
                   onEdit: _editClient,
                   onDelete: (context, c) => _delete(
                     context,
-                    title: 'Supprimer ce client ?',
+                    title: 'Supprimer ce tiers ?',
                     body:
                         'Les documents déjà émis gardent le nom de '
                         '« ${c.name} ».',
@@ -246,6 +246,13 @@ const _minButton = ButtonStyle(
 
 String _withoutSpaces(String s) => s.replaceAll(RegExp(r'\s'), '');
 
+/// Forme nationale d'un numéro, pour que « 0812… » et « +243 812… » se
+/// trouvent l'un l'autre : sans séparateurs, ni indicatif de la RDC, ni zéro
+/// de tête.
+String _nationalPhone(String s) => s
+    .replaceAll(RegExp(r'[\s\-.()]'), '')
+    .replaceFirst(RegExp(r'^(\+243|00243|243|0)'), '');
+
 class _DirectoryTab<T> extends StatefulWidget {
   const _DirectoryTab({
     required this.suffix,
@@ -270,7 +277,7 @@ class _DirectoryTab<T> extends StatefulWidget {
   final String addLabel, searchLabel, emptyText, notLoadedText;
   final String Function(T) idOf, nameOf, searchText, subtitleOf;
 
-  /// Téléphone, cherché sans tenir compte des espaces.
+  /// Téléphone, cherché sans tenir compte des espaces ni de l'indicatif.
   final String Function(T)? phoneOf;
 
   /// Ligne courte montrée en entier au-dessus du sous-titre, si non vide.
@@ -297,11 +304,20 @@ class _DirectoryTabState<T> extends State<_DirectoryTab<T>>
     super.dispose();
   }
 
-  bool _matches(T v, String foldedQuery) =>
-      foldedQuery.isEmpty ||
-      foldText(widget.searchText(v)).contains(foldedQuery) ||
-      _withoutSpaces(widget.phoneOf?.call(v) ?? '')
-          .contains(_withoutSpaces(foldedQuery));
+  bool _matches(T v, String foldedQuery) {
+    if (foldedQuery.isEmpty ||
+        foldText(widget.searchText(v)).contains(foldedQuery)) {
+      return true;
+    }
+    final phone = widget.phoneOf?.call(v) ?? '';
+    if (_withoutSpaces(phone).contains(_withoutSpaces(foldedQuery))) {
+      return true;
+    }
+    // « 0 » ou « 243 » seuls ne laissent rien à chercher : sans ce contrôle,
+    // ils trouveraient toutes les lignes.
+    final national = _nationalPhone(foldedQuery);
+    return national.isNotEmpty && _nationalPhone(phone).contains(national);
+  }
 
   Widget _message(String text, {Key? key}) => Center(
     child: Padding(
@@ -504,7 +520,7 @@ class _ClientDialogState extends State<_ClientDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(
-        widget.existing == null ? 'Nouveau client' : 'Modifier le client',
+        widget.existing == null ? 'Nouveau tiers' : 'Modifier le tiers',
       ),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
@@ -517,7 +533,7 @@ class _ClientDialogState extends State<_ClientDialog> {
                 TextFormField(
                   key: const Key('client-name'),
                   controller: _name,
-                  decoration: const InputDecoration(labelText: 'Nom du client'),
+                  decoration: const InputDecoration(labelText: 'Nom'),
                   textInputAction: TextInputAction.next,
                   validator: _validateName,
                 ),
