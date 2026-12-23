@@ -1212,6 +1212,10 @@ void main() {
         tester.widget<Text>(key('detail-preview-note')).data,
         'Aperçu provisoire. $missing',
       );
+      expect(
+        tester.widget<Text>(key('payments-unconfirmed')).data,
+        startsWith('Un paiement de cette facture est illisible'),
+      );
       await tapAction(tester, 'detail-share');
       final dialog = key('pdf-incomplete-dialog');
       expect(dialog, findsOneWidget);

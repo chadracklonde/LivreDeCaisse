@@ -125,6 +125,7 @@ void main() {
   late ValueNotifier<Document> invoice;
   late ValueNotifier<Member> me;
   late ValueNotifier<bool> confirmed;
+  late int unreadable;
 
   setUp(() async {
     db = GatedFirestore();
@@ -144,6 +145,7 @@ void main() {
     invoice = ValueNotifier(doc(lines: [line(100, 18000)]));
     me = ValueNotifier(_dir);
     confirmed = ValueNotifier(true);
+    unreadable = 0;
     for (final b in [_book('b1', 'Caisse principale'), _book('b2', 'Studio')]) {
       await db
           .doc('$_root/books/${b.id}')
@@ -186,6 +188,7 @@ void main() {
                     invoice: invoice.value,
                     payments: snap.data?.value ?? const [],
                     confirmed: snap.hasData && confirmed.value,
+                    unreadable: unreadable,
                     me: me.value,
                     workspaceId: _ws,
                     repository: payments,
@@ -476,6 +479,26 @@ void main() {
       await settle(tester);
       expect(find.text('Encaisser un autre paiement'), findsOneWidget);
       expect(enabled(tester, 'payment-add'), isTrue);
+    });
+
+    testWidgets('paiement illisible : on le dit, sans promettre que la '
+        'connexion y changera quelque chose', (tester) async {
+      confirmed.value = false;
+      unreadable = 1;
+      await put(pay(amountCents: 20000));
+      await pump(tester);
+      expect(texts(tester, 'payments-unconfirmed'), [
+        'Un paiement de cette facture est illisible : il n\'est pas compté ici. '
+            "L'excédent ne pourra pas être accepté tant qu'il reste illisible.",
+      ]);
+      expect(enabled(tester, 'excess-accept'), isFalse);
+      unreadable = 2;
+      me.value = _cai;
+      await pump(tester);
+      expect(texts(tester, 'payments-unconfirmed'), [
+        '2 paiements de cette facture sont illisibles : ils ne sont pas comptés '
+            'ici.',
+      ]);
     });
 
     testWidgets('paiements non confirmés : possible, reste provisoire', (

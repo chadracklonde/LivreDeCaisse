@@ -875,6 +875,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
           invoice: d,
           payments: inputs.payments,
           confirmed: inputs.paymentsConfirmed,
+          unreadable: inputs.unreadablePayments,
           me: _me,
           workspaceId: widget.workspaceId,
           repository: widget.payments,

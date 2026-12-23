@@ -46,6 +46,7 @@ class PaymentsSection extends StatefulWidget {
     required this.invoice,
     required this.payments,
     required this.confirmed,
+    this.unreadable = 0,
     required this.me,
     required this.workspaceId,
     required this.repository,
@@ -64,6 +65,10 @@ class PaymentsSection extends StatefulWidget {
   /// Faux s'il peut manquer un paiement : le reste et l'excédent sont alors
   /// provisoires.
   final bool confirmed;
+
+  /// Paiements reçus mais illisibles, donc absents de [payments] : attendre la
+  /// connexion n'y change rien.
+  final int unreadable;
   final Member me;
   final String workspaceId;
   final PaymentRepository repository;
@@ -389,7 +394,7 @@ class _PaymentsSectionState extends State<PaymentsSection>
             ),
           if (!widget.confirmed)
             Text(
-              review ? '$_msgUnconfirmed $_msgAcceptLater' : _msgUnconfirmed,
+              _uncertainty(review: review),
               key: const Key('payments-unconfirmed'),
               style: theme.textTheme.bodySmall,
             ),
@@ -424,6 +429,24 @@ class _PaymentsSectionState extends State<PaymentsSection>
         const SizedBox(height: 16),
       ],
     );
+  }
+
+  /// Pourquoi le reste est provisoire, et l'excédent pas encore acceptable.
+  String _uncertainty({required bool review}) {
+    final n = widget.unreadable;
+    if (n == 0) {
+      return review ? '$_msgUnconfirmed $_msgAcceptLater' : _msgUnconfirmed;
+    }
+    return [
+      n == 1
+          ? "Un paiement de cette facture est illisible : il n'est pas compté "
+                'ici.'
+          : '$n paiements de cette facture sont illisibles : ils ne sont pas '
+                'comptés ici.',
+      if (review)
+        "L'excédent ne pourra pas être accepté tant "
+            "${n == 1 ? "qu'il reste illisible" : "qu'ils restent illisibles"}.",
+    ].join(' ');
   }
 
   /// Jour local d'une heure enregistrée (et non d'un jour du calendrier).

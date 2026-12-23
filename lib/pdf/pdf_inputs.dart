@@ -23,6 +23,7 @@ class PdfInputs {
     required this.brandingDenied,
     this.payments = const [],
     this.paymentsConfirmed = true,
+    this.unreadablePayments = 0,
   });
 
   final Organization org;
@@ -41,6 +42,9 @@ class PdfInputs {
   /// Faux si [payments] n'est pas confirmé par le serveur, est en erreur ou en
   /// contient un illisible : il peut en manquer. Vrai sans facture à suivre.
   final bool paymentsConfirmed;
+
+  /// Paiements reçus mais illisibles, absents de [payments].
+  final int unreadablePayments;
 
   /// Un PDF officiel ne doit pas partir d'une lecture incomplète sans que
   /// l'utilisateur le sache.
@@ -270,6 +274,7 @@ class PdfInputsSource extends ChangeNotifier {
       profileComplete: complete,
       brandingDenied: brandingDenied,
       payments: paid?.value ?? const [],
+      unreadablePayments: paid?.skipped ?? 0,
       paymentsConfirmed:
           !_followsPayments ||
           (_payments.error == null &&
