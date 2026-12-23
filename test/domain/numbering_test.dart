@@ -3,6 +3,7 @@ import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/numbering.dart';
 
 import 'doc_fixtures.dart';
+import 'receipt_fixtures.dart';
 
 void main() {
   group('nextNumber', () {
@@ -17,17 +18,31 @@ void main() {
       );
     });
 
-    test('repart à 1 au changement d\'année et garde les zéros', () {
+    test('au changement d\'année, toute série repart à 0001', () {
+      expect(yearStartWidth, 4);
+      const cases = {
+        '0150/DR/RTC-MALI/2026': '0001/DR/RTC-MALI/2027',
+        '0151/DR/RTC-MALI/2026': '0001/DR/RTC-MALI/2027',
+        '145/DR-RTCMALI/2026': '0001/DR-RTCMALI/2027',
+        'FA-00012-2026': 'FA-0001-2027',
+      };
+      cases.forEach(
+        (previous, next) => expect(nextNumber(previous, day(2027, 1, 2)), next),
+      );
       expect(
-        nextNumber('0150/DR/RTC-MALI/2026', day(2027, 1, 2)),
-        '0001/DR/RTC-MALI/2027',
+        nextNumber('0873/DR/RTC-MALI/2025', day(2026, 12, 4)),
+        '0001/DR/RTC-MALI/2026',
       );
     });
 
-    test('sans zéro devant, le compteur repart à 1 (D7)', () {
+    test('la nouvelle année continue sur quatre chiffres', () {
       expect(
-        nextNumber('145/DR-RTCMALI/2026', day(2027, 1, 2)),
-        '1/DR-RTCMALI/2027',
+        nextNumber('0001/DR/RTC-MALI/2027', day(2027, 1, 2)),
+        '0002/DR/RTC-MALI/2027',
+      );
+      expect(
+        nextNumber('0009/DR-RTCMALI/2027', day(2027, 1, 2)),
+        '0010/DR-RTCMALI/2027',
       );
     });
 
@@ -42,7 +57,7 @@ void main() {
     });
 
     test('une année différente, quelle qu\'elle soit, relance le compteur', () {
-      expect(nextNumber('145/DR/2026', day(2025, 6, 1)), '1/DR/2025');
+      expect(nextNumber('145/DR/2026', day(2025, 6, 1)), '0001/DR/2025');
     });
 
     test('pas de numéro précédent ou sans chiffre : null', () {
@@ -75,6 +90,29 @@ void main() {
       final a = doc(id: 'a', number: '1/X', status: DocStatus.cancelled);
       final b = doc(id: 'b', number: '1/X');
       expect(duplicateIds([a, b]), {'a', 'b'});
+    });
+  });
+
+  group('duplicateReceiptIds', () {
+    test('casse, espaces et annulation ne cachent pas un doublon', () {
+      final a = receipt(id: 'a', number: '0151/dr/rtc-mali/2026');
+      final b = receipt(
+        id: 'b',
+        number: ' 0151/DR/RTC-MALI/2026',
+        cancelled: true,
+      );
+      final c = receipt(id: 'c', number: '0152/DR/RTC-MALI/2026');
+      expect(duplicateReceiptIds([a, b, c]), {a.id, b.id});
+    });
+
+    test('un numéro vide n\'est jamais un doublon', () {
+      expect(
+        duplicateReceiptIds([
+          receipt(id: 'a', number: ''),
+          receipt(id: 'b', number: ' '),
+        ]),
+        isEmpty,
+      );
     });
   });
 

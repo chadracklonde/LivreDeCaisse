@@ -309,7 +309,7 @@
       "path": "workspaces/wsA/documents/documents4",
       "data": {
         "type": "invoice",
-        "number": "1/DR/2027",
+        "number": "0001/DR/2027",
         "dateMs": 1800576000000,
         "currency": "USD",
         "clientId": "client1",
@@ -367,7 +367,7 @@
         "action": "documentCreated",
         "bookId": null,
         "targetId": "documents4",
-        "detail": "Facture n° 1/DR/2027 — Étoile ONG — 73,00 $"
+        "detail": "Facture n° 0001/DR/2027 — Étoile ONG — 73,00 $"
       }
     }
   ],
@@ -394,7 +394,7 @@
         "action": "documentCancelled",
         "bookId": null,
         "targetId": "documents4",
-        "detail": "Facture n° 1/DR/2027 — Étoile ONG — 73,00 $"
+        "detail": "Facture n° 0001/DR/2027 — Étoile ONG — 73,00 $"
       }
     }
   ]

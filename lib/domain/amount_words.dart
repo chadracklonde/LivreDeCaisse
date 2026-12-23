@@ -113,6 +113,13 @@ String amountInWords(int cents, Currency currency) {
   return b.toString();
 }
 
+/// Somme en toutes lettres d'un reçu, comme une phrase : « Cent quatre-vingts
+/// dollars américains. ».
+String amountWordsLine(int cents, Currency currency) {
+  final words = amountInWords(cents, currency);
+  return '${words[0].toUpperCase()}${words.substring(1)}.';
+}
+
 /// Phrase affichée sous le tableau.
 String amountInWordsSentence(DocType type, int totalCents, Currency currency) {
   final what = switch (type) {

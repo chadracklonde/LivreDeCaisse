@@ -13,6 +13,7 @@ void main() {
         Permission.editOrganization,
         // Réservé au Directeur tant qu'il n'est pas filtré par livre.
         Permission.viewAudit,
+        Permission.cancelReceipt,
       }),
     Role.caissier: {
       Permission.viewBooks,
@@ -21,6 +22,7 @@ void main() {
       Permission.closingSubmit,
       Permission.collectPayment,
       Permission.cancelPayment,
+      Permission.issueReceipt,
       Permission.payDebts,
       Permission.useWeb,
     },
@@ -63,6 +65,24 @@ void main() {
       isFalse,
     );
     expect(roleCan(Role.chargeFinances, Permission.editOrganization), isFalse);
+  });
+
+  test('reçus : tous les rôles émettent, le Directeur seul annule', () {
+    for (final role in Role.values) {
+      expect(roleCan(role, Permission.issueReceipt), isTrue, reason: '$role');
+      expect(
+        roleCan(role, Permission.cancelReceipt),
+        role == Role.directeur,
+        reason: '$role',
+      );
+    }
+    for (final p in [Permission.issueReceipt, Permission.cancelReceipt]) {
+      expect(
+        roleCan(Role.caissierInterim, p, interimActive: false),
+        isFalse,
+        reason: '$p',
+      );
+    }
   });
 
   test('les autres rôles ignorent interimActive', () {

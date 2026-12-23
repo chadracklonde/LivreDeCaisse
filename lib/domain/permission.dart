@@ -21,6 +21,13 @@ enum Permission {
   /// Tous les rôles, dans un livre qui leur est ouvert ; le Directeur et le
   /// Chargé des finances en sont avertis.
   cancelPayment,
+
+  /// Tous les rôles, dans un livre qui leur est ouvert.
+  issueReceipt,
+
+  /// Directeur seul : annuler un reçu sans toucher au paiement. Annuler un
+  /// paiement annule aussi son reçu, avec le droit [cancelPayment].
+  cancelReceipt,
   manageBudgets,
   manageDebts,
   payDebts,
@@ -40,6 +47,7 @@ const Set<Permission> _caissier = {
   Permission.closingSubmit,
   Permission.collectPayment,
   Permission.cancelPayment,
+  Permission.issueReceipt,
   Permission.payDebts,
   Permission.useWeb,
 };
@@ -57,6 +65,7 @@ final Map<Role, Set<Permission>> _droits = {
       Permission.manageBooks,
       Permission.editOrganization,
       Permission.viewAudit,
+      Permission.cancelReceipt,
     }),
   Role.caissier: _caissier,
   Role.caissierInterim: _caissier,

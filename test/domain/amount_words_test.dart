@@ -69,6 +69,26 @@ void main() {
     });
   });
 
+  test('amountWordsLine : majuscule au début, point à la fin', () {
+    expect(
+      amountWordsLine(18000, Currency.usd),
+      'Cent quatre-vingts dollars américains.',
+    );
+    expect(
+      amountWordsLine(12050, Currency.usd),
+      'Cent vingt dollars américains et cinquante cents.',
+    );
+    expect(
+      amountWordsLine(100000000, Currency.cdf),
+      'Un million de francs congolais.',
+    );
+    expect(
+      amountWordsLine(28455050, Currency.cdf),
+      'Deux cent quatre-vingt-quatre mille cinq cent cinquante francs '
+      'congolais et cinquante centimes.',
+    );
+  });
+
   group('amountInWordsSentence', () {
     test('selon le type', () {
       expect(

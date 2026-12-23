@@ -1,4 +1,9 @@
 import 'document.dart';
+import 'receipt.dart';
+
+/// Nombre de chiffres du premier numéro de l'année, pour toutes les séries :
+/// `0001`.
+const int yearStartWidth = 4;
 
 /// Suite de chiffres d'un numéro, avec sa position.
 final _digitRun = RegExp(r'\d+');
@@ -9,9 +14,10 @@ final _digitRun = RegExp(r'\d+');
 /// La **séquence** est la première suite de chiffres du numéro précédent ;
 /// l'**année** est la dernière suite d'exactement quatre chiffres (1990 à
 /// 2099) qui n'est pas la séquence. Si une année existe et diffère de celle de
-/// [dateMs] (jour UTC), la séquence repart à 1 et l'année est remplacée ;
-/// sinon la séquence augmente de 1. Le nombre de chiffres n'est gardé que si
-/// la séquence commence par un zéro (`0150` → `0151`, `145` → `146`).
+/// [dateMs] (jour UTC), la séquence repart à 1 sur [yearStartWidth] chiffres
+/// (`145/…/2026` → `0001/…/2027`) et l'année est remplacée ; sinon la séquence
+/// augmente de 1. Le nombre de chiffres n'est alors gardé que si la séquence
+/// commence par un zéro (`0150` → `0151`, `145` → `146`).
 String? nextNumber(String? previous, int dateMs) {
   if (previous == null) return null;
   final runs = _digitRun.allMatches(previous).toList();
@@ -32,9 +38,15 @@ String? nextNumber(String? previous, int dateMs) {
   final newYear = year != null && int.parse(year.group(0)!) != dateYear;
 
   final seqText = seq.group(0)!;
-  final next = newYear ? BigInt.one : BigInt.parse(seqText) + BigInt.one;
-  var nextText = next.toString();
-  if (seqText.startsWith('0')) nextText = nextText.padLeft(seqText.length, '0');
+  final String nextText;
+  if (newYear) {
+    nextText = '1'.padLeft(yearStartWidth, '0');
+  } else {
+    final next = '${BigInt.parse(seqText) + BigInt.one}';
+    nextText = seqText.startsWith('0')
+        ? next.padLeft(seqText.length, '0')
+        : next;
+  }
 
   final out = StringBuffer(previous.substring(0, seq.start))
     ..write(nextText)
@@ -55,12 +67,22 @@ String normalizeNumber(String s) =>
 
 /// Identifiants des documents dont le couple (type, numéro normalisé) apparaît
 /// plus d'une fois, annulés compris. Un numéro vide n'est jamais un doublon.
-Set<String> duplicateIds(List<Document> all) {
+Set<String> duplicateIds(List<Document> all) => _duplicates([
+  for (final d in all) (id: d.id, series: d.type.code, number: d.number),
+]);
+
+/// Identifiants des reçus dont le numéro normalisé apparaît plus d'une fois,
+/// annulés compris. Un numéro vide n'est jamais un doublon.
+Set<String> duplicateReceiptIds(List<Receipt> all) => _duplicates([
+  for (final r in all) (id: r.id, series: 'receipt', number: r.number),
+]);
+
+Set<String> _duplicates(List<({String id, String series, String number})> all) {
   final groups = <String, List<String>>{};
-  for (final d in all) {
-    final n = normalizeNumber(d.number);
+  for (final e in all) {
+    final n = normalizeNumber(e.number);
     if (n.isEmpty) continue;
-    groups.putIfAbsent('${d.type.code}|$n', () => []).add(d.id);
+    groups.putIfAbsent('${e.series}|$n', () => []).add(e.id);
   }
   return {
     for (final ids in groups.values)

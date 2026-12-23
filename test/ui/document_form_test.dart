@@ -412,7 +412,7 @@ void main() {
       );
       expect(fieldText(tester, 'doc-number'), '146/DR/2026');
       await tapVisible(tester, 'doc-date');
-      expect(fieldText(tester, 'doc-number'), '1/DR/2027');
+      expect(fieldText(tester, 'doc-number'), '0001/DR/2027');
     });
 
     testWidgets('un numéro saisi n\'est jamais remplacé par une proposition', (
