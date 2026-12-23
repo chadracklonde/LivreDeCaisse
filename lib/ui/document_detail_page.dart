@@ -40,6 +40,9 @@ const _msgPreviewIncomplete =
 const _msgNoSeals =
     'Vos droits ne permettent pas de lire le logo, le cachet ni les '
     'signatures : le PDF sera produit sans eux.';
+const _msgPaymentsNotLoaded =
+    'Les paiements de cette facture ne sont pas encore chargés. Réessayez '
+    'quand la connexion est revenue.';
 const _msgGone = "Ce document n'existe plus.";
 const _msgRefusedHere =
     'Le serveur a refusé ce document. Votre copie complète est dans '
@@ -340,8 +343,32 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     return true;
   }
 
+  bool get _hasActivePayment =>
+      _source.snapshot.payments.any((p) => p.isActive);
+
+  /// Attend, 3 secondes au plus, de savoir si la facture a un paiement actif.
+  /// Faux si on ne le sait toujours pas : changer sa devise la ferait passer
+  /// pour impayée.
+  Future<bool> _paymentsKnown() async {
+    if (_source.snapshot.paymentsConfirmed) return true;
+    setState(() => _busy = true);
+    try {
+      // Un flux en erreur ne reprend pas seul : sans paiement connu, on relit.
+      await _source.current(retry: !_hasActivePayment);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    return _source.snapshot.paymentsConfirmed || _hasActivePayment;
+  }
+
   Future<void> _edit() async {
-    if (!_routeFree || _frozen()) return;
+    if (_busy || !_routeFree || _frozen()) return;
+    final known = await _paymentsKnown();
+    if (!mounted || !_routeFree || _frozen()) return;
+    if (!known) {
+      _fail(ScaffoldMessenger.maybeOf(context), _msgPaymentsNotLoaded);
+      return;
+    }
     final d = _doc;
     await showDocumentForm(
       context,
@@ -355,7 +382,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       pickDate: widget.pickDate,
       previewBuilder: widget.previewBuilder,
       now: widget.now,
-      currencyLocked: _source.snapshot.payments.any((p) => p.isActive),
+      currencyLocked: _hasActivePayment,
     );
   }
 
@@ -728,11 +755,20 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         children: [
           if (settlement == null)
             StatusBadge(d)
+          else if (!inputs.paymentsConfirmed && inputs.payments.isEmpty)
+            // « Inconnu » n'est pas « impayée ».
+            DocBadge(
+              'Paiements non chargés',
+              key: Key('payments-unknown-badge-${d.id}'),
+              background: theme.colorScheme.surfaceContainerHighest,
+              foreground: theme.colorScheme.onSurfaceVariant,
+            )
           else
             SettlementBadge(
               settlement,
               docId: d.id,
-              overdue: isOverdue(d, settlement, today),
+              overdue:
+                  inputs.paymentsConfirmed && isOverdue(d, settlement, today),
             ),
           if (duplicate) DuplicateBadge(d.id),
           if (expired) ExpiredBadge(d.id),

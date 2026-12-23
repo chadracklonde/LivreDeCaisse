@@ -1180,6 +1180,121 @@ void main() {
       );
     });
 
+    const notLoaded =
+        'les paiements de cette facture ne sont pas encore chargés. Réessayez '
+        'quand la connexion est revenue.';
+
+    /// Flux muets, à fermer par le test.
+    Stream<Loaded<List<Payment>>> silent() {
+      final c = StreamController<Loaded<List<Payment>>>();
+      addTearDown(c.close);
+      return c.stream;
+    }
+
+    Stream<Loaded<List<Payment>>> failing() => Stream.error(StateError('x'));
+
+    Future<void> tapEdit(WidgetTester tester) async {
+      await tester.ensureVisible(key('detail-edit'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('detail-edit'));
+      await tester.pump();
+    }
+
+    for (final (name, answer) in [('muets', silent), ('en erreur', failing)]) {
+      testWidgets('paiements $name : ni « En attente », ni « En retard »', (
+        tester,
+      ) async {
+        payments.answer = answer;
+        final d = await put(doc(dueMs: day(2026, 12, 1)));
+        await pump(tester, d, payments: payments);
+        expect(find.text('Paiements non chargés'), findsOneWidget);
+        expect(key('settlement-badge-d1'), findsNothing);
+        expect(find.text('En attente'), findsNothing);
+        expect(find.text('En retard'), findsNothing);
+      });
+
+      testWidgets('paiements $name : « Modifier » refuse, puis reprend', (
+        tester,
+      ) async {
+        payments.answer = answer;
+        final d = await put(doc());
+        await putPayment(pay());
+        await pump(tester, d, payments: payments);
+        await tapEdit(tester);
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+        expect(find.byType(DocumentFormPage), findsNothing);
+        expect(find.textContaining(notLoaded), findsOneWidget);
+
+        // Le réseau revient : un nouvel essai relit, et la devise est bloquée.
+        payments.answer = null;
+        await tapEdit(tester);
+        await settleStreams(tester);
+        expect(
+          tester
+              .widget<SegmentedButton<Currency>>(key('doc-currency'))
+              .onSelectionChanged,
+          isNull,
+        );
+      });
+    }
+
+    testWidgets('paiements arrivés pendant l\'attente : devise bloquée', (
+      tester,
+    ) async {
+      late StreamController<Loaded<List<Payment>>> last;
+      payments.answer = () {
+        last = StreamController<Loaded<List<Payment>>>();
+        addTearDown(last.close);
+        return last.stream;
+      };
+      final d = await put(doc());
+      await pump(tester, d, payments: payments);
+      await tapEdit(tester);
+      expect(find.byType(DocumentFormPage), findsNothing);
+      last.add(Loaded([pay()]));
+      await settleStreams(tester);
+      expect(
+        tester
+            .widget<SegmentedButton<Currency>>(key('doc-currency'))
+            .onSelectionChanged,
+        isNull,
+      );
+    });
+
+    testWidgets('facture annulée pendant l\'attente : pas de formulaire', (
+      tester,
+    ) async {
+      payments.answer = silent;
+      final d = await put(doc());
+      await pump(tester, d, payments: payments);
+      await tapEdit(tester);
+      await put(d.copyWith(status: DocStatus.cancelled));
+      await settleStreams(tester);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.byType(DocumentFormPage), findsNothing);
+      expect(find.textContaining(': ce document est annulé :'), findsOneWidget);
+    });
+
+    testWidgets('paiement du cache : état montré sans « En retard », devise '
+        'bloquée', (tester) async {
+      payments.answer = () => Stream.value(Loaded([pay()], fromCache: true));
+      final d = await put(doc(dueMs: day(2026, 12, 1)));
+      await pump(tester, d, payments: payments);
+      expect(badge('Partiellement payée'), findsOneWidget);
+      expect(badge('En retard'), findsNothing);
+      await tapEdit(tester);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SegmentedButton<Currency>>(key('doc-currency'))
+            .onSelectionChanged,
+        isNull,
+      );
+    });
+
     testWidgets('profil et paiements incertains : le dialogue dit les deux', (
       tester,
     ) async {
