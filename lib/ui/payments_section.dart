@@ -26,6 +26,8 @@ const _msgUnconfirmed =
     'il peut en manquer.';
 const _msgAcceptLater =
     "Pour accepter l'excédent, attendez la connexion, ou rouvrez la facture.";
+const _msgBooksFailed =
+    "Les livres n'ont pas pu être chargés : rouvrez la facture.";
 const _msgSending =
     "Annulation en cours d'envoi. Hors ligne, elle partira au retour du "
     'réseau.';
@@ -78,6 +80,7 @@ class _PaymentsSectionState extends State<PaymentsSection>
     with AutomaticKeepAliveClientMixin {
   StreamSubscription<Loaded<List<Book>>>? _booksSub;
   Map<String, Book> _books = const {};
+  bool _booksFailed = false;
 
   /// Paiements dont l'annulation est partie d'ici et attend le serveur.
   final _cancelling = <String>{};
@@ -125,11 +128,15 @@ class _PaymentsSectionState extends State<PaymentsSection>
   void _watchBooks() {
     unawaited(_booksSub?.cancel());
     _books = const {};
+    _booksFailed = false;
     _booksSub = widget.books
         .watchBooksLoaded(widget.workspaceId, widget.me)
         .listen(
-          (l) => setState(() => _books = {for (final b in l.value) b.id: b}),
-          onError: (Object _) {},
+          (l) => setState(() {
+            _books = {for (final b in l.value) b.id: b};
+            _booksFailed = false;
+          }),
+          onError: (Object _) => setState(() => _booksFailed = true),
         );
   }
 
@@ -346,6 +353,20 @@ class _PaymentsSectionState extends State<PaymentsSection>
         ),
         const SizedBox(height: 8),
         for (final p in payments) _row(theme, p),
+        if (_booksFailed &&
+            payments.any(
+              (p) => _isOpen(p.bookId) && !_books.containsKey(p.bookId),
+            ))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              _msgBooksFailed,
+              key: const Key('payments-books-error'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          ),
         if (settlement != null) ...[
           // Sans paiement actif connu, le reste serait « tout », sans preuve.
           if (payments.any((p) => p.isActive) ||

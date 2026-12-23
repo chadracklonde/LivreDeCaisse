@@ -82,9 +82,13 @@ class _Books extends BookRepository {
   /// Vrai : réponses du cache, comme hors ligne.
   bool offline = false;
 
+  /// Vrai : la lecture échoue.
+  bool failing = false;
+
   @override
   Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) {
     asked++;
+    if (failing) return Stream.error(StateError('refusé'));
     return super
         .watchBooksLoaded(ws, me)
         .map((l) => offline ? Loaded(l.value, fromCache: true) : l);
@@ -387,6 +391,27 @@ void main() {
       await put(pay(id: 'p2'));
       await settle(tester);
       expect(books.asked, 1);
+    });
+
+    testWidgets('livres illisibles : on dit quoi faire, puis plus rien quand '
+        'ils arrivent', (tester) async {
+      const message =
+          "Les livres n'ont pas pu être chargés : rouvrez la facture.";
+      books.failing = true;
+      await put(pay());
+      await pump(tester);
+      expect(find.text(message), findsOneWidget);
+      expect(enabled(tester, 'payment-cancel-p1'), isFalse);
+      books.failing = false;
+      await pump(tester);
+      expect(find.text(message), findsNothing);
+      expect(enabled(tester, 'payment-cancel-p1'), isTrue);
+      // Le livre d'un autre n'est jamais lu : rien à charger ici.
+      books.failing = true;
+      me.value = _cai;
+      await put(pay(bookId: 'b9'));
+      await pump(tester);
+      expect(find.text(message), findsNothing);
     });
 
     testWidgets('aucun paiement : on le dit, seulement si c\'est confirmé', (
