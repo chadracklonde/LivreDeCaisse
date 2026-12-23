@@ -45,8 +45,8 @@ Stream<Loaded<Branding>> watchBrandingLoadedForPdf(
 
 /// Fabrique le PDF du document : une facture ou une facture pro forma par
 /// [buildInvoicePdf], un devis par [buildQuotePdf]. [embedSeals] vaut
-/// [embedSealsByDefault] si on ne le donne pas. [payments] ne sert qu'à une
-/// facture.
+/// [embedSealsByDefault] si on ne le donne pas. [payments] et
+/// [paymentsOmitted] ne servent qu'à une facture.
 Future<Uint8List> buildDocumentPdf({
   required Document doc,
   required Organization org,
@@ -55,6 +55,7 @@ Future<Uint8List> buildDocumentPdf({
   bool draft = false,
   bool? embedSeals,
   List<Payment> payments = const [],
+  bool paymentsOmitted = false,
 }) {
   final seals = embedSeals ?? embedSealsByDefault;
   return switch (doc.type) {
@@ -69,6 +70,7 @@ Future<Uint8List> buildDocumentPdf({
     DocType.invoice || DocType.proforma => buildInvoicePdf(
       doc: doc,
       payments: payments,
+      paymentsOmitted: paymentsOmitted,
       org: org,
       branding: branding,
       settings: settings,

@@ -271,7 +271,8 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   // ----------------------------------------------------------------- PDF
 
   /// Paiements à écrire sur le PDF : aucun s'il peut en manquer. Un reste à
-  /// payer imprimé engage la radio devant le client ; le total seul reste vrai.
+  /// payer imprimé engage la radio devant le client. Le PDF dit alors que les
+  /// paiements n'y sont pas joints.
   static List<Payment> _printable(PdfInputs inputs) =>
       inputs.paymentsConfirmed ? inputs.payments : const [];
 
@@ -285,6 +286,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       branding: inputs.branding,
       settings: inputs.settings,
       payments: _printable(inputs),
+      paymentsOmitted: !inputs.paymentsConfirmed,
     );
   }
 
@@ -304,6 +306,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         branding: inputs.branding,
         settings: inputs.settings,
         payments: _printable(inputs),
+        paymentsOmitted: !inputs.paymentsConfirmed,
       );
       await act(bytes, pdfFileName(d));
     } on OperationException catch (e) {

@@ -125,7 +125,8 @@ String _paidLabel(Payment p) {
 /// [embedSeals] à faux (version web) : le cachet et les signatures ne sont ni
 /// lus ni dessinés ; les noms et fonctions restent. [payments] : paiements de la
 /// facture, annulés compris, du plus ancien au plus récent (voir
-/// [paymentSums]).
+/// [paymentSums]). [paymentsOmitted] : ils ne sont pas confirmés ; aucun n'est
+/// écrit, et une facture le dit.
 Future<Uint8List> buildInvoicePdf({
   required Document doc,
   required Organization org,
@@ -134,6 +135,7 @@ Future<Uint8List> buildInvoicePdf({
   bool draft = false,
   bool embedSeals = true,
   List<Payment> payments = const [],
+  bool paymentsOmitted = false,
 }) async {
   if (doc.type == DocType.quote) {
     throw ArgumentError.value(doc.type, 'doc.type', 'Facture ou pro forma');
@@ -144,6 +146,14 @@ Future<Uint8List> buildInvoicePdf({
     seals: embedSeals && !isDraftPdf(doc, draft: draft),
   );
 
+  final known = paymentsOmitted ? const <Payment>[] : payments;
+  // Le total seul se lirait « rien n'est payé » ; un brouillon ne sait pas ce
+  // qui l'est. Une facture annulée ne se règle plus.
+  final notJoined =
+      doc.type == DocType.invoice &&
+      doc.status != DocStatus.cancelled &&
+      (paymentsOmitted || known.isEmpty && isDraftPdf(doc, draft: draft));
+
   String money(int cents) => pdfMoney(cents, doc.currency);
   final sums = <TableSum>[
     if (doc.discountCents > 0) ...[
@@ -151,7 +161,7 @@ Future<Uint8List> buildInvoicePdf({
       (label: 'Remise', value: money(-doc.discountCents), bold: false),
     ],
     (label: 'Total', value: money(doc.totalCents), bold: true),
-    ...paymentSums(doc, payments),
+    ...paymentSums(doc, known),
   ];
   final notes = [
     if (doc.dueMs case final due? when doc.type == DocType.invoice)
@@ -162,11 +172,7 @@ Future<Uint8List> buildInvoicePdf({
         fonts,
       ),
     if (doc.footnote.trim().isNotEmpty) PdfNote(doc.footnote, fonts),
-    // Le total seul se lirait « rien n'est payé » ; un brouillon ne le sait pas.
-    if (doc.type == DocType.invoice &&
-        payments.isEmpty &&
-        isDraftPdf(doc, draft: draft))
-      PdfNote('Paiements non joints à cette copie.', fonts),
+    if (notJoined) PdfNote('Paiements non joints à cette copie.', fonts),
   ];
 
   return renderTablePdf(

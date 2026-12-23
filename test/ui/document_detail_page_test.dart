@@ -1327,6 +1327,7 @@ void main() {
               ),
             );
             expect('Payé le'.allMatches(t), hasLength(1));
+            expect(t, isNot(contains('Paiements non joints')));
           }
         },
       );
@@ -1385,6 +1386,8 @@ void main() {
             expect(t, contains('Total 100 USD'));
             expect(t, isNot(contains('Payé')));
             expect(t, isNot(contains('Reste à payer')));
+            // Le client ne lit pas « rien n'est payé ».
+            expect('Paiements non joints'.allMatches(t), hasLength(1));
           }
         });
       }

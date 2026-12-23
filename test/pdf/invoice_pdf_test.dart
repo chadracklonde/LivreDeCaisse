@@ -62,6 +62,7 @@ Future<Uint8List> build(
   bool draft = false,
   bool embedSeals = true,
   List<Payment> payments = const [],
+  bool paymentsOmitted = false,
 }) => buildInvoicePdf(
   doc: d,
   org: o ?? org,
@@ -70,6 +71,7 @@ Future<Uint8List> build(
   draft: draft,
   embedSeals: embedSeals,
   payments: payments,
+  paymentsOmitted: paymentsOmitted,
 );
 
 void expectPdf(Uint8List b) => expect(String.fromCharCodes(b.take(4)), '%PDF');
@@ -506,6 +508,43 @@ void main() {
         expect(await textOf(DocType.proforma), isNot(contains(note)));
       },
     );
+
+    test('paiements non confirmés : la facture officielle le dit, une seule '
+        'fois', () async {
+      const note = 'Paiements non joints à cette copie.';
+      Future<String> textOf(
+        DocType type, {
+        bool draft = false,
+        DocStatus? status,
+        List<Payment> payments = const [],
+      }) async => pageTexts(
+        await build(
+          doc(type: type, status: status),
+          draft: draft,
+          payments: payments,
+          paymentsOmitted: true,
+        ),
+      ).join(' ');
+
+      final official = await textOf(DocType.invoice);
+      expect(note.allMatches(official), hasLength(1));
+      expect(official, contains('Total 100 USD'));
+      expect(official, isNot(contains('Reste à payer')));
+      expect(
+        note.allMatches(await textOf(DocType.invoice, draft: true)),
+        hasLength(1),
+      );
+      // Donnés malgré tout, ils ne sont pas écrits : la phrase mentirait.
+      final given = await textOf(DocType.invoice, payments: [pay()]);
+      expect(note.allMatches(given), hasLength(1));
+      expect(given, isNot(contains('Payé le')));
+      // Rien à régler sur une facture annulée ni sur une pro forma.
+      expect(
+        await textOf(DocType.invoice, status: DocStatus.cancelled),
+        isNot(contains(note)),
+      );
+      expect(await textOf(DocType.proforma), isNot(contains(note)));
+    });
 
     test('annulé : « ANNULÉE » sur chaque page, pas sinon', () async {
       final cancelled = bigDoc(DocType.invoice)
