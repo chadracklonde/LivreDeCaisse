@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/outbox.dart';
+import '../domain/member.dart';
+import '../domain/role.dart';
 
 const _msgRefused =
     "Cette saisie n'est pas dans le livre. Notez-la ou refaites-la avant de "
@@ -10,6 +12,12 @@ const _msgRefused =
 const _msgMoveRefused =
     "Cette copie n'est pas dans le livre et l'originale n'a pas été supprimée. "
     'Refaites le déplacement si besoin.';
+const _msgPaymentRefused =
+    "Cette écriture n'a pas été acceptée : ni la facture ni le livre n'ont "
+    'changé. Ouvrez la facture, vérifiez, puis refaites-la si besoin.';
+const _msgInterimRule =
+    'les saisies faites pendant votre période sont acceptées, '
+    "jusqu'à 7 jours après la fin. Remettez-la à un responsable.";
 const _msgToVerify =
     "À vérifier : vous n'avez plus accès à ce livre. Demandez au Directeur si "
     'cette saisie y figure.';
@@ -115,6 +123,9 @@ class RefusedEntriesPage extends StatelessWidget {
   const RefusedEntriesPage({
     required this.outbox,
     required this.uid,
+    this.me,
+    this.onOpenInvoice,
+    this.now = DateTime.now,
     super.key,
   });
 
@@ -122,6 +133,30 @@ class RefusedEntriesPage extends StatelessWidget {
 
   /// Seules les saisies de cette personne sont montrées.
   final String uid;
+
+  /// Sa fiche : une période d'intérim peut expliquer un refus.
+  final Member? me;
+
+  /// Ouvre la facture d'un paiement refusé.
+  final void Function(String docId)? onOpenInvoice;
+  final DateTime Function() now;
+
+  /// Ce que l'intérim explique du refus de [e], ou `null`.
+  String? _interimNote(OutboxEntry e) {
+    final m = me;
+    if (m == null || m.role != Role.caissierInterim || e.toVerify) return null;
+    final until = m.interimUntil, deadline = m.interimSyncDeadline;
+    if (until == null || deadline == null) return null;
+    final inPeriod = m.interimActiveAt(
+      DateTime.fromMillisecondsSinceEpoch(e.firedAtMs, isUtc: true),
+    );
+    final today = now();
+    if (inPeriod && today.isBefore(deadline)) return null;
+    // Une saisie d'avant la période peut être refusée pendant celle-ci.
+    return today.isBefore(until)
+        ? 'Seules $_msgInterimRule'
+        : 'Votre intérim est terminé : seules $_msgInterimRule';
+  }
 
   @override
   Widget build(BuildContext context) => _RefusedBuilder(
@@ -154,6 +189,11 @@ class RefusedEntriesPage extends StatelessWidget {
 
   Widget _card(BuildContext context, OutboxEntry e) {
     final text = Theme.of(context).textTheme;
+    final interim = _interimNote(e);
+    final docId = e.docId, open = onOpenInvoice;
+    const button = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+    );
     return Card(
       key: ValueKey(e.opId),
       child: Padding(
@@ -171,18 +211,34 @@ class RefusedEntriesPage extends StatelessWidget {
                   ? e.notice ?? _msgToVerify
                   : e.move != null
                   ? _msgMoveRefused
+                  : docId != null
+                  ? _msgPaymentRefused
                   : _msgRefused,
               style: text.bodyMedium,
             ),
+            if (interim != null) ...[
+              const SizedBox(height: 4),
+              Text(interim, style: text.bodyMedium),
+            ],
             Align(
               alignment: Alignment.centerRight,
-              child: TextButton(
-                key: Key('refused-close-${e.opId}'),
-                style: const ButtonStyle(
-                  minimumSize: WidgetStatePropertyAll(Size(64, 48)),
-                ),
-                onPressed: () => unawaited(outbox.dismiss(e.opId)),
-                child: const Text('Fermer'),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                children: [
+                  if (docId != null && open != null)
+                    TextButton(
+                      key: Key('refused-open-invoice-${e.opId}'),
+                      style: button,
+                      onPressed: () => open(docId),
+                      child: const Text('Ouvrir la facture'),
+                    ),
+                  TextButton(
+                    key: Key('refused-close-${e.opId}'),
+                    style: button,
+                    onPressed: () => unawaited(outbox.dismiss(e.opId)),
+                    child: const Text('Fermer'),
+                  ),
+                ],
               ),
             ),
           ],

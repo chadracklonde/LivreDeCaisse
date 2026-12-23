@@ -6,6 +6,7 @@ import '../domain/document.dart';
 import '../domain/document_math.dart';
 import '../domain/money.dart';
 import '../domain/organization.dart';
+import '../domain/payment.dart';
 import 'doc_table.dart';
 import 'fonts.dart';
 import 'letterhead.dart';
@@ -50,7 +51,8 @@ TableBlock lineBlock(DocLine line, Currency currency, PdfFonts fonts) {
 /// [draft] : filigrane « BROUILLON », sans cachet ni signatures. Un document
 /// annulé porte « ANNULÉE » sur chaque page et n'est jamais un brouillon.
 /// [embedSeals] à faux (version web) : le cachet et les signatures ne sont ni
-/// lus ni dessinés ; les noms et fonctions restent.
+/// lus ni dessinés ; les noms et fonctions restent. [payments] : paiements de la
+/// facture, annulés compris ; pas encore dessinés.
 Future<Uint8List> buildInvoicePdf({
   required Document doc,
   required Organization org,
@@ -58,6 +60,7 @@ Future<Uint8List> buildInvoicePdf({
   required DocSettings settings,
   bool draft = false,
   bool embedSeals = true,
+  List<Payment> payments = const [],
 }) async {
   if (doc.type == DocType.quote) {
     throw ArgumentError.value(doc.type, 'doc.type', 'Facture ou pro forma');

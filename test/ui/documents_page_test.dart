@@ -8,6 +8,7 @@ import 'package:pdf/pdf.dart';
 
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
+import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
 import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
@@ -67,6 +68,7 @@ void main() {
   late DirectoryRepository directory;
   late _Docs docs;
   late OrganizationRepository orgs;
+  late CashServices cash;
   var created = 0;
 
   setUp(() {
@@ -74,6 +76,7 @@ void main() {
     directory = DirectoryRepository(db);
     docs = _Docs(db, AuditLog(db), directory, now: () => _noon);
     orgs = OrganizationRepository(db);
+    cash = CashServices.fromFirestore(db);
     created = 0;
   });
 
@@ -124,6 +127,9 @@ void main() {
                 documents: docs,
                 directory: directory,
                 organizations: orgs,
+                payments: cash.payments,
+                books: cash.books,
+                rates: cash.rates,
                 previewBuilder: fakeView,
                 now: () => _noon,
               ),

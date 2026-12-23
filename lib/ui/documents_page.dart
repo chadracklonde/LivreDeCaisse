@@ -2,10 +2,13 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../data/book_repository.dart';
 import '../data/directory_repository.dart';
 import '../data/document_repository.dart';
 import '../data/loaded.dart';
 import '../data/organization_repository.dart';
+import '../data/payment_repository.dart';
+import '../data/rate_repository.dart';
 import '../domain/document.dart';
 import '../domain/document_math.dart';
 import '../domain/document_ops.dart';
@@ -81,6 +84,9 @@ class DocumentsPage extends StatefulWidget {
     required this.documents,
     required this.directory,
     required this.organizations,
+    required this.payments,
+    required this.books,
+    required this.rates,
     this.pickDate,
     this.previewBuilder,
     this.link,
@@ -94,6 +100,9 @@ class DocumentsPage extends StatefulWidget {
   final DocumentRepository documents;
   final DirectoryRepository directory;
   final OrganizationRepository organizations;
+  final PaymentRepository payments;
+  final BookRepository books;
+  final RateRepository rates;
   final PickDate? pickDate;
   final PdfViewBuilder? previewBuilder;
 
@@ -231,6 +240,9 @@ class _DocumentsPageState extends State<DocumentsPage> {
             documents: widget.documents,
             directory: widget.directory,
             organizations: widget.organizations,
+            payments: widget.payments,
+            books: widget.books,
+            rates: widget.rates,
             listLimit: _loadedLimit,
             pickDate: widget.pickDate,
             previewBuilder: widget.previewBuilder,

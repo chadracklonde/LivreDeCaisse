@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,8 @@ import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/auth_service.dart';
 import 'package:livre_de_caisse/data/book_repository.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
+import 'package:livre_de_caisse/data/directory_repository.dart';
+import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/member_session.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
@@ -19,6 +22,7 @@ import 'package:livre_de_caisse/data/team_repository.dart';
 import 'package:livre_de_caisse/data/workspace_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/closure.dart';
+import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/exchange_rate.dart';
 import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/domain/member.dart';
@@ -37,6 +41,7 @@ import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/organization_page.dart';
 import 'package:livre_de_caisse/ui/refused_entries_page.dart';
 
+import '../domain/doc_fixtures.dart';
 import '../helpers/fake_auth_service.dart';
 import '../helpers/gated_firestore.dart';
 
@@ -85,6 +90,22 @@ class _Rates extends RateRepository {
     return super
         .watchCurrentLoaded(ws)
         .map((l) => Loaded(l.value, fromCache: fromCache));
+  }
+}
+
+/// Un document dont le test dicte l'arrivée.
+class _SlowDocs extends DocumentRepository {
+  _SlowDocs(FirebaseFirestore db)
+    : super(db, AuditLog(db), DirectoryRepository(db));
+
+  final one = StreamController<Loaded<Document?>>.broadcast();
+
+  int asked = 0;
+
+  @override
+  Stream<Loaded<Document?>> watchOne(String ws, String id) {
+    asked++;
+    return one.stream;
   }
 }
 
@@ -1166,6 +1187,229 @@ void main() {
       expect(find.text('Caisse principale'), findsOneWidget);
     },
   );
+
+  group('saisies d\'un intérim terminé', () {
+    const readOnly = 'lecture seule';
+
+    /// Coquille d'un intérimaire dont la période finit le 22/12/2026.
+    Future<Outbox> pumpInterim(
+      WidgetTester tester, {
+      required List<(String uid, DateTime firedAt)> pending,
+      DateTime? now,
+      LinkState link = LinkState.offline,
+    }) async {
+      final box = Outbox(await SharedPreferences.getInstance());
+      for (final (i, (uid, at)) in pending.indexed) {
+        await box.add(
+          OutboxEntry(
+            opId: 'o$i',
+            bookId: 'b1',
+            bookName: 'Caisse',
+            label: 'Entrée',
+            dateLabel: '21/12/2026',
+            firedAtMs: at.millisecondsSinceEpoch,
+            byUid: uid,
+          ),
+        );
+      }
+      final outbox = Outbox(await SharedPreferences.getInstance());
+      final services = CashServices.fromFirestore(db, outbox: outbox);
+      tester.view.physicalSize = _phone;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        LivreDeCaisseApp(
+          home: HomeShell(
+            me: Member(
+              uid: 'cai',
+              displayName: 'Bob',
+              email: _cai.email,
+              role: Role.caissierInterim,
+              interimFrom: DateTime(2026, 12, 1),
+              interimUntil: DateTime(2026, 12, 22),
+            ),
+            workspaceId: ws,
+            onSignOut: () {},
+            organizations: OrganizationRepository(db),
+            team: TeamRepository(db),
+            cash: services,
+            workspaces: WorkspaceRepository(db),
+            link: () => Stream.value(link),
+            pendingWrites: () => services.pendingWrites.count,
+            waitForPendingWrites: () async {},
+            now: () => now ?? DateTime(2026, 12, 23, 9),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      return outbox;
+    }
+
+    final inside = DateTime(2026, 12, 21, 15);
+
+    testWidgets('en attente d\'envoi : la date limite', (tester) async {
+      await pumpInterim(
+        tester,
+        pending: [('cai', inside), ('cai', inside), ('autre', inside)],
+      );
+      expect(
+        find.text(
+          "2 saisies de votre intérim attendent l'envoi. Connectez-vous avant "
+          'le 29/12/2026.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining(readOnly), findsNothing);
+    });
+
+    testWidgets('une seule : au singulier', (tester) async {
+      await pumpInterim(tester, pending: [('cai', inside)]);
+      expect(
+        find.textContaining("1 saisie de votre intérim attend l'envoi."),
+        findsOneWidget,
+      );
+    });
+
+    for (final (name, pending, now) in [
+      ('file vide', <(String, DateTime)>[], null),
+      ('délai passé', [('cai', inside)], DateTime(2026, 12, 29)),
+      ('pas encore commencé', [('cai', inside)], DateTime(2026, 11, 30)),
+      ('saisie hors période', [('cai', DateTime(2026, 12, 22))], null),
+    ]) {
+      testWidgets('$name : lecture seule', (tester) async {
+        await pumpInterim(tester, pending: pending, now: now);
+        expect(find.textContaining(readOnly), findsOneWidget);
+        expect(find.textContaining("l'envoi"), findsNothing);
+      });
+    }
+
+    testWidgets('envoyée : le texte s\'efface de lui-même', (tester) async {
+      await db.doc('workspaces/$ws/books/b1/operations/o0').set({'x': 1});
+      final box = await pumpInterim(
+        tester,
+        pending: [('cai', inside)],
+        link: LinkState.online,
+      );
+      expect(box.pending, isEmpty);
+      expect(find.textContaining(readOnly), findsOneWidget);
+    });
+  });
+
+  group('paiement refusé', () {
+    // L'aperçu réel du PDF s'anime sans fin : on laisse couler le temps.
+    Future<void> flow(WidgetTester tester) async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    Future<void> openRefused(
+      WidgetTester tester, {
+      DocumentRepository? documents,
+    }) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('net.nfet.printing'),
+        (call) async => throw PlatformException(code: 'absent'),
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('net.nfet.printing'),
+          null,
+        ),
+      );
+      final box = Outbox(await SharedPreferences.getInstance());
+      await box.add(
+        const OutboxEntry(
+          opId: 'o1',
+          bookId: 'b1',
+          bookName: 'Caisse',
+          label: 'Paiement de 100,00 \$ sur la facture 1/X/2026',
+          dateLabel: '21/12/2026',
+          firedAtMs: 1,
+          byUid: 'dir',
+          docId: 'd1',
+        ),
+      );
+      await box.refuse('o1');
+      final real = CashServices.fromFirestore(db, outbox: box);
+      cash = CashServices(
+        books: real.books,
+        operations: real.operations,
+        transfers: real.transfers,
+        payments: real.payments,
+        closures: real.closures,
+        rates: real.rates,
+        directory: real.directory,
+        documents: documents ?? real.documents,
+        audit: real.audit,
+        pendingWrites: real.pendingWrites,
+        outbox: box,
+      );
+      await pumpApp(tester);
+      await tester.tap(find.text("1 saisie n'a pas été acceptée"));
+      await tester.pumpAndSettle();
+    }
+
+    final open = find.byKey(const Key('refused-open-invoice-o1'));
+
+    testWidgets('ouvre la fiche de la facture, une seule fois', (tester) async {
+      await db.doc('workspaces/$ws/documents/d1').set(doc().toMap());
+      await openRefused(tester);
+      // Deux appuis avant que la fiche ne soit là.
+      final press = tester.widget<TextButton>(open).onPressed!;
+      press();
+      press();
+      await flow(tester);
+      expect(
+        find.byType(DocumentDetailPage, skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('settlement-badge-d1')), findsOneWidget);
+    });
+
+    testWidgets('facture absente du serveur : le dit', (tester) async {
+      await openRefused(tester);
+      await tester.tap(open);
+      await flow(tester);
+      expect(
+        find.text("Cette facture n'a pas pu être ouverte."),
+        findsOneWidget,
+      );
+      expect(find.byType(DocumentDetailPage), findsNothing);
+    });
+
+    testWidgets('sans réponse : le dit au bout de 3 secondes', (tester) async {
+      final docs = _SlowDocs(db);
+      await openRefused(tester, documents: docs);
+      final message = find.text("Cette facture n'a pas pu être ouverte.");
+      await tester.tap(open);
+      await tester.tap(open);
+      expect(docs.asked, 1);
+      docs.one.add(const Loaded<Document?>(null, fromCache: true));
+      await tester.pump(const Duration(milliseconds: 2900));
+      expect(message, findsNothing);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+      expect(message, findsOneWidget);
+      expect(docs.one.hasListener, isFalse);
+    });
+
+    testWidgets('page quittée entre-temps : la facture ne s\'ouvre pas', (
+      tester,
+    ) async {
+      final docs = _SlowDocs(db);
+      await openRefused(tester, documents: docs);
+      await tester.tap(open);
+      await tester.pump();
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      docs.one.add(Loaded<Document?>(doc()));
+      await flow(tester);
+      expect(find.byType(DocumentDetailPage), findsNothing);
+      expect(find.byType(BooksPage), findsOneWidget);
+    });
+  });
 
   testWidgets(
     'documents : créer une facture, la retrouver dans la liste, l\'ouvrir '

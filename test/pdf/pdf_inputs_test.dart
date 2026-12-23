@@ -6,12 +6,16 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
+import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/data/payment_repository.dart';
 import 'package:livre_de_caisse/domain/doc_settings.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
+import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/pdf/pdf_inputs.dart';
 
+import '../domain/payment_fixtures.dart';
 import '../helpers/scripted_firestore.dart';
 
 /// Un flux par abonnement, que le test alimente à la main.
@@ -52,6 +56,22 @@ class _Dir extends DirectoryRepository {
     settings.add(c);
     return c.stream;
   }
+}
+
+class _Payments implements PaymentRepository {
+  final asked = <List<String>>[];
+  final flows = <StreamController<Loaded<List<Payment>>>>[];
+
+  @override
+  Stream<Loaded<List<Payment>>> watchForDocs(String ws, List<String> docIds) {
+    asked.add(docIds);
+    final c = StreamController<Loaded<List<Payment>>>();
+    flows.add(c);
+    return c.stream;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 const _short = Duration(milliseconds: 50);
@@ -233,6 +253,132 @@ void main() {
     await source.current();
     expect(sw.elapsedMilliseconds, lessThan(first));
   });
+  group('paiements', () {
+    late _Payments payments;
+
+    PdfInputsSource open({String? invoiceId = 'd1'}) {
+      payments = _Payments();
+      source = PdfInputsSource(
+        organizations: orgs,
+        directory: dir,
+        workspaceId: 'w1',
+        payments: payments,
+        invoiceId: invoiceId,
+        wait: _short,
+        isWeb: false,
+      );
+      addTearDown(source.dispose);
+      confirmEverything();
+      return source;
+    }
+
+    test('sans facture : aucune lecture, rien ne manque', () async {
+      open(invoiceId: null);
+      final i = await source.current();
+      expect(payments.asked, isEmpty);
+      expect(i.payments, isEmpty);
+      expect(i.paymentsConfirmed, isTrue);
+      expect(i.complete, isTrue);
+    });
+
+    test('reçus du serveur : complet', () async {
+      open();
+      payments.flows.single.add(Loaded([pay()]));
+      final i = await source.current();
+      expect(payments.asked, [
+        ['d1'],
+      ]);
+      expect([for (final p in i.payments) p.id], ['p1']);
+      expect(i.paymentsConfirmed, isTrue);
+      expect(i.complete, isTrue);
+    });
+
+    for (final (name, loaded) in [
+      ('du cache', Loaded([pay()], fromCache: true)),
+      ('avec un illisible', Loaded([pay()], skipped: 1)),
+      ('incomplets', Loaded([pay()], incomplete: true)),
+    ]) {
+      test('$name : montrés, mais pas confirmés', () async {
+        open();
+        payments.flows.single.add(loaded);
+        final i = await source.current();
+        expect(i.payments, hasLength(1));
+        expect(i.paymentsConfirmed, isFalse);
+        expect(i.profileComplete, isTrue);
+        expect(i.complete, isFalse);
+      });
+    }
+
+    test('en erreur, ou sans réponse : pas confirmés', () async {
+      open();
+      expect((await source.current()).paymentsConfirmed, isFalse);
+      payments.flows.single.addError(StateError('x'));
+      final i = await source.current();
+      expect(i.paymentsConfirmed, isFalse);
+      expect(i.complete, isFalse);
+    });
+
+    test(
+      'une erreur après une réponse : les derniers connus restent',
+      () async {
+        open();
+        payments.flows.single
+          ..add(Loaded([pay()]))
+          ..addError(StateError('x'));
+        await Future<void>.delayed(Duration.zero);
+        expect(source.snapshot.payments, hasLength(1));
+        expect(source.snapshot.paymentsConfirmed, isFalse);
+      },
+    );
+
+    test('« Réessayer » les relit, sans vider l\'écran entre-temps', () async {
+      open();
+      payments.flows.single.add(Loaded([pay()]));
+      await source.current();
+      final retry = source.current(retry: true);
+      expect(payments.asked, hasLength(2));
+      expect(source.snapshot.payments, hasLength(1));
+      expect(source.snapshot.paymentsConfirmed, isFalse);
+      orgs.org.last.add(Loaded<Organization?>(org));
+      orgs.branding.last.add(Loaded(Branding(logo: _bytes(5))));
+      dir.settings.last.add(const Loaded<DocSettings?>(null));
+      payments.flows.last.add(Loaded([pay(), pay(id: 'p2')]));
+      final i = await retry;
+      expect(i.payments, hasLength(2));
+      expect(i.complete, isTrue);
+    });
+
+    test('attend la réponse du serveur sur les paiements', () async {
+      open();
+      payments.flows.single.add(const Loaded([], fromCache: true));
+      Timer(const Duration(milliseconds: 10), () {
+        payments.flows.single.add(Loaded([pay()]));
+      });
+      final i = await source.current();
+      expect(i.payments, hasLength(1));
+      expect(i.complete, isTrue);
+    });
+
+    test('le vrai dépôt : les paiements de cette facture seulement', () async {
+      final db = FakeFirebaseFirestore();
+      for (final p in [pay(), pay(id: 'p2', docId: 'autre')]) {
+        await db.doc('workspaces/w1/payments/${p.id}').set(p.toMap());
+      }
+      final s = PdfInputsSource(
+        organizations: OrganizationRepository(db),
+        directory: DirectoryRepository(db),
+        workspaceId: 'w1',
+        payments: CashServices.fromFirestore(db).payments,
+        invoiceId: 'd1',
+        isWeb: false,
+      );
+      addTearDown(s.dispose);
+      final i = await s.current();
+      expect([for (final p in i.payments) p.id], ['p1']);
+      expect(i.complete, isTrue);
+    });
+  });
+
   group('cachets non confirmés par le serveur (R24)', () {
     Map<String, Map<String, Object?>> images(List<String> names) => {
       for (final n in names)

@@ -11,20 +11,25 @@ import 'package:pdf/pdf.dart';
 
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
+import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
 import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/data/payment_repository.dart';
 import 'package:livre_de_caisse/domain/doc_settings.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
+import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
 import 'package:livre_de_caisse/ui/document_form.dart';
 
 import '../domain/doc_fixtures.dart';
+import '../domain/payment_fixtures.dart';
 
 const _ws = 'w1';
 final _noon = DateTime(2026, 12, 22, 12);
@@ -89,6 +94,24 @@ class _SpyOrgs extends OrganizationRepository {
     return brandingFactory?.call() ??
         super.watchBrandingLoaded(ws, includeSeals: includeSeals);
   }
+}
+
+/// Compte les abonnements aux paiements, et peut en dicter la réponse.
+class _Payments implements PaymentRepository {
+  _Payments(this._real);
+
+  final PaymentRepository _real;
+  final asked = <List<String>>[];
+  Stream<Loaded<List<Payment>>> Function()? answer;
+
+  @override
+  Stream<Loaded<List<Payment>>> watchForDocs(String ws, List<String> docIds) {
+    asked.add(docIds);
+    return answer?.call() ?? _real.watchForDocs(ws, docIds);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// Dépôt dont l'écriture se joue à la main : remise (`onSent`) et fin séparées.
@@ -162,6 +185,7 @@ void main() {
   late _Docs docs;
   late _SpyOrgs orgs;
   late _FakePlatform platform;
+  late CashServices cash;
   var created = 0;
 
   setUp(() {
@@ -170,6 +194,7 @@ void main() {
     docs = _Docs(db, AuditLog(db), directory, now: () => _noon);
     orgs = _SpyOrgs(db);
     platform = _FakePlatform();
+    cash = CashServices.fromFirestore(db);
     created = 0;
     final old = pdfPlatform;
     pdfPlatform = platform;
@@ -204,6 +229,7 @@ void main() {
     double scale = 1,
     int listLimit = 150,
     DocumentRepository? repo,
+    PaymentRepository? payments,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -227,6 +253,9 @@ void main() {
                         documents: repo ?? docs,
                         directory: directory,
                         organizations: orgs,
+                        payments: payments ?? cash.payments,
+                        books: cash.books,
+                        rates: cash.rates,
                         listLimit: listLimit,
                         previewBuilder: fakeView,
                         now: () => _noon,
@@ -1042,6 +1071,130 @@ void main() {
       await pump(tester, d, me: _fin);
       expect(find.text('Hors liste'), findsWidgets);
       expect(key('detail-cancelled-note'), findsNothing);
+    });
+  });
+
+  group('règlement de la facture', () {
+    late _Payments payments;
+    setUp(() => payments = _Payments(cash.payments));
+
+    Future<void> putPayment(Payment p) =>
+        db.doc('workspaces/$_ws/payments/${p.id}').set(p.toMap());
+
+    Finder badge(String text) => find.descendant(
+      of: key('settlement-badge-d1'),
+      matching: find.text(text),
+    );
+
+    testWidgets('la pastille suit les paiements, un seul abonnement', (
+      tester,
+    ) async {
+      final d = await put(doc());
+      await pump(tester, d, me: _cai, payments: payments);
+      expect(badge('En attente'), findsOneWidget);
+      expect(key('status-badge-d1'), findsNothing);
+      await putPayment(pay(amountCents: 4000));
+      await settleStreams(tester);
+      expect(badge('Partiellement payée'), findsOneWidget);
+      await putPayment(pay(id: 'p2', amountCents: 6000));
+      await settleStreams(tester);
+      expect(badge('Payée'), findsOneWidget);
+      expect(payments.asked, [
+        ['d1'],
+      ]);
+    });
+
+    testWidgets('échéance passée : « En retard »', (tester) async {
+      final d = await put(doc(dueMs: day(2026, 12, 21)));
+      await pump(tester, d, payments: payments);
+      expect(badge('En retard'), findsOneWidget);
+      await putPayment(pay(amountCents: 10000));
+      await settleStreams(tester);
+      expect(badge('En retard'), findsNothing);
+    });
+
+    testWidgets('annulée : « Annulée » ; devis : son statut, sans lecture', (
+      tester,
+    ) async {
+      final d = await put(doc(status: DocStatus.cancelled));
+      await pump(tester, d, payments: payments);
+      expect(key('settlement-badge-d1'), findsNothing);
+      expect(
+        find.descendant(
+          of: key('status-badge-d1'),
+          matching: find.text('Annulée'),
+        ),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      payments.asked.clear();
+      await pump(tester, await put(quoteDoc()), payments: payments);
+      expect(key('status-badge-a'), findsOneWidget);
+      expect(key('settlement-badge-a'), findsNothing);
+      expect(payments.asked, isEmpty);
+    });
+
+    for (final (name, paid, locked) in [
+      ('actif', pay(), true),
+      ('annulé', pay(cancelled: true), false),
+    ]) {
+      testWidgets('« Modifier » avec un paiement $name', (tester) async {
+        final d = await put(doc());
+        await putPayment(paid);
+        await pump(tester, d, payments: payments);
+        await settleStreams(tester);
+        await tapAction(tester, 'detail-edit');
+        final button = tester.widget<SegmentedButton<Currency>>(
+          key('doc-currency'),
+        );
+        expect(button.onSelectionChanged, locked ? isNull : isNotNull);
+      });
+    }
+
+    testWidgets('paiements incertains : l\'aperçu et l\'export le disent', (
+      tester,
+    ) async {
+      const missing =
+          'Des paiements récents peuvent manquer : le reste à payer peut être '
+          'faux.';
+      payments.answer = () => Stream.value(Loaded([pay()], skipped: 1));
+      final d = await put(doc());
+      await pump(tester, d, me: _cai, payments: payments);
+      await settleStreams(tester);
+      expect(
+        tester.widget<Text>(key('detail-preview-note')).data,
+        'Aperçu provisoire. $missing',
+      );
+      await tapAction(tester, 'detail-share');
+      final dialog = key('pdf-incomplete-dialog');
+      expect(dialog, findsOneWidget);
+      expect(platform.shared, isEmpty);
+      expect(
+        find.descendant(of: dialog, matching: find.textContaining(missing)),
+        findsOneWidget,
+      );
+      // Le profil, lui, est complet : rien ne le met en cause.
+      expect(
+        find.descendant(of: dialog, matching: find.textContaining('profil')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('profil et paiements incertains : le dialogue dit les deux', (
+      tester,
+    ) async {
+      payments.answer = () => Stream.error(StateError('x'));
+      orgs.orgFactory = () => Stream.error(StateError('x'));
+      final d = await put(doc());
+      await pump(tester, d, me: _cai, payments: payments);
+      await tapAction(tester, 'detail-share');
+      final dialog = key('pdf-incomplete-dialog');
+      for (final text in ['profil de la radio', 'Des paiements récents']) {
+        expect(
+          find.descendant(of: dialog, matching: find.textContaining(text)),
+          findsOneWidget,
+        );
+      }
     });
   });
 

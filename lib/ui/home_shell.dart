@@ -12,9 +12,11 @@ import '../data/rate_repository.dart';
 import '../data/team_repository.dart';
 import '../data/workspace_repository.dart';
 import '../domain/book.dart';
+import '../domain/document.dart';
 import '../domain/exchange_rate.dart';
 import '../domain/link_state.dart';
 import '../domain/member.dart';
+import '../domain/operation.dart' show formatDay;
 import '../domain/organization.dart';
 import '../domain/permission.dart';
 import '../domain/role.dart';
@@ -23,6 +25,7 @@ import 'book_page.dart';
 import 'books_page.dart';
 import 'brand_logo.dart';
 import 'connection_banner.dart';
+import 'document_detail_page.dart';
 import 'documents_page.dart';
 import 'operation_form.dart' show discardOperationBars;
 import 'organization_page.dart';
@@ -48,6 +51,7 @@ enum _Dest {
 const _wideLayout = 720.0;
 
 const _msgBookGone = 'Ce livre ne vous est plus accessible.';
+const _msgInvoiceNotOpened = "Cette facture n'a pas pu être ouverte.";
 
 /// Coquille de l'application pour un membre actif : navigation selon ses
 /// droits, bandeau de connexion et déconnexion.
@@ -122,6 +126,7 @@ class _HomeShellState extends State<HomeShell> {
     _outboxPendingSub = widget.pendingWrites().listen((count) {
       if (before > 0 && count == 0) unawaited(_reconcileOutbox());
       before = count;
+      _refreshInterim();
     }, onError: (Object _) {});
   }
 
@@ -160,6 +165,12 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  /// L'accueil d'un intérimaire dont la période est finie dit ce qui reste à
+  /// envoyer : il est redessiné quand la file a pu changer.
+  void _refreshInterim() {
+    if (mounted && widget.me.role == Role.caissierInterim) setState(() {});
+  }
+
   Future<void> _reconcileDocuments() async {
     final uid = widget.me.uid;
     await _docOutbox.reconcile(
@@ -188,6 +199,7 @@ class _HomeShellState extends State<HomeShell> {
       closureExistsOnServer: (bookId, id) =>
           widget.cash.closures.existsOnServer(widget.workspaceId, bookId, id),
     );
+    _refreshInterim();
   }
 
   /// Fiche à jour du membre, pour la page d'un livre : elle est posée sur le
@@ -273,11 +285,99 @@ class _HomeShellState extends State<HomeShell> {
     unawaited(
       _navigator.push(
         MaterialPageRoute<void>(
-          builder: (_) =>
-              RefusedEntriesPage(outbox: outbox, uid: widget.me.uid),
+          builder: (_) => ValueListenableBuilder<Member>(
+            valueListenable: _me,
+            builder: (_, me, _) => RefusedEntriesPage(
+              outbox: outbox,
+              uid: me.uid,
+              me: me,
+              onOpenInvoice: (id) => unawaited(_openInvoice(id)),
+              now: widget.now,
+            ),
+          ),
         ),
       ),
     );
+  }
+
+  /// Vrai pendant la recherche d'une facture à ouvrir.
+  bool _findingInvoice = false;
+
+  /// Ouvre la facture [docId] par-dessus la page affichée. Introuvable en
+  /// 3 secondes, une barre le dit ; si la page a été quittée entre-temps, rien
+  /// ne s'ouvre.
+  Future<void> _openInvoice(String docId) async {
+    if (_findingInvoice) return;
+    final from = _topRoute();
+    _findingInvoice = true;
+    final Document? invoice;
+    try {
+      invoice = await _findDocument(docId);
+    } finally {
+      _findingInvoice = false;
+    }
+    if (!mounted || !(from?.isCurrent ?? true)) return;
+    if (invoice == null) {
+      _messenger?.showSnackBar(
+        const SnackBar(content: Text(_msgInvoiceNotOpened)),
+      );
+      return;
+    }
+    _pushDocument(invoice);
+  }
+
+  void _pushDocument(Document document) => unawaited(
+    _navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => DocumentDetailPage(
+          document: document,
+          member: _me,
+          workspaceId: widget.workspaceId,
+          documents: widget.cash.documents,
+          directory: widget.cash.directory,
+          organizations: widget.organizations,
+          payments: widget.cash.payments,
+          books: widget.cash.books,
+          rates: widget.cash.rates,
+          pickDate: widget.pickDate,
+          link: widget.link,
+          pendingWrites: widget.pendingWrites,
+          now: widget.now,
+        ),
+      ),
+    ),
+  );
+
+  /// Page affichée, que cette coquille ou une page posée dessus l'ait ouverte.
+  Route<Object?>? _topRoute() {
+    Route<Object?>? top;
+    _navigator.popUntil((r) {
+      top = r;
+      return true;
+    });
+    return top;
+  }
+
+  /// Le document [id], du cache ou du serveur ; `null` si le serveur confirme
+  /// son absence ou si rien n'arrive en 3 secondes.
+  Future<Document?> _findDocument(String id) async {
+    final found = Completer<Document?>();
+    final sub = widget.cash.documents.watchOne(widget.workspaceId, id).listen((
+      l,
+    ) {
+      final absent = l.value == null && !l.fromCache && !l.incomplete;
+      if (!found.isCompleted && (l.value != null || absent)) {
+        found.complete(l.value);
+      }
+    }, onError: (Object _) {});
+    try {
+      return await found.future.timeout(
+        const Duration(seconds: 3),
+        onTimeout: () => null,
+      );
+    } finally {
+      unawaited(sub.cancel());
+    }
   }
 
   void _openRefusedDocuments() {
@@ -386,6 +486,9 @@ class _HomeShellState extends State<HomeShell> {
           documents: widget.cash.documents,
           directory: widget.cash.directory,
           organizations: widget.organizations,
+          payments: widget.cash.payments,
+          books: widget.cash.books,
+          rates: widget.cash.rates,
           pickDate: widget.pickDate,
           link: widget.link,
           pendingWrites: widget.pendingWrites,
@@ -615,10 +718,36 @@ class _Home extends StatelessWidget {
   final void Function(Book) onOpenBook;
   final DateTime Function() now;
 
+  /// Saisies de l'intérim terminé que le serveur peut encore accepter, et
+  /// jusqu'à quand ; `null` s'il n'y en a pas ou si le délai est passé.
+  String? _unsentNotice() {
+    final until = me.interimUntil, deadline = me.interimSyncDeadline;
+    if (until == null || deadline == null) return null;
+    final today = now();
+    if (today.isBefore(until) || !today.isBefore(deadline)) return null;
+    final n = [
+      for (final e in cash.outbox?.pending ?? const <OutboxEntry>[])
+        if (e.byUid == me.uid &&
+            me.interimActiveAt(
+              DateTime.fromMillisecondsSinceEpoch(e.firedAtMs, isUtc: true),
+            ))
+          e,
+    ].length;
+    if (n == 0) return null;
+    // Un instant, pas un jour stocké : il se lit à l'heure de l'appareil, comme
+    // la période dans « Équipe ».
+    final day = formatDay(deadline.toLocal());
+    final what = n == 1
+        ? "1 saisie de votre intérim attend l'envoi."
+        : "$n saisies de votre intérim attendent l'envoi.";
+    return '$what Connectez-vous avant le $day.';
+  }
+
   @override
   Widget build(BuildContext context) {
     final readOnly =
         me.role == Role.caissierInterim && !me.interimActiveAt(now());
+    final unsent = readOnly ? _unsentNotice() : null;
     return Column(
       children: [
         _RateHeader(
@@ -628,11 +757,12 @@ class _Home extends StatelessWidget {
           now: now,
         ),
         if (readOnly)
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(
-              "Votre période d'intérim n'est pas en cours : "
-              'vous êtes en lecture seule.',
+              unsent ??
+                  "Votre période d'intérim n'est pas en cours : "
+                      'vous êtes en lecture seule.',
               textAlign: TextAlign.center,
             ),
           ),

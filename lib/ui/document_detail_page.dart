@@ -4,11 +4,14 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/book_repository.dart';
 import '../data/directory_repository.dart';
 import '../data/document_repository.dart';
 import '../data/loaded.dart';
 import '../data/operation_repository.dart' show OperationException;
 import '../data/organization_repository.dart';
+import '../data/payment_repository.dart';
+import '../data/rate_repository.dart';
 import '../domain/document.dart';
 import '../domain/document_math.dart';
 import '../domain/document_ops.dart';
@@ -17,6 +20,7 @@ import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart' show dayStart, formatDay;
 import '../domain/permission.dart';
+import '../domain/settlement.dart';
 import '../pdf/pdf_actions.dart';
 import '../pdf/pdf_inputs.dart';
 import 'connection_banner.dart';
@@ -26,6 +30,7 @@ import 'offline_notice.dart';
 import 'operation_form.dart' show reportOperationFailure;
 import 'pdf_export.dart';
 import 'pdf_preview_pane.dart';
+import 'settlement_badge.dart';
 import 'team_page.dart' show PickDate;
 
 const _msgPdfFailed = "Le PDF n'a pas pu être préparé. Réessayez.";
@@ -87,6 +92,9 @@ class DocumentDetailPage extends StatefulWidget {
     required this.documents,
     required this.directory,
     required this.organizations,
+    required this.payments,
+    required this.books,
+    required this.rates,
     this.listLimit = documentsPageSize,
     this.pickDate,
     this.previewBuilder,
@@ -106,6 +114,9 @@ class DocumentDetailPage extends StatefulWidget {
   final DocumentRepository documents;
   final DirectoryRepository directory;
   final OrganizationRepository organizations;
+  final PaymentRepository payments;
+  final BookRepository books;
+  final RateRepository rates;
 
   /// Nombre de documents lus pour suivre celui-ci et repérer les doublons.
   final int listLimit;
@@ -133,6 +144,8 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     organizations: widget.organizations,
     directory: widget.directory,
     workspaceId: widget.workspaceId,
+    payments: widget.payments,
+    invoiceId: _isInvoice ? _doc.id : null,
   );
 
   /// Le serveur confirme que ce document n'existe plus.
@@ -146,6 +159,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   bool _pdfBusy = false;
 
   bool get _canManage => _me.can(Permission.manageDocuments, widget.now());
+  bool get _isInvoice => _doc.type == DocType.invoice;
   bool get _cancelled => _doc.status == DocStatus.cancelled;
 
   @override
@@ -249,6 +263,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       org: inputs.org,
       branding: inputs.branding,
       settings: inputs.settings,
+      payments: inputs.payments,
     );
   }
 
@@ -267,6 +282,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         org: inputs.org,
         branding: inputs.branding,
         settings: inputs.settings,
+        payments: inputs.payments,
       );
       await act(bytes, pdfFileName(d));
     } on OperationException catch (e) {
@@ -339,6 +355,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       pickDate: widget.pickDate,
       previewBuilder: widget.previewBuilder,
       now: widget.now,
+      currencyLocked: _source.snapshot.payments.any((p) => p.isActive),
     );
   }
 
@@ -663,6 +680,9 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     final duplicate = duplicateIds(_all).contains(d.id);
     final expired = d.status == DocStatus.sent && isExpired(d, today);
     final until = d.validUntilMs;
+    final settlement = _isInvoice && !_cancelled
+        ? settlementOf(d, inputs.payments)
+        : null;
 
     Widget fact(String label, String value, {Key? key}) => Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -706,7 +726,14 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         spacing: 8,
         runSpacing: 4,
         children: [
-          StatusBadge(d),
+          if (settlement == null)
+            StatusBadge(d)
+          else
+            SettlementBadge(
+              settlement,
+              docId: d.id,
+              overdue: isOverdue(d, settlement, today),
+            ),
           if (duplicate) DuplicateBadge(d.id),
           if (expired) ExpiredBadge(d.id),
         ],
@@ -722,7 +749,15 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       if (_cancelled)
         note(const Key('detail-cancelled-note'), _msgCancelledNote),
       if (!inputs.complete)
-        note(const Key('detail-preview-note'), _msgPreviewIncomplete),
+        note(
+          const Key('detail-preview-note'),
+          [
+            inputs.profileComplete
+                ? 'Aperçu provisoire.'
+                : _msgPreviewIncomplete,
+            if (!inputs.paymentsConfirmed) msgPaymentsMayMiss,
+          ].join(' '),
+        ),
       if (inputs.brandingDenied)
         note(const Key('detail-no-seals-note'), _msgNoSeals),
       if (duplicate)

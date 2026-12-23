@@ -7,6 +7,10 @@ const _msgIncomplete =
     '(adresse, signataires, cachet, mention de signature…). Le PDF risque '
     "d'en manquer. Réessayez, ou exportez-le tel quel.";
 
+/// Dit d'un aperçu ou d'un PDF dont les paiements ne sont pas confirmés.
+const msgPaymentsMayMiss =
+    'Des paiements récents peuvent manquer : le reste à payer peut être faux.';
+
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
 );
@@ -22,13 +26,17 @@ Future<PdfInputs?> pdfInputsForExport(
 ) async {
   var inputs = await source.current();
   while (!inputs.complete) {
+    final text = [
+      if (!inputs.profileComplete) _msgIncomplete,
+      if (!inputs.paymentsConfirmed) msgPaymentsMayMiss,
+    ].join('\n\n');
     if (!context.mounted) return null;
     final choice = await showDialog<_Export>(
       context: context,
       builder: (context) => AlertDialog(
         key: const Key('pdf-incomplete-dialog'),
         title: const Text('PDF incomplet'),
-        content: const Text(_msgIncomplete),
+        content: Text(text),
         actions: [
           TextButton(
             key: const Key('pdf-incomplete-cancel'),

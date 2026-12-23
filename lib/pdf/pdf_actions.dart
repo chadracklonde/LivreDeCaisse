@@ -11,6 +11,7 @@ import '../data/organization_repository.dart';
 import '../domain/doc_settings.dart';
 import '../domain/document.dart';
 import '../domain/organization.dart';
+import '../domain/payment.dart';
 import 'invoice_pdf.dart';
 import 'quote_pdf.dart';
 
@@ -44,7 +45,8 @@ Stream<Loaded<Branding>> watchBrandingLoadedForPdf(
 
 /// Fabrique le PDF du document : une facture ou une facture pro forma par
 /// [buildInvoicePdf], un devis par [buildQuotePdf]. [embedSeals] vaut
-/// [embedSealsByDefault] si on ne le donne pas.
+/// [embedSealsByDefault] si on ne le donne pas. [payments] ne sert qu'à une
+/// facture.
 Future<Uint8List> buildDocumentPdf({
   required Document doc,
   required Organization org,
@@ -52,6 +54,7 @@ Future<Uint8List> buildDocumentPdf({
   required DocSettings settings,
   bool draft = false,
   bool? embedSeals,
+  List<Payment> payments = const [],
 }) {
   final seals = embedSeals ?? embedSealsByDefault;
   return switch (doc.type) {
@@ -65,6 +68,7 @@ Future<Uint8List> buildDocumentPdf({
     ),
     DocType.invoice || DocType.proforma => buildInvoicePdf(
       doc: doc,
+      payments: payments,
       org: org,
       branding: branding,
       settings: settings,

@@ -95,6 +95,8 @@ const msgDocumentNotKept =
 /// [editing], ou celui du nouveau document. `null` seulement si la saisie est
 /// abandonnée. [onWritten] reçoit la fin de l'écriture, au serveur : elle
 /// peut venir bien plus tard hors ligne.
+///
+/// [currencyLocked] : la facture a un paiement actif, sa devise ne change plus.
 Future<String?> showDocumentForm(
   BuildContext context, {
   required DocType type,
@@ -109,6 +111,7 @@ Future<String?> showDocumentForm(
   PdfViewBuilder? previewBuilder,
   DateTime Function() now = DateTime.now,
   void Function(Future<String> written)? onWritten,
+  bool currencyLocked = false,
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final saved = await Navigator.of(context).push<_Saved>(
@@ -126,6 +129,7 @@ Future<String?> showDocumentForm(
         pickDate: pickDate,
         previewBuilder: previewBuilder,
         now: now,
+        currencyLocked: currencyLocked,
       ),
     ),
   );
@@ -166,6 +170,7 @@ class DocumentFormPage extends StatefulWidget {
     this.pickDate,
     this.previewBuilder,
     this.now = DateTime.now,
+    this.currencyLocked = false,
     super.key,
   });
 
@@ -179,6 +184,7 @@ class DocumentFormPage extends StatefulWidget {
   final PickDate? pickDate;
   final PdfViewBuilder? previewBuilder;
   final DateTime Function() now;
+  final bool currencyLocked;
 
   @override
   State<DocumentFormPage> createState() => _DocumentFormPageState();
@@ -987,7 +993,7 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
                         ButtonSegment(value: c, label: Text(c.code)),
                     ],
                     selected: {_currency},
-                    onSelectionChanged: en
+                    onSelectionChanged: en && !widget.currencyLocked
                         ? (s) => setState(() {
                             _currency = s.first;
                             _currencySwitched = _hasPrices;
@@ -997,6 +1003,13 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
                   ),
                 ],
               ),
+              if (widget.currencyLocked) ...[
+                const SizedBox(height: 8),
+                const Text(
+                  'La devise ne change plus : cette facture a déjà un paiement.',
+                  key: Key('doc-currency-locked'),
+                ),
+              ],
               if (_currencySwitched && _hasPrices) ...[
                 const SizedBox(height: 8),
                 Semantics(

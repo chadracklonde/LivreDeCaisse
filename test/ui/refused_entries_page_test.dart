@@ -62,15 +62,18 @@ OutboxEntry _entry(
   String bookName = 'Caisse principale',
   String? label,
   OutboxMove? move,
+  String? docId,
+  int? firedAtMs,
 }) => OutboxEntry(
   opId: id,
   bookId: 'b1',
   bookName: bookName,
   label: label ?? 'Entrée « $id » de 10,00 \$',
   dateLabel: '2$at/12/2026',
-  firedAtMs: at,
+  firedAtMs: firedAtMs ?? at,
   byUid: by,
   move: move,
+  docId: docId,
 );
 
 const _move = OutboxMove(bookId: 'b0', opId: 'o0', auditId: 'aud');
@@ -210,6 +213,116 @@ void main() {
       expect(find.text('Saisies à vérifier'), findsOneWidget);
       expect(find.text(_redo), findsNothing);
       expect(find.text(_toVerify), findsOneWidget);
+    });
+  });
+
+  group('paiement et intérim', () {
+    const payment =
+        "Cette écriture n'a pas été acceptée : ni la facture ni le livre n'ont "
+        'changé. Ouvrez la facture, vérifiez, puis refaites-la si besoin.';
+    const rule =
+        'seules les saisies faites pendant votre période sont acceptées, '
+        "jusqu'à 7 jours après la fin. Remettez-la à un responsable.";
+    const ended = 'Votre intérim est terminé : $rule';
+
+    Future<void> pump(
+      WidgetTester tester,
+      Outbox box, {
+      Member? me,
+      void Function(String docId)? onOpenInvoice,
+      DateTime? now,
+      double textScale = 1,
+    }) async {
+      setView(tester, const Size(360, 640), textScale);
+      await tester.pumpWidget(
+        LivreDeCaisseApp(
+          home: RefusedEntriesPage(
+            key: UniqueKey(),
+            outbox: box,
+            uid: 'dir',
+            me: me,
+            onOpenInvoice: onOpenInvoice,
+            now: () => now ?? DateTime.utc(2026, 12, 24),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    /// Intérim du 1er au 22 décembre ; envoi possible jusqu'au 29.
+    Member interim([Role role = Role.caissierInterim]) => Member(
+      uid: 'dir',
+      displayName: 'Awa',
+      email: 'a@radio.cd',
+      role: role,
+      interimFrom: DateTime.utc(2026, 12, 1),
+      interimUntil: DateTime.utc(2026, 12, 22),
+    );
+    int at(int month, int day) =>
+        DateTime.utc(2026, month, day).millisecondsSinceEpoch;
+
+    testWidgets('paiement refusé : ouvre la facture', (tester) async {
+      final opened = <String>[];
+      final box = await restarted(refused: [_entry('a', docId: 'd1')]);
+      await pump(tester, box, onOpenInvoice: opened.add, textScale: 2);
+      expect(find.text(payment), findsOneWidget);
+      expect(find.text(_redo), findsNothing);
+      final open = find.byKey(const Key('refused-open-invoice-a'));
+      await tester.ensureVisible(open);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(open).height, greaterThanOrEqualTo(48));
+      await tester.tap(open);
+      expect(opened, ['d1']);
+    });
+
+    testWidgets('saisie sans facture : rien ne change', (tester) async {
+      final box = await restarted(refused: [_entry('a')]);
+      await pump(tester, box, onOpenInvoice: (_) {});
+      expect(find.text(_redo), findsOneWidget);
+      expect(find.byKey(const Key('refused-open-invoice-a')), findsNothing);
+    });
+
+    testWidgets('paiement à vérifier : pas dit refusé, la facture s\'ouvre', (
+      tester,
+    ) async {
+      final box = await restarted(toVerify: [_entry('a', docId: 'd1')]);
+      await pump(tester, box, onOpenInvoice: (_) {});
+      expect(find.text(_toVerify), findsOneWidget);
+      expect(find.text(payment), findsNothing);
+      expect(find.byKey(const Key('refused-open-invoice-a')), findsOneWidget);
+    });
+
+    for (final (name, fired, now, role, shown) in [
+      ('après la fin', at(12, 23), at(12, 24), Role.caissierInterim, true),
+      ('à la fin exacte', at(12, 22), at(12, 24), Role.caissierInterim, true),
+      ('avant le début', at(11, 30), at(12, 24), Role.caissierInterim, true),
+      ('dans la période', at(12, 10), at(12, 24), Role.caissierInterim, false),
+      ('délai passé', at(12, 10), at(12, 30), Role.caissierInterim, true),
+      ('autre rôle', at(12, 23), at(12, 30), Role.caissier, false),
+    ]) {
+      testWidgets('intérim, saisie $name', (tester) async {
+        final box = await restarted(refused: [_entry('a', firedAtMs: fired)]);
+        await pump(
+          tester,
+          box,
+          me: interim(role),
+          now: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+        );
+        expect(find.text(_redo), findsOneWidget);
+        expect(find.text(ended), shown ? findsOneWidget : findsNothing);
+      });
+    }
+
+    testWidgets('intérim en cours, saisie d\'avant : pas dit terminé', (
+      tester,
+    ) async {
+      final box = await restarted(
+        refused: [_entry('a', firedAtMs: at(11, 30))],
+      );
+      await pump(tester, box, me: interim(), now: DateTime.utc(2026, 12, 10));
+      expect(find.text(ended), findsNothing);
+      expect(find.text('S${rule.substring(1)}'), findsOneWidget);
     });
   });
 

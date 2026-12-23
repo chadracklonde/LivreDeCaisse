@@ -171,6 +171,7 @@ void main() {
     double scale = 1,
     PickDate? pickDate,
     void Function(Future<String>)? onWritten,
+    bool currencyLocked = false,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -198,6 +199,7 @@ void main() {
                       organizations: orgs,
                       pickDate: pickDate,
                       onWritten: onWritten,
+                      currencyLocked: currencyLocked,
                       previewBuilder: fakeView,
                       now: () => _noon,
                     );
@@ -804,6 +806,25 @@ void main() {
       await tester.enterText(field('line-price-0'), '');
       await tester.pumpAndSettle();
       expect(notice, findsNothing);
+    });
+
+    testWidgets('facture déjà payée : la devise est bloquée, et dit pourquoi', (
+      tester,
+    ) async {
+      SegmentedButton<Currency> button() =>
+          tester.widget(find.byKey(const Key('doc-currency')));
+      const why =
+          'La devise ne change plus : cette facture a déjà un paiement.';
+      await open(tester, editing: doc(), currencyLocked: true, scale: 1.6);
+      expect(button().onSelectionChanged, isNull);
+      expect(button().selected, {Currency.usd});
+      expect(find.text(why), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await open(tester, editing: doc());
+      expect(button().onSelectionChanged, isNotNull);
+      expect(find.text(why), findsNothing);
     });
 
     testWidgets('changer de devise prévient aussi dans un devis', (

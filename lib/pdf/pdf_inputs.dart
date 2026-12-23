@@ -6,8 +6,10 @@ import 'package:flutter/foundation.dart';
 import '../data/directory_repository.dart';
 import '../data/loaded.dart';
 import '../data/organization_repository.dart';
+import '../data/payment_repository.dart';
 import '../domain/doc_settings.dart';
 import '../domain/organization.dart';
+import '../domain/payment.dart';
 import 'pdf_actions.dart';
 
 /// Ce qu'il faut lire pour fabriquer un PDF de document, avec son degré de
@@ -17,8 +19,10 @@ class PdfInputs {
     required this.org,
     required this.branding,
     required this.settings,
-    required this.complete,
+    required this.profileComplete,
     required this.brandingDenied,
+    this.payments = const [],
+    this.paymentsConfirmed = true,
   });
 
   final Organization org;
@@ -27,9 +31,20 @@ class PdfInputs {
 
   /// Faux si le profil, les images ou les réglages sont illisibles ou pas
   /// encore reçus : [org], [branding] ou [settings] sont alors, en partie, des
-  /// valeurs de remplacement. Un PDF officiel ne doit pas en partir sans que
+  /// valeurs de remplacement.
+  final bool profileComplete;
+
+  /// Paiements de la facture, annulés compris, du plus ancien au plus récent ;
+  /// vide si la source n'en suit pas.
+  final List<Payment> payments;
+
+  /// Faux si [payments] n'est pas confirmé par le serveur, est en erreur ou en
+  /// contient un illisible : il peut en manquer. Vrai sans facture à suivre.
+  final bool paymentsConfirmed;
+
+  /// Un PDF officiel ne doit pas partir d'une lecture incomplète sans que
   /// l'utilisateur le sache.
-  final bool complete;
+  bool get complete => profileComplete && paymentsConfirmed;
 
   /// Les droits de ce membre ne lui permettent pas de lire le logo, le cachet
   /// ni les signatures : le PDF sort sans eux, c'est normal et sans remède.
@@ -53,6 +68,8 @@ class PdfInputsSource extends ChangeNotifier {
     required this.organizations,
     required this.directory,
     required this.workspaceId,
+    this.payments,
+    this.invoiceId,
     this.wait = const Duration(seconds: 3),
     bool? isWeb,
   }) : _isWeb = isWeb ?? kIsWeb;
@@ -61,6 +78,10 @@ class PdfInputsSource extends ChangeNotifier {
   final DirectoryRepository directory;
   final String workspaceId;
 
+  /// Donnés ensemble, ils font suivre aussi les paiements de cette facture.
+  final PaymentRepository? payments;
+  final String? invoiceId;
+
   /// Attente maximale d'une valeur confirmée par le serveur.
   final Duration wait;
   final bool _isWeb;
@@ -68,6 +89,7 @@ class PdfInputsSource extends ChangeNotifier {
   final _org = _Slot<Organization?>();
   final _branding = _Slot<Branding>();
   final _settings = _Slot<DocSettings?>();
+  final _payments = _Slot<List<Payment>>();
   final _subs = <StreamSubscription<Object?>>[];
   bool _started = false, _disposed = false;
 
@@ -91,7 +113,15 @@ class PdfInputsSource extends ChangeNotifier {
       directory.watchSettingsLoaded(workspaceId),
       _settings,
     );
+    if ((payments, invoiceId) case (final repository?, final id?)) {
+      _listen<List<Payment>>(
+        repository.watchForDocs(workspaceId, [id]),
+        _payments,
+      );
+    }
   }
+
+  bool get _followsPayments => payments != null && invoiceId != null;
 
   /// Relit tout : un flux en erreur ne reprend pas de lui-même.
   void _restart() {
@@ -107,6 +137,14 @@ class PdfInputsSource extends ChangeNotifier {
       ..error = null;
     _settings
       ..last = null
+      ..error = null;
+    // La fiche montre aussi ces paiements : ils restent, non confirmés, plutôt
+    // que de faire passer un instant la facture pour impayée.
+    final known = _payments.last;
+    _payments
+      ..last = known == null
+          ? null
+          : Loaded(known.value, fromCache: true, skipped: known.skipped)
       ..error = null;
     _gaveUp = false;
     _started = false;
@@ -140,12 +178,15 @@ class PdfInputsSource extends ChangeNotifier {
   }
 
   bool get _allSettled =>
-      _org.settled && _branding.settled && _settings.settled;
+      _org.settled &&
+      _branding.settled &&
+      _settings.settled &&
+      (!_followsPayments || _payments.settled);
 
   /// Résultat d'après ce qui est reçu ; n'attend rien.
   PdfInputs get snapshot => _compose();
 
-  /// Attend brièvement que le serveur confirme les trois lectures (la première
+  /// Attend brièvement que le serveur confirme les lectures (la première
   /// réponse peut n'être qu'un cache partiel), puis compose le résultat.
   Future<PdfInputs> current({bool retry = false}) async {
     if (retry && _started) _restart();
@@ -221,12 +262,21 @@ class PdfInputsSource extends ChangeNotifier {
       if (!confirmed) complete = false;
     }
 
+    final paid = _payments.last;
     return PdfInputs(
       org: org,
       branding: branding,
       settings: settings,
-      complete: complete,
+      profileComplete: complete,
       brandingDenied: brandingDenied,
+      payments: paid?.value ?? const [],
+      paymentsConfirmed:
+          !_followsPayments ||
+          (_payments.error == null &&
+              paid != null &&
+              !paid.fromCache &&
+              !paid.incomplete &&
+              paid.skipped == 0),
     );
   }
 
