@@ -7,11 +7,16 @@ import 'package:livre_de_caisse/domain/doc_settings.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
+import 'package:livre_de_caisse/domain/payment.dart';
+import 'package:livre_de_caisse/domain/settlement.dart';
+import 'package:livre_de_caisse/pdf/doc_table.dart'
+    show tableCellPad, tableCols, tableTextSize;
 import 'package:livre_de_caisse/pdf/fonts.dart';
 import 'package:livre_de_caisse/pdf/invoice_pdf.dart';
 import 'package:livre_de_caisse/pdf/letterhead.dart';
 
 import '../domain/doc_fixtures.dart';
+import '../domain/payment_fixtures.dart';
 
 final org = Organization(
   legalName: 'Radio Télé Communautaire Maniema Libertés « RTC-MALI » asbl',
@@ -56,6 +61,7 @@ Future<Uint8List> build(
   DocSettings settings = DocSettings.defaults,
   bool draft = false,
   bool embedSeals = true,
+  List<Payment> payments = const [],
 }) => buildInvoicePdf(
   doc: d,
   org: o ?? org,
@@ -63,6 +69,7 @@ Future<Uint8List> build(
   settings: settings,
   draft: draft,
   embedSeals: embedSeals,
+  payments: payments,
 );
 
 void expectPdf(Uint8List b) => expect(String.fromCharCodes(b.take(4)), '%PDF');
@@ -524,6 +531,244 @@ void main() {
     });
   });
 
+  group('paiements et reste à payer', () {
+    String plain(String s) => s.replaceAll(RegExp('[\u00a0\u202f]'), ' ');
+
+    /// Lignes sous le total, espaces ordinaires.
+    List<(String, String, bool)> sums(Document d, List<Payment> payments) => [
+      for (final s in paymentSums(d, payments))
+        (plain(s.label), plain(s.value), s.bold),
+    ];
+
+    // 180 USD.
+    final invoice = modelInvoice();
+    Payment on20(int cents, {String id = 'p1', int? accepted}) => pay(
+      id: id,
+      amountCents: cents,
+      dateMs: day(2026, 12, 20),
+      excessAcceptedCents: accepted,
+    );
+
+    test('aucun paiement actif : aucune ligne', () {
+      expect(sums(invoice, const []), isEmpty);
+      expect(sums(invoice, [pay(cancelled: true)]), isEmpty);
+    });
+
+    test('un paiement : sa ligne, puis le reste en gras', () {
+      expect(sums(invoice, [on20(8000), pay(id: 'x', cancelled: true)]), [
+        ('Payé le 20/12/2026 (Espèces)', '-80 USD', false),
+        ('Reste à payer', '100 USD', true),
+      ]);
+    });
+
+    test('payé en francs : le montant reçu est écrit', () {
+      final p = pay(
+        currency: Currency.cdf,
+        amountCents: 10000000,
+        dateMs: day(2026, 12, 20),
+      );
+      expect(sums(invoice, [p]), [
+        ('Payé le 20/12/2026 (Espèces, 100 000 FC)', '-35,14 USD', false),
+        ('Reste à payer', '144,86 USD', true),
+      ]);
+    });
+
+    test('payée en trop : reste 0 ; l’avoir seulement s’il est accepté', () {
+      expect(sums(invoice, [on20(20000)]), [
+        ('Payé le 20/12/2026 (Espèces)', '-200 USD', false),
+        ('Reste à payer', '0 USD', true),
+      ]);
+      expect(sums(invoice, [on20(20000, accepted: 2000)]), [
+        ('Payé le 20/12/2026 (Espèces)', '-200 USD', false),
+        ('Reste à payer', '0 USD', true),
+        ('Trop-perçu (avoir)', '20 USD', false),
+      ]);
+      // Un nouvel excédent est de nouveau une question interne.
+      expect(
+        sums(invoice, [on20(20000, accepted: 2000), on20(500, id: 'p2')]).last,
+        ('Reste à payer', '0 USD', true),
+      );
+    });
+
+    test('5 paiements : tous écrits ; 7 : les 2 premiers réunis', () {
+      List<Payment> many(int n) => [
+        for (var i = 1; i <= n; i++)
+          pay(id: 'p$i', amountCents: 1000 + i, dateMs: day(2026, 12, i)),
+      ];
+      expect(maxPrintedPayments, 5);
+      expect(sums(invoice, many(5)), hasLength(6));
+      final seven = sums(invoice, many(7));
+      expect(seven.first, ('Paiements précédents (2)', '-20,03 USD', false));
+      expect(
+        [for (final s in seven.skip(1)) s.$1],
+        [
+          for (var i = 3; i <= 7; i++) 'Payé le 0$i/12/2026 (Espèces)',
+          'Reste à payer',
+        ],
+      );
+      final printed = [
+        for (final s in seven.take(6))
+          (double.parse(s.$2.replaceAll(' USD', '').replaceFirst(',', '.')) *
+                  -100)
+              .round(),
+      ];
+      expect(
+        printed.reduce((a, b) => a + b),
+        settlementOf(invoice, many(7)).creditedCents,
+      );
+    });
+
+    test('imputé dans une autre devise : à part, jamais déduit', () {
+      final other = pay(
+        id: 'x',
+        amountCents: 10000,
+        creditCurrency: Currency.cdf,
+      );
+      expect(sums(invoice, [on20(8000), other]), [
+        ('Payé le 20/12/2026 (Espèces)', '-80 USD', false),
+        ('Reste à payer', '100 USD', true),
+        (
+          'Paiement en autre devise, non déduit : à vérifier',
+          '284 550 CDF',
+          false,
+        ),
+      ]);
+      expect(
+        sums(invoice, [
+          other,
+          pay(id: 'y', amountCents: 100, creditCurrency: Currency.cdf),
+        ]),
+        [
+          ('Reste à payer', '180 USD', true),
+          (
+            '2 paiements en autre devise, non déduits : à vérifier',
+            '287 395,50 CDF',
+            false,
+          ),
+        ],
+      );
+    });
+
+    test('ni pro forma, ni facture annulée', () {
+      for (final d in [
+        doc(type: DocType.proforma),
+        doc(status: DocStatus.cancelled),
+      ]) {
+        expect(sums(d, [pay()]), isEmpty);
+      }
+    });
+
+    test('le libellé le plus long tient devant le montant', () async {
+      final f = (await loadPdfFonts()).regular;
+      void fits(String label, double right) => expect(
+        tableCols[0] + tableCellPad + f.width(label, tableTextSize),
+        lessThan(right),
+        reason: label,
+      );
+      String label(PaymentMethod m, int cents) => paymentSums(doc(), [
+        pay(method: m, currency: Currency.cdf, amountCents: cents),
+      ]).first.label;
+      for (final m in PaymentMethod.values) {
+        // Jusqu'à 1 million de francs : avant le filet de la colonne P.U.
+        fits(label(m, 100000000), tableCols[2]);
+        // Au plus grand montant : sur la case P.U, vide, jamais au-delà.
+        fits(label(m, maxAmountCents - 1), tableCols[3]);
+      }
+      for (final n in [1, 40]) {
+        fits(
+          paymentSums(doc(), [
+            for (var i = 0; i < n; i++)
+              pay(id: 'p$i', creditCurrency: Currency.cdf),
+          ]).last.label,
+          tableCols[3],
+        );
+      }
+    });
+
+    test('avec des paiements, sans sceaux : aucune image de plus', () async {
+      int imagesIn(Uint8List b) =>
+          RegExp(r'/Subtype\s*/Image')
+              .allMatches(String.fromCharCodes(b))
+              .length;
+      final paid = [on20(8000)];
+      final none = imagesIn(await build(invoice, payments: paid));
+      final web = await build(
+        invoice,
+        b: branding,
+        embedSeals: false,
+        payments: paid,
+      );
+      final app = await build(invoice, b: branding, payments: paid);
+      expect(imagesIn(web), none);
+      expect(imagesIn(app), greaterThan(none));
+    });
+
+    group('sur la page', skip: skipText, () {
+      test('sans paiement actif : le même texte, sans reste', () async {
+        final plain = pageTexts(await build(invoice));
+        final cancelled = pageTexts(
+          await build(invoice, payments: [pay(cancelled: true)]),
+        );
+        expect(cancelled, plain);
+        expect(plain.single, isNot(contains('Reste à payer')));
+        expect(plain.single, isNot(contains('Échéance')));
+      });
+
+      test('total, paiement, reste, puis les textes', () async {
+        final t = pageTexts(await build(invoice, payments: [on20(8000)]))
+            .single;
+        expect(
+          t,
+          contains(
+            'Total 180 USD Payé le 20/12/2026 (Espèces) -80 USD '
+            'Reste à payer 100 USD Arrêtée la présente facture',
+          ),
+        );
+      });
+
+      test('échéance : première note, facture seulement', () async {
+        final due = day(2027, 1, 15);
+        final t = pageTexts(await build(doc(dueMs: due))).single;
+        expect(t, contains('Échéance : 15/01/2027 Arrêtée la présente'));
+        final proforma = pageTexts(
+          await build(doc(type: DocType.proforma, dueMs: due)),
+        ).single;
+        expect(proforma, isNot(contains('Échéance')));
+      });
+
+      test('100 lignes, 1 ou 40 paiements : le bloc du total est entier et '
+          'jamais seul', () async {
+        for (final n in [1, 40]) {
+          final payments = [
+            for (var i = 0; i < n; i++)
+              pay(id: 'p$i', amountCents: 1000, dateMs: day(2026, 12, 1 + i)),
+          ];
+          for (final lines in [for (var i = 8; i <= 40; i += 4) i, 100]) {
+            final pages = pageTexts(
+              await build(
+                bigDoc(DocType.invoice, n: lines),
+                payments: payments,
+              ),
+            );
+            for (final (i, p) in pages.indexed) {
+              final last = i == pages.length - 1;
+              final reason = '$n paiements, $lines lignes, page $i';
+              expect(p, contains(RegExp(r'Ligne \d+')), reason: reason);
+              for (final s in [
+                'Sous-total',
+                'Payé le',
+                'Reste à payer',
+                'POUR LA RADIO MALI',
+              ]) {
+                expect(p.contains(s), last, reason: '$reason : $s');
+              }
+            }
+          }
+        }
+      });
+    });
+  });
+
   // Pour la comparaison à l'œil avec assets/source/modele_facture.pdf :
   //   pdftoppm -png -r 80 build/sample_facture.pdf /tmp/facture
   test('échantillons dans build/', () async {
@@ -531,6 +776,23 @@ void main() {
     Future<void> save(String name, Future<Uint8List> b) async =>
         File('build/$name.pdf').writeAsBytesSync(await b);
     await save('sample_facture', build(modelInvoice(), b: branding));
+    await save(
+      'sample_facture_payee',
+      build(
+        modelInvoice().copyWith(dueMs: day(2027, 1, 15)),
+        b: branding,
+        payments: [
+          pay(amountCents: 8000, dateMs: day(2026, 12, 20)),
+          pay(
+            id: 'p2',
+            method: PaymentMethod.mobileMoney,
+            currency: Currency.cdf,
+            amountCents: 10000000,
+            dateMs: day(2026, 12, 22),
+          ),
+        ],
+      ),
+    );
     await save(
       'sample_proforma',
       build(bigDoc(DocType.proforma, n: 45), b: branding),

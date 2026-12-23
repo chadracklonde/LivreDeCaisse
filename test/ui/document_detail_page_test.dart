@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -180,6 +181,35 @@ class _Docs extends DocumentRepository {
   }
 }
 
+final bool _hasPdftotext = () {
+  try {
+    return Process.runSync('pdftotext', ['-v']).exitCode == 0;
+  } on ProcessException {
+    return false;
+  }
+}();
+
+/// Texte d'un PDF, espaces normalisés.
+String _pdfText(Uint8List bytes) {
+  final dir = Directory.systemTemp.createTempSync('ldc_fiche');
+  try {
+    final f = File('${dir.path}/a.pdf')..writeAsBytesSync(bytes);
+    final r = Process.runSync('pdftotext', [
+      '-layout',
+      '-enc',
+      'UTF-8',
+      f.path,
+      '${f.path}.txt',
+    ]);
+    expect(r.exitCode, 0);
+    return File('${f.path}.txt')
+        .readAsStringSync()
+        .replaceAll(RegExp(r'\s+'), ' ');
+  } finally {
+    dir.deleteSync(recursive: true);
+  }
+}
+
 void main() {
   late FakeFirebaseFirestore db;
   late DirectoryRepository directory;
@@ -211,10 +241,16 @@ void main() {
     return withDate;
   }
 
+  /// Fabrique le PDF que l'aperçu montrerait.
+  Future<Uint8List> Function(PdfPageFormat)? preview;
+
   Widget fakeView(
     BuildContext context,
     Future<Uint8List> Function(PdfPageFormat) build,
-  ) => const Center(child: Text('APERCU'));
+  ) {
+    preview = build;
+    return const Center(child: Text('APERCU'));
+  }
 
   final quoteSections = [
     QuoteSection(name: 'Matériel', items: [line(200, 5000, 'Micro')]),
@@ -1179,6 +1215,92 @@ void main() {
         find.descendant(of: dialog, matching: find.textContaining('profil')),
         findsNothing,
       );
+    });
+
+    group('paiements sur le PDF', skip: !_hasPdftotext, () {
+      /// Textes de l'aperçu et des trois exports.
+      Future<List<String>> pdfTexts(
+        WidgetTester tester, {
+        bool anyway = false,
+      }) async {
+        Future<void> real() => tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 900)),
+        );
+        final shown = await tester.runAsync(() => preview!(PdfPageFormat.a4));
+        for (final k in readKeys) {
+          await tapAction(tester, k);
+          if (anyway) await tapAction(tester, 'pdf-anyway');
+          await real();
+          await tester.pumpAndSettle();
+        }
+        return [
+          _pdfText(shown!),
+          for (final list in [
+            platform.shared,
+            platform.printed,
+            platform.saved,
+          ])
+            _pdfText(list.single.$1),
+        ];
+      }
+
+      testWidgets(
+        'aperçu et exports : les paiements, et le reste de la fiche',
+        (tester) async {
+          final d = await put(doc());
+          await putPayment(
+            pay(
+              currency: Currency.cdf,
+              amountCents: 10000000,
+              dateMs: day(2026, 12, 20),
+            ),
+          );
+          await putPayment(pay(id: 'p2', cancelled: true));
+          await putPayment(pay(id: 'p3', creditCurrency: Currency.cdf));
+          await pump(tester, d, payments: payments);
+          await settleStreams(tester);
+          String plain(String? s) =>
+              s!.replaceAll(RegExp('[\u00a0\u202f]'), ' ');
+          expect(
+            plain(tester.widget<Text>(key('payments-remaining')).data),
+            'Reste à payer : 64,86 \$',
+          );
+          expect(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is Text &&
+                  plain(w.data ?? '') == 'Retiré de la facture : 35,14 \$',
+            ),
+            findsOneWidget,
+          );
+          for (final t in await pdfTexts(tester)) {
+            expect(
+              t,
+              contains(
+                'Payé le 20/12/2026 (Espèces, 100 000 FC) -35,14 USD '
+                'Reste à payer 64,86 USD '
+                'Paiement en autre devise, non déduit : à vérifier 142 275 CDF',
+              ),
+            );
+            expect('Payé le'.allMatches(t), hasLength(1));
+          }
+        },
+      );
+
+      testWidgets('non confirmés : exporté quand même, ni paiement ni reste', (
+        tester,
+      ) async {
+        payments.answer = () =>
+            Stream.value(Loaded([pay(amountCents: 10000)], fromCache: true));
+        final d = await put(doc());
+        await pump(tester, d, payments: payments);
+        await tester.pump(const Duration(seconds: 3));
+        for (final t in await pdfTexts(tester, anyway: true)) {
+          expect(t, contains('Total 100 USD'));
+          expect(t, isNot(contains('Payé le')));
+          expect(t, isNot(contains('Reste à payer')));
+        }
+      });
     });
 
     const notLoaded =

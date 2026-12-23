@@ -19,6 +19,7 @@ import '../domain/link_state.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart' show dayStart, formatDay;
+import '../domain/payment.dart';
 import '../domain/permission.dart';
 import '../domain/settlement.dart';
 import '../pdf/pdf_actions.dart';
@@ -269,6 +270,11 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
 
   // ----------------------------------------------------------------- PDF
 
+  /// Paiements à écrire sur le PDF : aucun s'il peut en manquer. Un reste à
+  /// payer imprimé engage la radio devant le client ; le total seul reste vrai.
+  static List<Payment> _printable(PdfInputs inputs) =>
+      inputs.paymentsConfirmed ? inputs.payments : const [];
+
   /// Aperçu : peut s'appuyer sur des valeurs de remplacement, ce que la page
   /// dit (voir [_previewNote]).
   Future<Uint8List> _buildPdf(Document d) async {
@@ -278,7 +284,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       org: inputs.org,
       branding: inputs.branding,
       settings: inputs.settings,
-      payments: inputs.payments,
+      payments: _printable(inputs),
     );
   }
 
@@ -297,7 +303,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         org: inputs.org,
         branding: inputs.branding,
         settings: inputs.settings,
-        payments: inputs.payments,
+        payments: _printable(inputs),
       );
       await act(bytes, pdfFileName(d));
     } on OperationException catch (e) {
