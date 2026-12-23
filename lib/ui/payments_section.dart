@@ -86,8 +86,9 @@ class _PaymentsSectionState extends State<PaymentsSection>
   /// Une question ou la feuille « Encaisser » est ouverte.
   bool _asking = false;
 
-  /// Attendu par une feuille ouverte sur des paiements non confirmés.
-  Completer<Settlement>? _confirmation;
+  /// Attendu par une feuille ouverte sur des paiements non confirmés, avec la
+  /// devise de la facture à l'ouverture.
+  (Completer<Settlement>, Currency)? _confirmation;
 
   /// Hors de l'écran, la section reste vivante : le clavier d'une question peut
   /// la faire sortir de la liste, et la réponse serait perdue.
@@ -109,8 +110,13 @@ class _PaymentsSectionState extends State<PaymentsSection>
         !listEquals(a.bookIds, b.bookIds)) {
       _watchBooks();
     }
-    final waiting = _confirmation, settlement = _settlement;
-    if (waiting != null && widget.confirmed && settlement != null) {
+    final settlement = _settlement;
+    if (_confirmation case (final waiting, final currency)
+        when widget.confirmed &&
+            settlement != null &&
+            // La feuille lirait des francs comme des dollars. Elle reste non
+            // confirmée, et le dépôt refuse le paiement en disant pourquoi.
+            widget.invoice.currency == currency) {
       _confirmation = null;
       waiting.complete(settlement);
     }
@@ -169,14 +175,16 @@ class _PaymentsSectionState extends State<PaymentsSection>
       return;
     }
     await _ask<void>(() async {
+      final waiting = widget.confirmed ? null : Completer<Settlement>();
+      _confirmation = waiting == null
+          ? null
+          : (waiting, widget.invoice.currency);
       await showPaymentForm(
         context,
         invoice: widget.invoice,
         settlement: settlement,
         // Hors ligne, on encaisse quand même : un trop-perçu sera signalé.
-        whenConfirmed: widget.confirmed
-            ? null
-            : (_confirmation = Completer<Settlement>()).future,
+        whenConfirmed: waiting?.future,
         me: widget.me,
         workspaceId: widget.workspaceId,
         payments: widget.repository,
@@ -466,7 +474,13 @@ class _PaymentsSectionState extends State<PaymentsSection>
                 onPressed: book == null || sending
                     ? null
                     : () => unawaited(_cancel(p, book)),
-                child: const Text('Annuler le paiement'),
+                child: Text(
+                  'Annuler le paiement',
+                  semanticsLabel:
+                      'Annuler le paiement de '
+                      '${formatMoney(p.amountCents, p.currency)} du '
+                      '${formatDay(dateFromMs(p.dateMs)!)}',
+                ),
               ),
             ),
         ],

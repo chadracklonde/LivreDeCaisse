@@ -525,6 +525,42 @@ void main() {
       expect(k('pay-unconfirmed'), findsNothing);
       await tapKey(tester, 'pay-cancel');
     });
+
+    testWidgets(
+      'devise de la facture changée avant la confirmation : la feuille '
+      'reste non confirmée',
+      (tester) async {
+        confirmed.value = false;
+        await pump(tester);
+        await tapKey(tester, 'payment-add');
+        invoice.value = doc(
+          lines: [line(100, 50000000)],
+          currency: Currency.cdf,
+        );
+        await tester.pumpAndSettle();
+        confirmed.value = true;
+        await settle(tester);
+        expect(k('pay-unconfirmed'), findsOneWidget);
+        expect(texts(tester, 'pay-remaining'), ['Reste à payer : 180,00 \$']);
+        expect(
+          tester
+              .widget<EditableText>(
+                find.descendant(
+                  of: k('pay-amount'),
+                  matching: find.byType(EditableText),
+                ),
+              )
+              .controller
+              .text,
+          '',
+        );
+        // Rouverte, la feuille est dans la nouvelle devise.
+        await tapKey(tester, 'pay-cancel');
+        await tapKey(tester, 'payment-add');
+        expect(k('pay-unconfirmed'), findsNothing);
+        expect(texts(tester, 'pay-remaining'), ['Reste à payer : 500 000 FC']);
+      },
+    );
   });
 
   group('annuler', () {
@@ -560,6 +596,23 @@ void main() {
       expect(await balance(), 100000 - 18000);
       expect(k('payment-cancel-p1'), findsNothing);
       expect(saying('Paiement de 180,00 \$ annulé'), findsOneWidget);
+    });
+
+    testWidgets('lecteur d\'écran : chaque bouton dit son paiement', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await put(pay(amountCents: 8000));
+      await put(pay(id: 'p2', dateMs: day(2026, 12, 18)));
+      await pump(tester);
+      for (final (key, label) in [
+        ('p1', 'Annuler le paiement de 80,00 \$ du 15/12/2026'),
+        ('p2', 'Annuler le paiement de 50,00 \$ du 18/12/2026'),
+      ]) {
+        final node = tester.getSemantics(k('payment-cancel-$key'));
+        expect(_plain(node.label), label);
+      }
+      handle.dispose();
     });
 
     testWidgets('l\'intérimaire est prévenu aussi, pas le Directeur', (

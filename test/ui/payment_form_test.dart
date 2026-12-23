@@ -302,6 +302,31 @@ void main() {
       expect(shown(tester, 'Payé en trop de 30,00 \$'), hasLength(1));
     });
 
+    for (final (name, paid, next) in [
+      ('plus grand : redemandé', 13000, 'Payé en trop de 70,00 \$'),
+      ('identique : une seule question', 8000, null),
+      ('disparu : enregistré', 1000, null),
+    ]) {
+      testWidgets('confirmés pendant la question, excédent $name', (
+        tester,
+      ) async {
+        await openUnconfirmed(tester);
+        await enter(tester, 'pay-amount', '120');
+        await tapKey(tester, 'pay-save');
+        expect(shown(tester, 'Payé en trop de 20,00 \$'), hasLength(1));
+        answer.complete(settlementOf(_invoice(), [pay(amountCents: paid)]));
+        await tester.pumpAndSettle();
+        await tapKey(tester, 'pay-excess-save');
+        if (next != null) {
+          expect(shown(tester, next), hasLength(1));
+          expect(await stored(), isEmpty);
+          await tapKey(tester, 'pay-excess-save');
+        }
+        expect(k('pay-excess-save'), findsNothing);
+        expect((await stored()).single.amountCents, 12000);
+      });
+    }
+
     testWidgets('confirmés après la fermeture : sans effet', (tester) async {
       await openUnconfirmed(tester);
       await tapKey(tester, 'pay-cancel');

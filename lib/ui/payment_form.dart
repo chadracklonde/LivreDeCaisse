@@ -73,6 +73,7 @@ class _Draft {
 /// [whenConfirmed] est donné si ce règlement n'est pas confirmé par le serveur
 /// (hors ligne…) : la feuille le dit et ne propose aucun montant tant qu'il n'a
 /// pas rendu le règlement confirmé, qu'elle reprend alors une fois pour toutes.
+/// Il doit rester dans la devise de [invoice].
 ///
 /// Le taux du jour est figé dans le paiement : sans lui, rien ne s'enregistre.
 /// La feuille se ferme dès la validation, sans attendre le serveur ; le futur
@@ -410,14 +411,17 @@ class _PaymentFormState extends State<_PaymentForm> {
       payer: _payer.text.trim(),
       note: _note.text.trim(),
     );
-    final s = _settlement;
-    final excess = s.creditedCents + draft.creditCents - s.totalCents;
-    if (excess > 0) {
+    int excessNow() =>
+        _settlement.creditedCents + draft.creditCents - _settlement.totalCents;
+    // La confirmation des paiements peut arriver pendant la question : on
+    // redemande tant que la réponse porte sur un autre montant.
+    int? asked;
+    for (var e = excessNow(); e > 0 && e != asked; e = excessNow()) {
+      asked = e;
       _asking = true;
       final accepted = await showDialog<bool>(
         context: context,
-        builder: (_) =>
-            _ExcessDialog(excess: formatMoney(excess, _invoiceCurrency)),
+        builder: (_) => _ExcessDialog(excess: formatMoney(e, _invoiceCurrency)),
       );
       _asking = false;
       // La feuille a pu être fermée entre-temps (fin de session).
