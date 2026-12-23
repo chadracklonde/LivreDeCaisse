@@ -615,6 +615,45 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('lecteur d\'écran : même jour, même montant, le rang en plus', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await put(pay(createdAt: day(2026, 12, 15)));
+      await put(
+        pay(id: 'p2', createdAt: day(2026, 12, 15) + 1, cancelled: true),
+      );
+      await put(pay(id: 'p3', createdAt: day(2026, 12, 15) + 2));
+      await pump(tester);
+      for (final (key, rank) in [('p1', 1), ('p3', 3)]) {
+        final node = tester.getSemantics(k('payment-cancel-$key'));
+        expect(
+          _plain(node.label),
+          'Annuler le paiement de 50,00 \$ du 15/12/2026, paiement $rank sur 3',
+        );
+      }
+      handle.dispose();
+    });
+
+    testWidgets('motif de plus de 200 caractères : refusé, dit', (
+      tester,
+    ) async {
+      await put(pay());
+      await pump(tester);
+      await tapKey(tester, 'payment-cancel-p1');
+      // Un collage peut dépasser la limite du champ (saisie en composition).
+      tester.widget<TextField>(k('payment-cancel-reason')).controller!.text =
+          'x' * 201;
+      await tapKey(tester, 'payment-cancel-yes');
+      expect(find.text('Au plus 200 caractères.'), findsOneWidget);
+      expect((await stored('p1')).isActive, isTrue);
+      expect(await operations(), 0);
+      await tester.enterText(k('payment-cancel-reason'), 'x' * 200);
+      await tapKey(tester, 'payment-cancel-yes');
+      await settle(tester);
+      expect((await stored('p1')).cancelReason, 'x' * 200);
+    });
+
     testWidgets('l\'intérimaire est prévenu aussi, pas le Directeur', (
       tester,
     ) async {
@@ -850,6 +889,54 @@ void main() {
       expect(k('excess-accept'), findsOneWidget);
       expect(k('excess-accepted'), findsNothing);
     });
+
+    testWidgets('deux paiements du même jour : le dernier saisi le porte', (
+      tester,
+    ) async {
+      // L'ordre des identifiants est l'inverse de celui des saisies.
+      final at = day(2026, 12, 20);
+      await put(
+        pay(id: 'p1', amountCents: 10000, dateMs: at, createdAt: at + 2),
+      );
+      await put(
+        pay(id: 'p2', amountCents: 10000, dateMs: at, createdAt: at + 1),
+      );
+      await pump(tester);
+      await tapKey(tester, 'excess-accept');
+      await tapKey(tester, 'excess-yes');
+      await settle(tester);
+      expect((await stored('p1')).excessAcceptedCents, 2000);
+      expect((await stored('p2')).excessAcceptedCents, isNull);
+    });
+
+    testWidgets(
+      'Directeur, 400 px, échelle 1.6 : bouton et question tiennent',
+      (tester) async {
+        invoice.value = doc(lines: [line(100, 100)], currency: Currency.cdf);
+        await put(
+          pay(
+            currency: Currency.cdf,
+            creditCurrency: Currency.cdf,
+            amountCents: maxAmountCents,
+          ),
+        );
+        await pump(tester, size: const Size(400, 800), scale: 1.6);
+        expect(tester.takeException(), isNull);
+        expect(
+          tester.getSize(k('excess-accept')).height,
+          greaterThanOrEqualTo(48),
+        );
+        await tapKey(tester, 'excess-accept');
+        expect(tester.takeException(), isNull);
+        for (final key in ['excess-no', 'excess-yes']) {
+          final box = tester.getRect(k(key));
+          expect(box.height, greaterThanOrEqualTo(48));
+          expect(box.left, greaterThanOrEqualTo(0));
+          expect(box.right, lessThanOrEqualTo(400));
+          expect(box.bottom, lessThanOrEqualTo(800));
+        }
+      },
+    );
 
     testWidgets('l\'excédent change pendant la question : rien n\'est écrit', (
       tester,

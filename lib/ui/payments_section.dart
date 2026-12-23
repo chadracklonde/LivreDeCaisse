@@ -422,6 +422,20 @@ class _PaymentsSectionState extends State<PaymentsSection>
         ' : ${p.cancelReason}';
   }
 
+  /// Rang de [p] dans la liste, si un autre paiement a le même jour et le même
+  /// montant : un lecteur d'écran ne les distinguerait pas.
+  String _rank(Payment p) {
+    final all = widget.payments;
+    final twin = all.any(
+      (o) =>
+          o.id != p.id &&
+          o.dateMs == p.dateMs &&
+          o.amountCents == p.amountCents &&
+          o.currency == p.currency,
+    );
+    return twin ? ', paiement ${all.indexOf(p) + 1} sur ${all.length}' : '';
+  }
+
   Widget _row(ThemeData theme, Payment p) {
     final open = _isOpen(p.bookId);
     final book = open ? _books[p.bookId] : null;
@@ -479,7 +493,7 @@ class _PaymentsSectionState extends State<PaymentsSection>
                   semanticsLabel:
                       'Annuler le paiement de '
                       '${formatMoney(p.amountCents, p.currency)} du '
-                      '${formatDay(dateFromMs(p.dateMs)!)}',
+                      '${formatDay(dateFromMs(p.dateMs)!)}${_rank(p)}',
                 ),
               ),
             ),
