@@ -250,7 +250,7 @@ void main() {
   group('paiements non confirmés', () {
     const notice =
         'Paiements non confirmés : le reste à payer est calculé d\'après cet '
-        'appareil.';
+        'appareil, et la facture peut avoir changé.';
     late Completer<Settlement> answer;
 
     /// Créé dans le test : son horloge fictive doit livrer la réponse.

@@ -23,7 +23,7 @@ const _msgNoBook = 'Aucun livre ne vous est ouvert pour encaisser.';
 const _msgBooksError = 'Impossible de charger les livres. Réessayez.';
 const _msgUnconfirmed =
     "Paiements non confirmés : le reste à payer est calculé d'après cet "
-    'appareil.';
+    'appareil, et la facture peut avoir changé.';
 const _msgChooseBook = 'Choisissez le livre.';
 const _msgTooSmall = 'Ce montant est trop petit pour cette facture.';
 
