@@ -2,7 +2,7 @@
 
 > Bilan du plan 4 « Liens » (paiements, « À encaisser », accueil unique), écrit le 23 décembre 2026. Il garde les décisions du propriétaire, celles prises pendant la construction, les points encore ouverts, ce qu'il faut faire avant la mise en service et les questions qui attendent une réponse. **Rien du plan 4 n'est publié**, ni des plans 2, 2b et 3 ; seul le plan 1 est en ligne.
 
-**Vérifications faites** (commit fc42230) : 1 941 tests de l'application et 1 561 tests des règles passent, et la version web se construit. Tout a été fait sur une base simulée ou un serveur d'essai, jamais sur le vrai projet, ni sur un vrai téléphone, ni dans un navigateur.
+**Vérifications faites** (commit f7e88e4) : 1 942 tests de l'application passent et la version web se construit. Les 1 561 tests des règles sont passés au commit fc42230 ; les règles n'ont pas changé depuis. Tout a été fait sur une base simulée ou un serveur d'essai, jamais sur le vrai projet, ni sur un vrai téléphone, ni dans un navigateur.
 
 ## 1. Décisions
 
@@ -19,7 +19,7 @@ Le plan 2b et le plan 3 ont aussi leurs « D1, D2… » ; celles-ci sont celles 
 | D5 | « Le paiement en trop est d'abord signalé […]. On signale et on va voir si on accepte » | Toujours enregistré, puis « à examiner » ; le Directeur ou le Chargé accepte l'excédent, ou un paiement est annulé. Aucun remboursement automatique | Retirer quatre champs et un bouton |
 | D6 | « Quand une facture est en retard, je crois que les notifications peuvent venir pour essayer de rappeler » | Échéance facultative, sinon 30 jours ; alerte dans l'application. Les rappels sur l'appareil sont au plan 6 | Une constante (`defaultDueDays`) |
 
-### Décisions prises pendant la construction (R33 à R51)
+### Décisions prises pendant la construction (R33 à R52)
 
 Un coût marqué * n'était pas chiffré dans le journal de construction : il est déduit de la décision.
 
@@ -44,6 +44,7 @@ Un coût marqué * n'était pas chiffré dans le journal de construction : il es
 | R49 | Les alertes « Facture annulée avec un paiement » et « devis expirés » sont montrées à tous les rôles | Deux alertes à réserver aux responsables* |
 | R50 | Les factures à paiement d'une autre devise sont comptées dans l'alerte « à examiner », avec leur propre texte | Une alerte à séparer en deux* |
 | R51 | Avant l'export d'un PDF aux paiements non confirmés, l'application dit qu'il sort **sans les paiements ni le reste à payer** | Un texte |
+| R52 | Un paiement actif dans la devise de la facture, pas encore confirmé par le serveur, compte dans l'état affiché : « Payée » ou « Partiellement payée », sur la fiche et dans la liste. C'est ce que l'appareil a lui-même enregistré ou reçu, et l'écran dit déjà que des paiements peuvent manquer | Si le paiement a été annulé ailleurs, un « Payée » faux jusqu'à la réponse du serveur ; aucun effet sur l'argent |
 
 ## 2. Points encore ouverts
 
@@ -65,7 +66,7 @@ Aucun n'a été jugé bloquant pendant la construction.
 ### Confort d'utilisation
 - Plusieurs factures à examiner : l'alerte ouvre la liste des documents sans filtre (question 5).
 - Pas d'accès permanent à « Paiements annulés » (question 1).
-- Une facture « À vérifier » porte aussi « En attente » dans la liste.
+- Une facture « À vérifier » porte aussi son état de règlement (« En attente », par exemple), et les deux pastilles ne sont pas dans le même ordre sur la fiche et dans la liste.
 - Avec « Tous les types », le filtre de statut ne propose ni « Partiellement payée », ni « Payée », ni « En retard » : il faut d'abord choisir « Facture ».
 - Recherche par téléphone : « 08 » trouve tout numéro qui contient un 8 ; « +243 0812… » ne trouve pas « 0812… ».
 - Taper à la main le nom exact d'un fournisseur sur une facture la lie à ce tiers (à reprendre au plan 6).
@@ -76,7 +77,8 @@ Aucun n'a été jugé bloquant pendant la construction.
 - La requête des clôtures à valider n'a pas été essayée contre les vraies règles ; celle des annulations l'a été sur le serveur d'essai, pas dans l'application.
 - La lecture du cache sous Windows, l'encaissement hors ligne et la mise en page n'ont pas été essayés sur un vrai appareil.
 - Marges et lectures des règles mesurées sur le serveur d'essai seulement.
-- Sans test : le branchement dans `main.dart` qui libère les annulations en cours à la déconnexion ; la fermeture de la fiche pendant l'attente des paiements ; une facture à l'ancien format dans les dépôts ; le PDF quand les paiements sont en erreur ou illisibles ; l'ordre de deux paiements du même jour dans le PDF. La première lecture du cache sous Windows n'est pas couverte par les essais de robustesse.
+- Le branchement dans `main.dart` qui libère les annulations en cours à la déconnexion n'a pas besoin de test pour ne pas être oublié : le paramètre `onWiped` est obligatoire, et retirer la ligne est une erreur de compilation.
+- Sans test : la fermeture de la fiche pendant l'attente des paiements ; une facture à l'ancien format dans les dépôts ; le PDF quand les paiements sont en erreur ou illisibles ; l'ordre de deux paiements du même jour dans le PDF. La première lecture du cache sous Windows n'est pas couverte par les essais de robustesse.
 - Le test du message « livres non chargés » n'a jamais été vu en échec pour sa propre raison.
 - Le test de bout en bout des paiements attend de vraies durées de 20 ms et ne calcule « aujourd'hui » qu'une fois : il peut échouer s'il tourne au passage de minuit.
 - Les tests qui lisent le texte des PDF sont sautés si `pdftotext` manque.
@@ -112,3 +114,4 @@ Rien ne se publie sans l'accord explicite du propriétaire.
 3. **50 annulations au plus** dans l'alerte et la page ; au-delà, elles sont seulement sur la fiche de chaque facture. Est-ce suffisant ?
 4. **7 jours** pour envoyer les saisies d'un intérim terminé : est-ce la bonne durée ?
 5. **Factures à examiner** : quand il y en a plusieurs, voulez-vous une ligne par facture à l'accueil, au lieu d'une alerte groupée ?
+6. **« Payée » avant la réponse du serveur** (R52) : une facture réglée par un paiement que le serveur n'a pas confirmé s'affiche « Payée ». Garder cela, ou écrire « Payée (non confirmé) » ?
