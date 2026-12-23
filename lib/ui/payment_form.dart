@@ -168,6 +168,12 @@ class _PaymentFormState extends State<_PaymentForm> {
 
   /// Livre choisi par la personne ; voir [_bookId].
   String? _pickedId;
+
+  /// Premier livre préchoisi parce qu'il était seul.
+  String? _firstSoleId;
+
+  /// Livre affiché par la liste déroulante au dernier contrôle, même refusé.
+  String? _shownId;
   PaymentMethod _method = PaymentMethod.cash;
   late Currency _currency = _invoiceCurrency;
   late DateTime _date = dayStart(widget.now().toLocal());
@@ -198,14 +204,20 @@ class _PaymentFormState extends State<_PaymentForm> {
   /// Un livre choisi qui disparaît (archivé, accès retiré) n'est jamais
   /// remplacé : l'argent irait dans un livre que personne n'a désigné. Une
   /// liste du cache suffit pour préchoisir : sinon il faudrait choisir à chaque
-  /// saisie hors ligne, et un second livre reçu ensuite annule ce choix.
+  /// saisie hors ligne, et un second livre reçu ensuite annule ce choix. Un
+  /// autre livre devenu seul à son tour n'est pas préchoisi : la personne a vu
+  /// le premier, et ne remarquerait pas l'échange.
   String? get _bookId {
     final choices = _choices, picked = _pickedId;
     if (picked != null) {
       return choices.any((b) => b.id == picked) ? picked : null;
     }
-    return choices.length == 1 && _booksComplete ? choices.single.id : null;
+    final sole = _soleId;
+    return sole == _firstSoleId ? sole : null;
   }
+
+  String? get _soleId =>
+      _choices.length == 1 && _booksComplete ? _choices.single.id : null;
 
   bool get _ready => _hasRate && _choices.isNotEmpty;
 
@@ -214,7 +226,10 @@ class _PaymentFormState extends State<_PaymentForm> {
     super.initState();
     _recompute();
     _booksSub = widget.books().listen(
-      (l) => setState(() => _books = l),
+      (l) => setState(() {
+        _books = l;
+        _firstSoleId ??= _soleId;
+      }),
       onError: (Object _) => setState(() => _booksFailed = true),
     );
     _rateSub = widget.rate().listen(
@@ -334,6 +349,14 @@ class _PaymentFormState extends State<_PaymentForm> {
   Future<void> _submit() async {
     if (_closing || _asking || !_ready) return;
     final invalid = _formKey.currentState!.validateGranularly();
+    final shown = _shownId;
+    if (shown != null && !_isChoice(shown)) {
+      // Une liste de livres vient d'arriver : l'image suivante recrée la liste
+      // déroulante, sans son message.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _formKey.currentState?.validateGranularly();
+      });
+    }
     final target = invalid.isNotEmpty
         ? invalid.first.context
         : (_dateError != null ? _dateKey.currentContext : null);
@@ -348,7 +371,8 @@ class _PaymentFormState extends State<_PaymentForm> {
     }
     final amount = parseAmount(_amount.text, _currency)!;
     final draft = _Draft(
-      book: _choices.firstWhere((b) => b.id == _bookId),
+      // Celui que la personne voit, et que le contrôle vient d'accepter.
+      book: _choices.firstWhere((b) => b.id == shown),
       method: _method,
       currency: _currency,
       amountCents: amount,
@@ -375,6 +399,14 @@ class _PaymentFormState extends State<_PaymentForm> {
       if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
     }
     _close(draft);
+  }
+
+  bool _isChoice(String? id) => _choices.any((b) => b.id == id);
+
+  /// [id] est le livre affiché : il a pu quitter la liste depuis.
+  String? _validateBook(String? id) {
+    _shownId = id;
+    return _isChoice(id) ? null : _msgChooseBook;
   }
 
   String? _validateAmount(String? value) =>
@@ -505,7 +537,7 @@ class _PaymentFormState extends State<_PaymentForm> {
               ),
           ],
           onChanged: (id) => _pickedId = id,
-          validator: (id) => id == null ? _msgChooseBook : null,
+          validator: _validateBook,
         ),
       ),
       const SizedBox(height: 12),

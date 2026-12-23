@@ -349,6 +349,84 @@ void main() {
     expect(choice<String>(tester, 'pay-book'), 'b1');
   });
 
+  testWidgets('seul livre remplacé par un autre avant tout choix : à choisir', (
+    tester,
+  ) async {
+    final c = StreamController<Loaded<List<Book>>>();
+    addTearDown(c.close);
+    books.answer = () => c.stream;
+    await openForm(tester, settle: false);
+    c.add(Loaded([_b1]));
+    await tester.pumpAndSettle();
+    expect(choice<String>(tester, 'pay-book'), 'b1');
+    c.add(Loaded([_b2]));
+    await tester.pumpAndSettle();
+    expect(choice<String>(tester, 'pay-book'), isNull);
+    await tapKey(tester, 'pay-save');
+    expect(find.text('Choisissez le livre.'), findsOneWidget);
+    expect(await stored(), isEmpty);
+    // Le premier revient : c'est lui que la personne a vu.
+    c.add(Loaded([_b1]));
+    await tester.pumpAndSettle();
+    expect(choice<String>(tester, 'pay-book'), 'b1');
+    c.add(Loaded([_b1, _b2]));
+    await tester.pumpAndSettle();
+    c.add(Loaded([_b2]));
+    await tester.pumpAndSettle();
+    expect(choice<String>(tester, 'pay-book'), isNull);
+    await pick(tester, 'pay-book', 'Studio');
+    await tapKey(tester, 'pay-save');
+    expect((await stored()).single.bookId, 'b2');
+  });
+
+  for (final (name, before, after, picked) in [
+    ('le livre choisi vient de disparaître', [_b1, _b2], [_b1], true),
+    ('le seul livre vient d\'être remplacé', [_b1], [_b2], false),
+  ]) {
+    testWidgets('« Enregistrer » avant que l\'écran suive : $name', (
+      tester,
+    ) async {
+      final c = StreamController<Loaded<List<Book>>>();
+      addTearDown(c.close);
+      books.answer = () => c.stream;
+      await openForm(tester, settle: false);
+      c.add(Loaded(before));
+      await tester.pumpAndSettle();
+      if (picked) await pick(tester, 'pay-book', 'Studio');
+      await tester.ensureVisible(k('pay-save'));
+      await tester.pumpAndSettle();
+      // La liste est reçue, mais aucune image n'a été redessinée.
+      c.add(Loaded(after));
+      await tester.idle();
+      expect(choice<String>(tester, 'pay-book'), picked ? 'b2' : 'b1');
+      await tester.tap(k('pay-save'));
+      await tester.idle();
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(find.text('Choisissez le livre.'), findsOneWidget);
+      expect(await stored(), isEmpty);
+    });
+  }
+
+  testWidgets('« Enregistrer » quand un second livre arrive : le livre affiché '
+      'reçoit l\'argent', (tester) async {
+    final c = StreamController<Loaded<List<Book>>>();
+    addTearDown(c.close);
+    books.answer = () => c.stream;
+    await openForm(tester, settle: false);
+    c.add(Loaded([_b1]));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(k('pay-save'));
+    await tester.pumpAndSettle();
+    c.add(Loaded([_b1, _b2]));
+    await tester.idle();
+    expect(choice<String>(tester, 'pay-book'), 'b1');
+    await tester.tap(k('pay-save'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect((await stored()).single.bookId, 'b1');
+  });
+
   testWidgets('aucun livre ouvert, pas encore reçu, ou illisible', (
     tester,
   ) async {
