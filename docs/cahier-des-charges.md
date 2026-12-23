@@ -28,7 +28,7 @@ La Radio Maniema Libertés gère aujourd'hui ses finances avec deux outils sépa
 
 Structure de la radio : **Directeur · Chargé des finances · Caissier · Caissier par intérim**. Ces quatre rôles remplacent les trois de LivrePME (Administrateur, Opérateur, Lecteur).
 
-**Caissier par intérim** : il remplace le caissier pendant son absence. **[PROPOSITION]** Il a les droits du caissier, mais uniquement **pendant une période fixée par le Directeur** (date de début et de fin) : à la fin, son accès repasse automatiquement en lecture limitée, sans intervention. Ses opérations sont marquées « intérim » dans le journal d'audit et sur les reçus. Les dates d'intérim nouvellement écrites doivent tomber entre le 1er janvier 1970 et la fin de 2099 ; un début à `interimFrom: 0` (le 1er janvier 1970 à 0 h UTC exactement) est désormais refusé. Une date hors bornes déjà enregistrée reste en place jusqu'à sa correction et ne bloque ni un changement de nom, ni une révocation, ni une adhésion.
+**Caissier par intérim** : il remplace le caissier pendant son absence. **[PROPOSITION]** Il a les droits du caissier, mais uniquement **pendant une période fixée par le Directeur** (date de début et de fin) : à la fin, son accès repasse automatiquement en lecture limitée, sans intervention. **Délai d'envoi — [DÉCIDÉ, D4 du plan 4]** : ce qu'il a saisi **pendant** sa période est encore accepté s'il arrive au serveur dans les **7 jours après la fin** (détail en 4.6) ; il ne peut rien saisir de nouveau après la fin. Ses opérations sont marquées « intérim » dans le journal d'audit et sur les reçus. Les dates d'intérim nouvellement écrites doivent tomber entre le 1er janvier 1970 et la fin de 2099 ; un début à `interimFrom: 0` (le 1er janvier 1970 à 0 h UTC exactement) est désormais refusé. Une date hors bornes déjà enregistrée reste en place jusqu'à sa correction et ne bloque ni un changement de nom, ni une révocation, ni une adhésion.
 
 | Droit | Directeur | Chargé des finances | Caissier | Caissier par intérim |
 |---|---|---|---|---|
@@ -44,8 +44,12 @@ Structure de la radio : **Directeur · Chargé des finances · Caissier · Caiss
 | Créer, modifier et annuler factures, pro forma, devis | Oui | Oui | Non | Non |
 | Lire les factures, pro forma et devis, et sortir leur PDF | Oui | Oui | Oui | Oui (gardé hors période d'intérim) |
 | Répertoire des clients et des articles, numéros de départ, réglages des documents | Oui | Oui | Non | Non |
-| Encaisser un paiement et émettre un reçu | Oui | Oui | Oui | Oui (pendant l'intérim) |
-| Annuler un paiement ou un reçu | Oui | Non | Non | Non |
+| Encaisser une facture non annulée (dans un livre auquel on a accès) | Oui | Oui | Oui | Oui (pendant l'intérim) |
+| Annuler un paiement, avec un motif obligatoire (dans un livre auquel on a accès) ; le Directeur et le Chargé des finances en sont avertis | Oui | Oui | Oui | Oui (pendant l'intérim) |
+| Accepter un excédent (facture payée en trop) | Oui | Oui | Non | Non |
+| Voir les paiements d'une facture | Oui | Oui | Oui | Oui (gardé hors période d'intérim) |
+| Émettre un reçu *(plan 5)* | Oui | Oui | Oui | Oui (pendant l'intérim) |
+| Annuler un reçu *(plan 5)* | Oui | Non | Non | Non |
 | Budgets, objectifs, opérations récurrentes | Oui | Oui | Non | Non |
 | Créances et dettes (saisie et paiements) | Oui | Oui | Paiements seulement | Paiements seulement (pendant l'intérim) |
 | Exports (PDF, Excel, Google Sheets) | Oui | Oui | Non | Non |
@@ -55,7 +59,13 @@ Structure de la radio : **Directeur · Chargé des finances · Caissier · Caiss
 
 Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : il contient les titres, montants et noms de tous les livres, ce que le Chargé des finances ne doit pas voir sans accès (§4.4).
 
-**Droits sur les documents — [PROPOSITION, D1 du plan 3], en place** : tous les membres non révoqués **lisent** les documents et sortent leur PDF (le caissier devra retrouver une facture pour l'encaisser, au plan 4) ; seuls le Directeur et le Chargé des finances les créent, les modifient et les annulent. Personne ne les supprime. Un intérimaire hors période ne peut pas lire le cachet ni les signatures : son PDF sort sans eux, et l'écran le dit avant l'export. La ligne « Exports » du tableau concerne les rapports, pas le PDF d'un document.
+**Droits sur les documents — [PROPOSITION, D1 du plan 3], en place** : tous les membres non révoqués **lisent** les documents et sortent leur PDF (le caissier doit retrouver une facture pour l'encaisser) ; seuls le Directeur et le Chargé des finances les créent, les modifient et les annulent. Personne ne les supprime. Un intérimaire hors période ne peut pas lire le cachet ni les signatures : son PDF sort sans eux, et l'écran le dit avant l'export. La ligne « Exports » du tableau concerne les rapports, pas le PDF d'un document.
+
+**Droits sur les paiements — [DÉCIDÉ, D1 à D3 du plan 4]** :
+- **Encaisser** : n'importe quelle facture non annulée, dans un livre ouvert à la personne. La facture ne désigne pas de livre d'encaissement.
+- **Annuler** : « même le caissier peut annuler un paiement, mais cela doit envoyer une notification au directeur et au chargé de finances ». Un Caissier peut donc annuler aussi un paiement encaissé par un autre. L'avertissement est **dans l'application** (§4.11), pas sur le téléphone.
+- **Voir** : tous les membres non révoqués. Pour un livre qui n'est pas ouvert au lecteur, l'écran écrit « Autre livre » ; l'opération et le solde de ce livre restent illisibles.
+- *À revoir au plan 5* : l'annulation d'un reçu est réservée au Directeur dans ce tableau, alors que celle d'un paiement est ouverte à tous les rôles et doit annuler son reçu (I9).
 
 **[PROPOSITION]** : ce tableau est ma lecture de ce que fait chaque fonction. **[À DÉCIDER]** : la validation des clôtures par le Chargé des finances, ~~l'accès du caissier aux factures~~ (réglé par D1 du plan 3 : lecture seule), la durée maximale d'un intérim, et la possibilité d'avoir plusieurs caissiers (chacun avec sa caisse).
 
@@ -81,7 +91,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 ### 4.4 Livres de caisse (plusieurs)
 - **Plusieurs livres de caisse** dans la même radio, comme Cashbook : par exemple « Caisse principale », « Studio », « Publicité », « Projet X ». Chaque livre a **ses propres opérations**, son solde en USD et en CDF, sa couleur ; création, modification, archivage.
 - Les **quatre types** de LivrePME (Caisse/Banque, Réserve/Épargne, Caisse espèces, Capital/Projets) restent disponibles comme **type de livre**. **[PROPOSITION]** : le « compte » de LivrePME **devient** un livre de caisse ; les deux notions n'en font qu'une.
-- **Accès par livre — [DÉCIDÉ]** : **le Directeur choisit qui peut accéder à quel livre**, pour chaque membre, y compris le Chargé des finances. Le Directeur a toujours accès à tous les livres. Un membre ne voit **que** les livres qu'on lui a ouverts : les autres n'apparaissent pas, ni leurs soldes, ni leurs opérations, ni leurs documents liés. Les **droits d'un rôle restent les mêmes dans chaque livre** (section 3) ; l'accès décide *où* ils s'appliquent. **[PROPOSITION]** Le **caissier par intérim** reçoit l'accès au livre du caissier absent pendant la période d'intérim fixée, et le perd ensuite. La règle est appliquée **côté serveur** (règles Firestore), pas seulement masquée dans l'écran.
+- **Accès par livre — [DÉCIDÉ]** : **le Directeur choisit qui peut accéder à quel livre**, pour chaque membre, y compris le Chargé des finances. Le Directeur a toujours accès à tous les livres. Un membre ne voit **que** les livres qu'on lui a ouverts : les autres n'apparaissent pas, ni leurs soldes, ni leurs opérations. Exception : les factures et leurs paiements sont lisibles par tous les membres non révoqués (D1 du plan 3, D3 du plan 4), sans le nom du livre fermé. Les **droits d'un rôle restent les mêmes dans chaque livre** (section 3) ; l'accès décide *où* ils s'appliquent. **[PROPOSITION]** Le **caissier par intérim** reçoit l'accès au livre du caissier absent pendant la période d'intérim fixée, et le perd ensuite. La règle est appliquée **côté serveur** (règles Firestore), pas seulement masquée dans l'écran.
 - **Tableau de bord** : solde de chaque livre et **solde consolidé** de tous les livres auxquels l'utilisateur a accès.
 - **Opérations entre livres** : déplacer ou copier une opération d'un livre à un autre ; transfert d'argent d'un livre à l'autre (voir 4.6).
   - **Déplacer ou copier — [PROPOSITION, D4]** : réservé aux rôles qui modifient les opérations (Directeur, Chargé des finances) ; jamais proposé au caissier ni à l'intérimaire. La **copie** crée une nouvelle opération dans le livre cible (note « Copie de … »), la pièce jointe suit. Le **déplacement** est une copie puis la suppression de l'originale, tracée dans l'audit (« Déplacée vers … »). Les deux lots ne sont pas atomiques : si le second échoue, l'écran le dit et l'originale reste visible.
@@ -91,7 +101,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - Entrée ou sortie, titre, montant dans la devise d'origine, date, note. **Le franc congolais (CDF) est préchoisi à la saisie** ; l'USD se choisit d'un geste ; la modification garde la devise de l'opération.
 - **12 catégories** : Loyer & Locaux, Stock & Achats, Transport & Logistique, Restauration & Mission, Santé & Social, Équipement & Divers, Fournitures, Factures & Taxes, Ventes & Recettes, Prestations, Apport/Financement, Autre. Ces catégories sont à adapter à la radio. **[À DÉCIDER]**
 - **Photo de pièce justificative** jointe, avec visionneuse. **Toujours facultative [DÉCIDÉ]** : aucune opération (entrée, sortie, change, transfert, clôture) n'exige une photo, et une règle ne doit jamais la rendre obligatoire.
-- Modification et suppression, avec contrôle des droits.
+- Modification et suppression, avec contrôle des droits. Une opération liée à un paiement de facture ne se modifie, ne se supprime, ne se déplace ni ne se copie : on annule le paiement (§7, I9).
 - Liste avec recherche et navigation par mois.
 
 ### 4.6 Transferts et changes
@@ -99,14 +109,17 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - **Transfert en deux étapes — [PROPOSITION, D1]** : l'**envoi** (sortie dans le livre source, transfert « envoyé ») puis la **réception** (entrée dans le livre destination, transfert « reçu »). Tant que rien n'est reçu, l'argent est **« en transit »** : il n'est dans aucun solde et s'affiche à part, par devise. Quand la même personne a accès aux deux livres, l'écran enchaîne les deux lots. Le plafond de lectures des règles interdit un lot à deux livres.
 - **Change — [PROPOSITION, D2]** : une seule opération de sorte « change » dans un seul livre, avec les deux montants saisis et le taux effectif affiché. Elle se supprime (écriture inverse) mais ne se modifie pas. Une opération liée à un transfert n'est ni modifiable ni supprimable isolément : on annule le transfert.
 - **Annuler un transfert « envoyé » — [PROPOSITION, D3]** : Directeur ou Chargé des finances ; l'argent revient dans le livre source par une entrée inverse. La trace est double, dans le même lot : une entrée d'audit `transferCancelled` et, sur le transfert lui-même, qui et quand (`cancelledByUid`, `cancelledByName`, `cancelledAtMs`). Un transfert déjà reçu ne s'annule pas : on fait un transfert inverse. Un transfert vers un livre archivé ou fermé à tous reste « en transit » et peut être annulé.
-- **Hors ligne — [PROPOSITION, D6]** : seules les créations d'opérations (saisies, jambes de transfert) entrent dans la file durable de l'appareil. Une saisie refusée à la synchronisation, même après un redémarrage, est signalée par un bandeau et listée dans « saisies refusées ». Aucune période de grâce n'est ajoutée à la fin d'un intérim (**[À DÉCIDER]** par le propriétaire). Le nom écrit sur une opération, un transfert, une clôture, un taux ou une entrée d'audit doit être celui de la fiche du membre au moment où le serveur reçoit l'écriture : une saisie faite hors ligne **avant** que la personne change son propre nom est donc refusée, et listée dans « saisies refusées ».
+- **Hors ligne — [PROPOSITION, D6]** : seules les créations d'opérations (saisies, jambes de transfert, paiements de factures et leurs annulations) entrent dans la file durable de l'appareil. Une saisie refusée à la synchronisation, même après un redémarrage, est signalée par un bandeau et listée dans « saisies refusées ». Le nom écrit sur une opération, un transfert, une clôture, un taux ou une entrée d'audit doit être celui de la fiche du membre au moment où le serveur reçoit l'écriture : une saisie faite hors ligne **avant** que la personne change son propre nom est donc refusée, et listée dans « saisies refusées ».
+- **Délai de grâce de l'intérim — [DÉCIDÉ, D4 du plan 4]**, à la place de « aucune période de grâce » : « jusqu'à ce que le dernier élément sera synchronisé ». Le serveur ne peut pas savoir que la file d'un téléphone est vide ; la borne est donc de **7 jours après la fin de la période**. Avant cette borne, une saisie faite pendant la période est acceptée ; après, elle est refusée et montrée à son auteur. Une saisie faite après la fin est toujours refusée. Cela vaut pour les opérations, changes, photos, envois et réceptions de transfert, soumissions de clôture, paiements et annulations de paiement. Tant que des saisies attendent, l'accueil de l'intérimaire donne leur nombre et la date limite.
+  - **Limite** : l'heure de saisie est celle de l'appareil. Un intérimaire qui recule l'horloge de son téléphone pourrait encore saisir pendant ces 7 jours. **Révoquer** le membre coupe tout de suite, saisies en attente comprises.
 
 ### 4.7 Clôture de caisse
 - Montant attendu et montant compté, en USD et en CDF ; **écart** calculé ; détail des billets ; note.
 - Statut « soumis » puis **validation** par un responsable ; suppression. La **validation** et la **suppression** sont tracées dans l'audit ; la **soumission** ne l'est pas (un caissier ne peut pas écrire dans l'audit) : la clôture porte elle-même qui l'a soumise, quand, et si c'était en intérim, sans changement possible ensuite.
 - **Clôture — [PROPOSITION, D5]** : un document par livre, qui **ne change aucun solde** ; l'écart n'est jamais régularisé automatiquement. Le valideur (Directeur ou Chargé des finances ayant accès au livre) est **un autre membre** que celui qui soumet, sauf le Directeur. Une clôture validée ne se supprime plus. À la validation, le **solde réel** du livre est enregistré à côté de la valeur « attendue » saisie, pour qu'un « attendu » trafiqué se voie ; la validation est refusée si le solde a bougé entre-temps.
 
-### 4.8 Créances et dettes
+### 4.8 Créances et dettes — *créances des factures : fait (plan 4) ; créances et dettes libres : reste à faire (plan 6)*
+- **Fait** : une facture non réglée est une créance ; elle apparaît d'elle-même dans « À encaisser » (§5.4). Ce qui suit concerne les créances et dettes **sans facture**.
 - **À encaisser** (client) et **à payer** (fournisseur) : tiers, téléphone, devise, montant, échéance, description.
 - **Paiements partiels** ; reste à payer calculé ; statut ouvert/soldé.
 - **Reçu de paiement PDF** partageable (déjà dans LivrePME, pour les paiements de créances et dettes).
@@ -120,9 +133,24 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 
 ### 4.11 Tableau de bord
 - Solde consolidé, indicateurs, répartition des dépenses, **comparaison mensuelle** (graphique), **alertes intelligentes** (trésorerie basse, échéances, récurrences à valider).
+- **Fait (plan 4)** : l'accueil réunit les soldes des livres et les chiffres des factures (§5.4), et affiche ces alertes, chacune ouvrant la page concernée :
+
+| Alerte | Qui la voit |
+|---|---|
+| Paiements annulés à voir | Directeur, Chargé des finances |
+| Factures payées en trop, ou dont un paiement est imputé dans une autre devise, à examiner | Directeur, Chargé des finances |
+| Factures en retard, avec le montant | Ceux qui peuvent encaisser |
+| Facture annulée avec un paiement | Tous |
+| Devis expirés | Tous |
+| Clôtures à valider, par livre | Ceux qui peuvent les valider |
+
+- **Paiements annulés — [DÉCIDÉ, D1 du plan 4]** : l'alerte, avec une pastille sur l'onglet, mène à une page qui dit qui a annulé, quand, combien, sur quelle facture et pour quel motif. Elle couvre les **30 derniers jours** et les **50 annulations les plus récentes** ; à 50, l'application écrit « Au moins … ». Les plus anciennes restent sur la fiche de leur facture. « Vu » est retenu **par personne et par appareil** ; on n'est pas averti de ses propres annulations. La date retenue pour l'alerte est celle du **serveur** : une horloge fausse ne la cache pas.
+- **Ces alertes se voient seulement dans l'application ouverte et connectée** : l'offre gratuite n'a pas de serveur pour prévenir un téléphone éteint ou une application fermée. Les rappels en notification sur l'appareil sont au plan 6 (§4.15).
+- **Reste (plan 6)** : répartition des dépenses, comparaison mensuelle, budgets, trésorerie basse, récurrences.
 
 ### 4.12 Journal d'audit
 - Toute action sensible est tracée : qui, quand, quoi (clôtures, paiements de dettes, récurrences, profil de l'organisation, etc.).
+- **Exception — [PROPOSITION, D12 du plan 4]** : les **paiements de factures** n'écrivent rien dans le journal, quel que soit le rôle, car un Caissier ne peut pas y écrire. Le paiement porte lui-même, sans changement possible, qui l'a encaissé, qui l'a annulé, quand, pourquoi, et si c'était en intérim ; un excédent accepté garde qui l'a accepté et quand. La fiche de la facture montre tout cela.
 
 ### 4.13 Rapports et exports
 - Périodes : jour, mois, année, personnalisée.
@@ -134,28 +162,30 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 
 ### 4.15 Sécurité et fonctionnement
 - **Verrouillage par code PIN** (haché avec sel) et **empreinte** ; écran de verrouillage.
-- **Rappels** en notification : créances et dettes à échéance, récurrences à valider, seuil bas.
+- **Rappels** en notification : créances et dettes à échéance, récurrences à valider, seuil bas, et, depuis les décisions D1 et D6 du plan 4, factures en retard et paiements annulés. *Reste à faire (plan 6) : le plan 4 n'a construit que les alertes dans l'application (§4.11).*
 - **Hors ligne** : les écritures sont conservées localement puis synchronisées ; bandeau d'état de connexion.
 - Règles de sécurité serveur par espace de travail et par rôle (règles Firestore, test fourni).
 
 ## 5. Fonctions reprises de MPS Invoices (toutes conservées)
 
-> **État au 22 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; il n'est **pas encore publié** (seul le plan 1 est en ligne). Restent : paiements et tableau de bord unique (plan 4), reçus et QR code (plan 5), assistant de saisie, exports, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Les décisions D1 à D10 citées ici sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7) ; elles sont expliquées dans `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`.
+> **État au 23 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique. Ni l'un ni l'autre n'est **publié** (seul le plan 1 est en ligne). Restent : reçus et QR code (plan 5), assistant de saisie, exports, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles du plan 4, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md` et `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md`.
 
-### 5.1 Documents — **fait (plan 3)**
+### 5.1 Documents — **fait (plans 3 et 4)**
 - Trois types : **Facture**, **Facture pro forma**, **Devis / État de besoin**.
 - Champs : client, date au choix, numéro proposé automatiquement et modifiable, lignes **Qté / Désignation / Prix unitaire**, P.T de chaque ligne et total calculés en direct.
-- Quantité avec unité (`150 kg`, `2,5 m`) ; devise USD ou CDF par document ; **remise** et **acompte** facultatifs (Sous-total / Remise / Total / Acompte versé / Reste à payer) ; **montant en lettres** facultatif ; mention libre sous le tableau.
+- Quantité avec unité (`150 kg`, `2,5 m`) ; devise USD ou CDF par document ; **remise** facultative (Sous-total / Remise / Total) ; **montant en lettres** facultatif ; mention libre sous le tableau.
 - Devis : titre libre (par défaut « ÉTAT DE BESOIN »), objet, phrase d'introduction, client facultatif, **rubriques A, B…** avec sous-totaux et « TOTAL GÉNÉRAL », date de validité (« Expiré » signalé).
 - Numérotation **séparée par type**, numéro déjà utilisé refusé, détection des numéros en double entre appareils.
 - Les montants sont stockés en entiers (centimes) : jamais d'erreur d'arrondi.
 - **Plafonds** : 100 lignes par document, 26 rubriques par devis (A à Z), désignation 300 caractères, unité 20, nom de client 120, numéro 60, mention libre 500, titre 120, objet 300, introduction 500, nom de rubrique 120. Un montant ne dépasse pas 1 000 000 000 (USD ou CDF).
-- **Remise et acompte** : sur la facture et la pro forma seulement, pas sur le devis. L'acompte est **un seul montant** **[PROPOSITION, D6 du plan 3]** ; le plan 4 le remplacera par la liste des paiements.
-- **Annuler, jamais supprimer — [PROPOSITION, D2 du plan 3]** : un document annulé garde son numéro, reste lisible et exportable (son PDF porte « ANNULÉE », ou « ANNULÉ » pour un devis), ne compte plus dans les totaux et ne peut plus être modifié, copié ni transformé. L'annulation est définitive. Les clients et les articles, eux, se suppriment du répertoire sans toucher aux documents déjà émis.
+- **Remise** : sur la facture et la pro forma seulement, pas sur le devis. Le montant unique d'acompte du plan 3 (D6) a disparu : la **liste des paiements** le remplace (§5.3).
+- **Échéance** : facultative, sur la facture seulement, jamais avant la date de la facture. Sans elle, la facture est due **30 jours** après sa date (D6 du plan 4).
+- **Après un paiement** (D10 du plan 4) : le total de la facture reste modifiable et le reste à payer se recalcule ; la **devise** ne change plus à l'écran. Une facture dont les paiements n'ont pas pu être chargés ne se modifie pas tant qu'aucun paiement actif n'est connu de l'appareil.
+- **Annuler, jamais supprimer — [PROPOSITION, D2 du plan 3]** : un document annulé garde son numéro, reste lisible et exportable (son PDF porte « ANNULÉE », ou « ANNULÉ » pour un devis), ne compte plus dans les totaux et ne peut plus être modifié, copié ni transformé. L'annulation est définitive. Une facture qui a un paiement actif ne s'annule pas à l'écran : il faut d'abord annuler le paiement. Si les deux se croisent hors ligne, l'alerte « Facture annulée avec un paiement » le montre. Les clients et les articles, eux, se suppriment du répertoire sans toucher aux documents déjà émis.
 - **Ce que le serveur contrôle — [PROPOSITION, D3 du plan 3]** : qui écrit, la forme du document, le nombre de lignes et le plafond du total ; il ne vérifie pas chaque ligne. C'est l'application qui recalcule le total et refuse un document dont le total ne correspond pas.
 - **Hors ligne, documents refusés — [DÉCIDÉ, D10 du plan 3]** : un document créé ou modifié est gardé en entier sur l'appareil jusqu'à la réponse du serveur. S'il est refusé, il apparaît dans « Documents refusés » avec la raison, reste lisible, se sort en PDF (marqué « BROUILLON », sans cachet ni signatures), et ne disparaît que lorsque son auteur le ferme. Une création ou une modification refusée peut être recopiée dans un nouveau document.
 
-### 5.2 PDF — **fait (plan 3)**
+### 5.2 PDF — **fait (plans 3 et 4)**
 - PDF A4 **fidèle aux modèles** de la radio : en-tête (logo, encadré légal), tableau, total, mention « POUR … », signature et cachet, nom et fonction du signataire.
 - Plusieurs pages : logo et encadré légal sur la première page seulement, titres de colonnes répétés, pagination.
 - **Aperçu brouillon** filigrané « BROUILLON », sans cachet ni signature, non enregistré.
@@ -163,22 +193,33 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - Partager, imprimer, enregistrer.
 - **Format A4 — [PROPOSITION, D9 du plan 3]**, alors que le modèle fourni est au format Letter.
 - **Version web** : le PDF sort **sans cachet ni signatures** ; les noms et fonctions des signataires restent. L'aperçu à l'écran y demande une connexion.
+- **Paiements sur la facture (plan 4)** : après le total, les **5 derniers paiements** (date, mode, et montant reçu s'il est dans l'autre devise), les précédents réunis en une ligne, puis le **reste à payer**. L'échéance est imprimée si la facture en porte une. Une facture sans paiement garde la présentation du modèle.
+  - **Jamais imprimés** : les paiements annulés (D14 du plan 4) et un excédent encore à examiner. Un excédent accepté s'imprime « Trop-perçu (avoir) ». Un paiement imputé dans une autre devise que la facture s'imprime sur une ligne à part, « non déduit : à vérifier ».
+  - **Paiements non confirmés** : le PDF sort sans les paiements ni le reste à payer, et l'application le dit avant l'export. Un brouillon ou la copie d'une facture refusée porte « Paiements non joints à cette copie. »
 - **PDF incomplet** : si le profil, le cachet ou les réglages n'ont pas pu être lus, l'application le dit avant l'export et propose « Réessayer » ou « Exporter quand même ».
 
-### 5.3 Cycle de vie — **fait (plan 3)**
-- Statuts : facture En attente ⇄ Payée ; pro forma et devis Envoyé ⇄ Accepté.
+### 5.3 Cycle de vie et paiements — **fait (plans 3 et 4)**
+- Statuts : pro forma et devis Envoyé ⇄ Accepté, à la main. L'état d'une facture **se calcule** à partir de ses paiements et ne se bascule plus à la main (D9 du plan 4) : **En attente**, **Partiellement payée**, **Payée** ; « En retard » s'y ajoute (voir plus bas). Une facture réglée hors de l'application doit donc être encaissée dans un livre pour passer à « Payée ».
+- **Encaisser** : livre qui reçoit l'argent, date, montant, devise (celle de la facture est préchoisie), mode (Espèces, Virement, Mobile money, Chèque, Autre), payeur et note facultatifs. En une ou plusieurs fois. Le paiement, l'entrée de caisse et le solde du livre sont écrits **ensemble** : jamais une moitié.
+- **Dans l'autre devise** : le montant retiré de la facture est proposé au taux du jour, corrigeable, puis figé avec ce taux ; l'écran avertit d'un écart de plus de 5 %. Régler le montant proposé solde la facture au centime. Un montant qui vaut zéro dans la devise de la facture est refusé.
+- **Annuler un paiement** : motif obligatoire ; une **contre-écriture du jour**, du même montant, sort l'argent du même livre. Les deux lignes et le paiement annulé restent visibles. Une clôture déjà validée ne change pas. Un livre archivé doit d'abord être rouvert.
+- **Payé en trop — [DÉCIDÉ, D5 du plan 4]** : « on signale et on va voir si on accepte ». Le paiement est toujours enregistré, puisque l'argent est dans la caisse ; la facture porte « Payé en trop de … — à examiner ». Le Directeur ou le Chargé des finances **accepte l'excédent** (qui et quand sont gardés ; il devient « Trop-perçu (avoir) ») ou un paiement est annulé. Un nouvel excédent rallume l'alerte. Aucun remboursement ni report sur une autre facture ne se fait tout seul.
+- **En retard — [DÉCIDÉ, D6 du plan 4]** : reste à payer et échéance passée ; le jour même n'est pas en retard.
+- **Hors ligne** : on peut encaisser et annuler. Si les paiements ne sont pas confirmés, la feuille « Encaisser » le dit (« … le reste à payer est calculé d'après cet appareil, et la facture peut avoir changé ») et **ne propose aucun montant**. Si deux appareils encaissent la même facture, les deux paiements restent et l'excédent est signalé. Un paiement refusé par le serveur (facture annulée ou modifiée entre-temps, accès retiré) ne laisse ni paiement, ni opération, ni solde changé ; son auteur le retrouve dans « Saisies refusées », avec un bouton vers la facture.
+- **Ce que l'écran ne sait pas, il le dit** : sans réponse sur les paiements, une facture affiche « Paiements non chargés », jamais « En attente » ni « En retard » ; une facture dont un paiement est imputé dans une autre devise est « **À vérifier** », jamais en retard, et ce paiement n'est pas déduit ; un excédent ne s'accepte que sur des paiements confirmés.
 - **Transformations** : devis → pro forma ou facture ; pro forma → facture (client et lignes repris, nouveau numéro).
-  - **[PROPOSITION, D5 du plan 3]** : les articles d'un devis sont repris dans l'ordre, sans les noms de rubrique ni les sous-totaux ; le nouveau document est daté du jour et garde la référence de son origine ; le document d'origine passe à « Accepté ». La remise d'une pro forma est reprise sur la facture, l'acompte repart à zéro.
-- Le statut « Payée » se bascule **à la main** en attendant les paiements du plan 4.
+  - **[PROPOSITION, D5 du plan 3]** : les articles d'un devis sont repris dans l'ordre, sans les noms de rubrique ni les sous-totaux ; le nouveau document est daté du jour et garde la référence de son origine ; le document d'origine passe à « Accepté ». La remise d'une pro forma est reprise sur la facture ; les paiements ne sont jamais repris.
 - **Dupliquer** et **dupliquer pour le mois suivant** (date +1 mois, libellés « mois année » avancés, nouveau numéro).
 - Les pro forma et devis ne comptent pas dans les totaux.
 
-### 5.4 Accueil et mémoire — **fait (plan 3)**, dans l'onglet « Documents »
-- Tableau de bord : encaissé, à encaisser, chiffre d'affaires du mois, par devise.
-- Recherche sans accents, filtres (type, statut, mois).
+### 5.4 Accueil et mémoire — **fait (plans 3 et 4)**
+- **À l'accueil**, avec la caisse : encaissé, à encaisser, chiffre d'affaires du mois, par devise de facture (sans conversion entre USD et CDF).
+- **« À encaisser »** : les factures qui ont un reste à payer, de la plus ancienne échéance à la plus récente, avec un filtre « En retard ». Le chiffre de l'accueil est la somme exacte de ces lignes. Une facture « à vérifier » y compte pour tout son reste, et l'écran le dit.
+- Dans l'onglet « Documents » : recherche sans accents, filtres (type, statut, dont l'état de règlement des factures, mois).
 - **Clients** et **articles** mémorisés (proposés à la frappe, prix et unité préremplis) ; ajout, renommage, suppression.
-  - Un client nouveau est ajouté au répertoire à la création du document ; un article s'ajoute à la main dans « Clients et articles ».
-- Les chiffres et la recherche portent sur les documents affichés (les 150 plus récents, puis 150 de plus à chaque « Voir plus ») ; l'écran le dit quand la limite est atteinte. Le tableau de bord unique, avec la caisse, vient au plan 4.
+  - Un client nouveau est ajouté au répertoire à la création du document ; un article s'ajoute à la main dans « Clients, tiers et articles ».
+  - **Tiers (plan 4)** : chaque fiche porte aussi un **téléphone** facultatif et une **sorte** : Client, Fournisseur, ou Client et fournisseur. On cherche par nom, adresse ou téléphone (`0812…` et `+243 812…` se retrouvent). Un fournisseur n'est pas proposé à la saisie d'un document.
+- Les chiffres et la recherche portent sur les documents affichés (les 150 plus récents, puis 150 de plus à chaque « Voir plus ») ; l'écran le dit quand la limite est atteinte. L'accueil et « À encaisser » portent sur les 150 documents les plus récents. Un chiffre incomplet est marqué « total partiel », un zéro incertain s'écrit « Non connu », et un nombre de retards incertain commence par « Au moins ».
 
 ### 5.5 Vérification par QR code — *reste à faire (plan 5)*
 - Chaque document peut porter un **QR code** qui mène à une page publique de vérification (type, numéro, date, montant, client ; pas les lignes ni les coordonnées). Le document peut être retiré de la vérification.
@@ -251,20 +292,20 @@ Modèles fournis : **facture** (`assets/source/modele_facture.pdf`, facture n° 
 
 Une seule base de données, un seul tableau de bord.
 
-*Le plan 3 a déjà posé la référence d'un document à son origine (I5, de devis à facture), les traces d'audit des documents (I8) et le répertoire de clients (I10). Les liens avec la caisse viennent au plan 4, les reçus au plan 5.*
+*Le plan 3 a déjà posé la référence d'un document à son origine (I5, de devis à facture), les traces d'audit des documents (I8) et le répertoire de clients (I10). Le plan 4 a construit les liens avec la caisse : I2, I3 (factures), I10 (répertoire), et I1, I6, I9 sauf ce qui est indiqué dans le tableau. Les reçus viennent au plan 5.*
 
 | # | Règle |
 |---|---|
-| I1 | **Facture payée → écriture de caisse.** Un paiement sur une facture propose le **livre de caisse** destinataire et crée une **entrée liée** à la facture, au bon taux, dans la bonne devise. |
-| I2 | **Paiements partiels.** L'acompte d'une facture devient une liste de paiements ; le reste à payer se calcule ; le statut passe de « En attente » à « Payée » quand tout est réglé. |
-| I3 | **Facture = créance.** Une facture émise et non payée apparaît dans « À encaisser » sans double saisie. Les créances libres (sans facture) restent possibles. |
+| I1 | **Facture payée → écriture de caisse.** Un paiement sur une facture propose le **livre de caisse** destinataire et crée une **entrée liée** à la facture, au bon taux, dans la bonne devise. **Fait (plan 4)** : la personne choisit parmi les livres qui lui sont ouverts ; un livre n'est préchoisi que s'il est seul. |
+| I2 | **Paiements partiels.** Une facture porte une liste de paiements ; le reste à payer se calcule ; l'état passe de « En attente » à « Partiellement payée », puis à « Payée » quand tout est réglé. **Fait (plan 4).** |
+| I3 | **Facture = créance.** Une facture émise et non payée apparaît dans « À encaisser » sans double saisie. **Fait (plan 4).** Les créances libres (sans facture) restent à faire (plan 6). |
 | I4 | **Chaque paiement = un reçu** proposé automatiquement, lié au paiement et à la facture. |
 | I5 | **Chaîne commerciale** : devis → pro forma → facture → paiement(s) → reçu(s), chaque étape gardant sa référence à la précédente. |
-| I6 | **Tableau de bord unique** : soldes des caisses, encaissé et à encaisser des factures, budgets, alertes (factures impayées, devis expirés). |
+| I6 | **Tableau de bord unique** : soldes des caisses, encaissé et à encaisser des factures, budgets, alertes (factures impayées, devis expirés). **Fait (plan 4)**, sauf les budgets (plan 6). |
 | I7 | **Rapports et exports** incluant factures et reçus. |
 | I8 | **Journal d'audit unique** : création, modification, annulation de documents et de reçus tracées au même titre que la caisse. |
-| I9 | **Annulation** : annuler un paiement annule le reçu (conservé, marqué annulé) et passe une **contre-écriture** en caisse ; rien ne disparaît. |
-| I10 | **Clients et tiers unifiés** : les clients mémorisés des factures et les tiers des créances forment un seul répertoire. |
+| I9 | **Annulation** : annuler un paiement annule le reçu (conservé, marqué annulé) et passe une **contre-écriture** en caisse ; rien ne disparaît. **Contre-écriture faite (plan 4)** ; le reçu vient au plan 5. |
+| I10 | **Clients et tiers unifiés** : les clients mémorisés des factures et les tiers des créances forment un seul répertoire. **Répertoire fait (plan 4)**, avec téléphone et sorte ; les créances et dettes libres et l'historique d'un tiers viennent au plan 6. |
 | I11 | **Assistant IA** : analyse financière et aide à la saisie des documents dans la même interface. |
 
 ## 8. Données (vue d'ensemble)
@@ -284,7 +325,7 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 - **Révocation** : le Directeur retire l'accès d'un membre (ou le suspend) ; l'effet est **immédiat dès que l'appareil du membre est en ligne** : sa session est fermée et les données locales de l'appareil sont effacées. Un appareil resté hors ligne garde l'accès jusqu'à sa prochaine synchronisation (limite inévitable d'un fonctionnement hors ligne). Le verrouillage par PIN ou biométrie de l'appareil reste conseillé pour ce cas.
 - **Modes de connexion, sans aucun frais** : **adresse e-mail + mot de passe**, ou **numéro de téléphone + mot de passe**. Le numéro sert d'identifiant ; **aucun SMS n'est envoyé** (les SMS de Firebase sont payants). Google reste possible là où il fonctionne. **[PROPOSITION]**
 - **Mot de passe oublié** : **une adresse e-mail de secours est obligatoire** pour chaque utilisateur, y compris celui qui se connecte avec son numéro de téléphone. Elle est demandée à la première connexion (et vérifiée) ; le mot de passe se réinitialise ensuite par un lien envoyé à cette adresse, sans frais et sans intervention du Directeur. **[DÉCIDÉ]**
-- **Accès web par lien**, ouvert à **tous les utilisateurs, quel que soit leur rôle** : on ouvre l'adresse dans le navigateur, sans installation ; pas de création de compte depuis la page publique, seul le Directeur invite ; cachet et signature **jamais embarqués** dans la version web, téléchargés après connexion ; **rien ne reste dans le navigateur** après déconnexion, **sauf** (D10 du plan 3) la copie complète des documents non confirmés ou refusés par le serveur, et la liste des opérations de caisse dans le même cas (livre, libellé, montant, date) : elles restent sur l'appareil, non chiffrées, pour ne pas être perdues, et l'application ne les montre qu'au même membre reconnecté ; en-têtes de sécurité ; droits par rôle identiques aux autres plateformes.
+- **Accès web par lien**, ouvert à **tous les utilisateurs, quel que soit leur rôle** : on ouvre l'adresse dans le navigateur, sans installation ; pas de création de compte depuis la page publique, seul le Directeur invite ; cachet et signature **jamais embarqués** dans la version web, téléchargés après connexion ; **rien ne reste dans le navigateur** après déconnexion, **sauf** (D10 du plan 3) la copie complète des documents non confirmés ou refusés par le serveur, et la liste des opérations de caisse dans le même cas, paiements de factures compris (livre, libellé, montant, date) : elles restent sur l'appareil, non chiffrées, pour ne pas être perdues, et l'application ne les montre qu'au même membre reconnecté ; en-têtes de sécurité ; droits par rôle identiques aux autres plateformes.
 - **Sécurité** : verrouillage PIN et biométrie ; droits par rôle appliqués aussi **côté serveur** ; cachet et signature jamais exposés sur le web public ; journal d'audit inaltérable pour les utilisateurs ; sauvegarde et restauration.
 - **Performance** : saisie fluide sur téléphone d'entrée de gamme ; PDF généré en moins de quelques secondes.
 - **Conformité** : politique de confidentialité, suppression de compte, notifications avec consentement.
@@ -321,7 +362,7 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 1. **Fondations** : nouveau projet, espace de travail, **connexion obligatoire**, rôles, profil de la radio, règles de sécurité.
 2. **Caisse** : comptes, opérations, taux, transferts et changes, clôtures, audit.
 3. **Documents** : factures, pro forma, devis, PDF aux modèles de la radio, clients et articles. **Construit (plan 3), pas encore publié.**
-4. **Liens** : paiements, créances automatiques, écritures de caisse liées, tableau de bord unique.
+4. **Liens** : paiements, créances automatiques, écritures de caisse liées, tableau de bord unique. **Construit (plan 4), pas encore publié.**
 5. **Reçus** : modèles, numérotation, annulation, QR.
 6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde.
 7. **Diffusion** : installateurs Android, Windows, Mac, mises à jour, accès web par lien.
