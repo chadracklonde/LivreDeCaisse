@@ -16,7 +16,7 @@ import 'offline_notice.dart';
 const _msgNoAccess =
     'Le répertoire est réservé au Directeur et au Chargé des finances.';
 const _msgClientsNotLoaded =
-    'Clients non chargés : lecture impossible pour le moment. '
+    'Tiers non chargés : lecture impossible pour le moment. '
     'Réessayez plus tard.';
 const _msgArticlesNotLoaded =
     'Articles non chargés : lecture impossible pour le moment. '

@@ -909,6 +909,13 @@ void main() {
       await pump(tester);
 
       expect(find.byKey(const Key('not-loaded-clients')), findsOneWidget);
+      expect(
+        find.text(
+          'Tiers non chargés : lecture impossible pour le moment. '
+          'Réessayez plus tard.',
+        ),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('empty-clients')), findsNothing);
     });
 

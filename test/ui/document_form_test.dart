@@ -1259,6 +1259,48 @@ void main() {
       expect(saved.rev, 2);
     });
 
+    testWidgets('modifier un autre champ garde l\'échéance', (tester) async {
+      final d = doc(
+        id: 'e1',
+        number: '145/DR/2026',
+        clientName: 'Étoile ONG',
+        dueMs: day(2026, 12, 31),
+      );
+      await seed(d);
+      await open(tester, editing: d);
+      await setClient(tester, 'WCS/PNKB');
+      await save(tester);
+      final saved = (await stored()).single;
+      expect(saved.clientName, 'WCS/PNKB');
+      expect(saved.dueMs, day(2026, 12, 31));
+      expect(saved.rev, 2);
+    });
+
+    for (final type in [DocType.proforma, DocType.quote]) {
+      testWidgets('${type.name} : l\'échéance du modèle n\'est pas '
+          'enregistrée', (tester) async {
+        await open(
+          tester,
+          type: type,
+          template: doc(
+            id: '',
+            type: type,
+            number: '1/DR/2026',
+            clientName: 'Étoile ONG',
+            sections: [
+              if (type == DocType.quote)
+                QuoteSection(name: 'Matériel', items: [line(100, 1000)]),
+            ],
+            dueMs: day(2026, 12, 31),
+          ),
+        );
+        await save(tester);
+        final saved = (await stored()).single;
+        expect(saved.type, type);
+        expect(saved.dueMs, isNull);
+      });
+    }
+
     testWidgets('dupliquer reprend l\'échéance, décalée avec la date', (
       tester,
     ) async {
