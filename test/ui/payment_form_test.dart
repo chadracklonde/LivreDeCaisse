@@ -132,6 +132,7 @@ void main() {
     double scale = 1,
     bool settle = true,
     bool useDialog = false,
+    Future<Settlement>? whenConfirmed,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -148,6 +149,7 @@ void main() {
                 context,
                 invoice: d,
                 settlement: settlementOf(d, paid ?? [pay(amountCents: 8000)]),
+                whenConfirmed: whenConfirmed,
                 me: me,
                 workspaceId: _ws,
                 payments: payments,
@@ -243,6 +245,78 @@ void main() {
     expect(k('pay-credit'), findsNothing);
     expect(k('pay-rate'), findsNothing);
     expect(choice<String>(tester, 'pay-book'), 'b1');
+  });
+
+  group('paiements non confirmés', () {
+    const notice =
+        'Paiements non confirmés : le reste à payer est calculé d\'après cet '
+        'appareil.';
+    late Completer<Settlement> answer;
+
+    /// Créé dans le test : son horloge fictive doit livrer la réponse.
+    Future<void> openUnconfirmed(WidgetTester tester) {
+      answer = Completer();
+      return openForm(tester, whenConfirmed: answer.future);
+    }
+
+    /// 50,00 $ de plus que ce que l'appareil savait : reste 50,00 $.
+    void confirm() =>
+        answer.complete(settlementOf(_invoice(), [pay(amountCents: 13000)]));
+
+    testWidgets('on le dit, et aucun montant n\'est proposé', (tester) async {
+      await openUnconfirmed(tester);
+      expect(text(tester, 'pay-unconfirmed'), notice);
+      expect(text(tester, 'pay-remaining'), 'Reste à payer : 100,00 \$');
+      expect(value(tester, 'pay-amount'), '');
+      await tapKey(tester, 'pay-currency-cdf');
+      expect(value(tester, 'pay-amount'), '');
+      expect(value(tester, 'pay-credit'), '');
+      await tapKey(tester, 'pay-save');
+      expect(await stored(), isEmpty);
+      await enter(tester, 'pay-amount', '142275');
+      expect(value(tester, 'pay-credit'), '50');
+      await tapKey(tester, 'pay-save');
+      final p = (await stored()).single;
+      expect((p.amountCents, p.creditCents), (14227500, 5000));
+    });
+
+    testWidgets('confirmés pendant la saisie : montant proposé', (
+      tester,
+    ) async {
+      await openUnconfirmed(tester);
+      confirm();
+      await tester.pumpAndSettle();
+      expect(k('pay-unconfirmed'), findsNothing);
+      expect(text(tester, 'pay-remaining'), 'Reste à payer : 50,00 \$');
+      expect(value(tester, 'pay-amount'), '50');
+    });
+
+    testWidgets('confirmés après la frappe : le montant saisi reste, et le '
+        'trop-perçu suit le vrai reste', (tester) async {
+      await openUnconfirmed(tester);
+      await enter(tester, 'pay-amount', '80');
+      confirm();
+      await tester.pumpAndSettle();
+      expect(value(tester, 'pay-amount'), '80');
+      await tapKey(tester, 'pay-save');
+      expect(shown(tester, 'Payé en trop de 30,00 \$'), hasLength(1));
+    });
+
+    testWidgets('confirmés après la fermeture : sans effet', (tester) async {
+      await openUnconfirmed(tester);
+      await tapKey(tester, 'pay-cancel');
+      confirm();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('déjà confirmés à l\'ouverture : ni avis, ni champ vide', (
+      tester,
+    ) async {
+      await openForm(tester);
+      expect(k('pay-unconfirmed'), findsNothing);
+      expect(value(tester, 'pay-amount'), '100');
+    });
   });
 
   testWidgets('facture en francs : la devise préchoisie est le franc', (

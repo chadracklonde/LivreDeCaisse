@@ -3,17 +3,20 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/book_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
+import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/data/payment_repository.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/document.dart';
+import 'package:livre_de_caisse/domain/exchange_rate.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
@@ -76,11 +79,35 @@ class _Books extends BookRepository {
 
   int asked = 0;
 
+  /// Vrai : réponses du cache, comme hors ligne.
+  bool offline = false;
+
   @override
   Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) {
     asked++;
-    return super.watchBooksLoaded(ws, me);
+    return super
+        .watchBooksLoaded(ws, me)
+        .map((l) => offline ? Loaded(l.value, fromCache: true) : l);
   }
+}
+
+/// Taux du jour gardé par l'appareil.
+class _Rates extends RateRepository {
+  _Rates(super.db, super.audit);
+
+  @override
+  Stream<Loaded<ExchangeRate?>> watchCurrentLoaded(String ws) => Stream.value(
+    Loaded(
+      ExchangeRate(
+        id: 'r',
+        rateX100: 284550,
+        at: DateTime.utc(2026, 12, 20),
+        setByName: 'Dir',
+        note: '',
+      ),
+      fromCache: true,
+    ),
+  );
 }
 
 String _plain(String s) => s.replaceAll(RegExp('[\u00a0\u202f]'), ' ');
@@ -89,6 +116,7 @@ void main() {
   late GatedFirestore db;
   late _Books books;
   late RateRepository rates;
+  late Outbox box;
   late PaymentRepository payments;
   late ValueNotifier<Document> invoice;
   late ValueNotifier<Member> me;
@@ -99,11 +127,13 @@ void main() {
     final audit = AuditLog(db);
     final pending = PendingWrites();
     books = _Books(db, audit);
-    rates = RateRepository(db, audit);
+    rates = _Rates(db, audit);
+    SharedPreferences.setMockInitialValues({});
+    box = Outbox(await SharedPreferences.getInstance());
     payments = PaymentRepository(
       db,
       pending,
-      operations: OperationRepository(db, audit, pending: pending),
+      operations: OperationRepository(db, audit, pending: pending, outbox: box),
       now: () => _now,
     );
     // Facture de 180,00 $.
@@ -423,13 +453,13 @@ void main() {
       expect(enabled(tester, 'payment-add'), isTrue);
     });
 
-    testWidgets('paiements non confirmés : désactivé, avec la raison', (
+    testWidgets('paiements non confirmés : possible, reste provisoire', (
       tester,
     ) async {
       confirmed.value = false;
       await put(pay());
       await pump(tester);
-      expect(enabled(tester, 'payment-add'), isFalse);
+      expect(enabled(tester, 'payment-add'), isTrue);
       expect(k('payments-unconfirmed'), findsOneWidget);
       expect(texts(tester, 'payments-remaining'), [
         'Reste à payer : 130,00 \$ (provisoire)',
@@ -438,6 +468,62 @@ void main() {
       await tester.pumpAndSettle();
       expect(enabled(tester, 'payment-add'), isTrue);
       expect(k('payments-unconfirmed'), findsNothing);
+    });
+
+    testWidgets(
+      'hors ligne : le paiement est saisi, mis en file, puis envoyé',
+      (tester) async {
+        me.value = _cai;
+        books.offline = true;
+        confirmed.value = false;
+        final gate = db.gate = Completer<void>();
+        await pump(tester);
+        expect(find.text('Encaisser'), findsOneWidget);
+        await tapKey(tester, 'payment-add');
+        expect(k('pay-unconfirmed'), findsOneWidget);
+        await tester.enterText(
+          find.descendant(
+            of: k('pay-amount'),
+            matching: find.byType(EditableText),
+          ),
+          '80',
+        );
+        await tapKey(tester, 'pay-save');
+        await settle(tester);
+        expect(saying('Paiement de 80,00 \$ enregistré'), findsOneWidget);
+        expect(_plain(box.pending.single.label), contains('80,00 \$'));
+        expect(await operations(), 0);
+        gate.complete();
+        await settle(tester);
+        expect(box.pending, isEmpty);
+        expect(await operations(), 1);
+        expect(await balance(), 100000 + 8000);
+        expect(texts(tester, 'payments-remaining').single, contains('100,00'));
+      },
+    );
+
+    testWidgets('paiements confirmés pendant la saisie : la feuille suit', (
+      tester,
+    ) async {
+      confirmed.value = false;
+      await pump(tester);
+      // Un double appui n'ouvre qu'une feuille, qui suit quand même.
+      final add = tester.widget<ButtonStyleButton>(k('payment-add'));
+      add.onPressed!();
+      add.onPressed!();
+      await tester.pumpAndSettle();
+      expect(texts(tester, 'pay-remaining'), ['Reste à payer : 180,00 \$']);
+      expect(k('pay-unconfirmed'), findsOneWidget);
+      await put(pay(amountCents: 8000));
+      confirmed.value = true;
+      await settle(tester);
+      expect(k('pay-unconfirmed'), findsNothing);
+      expect(texts(tester, 'pay-remaining'), ['Reste à payer : 100,00 \$']);
+      // Ensuite, comme une feuille ouverte sur des paiements confirmés.
+      confirmed.value = false;
+      await tester.pumpAndSettle();
+      expect(k('pay-unconfirmed'), findsNothing);
+      await tapKey(tester, 'pay-cancel');
     });
   });
 

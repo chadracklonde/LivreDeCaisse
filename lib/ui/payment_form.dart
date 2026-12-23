@@ -21,6 +21,9 @@ import 'team_page.dart' show PickDate;
 
 const _msgNoBook = 'Aucun livre ne vous est ouvert pour encaisser.';
 const _msgBooksError = 'Impossible de charger les livres. Réessayez.';
+const _msgUnconfirmed =
+    "Paiements non confirmés : le reste à payer est calculé d'après cet "
+    'appareil.';
 const _msgChooseBook = 'Choisissez le livre.';
 const _msgTooSmall = 'Ce montant est trop petit pour cette facture.';
 
@@ -67,6 +70,10 @@ class _Draft {
 /// Ouvre la feuille « Encaisser » de [invoice], dont [settlement] est le
 /// règlement à l'ouverture.
 ///
+/// [whenConfirmed] est donné si ce règlement n'est pas confirmé par le serveur
+/// (hors ligne…) : la feuille le dit et ne propose aucun montant tant qu'il n'a
+/// pas rendu le règlement confirmé, qu'elle reprend alors une fois pour toutes.
+///
 /// Le taux du jour est figé dans le paiement : sans lui, rien ne s'enregistre.
 /// La feuille se ferme dès la validation, sans attendre le serveur ; le futur
 /// renvoyé se termine à la fermeture.
@@ -74,6 +81,7 @@ Future<void> showPaymentForm(
   BuildContext context, {
   required Document invoice,
   required Settlement settlement,
+  Future<Settlement>? whenConfirmed,
   required Member me,
   required String workspaceId,
   required PaymentRepository payments,
@@ -93,6 +101,7 @@ Future<void> showPaymentForm(
     builder: (_) => _PaymentForm(
       invoice: invoice,
       settlement: settlement,
+      whenConfirmed: whenConfirmed,
       canSetRate: me.can(Permission.setExchangeRate, now()),
       books: () => books.watchBooksLoaded(workspaceId, me),
       rate: () => rates.watchCurrentLoaded(workspaceId),
@@ -132,6 +141,7 @@ class _PaymentForm extends StatefulWidget {
   const _PaymentForm({
     required this.invoice,
     required this.settlement,
+    required this.whenConfirmed,
     required this.canSetRate,
     required this.books,
     required this.rate,
@@ -141,6 +151,7 @@ class _PaymentForm extends StatefulWidget {
 
   final Document invoice;
   final Settlement settlement;
+  final Future<Settlement>? whenConfirmed;
   final bool canSetRate;
   final Stream<Loaded<List<Book>>> Function() books;
   final Stream<Loaded<ExchangeRate?>> Function() rate;
@@ -165,6 +176,9 @@ class _PaymentFormState extends State<_PaymentForm> {
   Loaded<List<Book>>? _books;
   Loaded<ExchangeRate?>? _rate;
   bool _booksFailed = false, _rateFailed = false;
+
+  late Settlement _settlement = widget.settlement;
+  late bool _confirmed = widget.whenConfirmed == null;
 
   /// Livre choisi par la personne ; voir [_bookId].
   String? _pickedId;
@@ -225,6 +239,14 @@ class _PaymentFormState extends State<_PaymentForm> {
   void initState() {
     super.initState();
     _recompute();
+    widget.whenConfirmed?.then((settlement) {
+      if (!mounted) return;
+      setState(() {
+        _settlement = settlement;
+        _confirmed = true;
+        _recompute();
+      });
+    });
     _booksSub = widget.books().listen(
       (l) => setState(() {
         _books = l;
@@ -265,7 +287,7 @@ class _PaymentFormState extends State<_PaymentForm> {
             paid: _currency,
             invoice: _invoiceCurrency,
             rateX100: _rateX100,
-            remainingCents: widget.settlement.remainingCents,
+            remainingCents: _settlement.remainingCents,
           );
   }
 
@@ -273,14 +295,18 @@ class _PaymentFormState extends State<_PaymentForm> {
   void _recompute() {
     if (_converted && !_hasRate) return;
     if (!_amountTyped) {
-      _amount.text = _proposal(
-        suggestedAmountCents(
-          widget.settlement.remainingCents,
-          invoice: _invoiceCurrency,
-          paid: _currency,
-          rateX100: _rateX100,
-        ),
-      );
+      // Un reste peut-être faux n'est pas proposé : il serait validé sans être
+      // lu.
+      _amount.text = _confirmed
+          ? _proposal(
+              suggestedAmountCents(
+                _settlement.remainingCents,
+                invoice: _invoiceCurrency,
+                paid: _currency,
+                rateX100: _rateX100,
+              ),
+            )
+          : '';
     }
     if (_converted && !_creditTyped) {
       _credit.text = _proposal(_computedCredit ?? 0);
@@ -384,7 +410,7 @@ class _PaymentFormState extends State<_PaymentForm> {
       payer: _payer.text.trim(),
       note: _note.text.trim(),
     );
-    final s = widget.settlement;
+    final s = _settlement;
     final excess = s.creditedCents + draft.creditCents - s.totalCents;
     if (excess > 0) {
       _asking = true;
@@ -498,10 +524,12 @@ class _PaymentFormState extends State<_PaymentForm> {
         const SizedBox(height: 4),
         Text(
           'Reste à payer : '
-          '${formatMoney(widget.settlement.remainingCents, _invoiceCurrency)}',
+          '${formatMoney(_settlement.remainingCents, _invoiceCurrency)}',
           key: const Key('pay-remaining'),
           style: theme.textTheme.bodyMedium,
         ),
+        if (!_confirmed)
+          const _Note(_msgUnconfirmed, textKey: Key('pay-unconfirmed')),
         const SizedBox(height: 16),
         if (reasons.isEmpty)
           ..._fields(theme, choices)
@@ -772,9 +800,10 @@ class _ExcessDialog extends StatelessWidget {
 }
 
 class _Note extends StatelessWidget {
-  const _Note(this.text, {this.isError = false});
+  const _Note(this.text, {this.isError = false, this.textKey});
 
   final String text;
+  final Key? textKey;
   final bool isError;
 
   @override
@@ -786,6 +815,7 @@ class _Note extends StatelessWidget {
         liveRegion: true,
         child: Text(
           text,
+          key: textKey,
           style: isError
               ? theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.error,

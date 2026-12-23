@@ -23,7 +23,9 @@ import 'team_page.dart' show PickDate;
 
 const _msgUnconfirmed =
     'Les paiements de cette facture ne sont pas confirmés par le serveur : '
-    'attendez la connexion, ou rouvrez la facture.';
+    'il peut en manquer.';
+const _msgAcceptLater =
+    "Pour accepter l'excédent, attendez la connexion, ou rouvrez la facture.";
 const _msgSending =
     "Annulation en cours d'envoi. Hors ligne, elle partira au retour du "
     'réseau.';
@@ -84,6 +86,9 @@ class _PaymentsSectionState extends State<PaymentsSection>
   /// Une question ou la feuille « Encaisser » est ouverte.
   bool _asking = false;
 
+  /// Attendu par une feuille ouverte sur des paiements non confirmés.
+  Completer<Settlement>? _confirmation;
+
   /// Hors de l'écran, la section reste vivante : le clavier d'une question peut
   /// la faire sortir de la liste, et la réponse serait perdue.
   @override
@@ -103,6 +108,11 @@ class _PaymentsSectionState extends State<PaymentsSection>
         a.role != b.role ||
         !listEquals(a.bookIds, b.bookIds)) {
       _watchBooks();
+    }
+    final waiting = _confirmation, settlement = _settlement;
+    if (waiting != null && widget.confirmed && settlement != null) {
+      _confirmation = null;
+      waiting.complete(settlement);
     }
   }
 
@@ -153,16 +163,20 @@ class _PaymentsSectionState extends State<PaymentsSection>
 
   Future<void> _collect() async {
     final settlement = _settlement;
-    if (!_mayCollect || !widget.confirmed || settlement == null) {
+    if (!_mayCollect || settlement == null) {
       // Le droit a pris fin sans que l'écran soit redessiné.
       setState(() {});
       return;
     }
-    await _ask<void>(
-      () => showPaymentForm(
+    await _ask<void>(() async {
+      await showPaymentForm(
         context,
         invoice: widget.invoice,
         settlement: settlement,
+        // Hors ligne, on encaisse quand même : un trop-perçu sera signalé.
+        whenConfirmed: widget.confirmed
+            ? null
+            : (_confirmation = Completer<Settlement>()).future,
         me: widget.me,
         workspaceId: widget.workspaceId,
         payments: widget.repository,
@@ -170,8 +184,9 @@ class _PaymentsSectionState extends State<PaymentsSection>
         rates: widget.rates,
         pickDate: widget.pickDate,
         now: widget.now,
-      ),
-    );
+      );
+      _confirmation = null;
+    });
   }
 
   Future<void> _cancel(Payment p, Book book) async {
@@ -345,7 +360,7 @@ class _PaymentsSectionState extends State<PaymentsSection>
             ),
           if (!widget.confirmed)
             Text(
-              _msgUnconfirmed,
+              review ? '$_msgUnconfirmed $_msgAcceptLater' : _msgUnconfirmed,
               key: const Key('payments-unconfirmed'),
               style: theme.textTheme.bodySmall,
             ),
@@ -358,7 +373,7 @@ class _PaymentsSectionState extends State<PaymentsSection>
                 FilledButton.icon(
                   key: const Key('payment-add'),
                   style: _minButton,
-                  onPressed: widget.confirmed ? _collect : null,
+                  onPressed: _collect,
                   icon: const Icon(Icons.payments_outlined),
                   label: Text(
                     settlement.status == SettlementStatus.paid
