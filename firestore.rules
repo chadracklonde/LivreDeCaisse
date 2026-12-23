@@ -14,6 +14,9 @@ rules_version = '2';
 //     audit/{id} à la modification et books/{b}/attachments/{op} s'il y a photo
 //   - transfert : un lot par étape {transfers/{id}, opération et solde d'un
 //     seul livre}, plus audit/{id} à l'annulation
+//   - paiement d'une facture : lot {payments/{id}, opération et solde du
+//     livre} à l'encaissement et à l'annulation, sans audit ; payments/{id}
+//     seul quand un responsable accepte un excédent
 //   - clôture : books/{b}/closures/{id} seule à la soumission, avec audit/{id}
 //     à la validation et à la suppression ; jamais de mouvement de solde
 //   - document (facture, pro forma, devis) : lot {documents/{id}, audit/{id}}
@@ -24,8 +27,8 @@ rules_version = '2';
 // 'caissierInterim' ; statuts 'active' | 'revoked' ; interimFrom et
 // interimUntil en millisecondes UTC (entiers) ; adresses en minuscules.
 //
-// Tests : test/rules/ (rules, transfers, closures, documents, doubles et
-// budget ; émulateur Firestore).
+// Tests : test/rules/ (rules, transfers, closures, documents, payments, doubles
+// et budget ; émulateur Firestore).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -494,6 +497,8 @@ service cloud.firestore {
     // get et getAfter comptant chacun : annulation d'un transfert = opération
     // 6, livre 4, transfert 6, audit 2, soit 18. Un lot doit rester à 18 au
     // plus (marge de deux) : celui-là ne peut plus rien lire de plus.
+    // Encaisser : paiement 5, opération 6, livre 4, soit 15 ; annuler un
+    // paiement : 4 + 6 + 4 = 14 ; accepter un excédent : 2.
     // L'émulateur, plus indulgent, ne le prouve pas : test/rules/budget.test.js
     // refait ce compte, mais seulement pour les lots de sa liste BATCHES. Tout
     // nouveau genre de lot s'y ajoute.
@@ -509,6 +514,19 @@ service cloud.firestore {
     // Membre non révoqué à qui ce livre est ouvert ; un intérimaire a saisi à
     // l'heure `at`, dans sa période (wroteInInterim).
     // budget.test.js remplace le marqueur par deux lectures de plus.
+    // Marge mesurée ici sous la limite de 1000 expressions par requête, en
+    // conditions simples (`d.champ != 'x'`), avec les plus grands documents
+    // valides. Le pire appelant est l'intérimaire EN PÉRIODE : il coûte 4
+    // conditions de plus qu'en délai de grâce, car un `set` évalue aussi
+    // `allow update`, qui va alors plus loin.
+    //   soumission d'une clôture ................................ 11
+    //   opération d'un paiement ................................. 15
+    //   opération d'une annulation de paiement .................. 13
+    //   opération d'un envoi, d'une réception ............... 18, 16
+    //   paiement : encaisser, annuler ....................... 42, 82
+    // Sans intérimaire : modification d'une opération 13, annulation d'un
+    // transfert 28, validation d'une clôture 54, suppression 70.
+    // Sous 10, ne plus rien ajouter sans alléger d'abord.
     function canRecordIn(ws, b, at) {
       return isNotRevokedMember(ws)
         && wroteInInterim(myMember(ws), at)
@@ -526,7 +544,7 @@ service cloud.firestore {
       return ['kind', 'title', 'currency', 'amountCents', 'rateX100', 'date',
               'categoryId', 'note', 'status', 'createdByUid', 'createdByName',
               'createdAt', 'createdAsInterim', 'updatedAt', 'lastAuditId',
-              'hasAttachment', 'rev', 'transferId', 'toCurrency',
+              'hasAttachment', 'rev', 'transferId', 'paymentId', 'toCurrency',
               'toAmountCents'];
     }
 
@@ -597,9 +615,10 @@ service cloud.firestore {
         && after.balanceCdfCents == before.balanceCdfCents + cdf;
     }
 
-    // Un transferId n'est accepté que sur la jambe exacte d'un transfert écrit
-    // par ce lot même : une opération liée ne se corrige ni ne se supprime
-    // seule, un lien inventé la rendrait donc intouchable.
+    // Un transferId ou un paymentId n'est accepté que sur la jambe exacte d'un
+    // transfert ou d'un paiement écrit par ce lot même : une opération liée ne
+    // se corrige ni ne se supprime seule, un lien inventé la rendrait donc
+    // intouchable.
     function isOperationCreate(ws, b, op) {
       let d = request.resource.data;
       return canRecordIn(ws, b, d.createdAt)
@@ -611,9 +630,23 @@ service cloud.firestore {
         && d.rev == 1
         && d.updatedAt == null
         && d.lastAuditId == null
-        && (d.transferId == null
-            || (isDocId(d.transferId) && isTransferLeg(ws, b, op, d)))
+        && isLinkOrNone(ws, b, op, d)
         && bookMovedBy(ws, b, op, opEffect(d, 'USD'), opEffect(d, 'CDF'));
+    }
+
+    // Sans lien, ou un seul lien, vérifié. Chaque `? :` est toute l'instruction
+    // de sa fonction : le compte de lectures (budget.test.js) n'en garde la
+    // branche la plus chère que sous cette forme.
+    function isLinkOrNone(ws, b, op, d) {
+      return d.transferId != null
+        ? (d.paymentId == null && isDocId(d.transferId) && isTransferLeg(ws, b, op, d))
+        : isPaymentLegOrNone(ws, b, op, d);
+    }
+
+    function isPaymentLegOrNone(ws, b, op, d) {
+      return d.paymentId == null
+        ? true
+        : (isDocId(d.paymentId) && isPaymentLeg(ws, b, op, d));
     }
 
     // Modification ou suppression logique, toujours tracée. L'audit doit viser
@@ -621,7 +654,7 @@ service cloud.firestore {
     // livre. Une suppression ne réécrit rien d'autre sur la ligne ; une
     // opération supprimée ne change plus. Un change se supprime mais ne se
     // modifie pas, et aucune opération ne le devient (toCurrency est figée).
-    // Une opération liée à un transfert ne bouge pas seule.
+    // Une opération liée à un transfert ou à un paiement ne bouge pas seule.
     function isOperationEdit(ws, b, op) {
       let d = request.resource.data;
       let old = resource.data;
@@ -629,11 +662,12 @@ service cloud.firestore {
         && hasBook(ws, b)
         && old.status == 'active'
         && old.transferId == null
+        && old.paymentId == null
         && (old.kind != 'exchange' || d.status == 'deleted')
         && isOperationShape(d)
         && !d.diff(old).affectedKeys().hasAny(
              ['createdByUid', 'createdByName', 'createdAt', 'createdAsInterim',
-              'transferId', 'toCurrency', 'toAmountCents'])
+              'transferId', 'paymentId', 'toCurrency', 'toAmountCents'])
         && (d.status != 'deleted'
             || d.diff(old).affectedKeys()
                  .hasOnly(['status', 'updatedAt', 'lastAuditId', 'rev']))
@@ -886,11 +920,19 @@ service cloud.firestore {
       return v is int && v >= 0 && v <= 100000000000;
     }
 
+    // Entier vérifié une seule fois, sur le total (isExactTotal).
     function isBillCount(v) {
-      return v is int && v >= 0 && v <= 100000;
+      return v >= 0 && v <= 100000;
     }
 
     // Détail des billets (coupure -> nombre) : vide, ou égal au total compté.
+    // `total` n'est entier que si chaque nombre de billets l'est. Le vérifier ici
+    // plutôt qu'à chaque coupure garde la soumission d'un intérimaire sous la
+    // limite de 1000 expressions par requête.
+    function isExactTotal(cents, total) {
+      return total is int && total == cents;
+    }
+
     function isUsdBills(m, cents) {
       return m is map
         && m.keys().hasOnly(['100', '50', '20', '10', '5', '1'])
@@ -901,9 +943,10 @@ service cloud.firestore {
         && isBillCount(m.get('5', 0))
         && isBillCount(m.get('1', 0))
         && (m.size() == 0
-            || cents == 10000 * m.get('100', 0) + 5000 * m.get('50', 0)
+            || isExactTotal(cents,
+                 10000 * m.get('100', 0) + 5000 * m.get('50', 0)
                  + 2000 * m.get('20', 0) + 1000 * m.get('10', 0)
-                 + 500 * m.get('5', 0) + 100 * m.get('1', 0));
+                 + 500 * m.get('5', 0) + 100 * m.get('1', 0)));
     }
 
     function isCdfBills(m, cents) {
@@ -919,10 +962,11 @@ service cloud.firestore {
         && isBillCount(m.get('100', 0))
         && isBillCount(m.get('50', 0))
         && (m.size() == 0
-            || cents == 2000000 * m.get('20000', 0) + 1000000 * m.get('10000', 0)
+            || isExactTotal(cents,
+                 2000000 * m.get('20000', 0) + 1000000 * m.get('10000', 0)
                  + 500000 * m.get('5000', 0) + 100000 * m.get('1000', 0)
                  + 50000 * m.get('500', 0) + 20000 * m.get('200', 0)
-                 + 10000 * m.get('100', 0) + 5000 * m.get('50', 0));
+                 + 10000 * m.get('100', 0) + 5000 * m.get('50', 0)));
     }
 
     // Vrai si tous les nombres de la soumission, et la révision, sont encore
@@ -949,8 +993,7 @@ service cloud.firestore {
       let d = request.resource.data;
       return canRecordIn(ws, b, d.submittedAtMs)
         && get(bookPath(ws, b)).data.archived == false
-        && d.keys().hasAll(closureKeys())
-        && d.keys().hasOnly(closureKeys())
+        && d.keys().toSet() == closureKeys().toSet()
         && isExpected(d.expectedUsdCents)
         && isExpected(d.expectedCdfCents)
         && isCounted(d.countedUsdCents)
@@ -978,8 +1021,7 @@ service cloud.firestore {
     // Chargé des finances à qui le livre est ouvert, une seule fois, avec une
     // entrée d'audit pour cette clôture de ce livre (un identifiant de clôture
     // n'est unique que dans son livre). Un livre archivé depuis n'empêche rien.
-    // Marge mesurée sous la limite de 1000 expressions par requête : environ 50
-    // conditions simples ici, 20 à la réception et à l'annulation d'un transfert.
+    // Marge sous la limite de 1000 expressions : voir canRecordIn.
     function isClosureStep(ws, b, id, action) {
       let d = request.resource.data;
       return isFinanceManager(ws)
@@ -1036,6 +1078,10 @@ service cloud.firestore {
     // total et refuse un document illisible ou faux (document_math.dart).
     // L'unicité du numéro est aussi vérifiée par l'application seule.
 
+    function documentPath(ws, id) {
+      return /databases/$(database)/documents/workspaces/$(ws)/documents/$(id);
+    }
+
     // Clés de Document.toMap (test/rules_parity_test.dart).
     function documentKeys() {
       return ['type', 'number', 'dateMs', 'currency', 'clientId', 'clientName',
@@ -1081,8 +1127,8 @@ service cloud.firestore {
     // Forme d'un document, annulation à part (isDocumentCancel). Tous les
     // nombres y sont vérifiés, même inchangés (voir isInterimInt). Plafonds de
     // texte : lib/domain/document_math.dart.
-    // Marge mesurée sous la limite de 1000 expressions par requête : environ 35
-    // conditions simples à la création, à la modification et à l'annulation.
+    // Marge mesurée sous la limite de 1000 expressions par requête : 29
+    // conditions simples à la création, 33 à la modification, 30 à l'annulation.
     function isDocumentShape(d) {
       return d.keys().hasAll(documentKeys())
         && d.keys().hasOnly(documentKeys())
@@ -1164,6 +1210,204 @@ service cloud.firestore {
         && d.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'updatedAt', 'lastAuditId', 'rev'])
         && isDocumentStep(ws, id, 'documentCancelled');
+    }
+
+    // ----------------------------------------------- Paiements de factures
+    //
+    // Un paiement ne réécrit jamais la facture : son règlement se calcule à
+    // l'écran (settlement.dart). Trois écritures, et aucune autre :
+    //   - encaisser : paiement créé 'active' + entrée dans le livre ;
+    //   - annuler : 'active' -> 'cancelled' + sortie du même livre, avec motif,
+    //     par quiconque peut saisir dans ce livre, Caissier compris ;
+    //   - accepter un excédent : quatre champs du paiement actif, par le
+    //     Directeur ou le Chargé des finances, sans toucher à la caisse.
+    // Le paiement et son opération se tiennent l'un l'autre, comme un transfert
+    // et sa jambe : le paiement exige une opération créée par ce lot et qui le
+    // nomme (paymentId) ; l'opération exige que ce lot crée ou annule le
+    // paiement, qui la nomme et porte les mêmes valeurs. Pas d'entrée d'audit,
+    // qu'un Caissier ne peut pas écrire : le paiement dit lui-même qui, quand,
+    // pourquoi et en intérim ou non, et rien de tout cela ne change ensuite.
+    //
+    // Limites connues, qu'une règle ne peut pas vérifier (elle ne sait pas
+    // parcourir les paiements d'une facture) : que creditCents suive le taux
+    // entre deux devises ; que l'excédent accepté soit le vrai excédent de la
+    // facture ; qu'une facture annulée ou d'une autre devise depuis n'ait plus
+    // de paiement actif. L'application le calcule et le signale.
+
+    function paymentPath(ws, id) {
+      return /databases/$(database)/documents/workspaces/$(ws)/payments/$(id);
+    }
+
+    // Clés de Payment.toMap (test/rules_parity_test.dart).
+    function paymentKeys() {
+      return ['docId', 'docNumber', 'clientId', 'payer', 'bookId', 'method',
+              'currency', 'amountCents', 'creditCurrency', 'creditCents',
+              'rateX100', 'dateMs', 'note', 'opId', 'createdByUid',
+              'createdByName', 'createdAsInterim', 'createdAt', 'status',
+              'cancelOpId', 'cancelReason', 'cancelledByUid',
+              'cancelledByName', 'cancelledAtMs', 'cancelledAsInterim',
+              'excessAcceptedCents', 'excessAcceptedByUid',
+              'excessAcceptedByName', 'excessAcceptedAtMs'];
+    }
+
+    // --- Côté opération (à n'appeler qu'avec un paymentId vérifié).
+
+    // Une seule des deux branches est évaluée : deux lectures au plus.
+    function isPaymentLeg(ws, b, op, d) {
+      return getAfter(paymentPath(ws, d.paymentId)).data.status == 'active'
+        ? isCollectLeg(ws, b, op, d)
+        : isRefundLeg(ws, b, op, d);
+    }
+
+    // L'opération reprend le paiement tel quel, sans pièce jointe. Ses propres
+    // règles (isOperationShape) bornent donc aussi le taux, la date et la note
+    // du paiement.
+    function paymentLegMatches(d, p, kind, title) {
+      return d.kind == kind
+        && d.title == title
+        && d.categoryId == 'ventesRecettes'
+        && d.currency == p.currency
+        && d.amountCents == p.amountCents
+        && d.rateX100 == p.rateX100
+        && d.note == p.note
+        && d.hasAttachment == false;
+    }
+
+    function isCollectLeg(ws, b, op, d) {
+      let p = getAfter(paymentPath(ws, d.paymentId)).data;
+      return !exists(paymentPath(ws, d.paymentId))
+        && b == p.bookId
+        && op == p.opId
+        && d.date == p.dateMs
+        && paymentLegMatches(d, p, 'in', 'Paiement facture ' + p.docNumber);
+    }
+
+    // Contre-écriture : même montant, devise, taux et note, dans le même livre.
+    function isRefundLeg(ws, b, op, d) {
+      let p = getAfter(paymentPath(ws, d.paymentId)).data;
+      return get(paymentPath(ws, d.paymentId)).data.status == 'active'
+        && p.status == 'cancelled'
+        && b == p.bookId
+        && op == p.cancelOpId
+        && paymentLegMatches(d, p, 'out',
+             'Annulation du paiement facture ' + p.docNumber);
+    }
+
+    // --- Côté paiement.
+
+    // L'opération est créée par ce lot et nomme ce paiement : elle a donc passé
+    // isOperationCreate et isPaymentLeg, livre non archivé compris. Absente
+    // avant le lot, la contre-écriture n'est jamais l'opération d'origine.
+    function paymentLegWrittenWith(ws, b, op, id) {
+      return isDocId(op)
+        && !exists(opPath(ws, b, op))
+        && getAfter(opPath(ws, b, op)).data.paymentId == id;
+    }
+
+    // Montant d'un paiement en centimes : jamais zéro.
+    function isPaidCents(v) {
+      return isCents(v) && v >= 1;
+    }
+
+    // Facture vivante dont le paiement reprend la devise, le numéro et le
+    // client.
+    function isPayable(inv, d) {
+      return inv.type == 'invoice'
+        && inv.status != 'cancelled'
+        && inv.currency == d.creditCurrency
+        && inv.number == d.docNumber
+        && inv.clientId == d.clientId;
+    }
+
+    // Le taux et la date ne sont vérifiés ici que comme entiers : leurs bornes
+    // et la note le sont sur l'opération, qui les reprend tels quels.
+    function isPaymentCreate(ws, id) {
+      let d = request.resource.data;
+      return isDocId(id)
+        && d.keys().hasAll(paymentKeys())
+        && d.keys().hasOnly(paymentKeys())
+        && d.status == 'active'
+        && isDocId(d.docId)
+        && isDocId(d.bookId)
+        && isText(d.payer, 0, 120)
+        && d.method in ['cash', 'transfer', 'mobileMoney', 'cheque', 'other']
+        && d.currency in ['USD', 'CDF']
+        && isPaidCents(d.amountCents)
+        && isPaidCents(d.creditCents)
+        && (d.currency != d.creditCurrency || d.creditCents == d.amountCents)
+        && d.rateX100 is int
+        && d.dateMs is int
+        && d.createdByUid == request.auth.uid
+        && isDateMs(d.createdAt)
+        && d.cancelOpId == null
+        && d.cancelReason == null
+        && d.cancelledByUid == null
+        && d.cancelledByName == null
+        && d.cancelledAtMs == null
+        && d.cancelledAsInterim == null
+        && d.excessAcceptedCents == null
+        && d.excessAcceptedByUid == null
+        && d.excessAcceptedByName == null
+        && d.excessAcceptedAtMs == null
+        && canRecordIn(ws, d.bookId, d.createdAt)
+        && isMyName(ws, d.createdByName)
+        && d.createdAsInterim == (memberRole(ws) == 'caissierInterim')
+        && isPayable(get(documentPath(ws, d.docId)).data, d)
+        && paymentLegWrittenWith(ws, d.bookId, d.opId, id);
+    }
+
+    // Nombres d'un paiement encore entiers à chaque étape (voir isInterimInt).
+    // Les deux de l'accord sont écrits ensemble, ou nuls.
+    function isPaymentInt(d) {
+      return (d.amountCents + d.creditCents + d.rateX100 + d.dateMs
+              + d.createdAt) is int
+        && (d.excessAcceptedCents == null
+            || (d.excessAcceptedCents + d.excessAcceptedAtMs) is int);
+    }
+
+    // Annulation, une seule fois, avec motif ; un accord sur l'excédent reste
+    // écrit tel quel.
+    function isPaymentCancel(ws, id) {
+      let d = request.resource.data;
+      let old = resource.data;
+      return old.status == 'active'
+        && d.status == 'cancelled'
+        && d.diff(old).affectedKeys()
+             .hasOnly(['status', 'cancelOpId', 'cancelReason',
+                       'cancelledByUid', 'cancelledByName', 'cancelledAtMs',
+                       'cancelledAsInterim'])
+        && isPaymentInt(d)
+        && isText(d.cancelReason, 1, 200)
+        && d.cancelledByUid == request.auth.uid
+        && isDateMs(d.cancelledAtMs)
+        && canRecordIn(ws, old.bookId, d.cancelledAtMs)
+        && isMyName(ws, d.cancelledByName)
+        && d.cancelledAsInterim == (memberRole(ws) == 'caissierInterim')
+        && paymentLegWrittenWith(ws, old.bookId, d.cancelOpId, id);
+    }
+
+    // Accord sur l'excédent total de la facture ; il ne peut qu'augmenter. La
+    // règle ne sait pas s'il est égal au vrai excédent (voir plus haut) : elle
+    // garantit qui l'a donné et quand. Plafond large : un excédent peut réunir
+    // plusieurs paiements, mais doit rester un entier exact sur le web.
+    function isExcessAccept(ws) {
+      let d = request.resource.data;
+      let old = resource.data;
+      return old.status == 'active'
+        && d.status == 'active'
+        && d.diff(old).affectedKeys()
+             .hasOnly(['excessAcceptedCents', 'excessAcceptedByUid',
+                       'excessAcceptedByName', 'excessAcceptedAtMs'])
+        && isPaymentInt(d)
+        && d.excessAcceptedCents is int
+        && d.excessAcceptedCents >= 1
+        && d.excessAcceptedCents <= 1000000000000000
+        && (old.excessAcceptedCents == null
+            || d.excessAcceptedCents > old.excessAcceptedCents)
+        && d.excessAcceptedByUid == request.auth.uid
+        && isDateMs(d.excessAcceptedAtMs)
+        && isFinanceManager(ws)
+        && isMyName(ws, d.excessAcceptedByName);
     }
 
     // ---------------------- Clients, articles, numérotation et réglages
@@ -1327,6 +1571,18 @@ service cloud.firestore {
         allow read: if isNotRevokedMember(ws);
         allow create: if isDocumentCreate(ws, id);
         allow update: if isDocumentEdit(ws, id) || isDocumentCancel(ws, id);
+        allow delete: if false;
+      }
+
+      // Lisible par tout membre non révoqué, même si le livre lui est fermé : il
+      // voit que la facture est payée, jamais le livre ni son solde. Jamais de
+      // suppression : status passe à 'cancelled'.
+      match /payments/{id} {
+        allow read: if isNotRevokedMember(ws);
+        allow create: if isPaymentCreate(ws, id);
+        // Chaque branche compare d'abord les statuts : la mauvaise sort sans
+        // rien lire.
+        allow update: if isPaymentCancel(ws, id) || isExcessAccept(ws);
         allow delete: if false;
       }
 

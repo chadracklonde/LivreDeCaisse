@@ -2180,6 +2180,7 @@ describe('13. Opérations', () => {
     hasAttachment: false,
     rev: 1,
     transferId: null,
+    paymentId: null,
     toCurrency: null,
     toAmountCents: null,
     ...over,

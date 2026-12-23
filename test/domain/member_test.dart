@@ -82,6 +82,7 @@ void main() {
       );
     }
     expect(m.can(Permission.recordCash, from), isTrue);
+    expect(m.can(Permission.cancelPayment, from), isTrue);
   });
 
   test('aller-retour Member', () {

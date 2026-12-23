@@ -43,6 +43,7 @@ class Operation {
     required this.hasAttachment,
     required this.rev,
     required this.transferId,
+    this.paymentId,
     required this.toCurrency,
     required this.toAmountCents,
   });
@@ -65,18 +66,23 @@ class Operation {
   /// Transfert dont l'opération est une jambe ; `null` hors transfert.
   final String? transferId;
 
+  /// Paiement de facture encaissé ou annulé par l'opération ; `null` sinon.
+  final String? paymentId;
+
   /// Devise et montant reçus d'un change ([currency] et [amountCents] sont
   /// donnés) ; `null` hors change.
   final Currency? toCurrency;
   final int? toAmountCents;
 
   /// Un change se supprime mais ne se modifie pas ; une opération liée à un
-  /// transfert ne se modifie ni ne se supprime seule (`isOperationEdit`).
+  /// transfert ou à un paiement ne se modifie ni ne se supprime seule
+  /// (`isOperationEdit`).
   bool get canEdit => canDelete && kind != OpKind.change;
 
-  /// Déplacer supprime l'originale : ni change, ni jambe de transfert.
+  /// Déplacer supprime l'originale : ni change, ni opération liée.
   bool get canMove => canDelete && kind != OpKind.change;
-  bool get canDelete => status == OpStatus.active && transferId == null;
+  bool get canDelete =>
+      status == OpStatus.active && transferId == null && paymentId == null;
 
   /// Montant sans signe ; pour un change, les deux : `10,00 $ → 28 000 FC`.
   String get amountText {
@@ -107,6 +113,7 @@ class Operation {
     'hasAttachment': hasAttachment,
     'rev': rev,
     'transferId': transferId,
+    'paymentId': paymentId,
     'toCurrency': toCurrency?.code,
     'toAmountCents': toAmountCents,
   };
@@ -136,6 +143,7 @@ class Operation {
     hasAttachment: map['hasAttachment'] as bool,
     rev: map['rev'] as int,
     transferId: map['transferId'] as String?,
+    paymentId: map['paymentId'] as String?,
     toCurrency: switch (map['toCurrency']) {
       null => null,
       final code => Currency.fromCode(code as String),

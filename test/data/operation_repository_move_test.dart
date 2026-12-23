@@ -247,6 +247,7 @@ void main() {
         'hasAttachment': true,
         'rev': 1,
         'transferId': null,
+        'paymentId': null,
         'toCurrency': null,
         'toAmountCents': null,
       });

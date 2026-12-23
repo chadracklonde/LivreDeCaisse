@@ -270,7 +270,7 @@ const operation = (uid) => ({
   note: '', status: 'active', createdByUid: uid, createdByName: 'Nom',
   createdAt: 1700000000000, createdAsInterim: false, updatedAt: null,
   lastAuditId: null, hasAttachment: true, rev: 1,
-  transferId: null, toCurrency: null, toAmountCents: null,
+  transferId: null, paymentId: null, toCurrency: null, toAmountCents: null,
 });
 
 /** Change de 5,00 $ contre 14 000,00 FC. */
@@ -463,6 +463,55 @@ const transformDocument = (uid, role) => (db) =>
       documentAudit(uid, role, 'documentEdited', 'dQuo'),
     );
 
+/** Paiement de `dInv` ; `pOld` est actif, encaissé dans b1. */
+const payment = (uid, over = {}) => ({
+  docId: 'dInv', docNumber: '145/2026', clientId: 'c1', payer: '',
+  bookId: 'b1', method: 'cash', currency: 'USD', amountCents: 500,
+  creditCurrency: 'USD', creditCents: 500, rateX100: 284550,
+  dateMs: 1700006400000, note: '', opId: 'opNew', createdByUid: uid,
+  createdByName: 'Nom', createdAsInterim: false, createdAt: 1700000000000,
+  status: 'active', cancelOpId: null, cancelReason: null, cancelledByUid: null,
+  cancelledByName: null, cancelledAtMs: null, cancelledAsInterim: null,
+  excessAcceptedCents: null, excessAcceptedByUid: null,
+  excessAcceptedByName: null, excessAcceptedAtMs: null, ...over,
+});
+const paymentOp = (uid, over) => ({
+  ...operation(uid), hasAttachment: false, ...over,
+});
+
+const collectPayment = (uid) => (db) =>
+  db
+    .batch()
+    .set(db.doc(`${WS}/payments/pNew`), payment(uid))
+    .set(db.doc(`${BOOK}/operations/opNew`), paymentOp(uid, {
+      title: 'Paiement facture 145/2026', paymentId: 'pNew',
+    }))
+    .update(db.doc(BOOK), {
+      balanceUsdCents: FieldValue.increment(500), lastOpId: 'opNew',
+    });
+
+const cancelPayment = (uid) => (db) =>
+  db
+    .batch()
+    .update(db.doc(`${WS}/payments/pOld`), {
+      status: 'cancelled', cancelOpId: 'opNew', cancelReason: 'Erreur',
+      cancelledByUid: uid, cancelledByName: 'Nom',
+      cancelledAtMs: 1700000000002, cancelledAsInterim: false,
+    })
+    .set(db.doc(`${BOOK}/operations/opNew`), paymentOp(uid, {
+      kind: 'out', title: 'Annulation du paiement facture 145/2026',
+      paymentId: 'pOld',
+    }))
+    .update(db.doc(BOOK), {
+      balanceUsdCents: FieldValue.increment(-500), lastOpId: 'opNew',
+    });
+
+const acceptExcess = (uid) => (db) =>
+  db.batch().update(db.doc(`${WS}/payments/pOld`), {
+    excessAcceptedCents: 500, excessAcceptedByUid: uid,
+    excessAcceptedByName: 'Nom', excessAcceptedAtMs: 1700000000002,
+  });
+
 /**
  * Mise à jour d'un livre : la règle s'arrête à la première branche vraie, donc
  * seule `evaluated` est comptée. `allow` recopie la ligne réelle : si elle
@@ -510,6 +559,24 @@ const CANCEL_WRITES = [
   { match: 'operations', operation: 'create' },
   BALANCE_MOVE,
   { match: 'audit', operation: 'create' },
+];
+
+// Chaque branche compare d'abord les statuts : l'autre sort sans rien lire.
+const paymentUpdate = (evaluated) => ({
+  match: 'payments',
+  operation: 'update',
+  allow: 'isPaymentCancel(ws, id) || isExcessAccept(ws)',
+  evaluated,
+});
+const COLLECT_WRITES = [
+  { match: 'payments', operation: 'create' },
+  { match: 'operations', operation: 'create' },
+  BALANCE_MOVE,
+];
+const CANCEL_PAYMENT_WRITES = [
+  paymentUpdate('isPaymentCancel(ws, id)'),
+  { match: 'operations', operation: 'create' },
+  BALANCE_MOVE,
 ];
 
 const SUBMIT_CLOSURE_WRITES = [{ match: 'closures', operation: 'create' }];
@@ -761,6 +828,24 @@ const BATCHES = [
     writes: CLOSURE_STEP_WRITES,
   },
   ...DOCUMENT_BATCHES,
+  // `reads` : compte exact prévu au plan (D7).
+  ...[['cai', 'le Caissier'], ['dir', 'le Directeur']].flatMap(([uid, who]) => [
+    {
+      name: `${who} encaisse`, uid, batch: collectPayment(uid),
+      writes: COLLECT_WRITES, reads: 15,
+    },
+    {
+      name: `${who} annule un paiement`, uid, batch: cancelPayment(uid),
+      writes: CANCEL_PAYMENT_WRITES, reads: 14,
+    },
+  ]),
+  {
+    name: 'le Chargé accepte un excédent',
+    uid: 'fin',
+    batch: acceptExcess('fin'),
+    writes: [paymentUpdate('isExcessAccept(ws)')],
+    reads: 2,
+  },
 ];
 
 // --- Tests ------------------------------------------------------------------
@@ -827,6 +912,8 @@ for (const [title, rules] of Object.entries(RULESETS)) {
           .set({ ...document('fin'), lastAuditId: 'aOld' });
         await db.doc(`${WS}/documents/dQuo`)
           .set({ ...quote('fin'), lastAuditId: 'aOld' });
+        await db.doc(`${WS}/payments/pOld`)
+          .set(payment('fin', { opId: 'opPaid' }));
         await db.doc(`${BOOK}/operations/op1`).set(operation('cai'));
         await db.doc(`${BOOK}/operations/opBare`)
           .set({ ...operation('cai'), hasAttachment: false });
@@ -845,7 +932,7 @@ for (const [title, rules] of Object.entries(RULESETS)) {
 }
 
 describe('Compte au pire des règles réelles', () => {
-  for (const { name, writes } of BATCHES) {
+  for (const { name, writes, reads: expected } of BATCHES) {
     it(name, () => {
       const counts = countBatch(REAL, writes);
       const limit = PER_BATCH - MARGIN;
@@ -854,6 +941,7 @@ describe('Compte au pire des règles réelles', () => {
       for (const count of counts) {
         assert.ok(count > 0 && count <= PER_WRITE, detail);
       }
+      if (expected !== undefined) assert.equal(sum(counts), expected, detail);
     });
   }
 });

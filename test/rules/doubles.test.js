@@ -57,7 +57,7 @@ const opDoc = (uid, over = {}) => ({
   status: 'active', createdByUid: uid, createdByName: 'Nom',
   createdAt: 1700000000000, createdAsInterim: false, updatedAt: null,
   lastAuditId: null, hasAttachment: false, rev: 1, transferId: null,
-  toCurrency: null, toAmountCents: null, ...over,
+  paymentId: null, toCurrency: null, toAmountCents: null, ...over,
 });
 const EXCHANGE = {
   kind: 'exchange', categoryId: 'autre', toCurrency: 'CDF',
@@ -94,6 +94,26 @@ const docDoc = (type, over = {}) => {
     ...over,
   };
 };
+/** Paiement actif, avec un excédent déjà accepté : tous les nombres y sont. */
+const payment = (id) => `${WS}/payments/${id}`;
+const ACCEPTED = {
+  excessAcceptedCents: 500, excessAcceptedByUid: 'fin',
+  excessAcceptedByName: 'Nom', excessAcceptedAtMs: 1700000000000,
+};
+const payDoc = (over = {}) => ({
+  docId: 'invoice', docNumber: '1/2026', clientId: null, payer: '',
+  bookId: 'b1', method: 'cash', currency: 'USD', amountCents: 1000,
+  creditCurrency: 'USD', creditCents: 1000, rateX100: 284550,
+  dateMs: 19700 * DAY, note: '', opId: 'opPaid', createdByUid: 'cai',
+  createdByName: 'Nom', createdAsInterim: false, createdAt: 1700000000000,
+  status: 'active', cancelOpId: null, cancelReason: null, cancelledByUid: null,
+  cancelledByName: null, cancelledAtMs: null, cancelledAsInterim: null,
+  excessAcceptedCents: null, excessAcceptedByUid: null,
+  excessAcceptedByName: null, excessAcceptedAtMs: null, ...over,
+});
+const payOp = (paymentId, over = {}) => opDoc('cai', {
+  title: 'Paiement facture 1/2026', paymentId, ...over,
+});
 const documentPath = (id) => `${WS}/documents/${id}`;
 const entry = (uid, action, targetId, bookId = 'b1') => ({
   uid, name: 'Nom', role: ROLES[uid], asInterim: false, action, bookId,
@@ -115,6 +135,9 @@ const SEED = {
   [transfer('t1')]: SEEDED_TRANSFER,
   [documentPath('invoice')]: docDoc('invoice'),
   [documentPath('quote')]: docDoc('quote'),
+  [payment('p1')]: payDoc(ACCEPTED),
+  [payment('p2')]: payDoc(),
+  [op('b1', 'opPaid')]: payOp('p1'),
 };
 
 // --- Étapes : une par façon d'écrire un document qui porte des nombres ------
@@ -184,6 +207,28 @@ const STEPS = [
     [op('b1', 'aNew')]: leg('fin', 'in', 'Annulation du transfert vers Banque'),
     [book('b1')]: moved('aNew', 1000),
     [audit]: entry('fin', 'transferCancelled', 't1'),
+  }],
+  ['paiement : encaisser', 'cai', {
+    [payment('pNew')]: payDoc({ opId: 'opNew' }),
+    [op('b1', 'opNew')]: payOp('pNew'),
+    [book('b1')]: moved('opNew', 1000),
+  }],
+  ['paiement : annuler', 'cai', {
+    [payment('p1')]: payDoc({
+      ...ACCEPTED, status: 'cancelled', cancelOpId: 'opNew',
+      cancelReason: 'Erreur', cancelledByUid: 'cai', cancelledByName: 'Nom',
+      cancelledAtMs: 1700000000001, cancelledAsInterim: false,
+    }),
+    [op('b1', 'opNew')]: payOp('p1', {
+      kind: 'out', title: 'Annulation du paiement facture 1/2026',
+    }),
+    [book('b1')]: moved('opNew', -1000),
+  }],
+  ['paiement : accepter un excédent', 'fin', {
+    [payment('p2')]: payDoc(ACCEPTED),
+  }],
+  ['paiement : relever un excédent accepté', 'fin', {
+    [payment('p1')]: payDoc({ ...ACCEPTED, excessAcceptedCents: 700 }),
   }],
   ['taux : ajout', 'fin', {
     [`${WS}/rates/r1`]: {

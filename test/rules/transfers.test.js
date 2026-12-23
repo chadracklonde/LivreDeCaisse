@@ -94,7 +94,8 @@ const operation = (uid, over = {}) => ({
   createdAt: writtenAt(uid),
   createdAsInterim: MEMBERS[uid]?.role === 'caissierInterim',
   updatedAt: null, lastAuditId: null, hasAttachment: false, rev: 1,
-  transferId: null, toCurrency: null, toAmountCents: null, ...over,
+  transferId: null, paymentId: null, toCurrency: null, toAmountCents: null,
+  ...over,
 });
 
 /** Mouvement exact d'un livre pour l'opération `op`. */

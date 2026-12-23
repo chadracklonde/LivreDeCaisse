@@ -327,6 +327,41 @@ describe('Clôtures : soumission', () => {
   });
 });
 
+// Le plus grand document valide, par l'appelant le plus coûteux : l'ajout d'une
+// condition aux règles peut le refuser en dépassant 1000 expressions par requête.
+describe('Clôtures : la plus grande passe pour un intérimaire', () => {
+  for (const [name, { from, until }] of Object.entries({
+    'en période': { from: -20 * 24 * HOUR, until: 24 * HOUR },
+    'en délai de grâce': { from: -20 * 24 * HOUR, until: -24 * HOUR },
+  })) {
+    it(name, async () => {
+      const uid = 'intIn';
+      const displayName = 'x'.repeat(100);
+      const bookIds = Array.from({ length: 30 }, (_, i) => `z${i}`);
+      await admin((db) => db.doc(`${WS}/members/${uid}`).set({
+        ...member({
+          role: 'caissierInterim', bookIds: [...bookIds, 'b1'], from, until,
+        }),
+        displayName,
+      }));
+      await assertSucceeds(as(uid).doc(closurePath('b1', 'cBig')).set(
+        closure(uid, {
+          billsUsd: { 100: 1, 50: 1, 20: 1, 10: 1, 5: 1, 1: 1 },
+          countedUsdCents: 18600,
+          billsCdf: {
+            20000: 1, 10000: 1, 5000: 1, 1000: 1, 500: 1, 200: 1, 100: 1, 50: 1,
+          },
+          countedCdfCents: 3685000,
+          note: 'x'.repeat(500),
+          submittedByName: displayName,
+          submittedAsInterim: true,
+          submittedAtMs: Date.now() - 48 * HOUR,
+        }),
+      ));
+    });
+  }
+});
+
 describe('Clôtures : validation', () => {
   it('cas de base : le Chargé valide, le livre ne bouge pas', async () => {
     const before = await read(bookPath('b1'));

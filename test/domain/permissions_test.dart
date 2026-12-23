@@ -11,7 +11,6 @@ void main() {
         Permission.manageTeam,
         Permission.manageBooks,
         Permission.editOrganization,
-        Permission.cancelPayment,
         // Réservé au Directeur tant qu'il n'est pas filtré par livre.
         Permission.viewAudit,
       }),
@@ -21,6 +20,7 @@ void main() {
       Permission.transfers,
       Permission.closingSubmit,
       Permission.collectPayment,
+      Permission.cancelPayment,
       Permission.payDebts,
       Permission.useWeb,
     },

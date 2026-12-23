@@ -150,6 +150,7 @@ void main() {
         'hasAttachment': false,
         'rev': 1,
         'transferId': null,
+        'paymentId': null,
         'toCurrency': 'CDF',
         'toAmountCents': 2800000,
       });

@@ -9,6 +9,7 @@ Operation op({
   int amount = 50000,
   OpStatus status = OpStatus.active,
   String? transferId,
+  String? paymentId,
   Currency? toCurrency,
   int? toAmount,
 }) => Operation(
@@ -32,6 +33,7 @@ Operation op({
   hasAttachment: false,
   rev: 1,
   transferId: transferId,
+  paymentId: paymentId,
   toCurrency: toCurrency,
   toAmountCents: toAmount,
 );
@@ -89,27 +91,44 @@ void main() {
     expect(back.toMap(), m);
   });
 
-  test('hors change et hors transfert, les trois clés sont nulles', () {
+  test('aller-retour du lien de paiement, écrit après transferId', () {
+    final m = op(paymentId: 'p1').toMap();
+    expect(m['paymentId'], 'p1');
+    final keys = m.keys.toList();
+    expect(keys.indexOf('paymentId'), keys.indexOf('transferId') + 1);
+    final back = Operation.fromMap('b1', 'o1', m);
+    expect(back.paymentId, 'p1');
+    expect(back.toMap(), m);
+  });
+
+  test('hors change, transfert et paiement, les quatre clés sont nulles', () {
     final m = op().toMap();
-    for (final key in ['transferId', 'toCurrency', 'toAmountCents']) {
+    for (final key in [
+      'transferId',
+      'paymentId',
+      'toCurrency',
+      'toAmountCents',
+    ]) {
       expect(m.containsKey(key), isTrue);
       expect(m[key], isNull);
     }
     final back = Operation.fromMap('b1', 'o1', m);
     expect(back.transferId, isNull);
+    expect(back.paymentId, isNull);
     expect(back.toCurrency, isNull);
     expect(back.toAmountCents, isNull);
   });
 
   test('ce qui se modifie et ce qui se supprime', () {
-    expect((op().canEdit, op().canDelete), (true, true));
+    expect((op().canEdit, op().canDelete, op().canMove), (true, true, true));
     expect((change().canEdit, change().canDelete), (false, true));
     for (final o in [
       op(transferId: 't1'),
+      op(paymentId: 'p1'),
       op(status: OpStatus.deleted),
       change(status: OpStatus.deleted),
     ]) {
-      expect((o.canEdit, o.canDelete), (false, false));
+      expect((o.canEdit, o.canDelete, o.canMove), (false, false, false));
     }
   });
 

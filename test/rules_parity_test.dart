@@ -11,6 +11,7 @@ import 'package:livre_de_caisse/domain/document_math.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
+import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
 
 /// Les règles Firestore recopient des listes du domaine Dart : ce test échoue
@@ -170,6 +171,67 @@ void main() {
       close,
       contains('${prefix(transfer.cancelTitle, 'Studio')}toBookName'),
     );
+  });
+
+  test('Payment : clés, modes, états, plafonds et titres des règles', () {
+    const payment = Payment(
+      id: 'p',
+      docId: 'd',
+      docNumber: '1/2026',
+      clientId: null,
+      payer: '',
+      bookId: 'b',
+      method: PaymentMethod.cash,
+      currency: Currency.usd,
+      amountCents: 1,
+      creditCurrency: Currency.usd,
+      creditCents: 1,
+      rateX100: 1,
+      dateMs: 0,
+      note: '',
+      opId: 'op',
+      createdByUid: 'uid',
+      createdByName: 'Nom',
+      createdAsInterim: false,
+      createdAt: 1,
+      status: PaymentStatus.active,
+    );
+    expect(payment.toMap().keys, hasLength(29));
+    expect(payment.toMap().keys.toSet(), _strings(_body('paymentKeys')));
+
+    final create = _body('isPaymentCreate'), cancel = _body('isPaymentCancel');
+    expect(_allowed('isPaymentCreate', 'd.method'), {
+      for (final m in PaymentMethod.values) m.name,
+    });
+    expect(_allowed('isPaymentCreate', 'd.currency'), {
+      for (final c in Currency.values) c.code,
+    });
+    expect(PaymentStatus.values, hasLength(2));
+    expect(create, contains("d.status == '${PaymentStatus.active.name}'"));
+    expect(cancel, contains("d.status == '${PaymentStatus.cancelled.name}'"));
+    expect(
+      _body('isExcessAccept'),
+      contains("d.status == '${PaymentStatus.active.name}'"),
+    );
+    // Montants : isPaidCents passe par isCents, borné par maxAmountCents.
+    expect(_body('isPaidCents'), contains('isCents(v) && v >= 1'));
+    expect(create, contains('isText(d.payer, 0, $maxPayerLength)'));
+    expect(
+      cancel,
+      contains('isText(d.cancelReason, 1, $maxCancelReasonLength)'),
+    );
+    // La note est bornée sur l'opération, qui reprend celle du paiement.
+    expect(
+      _body('isOperationShape'),
+      contains('d.note.size() <= $maxPaymentNoteLength\n'),
+    );
+    expect(_body('paymentLegMatches'), contains('d.note == p.note'));
+
+    String prefix(String title) =>
+        "'${title.substring(0, title.length - payment.docNumber.length)}'"
+        ' + p.docNumber';
+    expect(_body('isCollectLeg'), contains(prefix(payment.title)));
+    expect(_body('isRefundLeg'), contains(prefix(payment.cancelTitle)));
   });
 
   test('Closure : clés, coupures, états et plafonds des règles', () {

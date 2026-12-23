@@ -17,6 +17,9 @@ enum Permission {
   closingValidate,
   manageDocuments,
   collectPayment,
+
+  /// Tous les rôles, dans un livre qui leur est ouvert ; le Directeur et le
+  /// Chargé des finances en sont avertis.
   cancelPayment,
   manageBudgets,
   manageDebts,
@@ -36,6 +39,7 @@ const Set<Permission> _caissier = {
   Permission.transfers,
   Permission.closingSubmit,
   Permission.collectPayment,
+  Permission.cancelPayment,
   Permission.payDebts,
   Permission.useWeb,
 };
@@ -52,7 +56,6 @@ final Map<Role, Set<Permission>> _droits = {
       Permission.manageTeam,
       Permission.manageBooks,
       Permission.editOrganization,
-      Permission.cancelPayment,
       Permission.viewAudit,
     }),
   Role.caissier: _caissier,
