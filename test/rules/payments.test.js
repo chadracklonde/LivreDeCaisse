@@ -1038,3 +1038,127 @@ describe('Paiements : lecture et suppression', () => {
     }
   });
 });
+
+// Lots exacts de PaymentRepository, dans l'ordre : un Caissier encaisse en
+// dollars, puis en francs, et annule le premier paiement ; le Chargé accepte un
+// excédent ; un intérimaire encaisse. Le même fichier est comparé à ce que le
+// code Dart écrit (test/data/payment_repository_test.dart).
+describe('Paiements : les lots du dépôt Dart', () => {
+  const DAY = 24 * HOUR;
+  const batches = JSON.parse(
+    readFileSync(path.join(__dirname, 'payment_batches.json'), 'utf8'),
+  );
+  /** Heure de saisie des lots : le 1er décembre 2026. */
+  const written = Date.UTC(2026, 11, 1);
+
+  const decode = (value) => {
+    if (value === '@serverTimestamp') return FieldValue.serverTimestamp();
+    if (value?.['@increment'] !== undefined) {
+      return FieldValue.increment(value['@increment']);
+    }
+    return value;
+  };
+  /** L'auteur d'un lot est celui que nomme le paiement, première écriture. */
+  const authorOf = ([{ data }]) =>
+    data.createdByUid ?? data.cancelledByUid ?? data.excessAcceptedByUid;
+  const send = (writes) => {
+    const db = as(authorOf(writes));
+    const batch = db.batch();
+    for (const { op, path: target, data } of writes) {
+      batch[op](db.doc(target), Object.fromEntries(
+        Object.entries(data).map(([k, v]) => [k, decode(v)]),
+      ));
+    }
+    return batch.commit();
+  };
+  /** Période de l'intérimaire, finie depuis `ago` millisecondes. */
+  const endInterim = (ago) => admin((db) => db.doc(memberPath('int')).update({
+    interimFrom: written - 10 * DAY, interimUntil: Date.now() - ago,
+  }));
+  /** Rien du lot n'existe et le livre n'a pas bougé. */
+  const expectNothing = async (writes) => {
+    for (const { op, path: target } of writes) {
+      if (op === 'set') assert.equal(await read(target), undefined);
+    }
+    assert.deepEqual(await balances(), START);
+    assert.equal((await read(bookPath('b1'))).lastOpId, 'opOther');
+  };
+
+  beforeEach(() => admin((db) => db.doc(docPath('d1')).set(invoice({
+    number: '145/DR/2026', clientId: 'client1', totalCents: 18000,
+  }))));
+
+  it('dans l\'ordre, tous passent, chacun en entier', async () => {
+    assert.deepEqual(batches.map((b) => b.length), [3, 3, 3, 1, 3]);
+    assert.deepEqual(batches.map(authorOf), ['cai', 'cai', 'cai', 'fin', 'int']);
+    await endInterim(DAY);
+    const after = [
+      [28000, 20000], [28000, 10020000], [10000, 10020000],
+      [10000, 10020000], [15000, 10020000],
+    ];
+    for (const [i, writes] of batches.entries()) {
+      // Il manque une écriture : le lot est refusé.
+      for (let skip = 1; skip < writes.length; skip++) {
+        await assertFails(send(writes.filter((_, n) => n !== skip)));
+      }
+      await assertSucceeds(send(writes));
+      assert.deepEqual(await balances(), after[i]);
+    }
+    const first = await read(payPath('payment1'));
+    assert.equal(first.status, 'cancelled');
+    assert.ok(first.cancelStampedAt instanceof Timestamp);
+    assert.equal((await read(payPath('payment2'))).excessAcceptedCents, 2000);
+    assert.equal((await read(payPath('payment3'))).createdAsInterim, true);
+  });
+
+  it('Caissier révoqué : le premier lot ne laisse rien', async () => {
+    await admin((db) =>
+      db.doc(memberPath('cai')).update({ status: 'revoked' }));
+    await assertFails(send(batches[0]));
+    await expectNothing(batches[0]);
+  });
+
+  it('facture annulée entre-temps : le premier lot ne laisse rien', async () => {
+    await admin((db) =>
+      db.doc(docPath('d1')).update({ status: 'cancelled', rev: 2 }));
+    await assertFails(send(batches[0]));
+    await expectNothing(batches[0]);
+  });
+
+  it('intérim fini : passe un jour après, refusé huit jours après', async () => {
+    await endInterim(8 * DAY);
+    await assertFails(send(batches[4]));
+    await expectNothing(batches[4]);
+    await endInterim(DAY);
+    await assertSucceeds(send(batches[4]));
+    assert.deepEqual(await balances(), [15000, 20000]);
+  });
+});
+
+// PaymentRepository.watchCancelled réunit deux requêtes à cause de ce
+// comportement du SDK, que la base factice de Dart ne reproduit pas.
+it('annulation pas encore envoyée : absente de la requête sur l\'horodatage, '
+  + 'présente dans le cache sans horodatage', async () => {
+  const db = as('cai');
+  const payments = db.collection(`${WS}/payments`);
+  const stamped = payments
+    .where('cancelStampedAt', '>=', Timestamp.fromMillis(0))
+    .orderBy('cancelStampedAt', 'desc').limit(50);
+  const cancelled = payments.where('status', '==', 'cancelled');
+  const cached = async (query) =>
+    (await query.get({ source: 'cache' })).docs
+      .map((d) => [d.id, d.data().cancelStampedAt === null]);
+  await payments.get();
+  await db.disableNetwork();
+  let sent;
+  try {
+    sent = cancel('cai');
+    assert.deepEqual(await cached(stamped), [['pGone', false]]);
+    assert.deepEqual(await cached(cancelled), [['pAct', true], ['pGone', false]]);
+  } finally {
+    await db.enableNetwork();
+  }
+  await assertSucceeds(sent);
+  const found = await stamped.get();
+  assert.deepEqual(found.docs.map((d) => d.id), ['pAct', 'pGone']);
+});

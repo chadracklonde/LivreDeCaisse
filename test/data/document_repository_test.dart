@@ -20,6 +20,7 @@ import 'package:livre_de_caisse/domain/role.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../helpers/gated_firestore.dart';
+import '../helpers/recording_firestore.dart';
 import '../helpers/scripted_firestore.dart';
 
 const _ws = 'w1';
@@ -81,43 +82,6 @@ class _StuckDirectory extends DirectoryRepository {
   @override
   Future<String> ensureClient(String ws, String name) =>
       Completer<String>().future;
-}
-
-/// Garde le contenu exact de chaque lot, puis l'applique.
-class _RecordingFirestore extends FakeFirebaseFirestore {
-  final batches = <List<Map<String, Object?>>>[];
-
-  @override
-  WriteBatch batch() => _RecordingBatch(super.batch(), batches);
-}
-
-class _RecordingBatch implements WriteBatch {
-  _RecordingBatch(this._inner, this._batches);
-
-  final WriteBatch _inner;
-  final List<List<Map<String, Object?>>> _batches;
-  final _writes = <Map<String, Object?>>[];
-
-  @override
-  Future<void> commit() {
-    _batches.add(_writes);
-    return _inner.commit();
-  }
-
-  @override
-  void delete(DocumentReference document) => throw UnimplementedError();
-
-  @override
-  void set<T>(DocumentReference<T> document, T data, [SetOptions? options]) {
-    _writes.add({'op': 'set', 'path': document.path, 'data': data});
-    _inner.set<T>(document, data, options);
-  }
-
-  @override
-  void update<T>(DocumentReference<T> document, T data) {
-    _writes.add({'op': 'update', 'path': document.path, 'data': data});
-    _inner.update<T>(document, data);
-  }
 }
 
 void main() {
@@ -723,7 +687,7 @@ void main() {
     setUp(() => directory.setSeed(_ws, DocType.invoice, '145/X/2026', _dir));
 
     test('devis en facture : un lot, deux audits distincts', () async {
-      final recording = _RecordingFirestore();
+      final recording = RecordingFirestore();
       db = recording;
       directory = DirectoryRepository(db);
       repo = build(db, dir: directory);
@@ -1194,7 +1158,7 @@ void main() {
 
   // Les lots exacts, rejoués sur les vraies règles par documents.test.js.
   test('lots conformes à test/rules/document_batches.json', () async {
-    final recording = _RecordingFirestore();
+    final recording = RecordingFirestore();
     db = recording;
     repo = build(db);
     now = DateTime.utc(2026, 12, 22, 12);
@@ -1232,11 +1196,10 @@ void main() {
     await repo.cancel(_ws, me, await read(copy));
 
     // Identifiants tirés au hasard : renommés dans l'ordre d'apparition.
-    var text = jsonEncode(
-      recording.batches,
-      toEncodable: (o) =>
-          o is FieldValue ? '@serverTimestamp' : throw ArgumentError(o),
-    ).replaceAll('workspaces/$_ws/', 'workspaces/wsA/');
+    var text = recording.batchesJson().replaceAll(
+      'workspaces/$_ws/',
+      'workspaces/wsA/',
+    );
     final names = <String, String>{q.clientId!: 'client1'};
     final seen = <String, int>{};
     for (final m in RegExp(

@@ -57,6 +57,7 @@ Operation _op({
   OpStatus status = OpStatus.active,
   bool photo = false,
   String? transferId,
+  String? paymentId,
   int rev = 3,
   String note = 'Ancienne note',
 }) => Operation(
@@ -80,6 +81,7 @@ Operation _op({
   hasAttachment: photo,
   rev: rev,
   transferId: transferId,
+  paymentId: paymentId,
   toCurrency: kind == OpKind.change ? Currency.cdf : null,
   toAmountCents: kind == OpKind.change ? 4200000 : null,
 );
@@ -697,6 +699,13 @@ void main() {
       'cible introuvable': (dir, _op(), _book('b9', 'Rien'), 'introuvable'),
       'change': (dir, _op(kind: OpKind.change), target, 'change'),
       'liée à un transfert': (dir, _op(transferId: 't1'), target, 'transfert'),
+      'liée à une facture': (
+        dir,
+        _op(paymentId: 'p1'),
+        target,
+        'Cette opération est liée à une facture : annulez le paiement depuis '
+            'la facture.',
+      ),
       'supprimée': (dir, _op(status: OpStatus.deleted), target, 'supprimée'),
     };
     cases.forEach((name, c) {

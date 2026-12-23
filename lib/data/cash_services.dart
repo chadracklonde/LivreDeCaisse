@@ -8,6 +8,7 @@ import 'document_outbox.dart';
 import 'document_repository.dart';
 import 'operation_repository.dart';
 import 'outbox.dart';
+import 'payment_repository.dart';
 import 'pending_writes.dart';
 import 'rate_repository.dart';
 import 'transfer_repository.dart';
@@ -19,6 +20,7 @@ class CashServices {
     required this.books,
     required this.operations,
     required this.transfers,
+    required this.payments,
     required this.closures,
     required this.rates,
     required this.directory,
@@ -52,6 +54,7 @@ class CashServices {
         outbox,
         operations: operations,
       ),
+      payments: PaymentRepository(db, pending, operations: operations),
       closures: ClosureRepository(db, audit, pending, outbox),
       rates: RateRepository(db, audit, pending: pending),
       directory: directory,
@@ -71,6 +74,7 @@ class CashServices {
   final BookRepository books;
   final OperationRepository operations;
   final TransferRepository transfers;
+  final PaymentRepository payments;
   final ClosureRepository closures;
   final RateRepository rates;
   final DirectoryRepository directory;

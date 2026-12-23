@@ -51,6 +51,7 @@ class OutboxEntry {
     this.move,
     this.notice,
     this.closure = false,
+    this.docId,
   });
 
   // Un champ ajouté plus tard doit rester facultatif ici, comme `toVerify` :
@@ -67,6 +68,7 @@ class OutboxEntry {
     move: OutboxMove._fromMap(m['move']),
     notice: m['notice'] as String?,
     closure: m['closure'] == true,
+    docId: m['docId'] as String?,
   );
 
   /// [opId] : identifiant de l'opération, ou de la clôture si [closure].
@@ -97,6 +99,9 @@ class OutboxEntry {
   /// Vrai pour une clôture de caisse, rangée ailleurs que les opérations.
   final bool closure;
 
+  /// Facture de la saisie, pour un paiement ou son annulation.
+  final String? docId;
+
   OutboxEntry _flagged(String? notice) => OutboxEntry(
     opId: opId,
     bookId: bookId,
@@ -109,6 +114,7 @@ class OutboxEntry {
     move: move,
     notice: notice,
     closure: closure,
+    docId: docId,
   );
 
   Map<String, Object?> _toMap() => {
@@ -123,6 +129,7 @@ class OutboxEntry {
     if (move case final m?) 'move': m._toMap(),
     'notice': ?notice,
     if (closure) 'closure': true,
+    'docId': ?docId,
   };
 }
 

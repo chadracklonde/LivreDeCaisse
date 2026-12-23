@@ -1,0 +1,292 @@
+[
+  [
+    {
+      "op": "set",
+      "path": "workspaces/wsA/payments/payment1",
+      "data": {
+        "docId": "d1",
+        "docNumber": "145/DR/2026",
+        "clientId": "client1",
+        "payer": "Jean",
+        "bookId": "b1",
+        "method": "cash",
+        "currency": "USD",
+        "amountCents": 18000,
+        "creditCurrency": "USD",
+        "creditCents": 18000,
+        "rateX100": 284550,
+        "dateMs": 1796083200000,
+        "note": "Solde",
+        "opId": "operation1",
+        "createdByUid": "cai",
+        "createdByName": "Nom",
+        "createdAsInterim": false,
+        "createdAt": 1796126400000,
+        "status": "active",
+        "cancelOpId": null,
+        "cancelReason": null,
+        "cancelledByUid": null,
+        "cancelledByName": null,
+        "cancelledAtMs": null,
+        "cancelledAsInterim": null,
+        "cancelStampedAt": null,
+        "excessAcceptedCents": null,
+        "excessAcceptedByUid": null,
+        "excessAcceptedByName": null,
+        "excessAcceptedAtMs": null
+      }
+    },
+    {
+      "op": "set",
+      "path": "workspaces/wsA/books/b1/operations/operation1",
+      "data": {
+        "kind": "in",
+        "title": "Paiement facture 145/DR/2026",
+        "currency": "USD",
+        "amountCents": 18000,
+        "rateX100": 284550,
+        "date": 1796083200000,
+        "categoryId": "ventesRecettes",
+        "note": "Solde",
+        "status": "active",
+        "createdByUid": "cai",
+        "createdByName": "Nom",
+        "createdAt": 1796126400000,
+        "createdAsInterim": false,
+        "updatedAt": null,
+        "lastAuditId": null,
+        "hasAttachment": false,
+        "rev": 1,
+        "transferId": null,
+        "paymentId": "payment1",
+        "toCurrency": null,
+        "toAmountCents": null
+      }
+    },
+    {
+      "op": "update",
+      "path": "workspaces/wsA/books/b1",
+      "data": {
+        "balanceUsdCents": {
+          "@increment": 18000
+        },
+        "lastOpId": "operation1"
+      }
+    }
+  ],
+  [
+    {
+      "op": "set",
+      "path": "workspaces/wsA/payments/payment2",
+      "data": {
+        "docId": "d1",
+        "docNumber": "145/DR/2026",
+        "clientId": "client1",
+        "payer": "Jean",
+        "bookId": "b1",
+        "method": "cash",
+        "currency": "CDF",
+        "amountCents": 10000000,
+        "creditCurrency": "USD",
+        "creditCents": 3514,
+        "rateX100": 284550,
+        "dateMs": 1796083200000,
+        "note": "Solde",
+        "opId": "operation2",
+        "createdByUid": "cai",
+        "createdByName": "Nom",
+        "createdAsInterim": false,
+        "createdAt": 1796126460000,
+        "status": "active",
+        "cancelOpId": null,
+        "cancelReason": null,
+        "cancelledByUid": null,
+        "cancelledByName": null,
+        "cancelledAtMs": null,
+        "cancelledAsInterim": null,
+        "cancelStampedAt": null,
+        "excessAcceptedCents": null,
+        "excessAcceptedByUid": null,
+        "excessAcceptedByName": null,
+        "excessAcceptedAtMs": null
+      }
+    },
+    {
+      "op": "set",
+      "path": "workspaces/wsA/books/b1/operations/operation2",
+      "data": {
+        "kind": "in",
+        "title": "Paiement facture 145/DR/2026",
+        "currency": "CDF",
+        "amountCents": 10000000,
+        "rateX100": 284550,
+        "date": 1796083200000,
+        "categoryId": "ventesRecettes",
+        "note": "Solde",
+        "status": "active",
+        "createdByUid": "cai",
+        "createdByName": "Nom",
+        "createdAt": 1796126460000,
+        "createdAsInterim": false,
+        "updatedAt": null,
+        "lastAuditId": null,
+        "hasAttachment": false,
+        "rev": 1,
+        "transferId": null,
+        "paymentId": "payment2",
+        "toCurrency": null,
+        "toAmountCents": null
+      }
+    },
+    {
+      "op": "update",
+      "path": "workspaces/wsA/books/b1",
+      "data": {
+        "balanceCdfCents": {
+          "@increment": 10000000
+        },
+        "lastOpId": "operation2"
+      }
+    }
+  ],
+  [
+    {
+      "op": "update",
+      "path": "workspaces/wsA/payments/payment1",
+      "data": {
+        "status": "cancelled",
+        "cancelOpId": "operation3",
+        "cancelReason": "Erreur de saisie",
+        "cancelledByUid": "cai",
+        "cancelledByName": "Nom",
+        "cancelledAtMs": 1796126520000,
+        "cancelledAsInterim": false,
+        "cancelStampedAt": "@serverTimestamp"
+      }
+    },
+    {
+      "op": "set",
+      "path": "workspaces/wsA/books/b1/operations/operation3",
+      "data": {
+        "kind": "out",
+        "title": "Annulation du paiement facture 145/DR/2026",
+        "currency": "USD",
+        "amountCents": 18000,
+        "rateX100": 284550,
+        "date": 1796083200000,
+        "categoryId": "ventesRecettes",
+        "note": "Solde",
+        "status": "active",
+        "createdByUid": "cai",
+        "createdByName": "Nom",
+        "createdAt": 1796126520000,
+        "createdAsInterim": false,
+        "updatedAt": null,
+        "lastAuditId": null,
+        "hasAttachment": false,
+        "rev": 1,
+        "transferId": null,
+        "paymentId": "payment1",
+        "toCurrency": null,
+        "toAmountCents": null
+      }
+    },
+    {
+      "op": "update",
+      "path": "workspaces/wsA/books/b1",
+      "data": {
+        "balanceUsdCents": {
+          "@increment": -18000
+        },
+        "lastOpId": "operation3"
+      }
+    }
+  ],
+  [
+    {
+      "op": "update",
+      "path": "workspaces/wsA/payments/payment2",
+      "data": {
+        "excessAcceptedCents": 2000,
+        "excessAcceptedByUid": "fin",
+        "excessAcceptedByName": "Nom",
+        "excessAcceptedAtMs": 1796126580000
+      }
+    }
+  ],
+  [
+    {
+      "op": "set",
+      "path": "workspaces/wsA/payments/payment3",
+      "data": {
+        "docId": "d1",
+        "docNumber": "145/DR/2026",
+        "clientId": "client1",
+        "payer": "Jean",
+        "bookId": "b1",
+        "method": "cash",
+        "currency": "USD",
+        "amountCents": 5000,
+        "creditCurrency": "USD",
+        "creditCents": 5000,
+        "rateX100": 284550,
+        "dateMs": 1796083200000,
+        "note": "",
+        "opId": "operation4",
+        "createdByUid": "int",
+        "createdByName": "Nom",
+        "createdAsInterim": true,
+        "createdAt": 1796126640000,
+        "status": "active",
+        "cancelOpId": null,
+        "cancelReason": null,
+        "cancelledByUid": null,
+        "cancelledByName": null,
+        "cancelledAtMs": null,
+        "cancelledAsInterim": null,
+        "cancelStampedAt": null,
+        "excessAcceptedCents": null,
+        "excessAcceptedByUid": null,
+        "excessAcceptedByName": null,
+        "excessAcceptedAtMs": null
+      }
+    },
+    {
+      "op": "set",
+      "path": "workspaces/wsA/books/b1/operations/operation4",
+      "data": {
+        "kind": "in",
+        "title": "Paiement facture 145/DR/2026",
+        "currency": "USD",
+        "amountCents": 5000,
+        "rateX100": 284550,
+        "date": 1796083200000,
+        "categoryId": "ventesRecettes",
+        "note": "",
+        "status": "active",
+        "createdByUid": "int",
+        "createdByName": "Nom",
+        "createdAt": 1796126640000,
+        "createdAsInterim": true,
+        "updatedAt": null,
+        "lastAuditId": null,
+        "hasAttachment": false,
+        "rev": 1,
+        "transferId": null,
+        "paymentId": "payment3",
+        "toCurrency": null,
+        "toAmountCents": null
+      }
+    },
+    {
+      "op": "update",
+      "path": "workspaces/wsA/books/b1",
+      "data": {
+        "balanceUsdCents": {
+          "@increment": 5000
+        },
+        "lastOpId": "operation4"
+      }
+    }
+  ]
+]

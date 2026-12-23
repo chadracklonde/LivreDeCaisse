@@ -432,6 +432,29 @@ void main() {
       expect((e.opId, e.toVerify), ('a', false));
     });
 
+    test('la facture d\'un paiement est gardée, même à vérifier ; une entrée '
+        'd\'avant se relit sans elle', () async {
+      final box = Outbox(prefs);
+      await box.add(
+        const OutboxEntry(
+          opId: 'p',
+          bookId: 'b1',
+          bookName: 'Caisse',
+          label: 'Paiement',
+          dateLabel: '21/12/2026',
+          firedAtMs: 1,
+          byUid: 'cai',
+          docId: 'd1',
+        ),
+      );
+      await box.add(_entry('a', at: 2));
+      expect(prefs.getString('outbox.a'), isNot(contains('docId')));
+      final again = await restart();
+      expect([for (final e in again.pending) e.docId], ['d1', null]);
+      await again.refuse('p', toVerify: true);
+      expect((await restart()).refused.single.docId, 'd1');
+    });
+
     test('release : la saisie peut être jugée sans redémarrer', () async {
       final box = Outbox(prefs);
       await box.add(_entry('a'));

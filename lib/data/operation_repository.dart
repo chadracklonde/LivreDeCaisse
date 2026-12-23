@@ -348,6 +348,9 @@ class OperationRepository {
   ///
   /// [move] : l'opération est la copie d'un déplacement. Acceptée, elle reste
   /// en file : c'est la suppression de l'originale qui l'en sort.
+  ///
+  /// [docId] : facture que l'opération encaisse ou rembourse
+  /// (`PaymentRepository`), pour l'ouvrir depuis un refus.
   Future<void> commitCreation(
     WriteBatch batch,
     String ws,
@@ -357,6 +360,7 @@ class OperationRepository {
     Future<String?> Function()? localCheck,
     void Function()? onSent,
     OutboxMove? move,
+    String? docId,
   }) async {
     final outbox = _outbox;
     Future<void> enqueue(String name) async {
@@ -379,6 +383,7 @@ class OperationRepository {
           firedAtMs: op.createdAt.millisecondsSinceEpoch,
           byUid: op.createdByUid,
           move: move,
+          docId: docId,
         ),
       );
     }
@@ -446,6 +451,7 @@ class OperationRepository {
     }
     if (before.status == OpStatus.deleted) throw _alreadyDeleted;
     if (before.transferId != null) throw _linkedToTransfer;
+    if (before.paymentId != null) throw _linkedToPayment;
     if (before.kind == OpKind.change || after.kind == OpKind.change) {
       throw const OperationException(
         'Un change ne se modifie pas. Supprimez-le, puis refaites-le.',
@@ -514,6 +520,7 @@ class OperationRepository {
     _checkCanChange(by);
     if (op.status == OpStatus.deleted) throw _alreadyDeleted;
     if (op.transferId != null) throw _linkedToTransfer;
+    if (op.paymentId != null) throw _linkedToPayment;
     await _pending.track(_commitDelete(ws, by, op));
   }
 
@@ -980,6 +987,11 @@ class OperationRepository {
     'se supprime seule.',
   );
 
+  static const _linkedToPayment = OperationException(
+    'Cette opération est liée à une facture : annulez le paiement depuis la '
+    'facture.',
+  );
+
   /// [seen] relue dans le cache, ou telle quelle si le cache est vide ou trop
   /// lent. Jamais d'attente du serveur : l'application peut se fermer avant que
   /// le lot existe. Une révision périmée est refusée par les règles.
@@ -1030,6 +1042,7 @@ class OperationRepository {
         'se copie.',
       );
     }
+    if (op.paymentId != null) throw _linkedToPayment;
     if (op.kind == OpKind.change) {
       throw const OperationException('Un change ne se déplace ni ne se copie.');
     }

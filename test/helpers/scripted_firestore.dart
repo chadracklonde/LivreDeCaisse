@@ -66,6 +66,9 @@ class ScriptedFirestore implements FirebaseFirestore {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// Chemin à donner à `emitQuery` pour les abonnements au cache seul.
+String cacheOnly(String path) => '$path@cache';
+
 class _Col implements CollectionReference<JsonMap> {
   _Col(this._db, this._path);
 
@@ -82,7 +85,8 @@ class _Col implements CollectionReference<JsonMap> {
     ListenSource? source,
   }) {
     if (!includeMetadataChanges) throw StateError('includeMetadataChanges');
-    return _db._at(_path).stream.cast<QuerySnapshot<JsonMap>>();
+    final path = source == ListenSource.cache ? cacheOnly(_path) : _path;
+    return _db._at(path).stream.cast<QuerySnapshot<JsonMap>>();
   }
 
   @override

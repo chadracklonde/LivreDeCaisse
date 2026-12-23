@@ -329,6 +329,7 @@ void main() {
       books: cash.books,
       operations: slow,
       transfers: cash.transfers,
+      payments: cash.payments,
       closures: cash.closures,
       rates: cash.rates,
       directory: cash.directory,
@@ -414,6 +415,7 @@ void main() {
       books: cash.books,
       operations: failing,
       transfers: cash.transfers,
+      payments: cash.payments,
       closures: cash.closures,
       rates: cash.rates,
       directory: cash.directory,
@@ -480,6 +482,7 @@ class _FailingDelete extends OperationRepository {
     Future<String?> Function()? localCheck,
     void Function()? onSent,
     OutboxMove? move,
+    String? docId,
   }) async {
     await super.commitCreation(
       batch,
@@ -488,6 +491,7 @@ class _FailingDelete extends OperationRepository {
       bookName,
       onSent: onSent,
       move: move,
+      docId: docId,
     );
     await _base.doc('$_books/b1/operations/a').update({'rev': 2});
   }

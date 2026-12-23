@@ -125,6 +125,7 @@ void main() {
       books: books,
       operations: real.operations,
       transfers: real.transfers,
+      payments: real.payments,
       closures: real.closures,
       rates: rates,
       directory: real.directory,

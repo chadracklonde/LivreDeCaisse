@@ -792,6 +792,32 @@ void main() {
         operations: 1,
       );
     });
+
+    test('une opération liée à une facture non plus', () async {
+      final id = await record();
+      await db.doc('$_book/operations/$id').update({'paymentId': 'p1'});
+      final o = await op(id);
+      final linked = throwsA(
+        isA<OperationException>().having(
+          (e) => e.messageFr,
+          'messageFr',
+          'Cette opération est liée à une facture : annulez le paiement '
+              'depuis la facture.',
+        ),
+      );
+      await expectLater(repo.delete(_ws, dir, o), linked);
+      await expectLater(
+        repo.edit(
+          _ws,
+          dir,
+          before: o,
+          after: _with(o, title: 'Autre'),
+        ),
+        linked,
+      );
+      expect((await rawOp(id))['status'], 'active');
+      expect(await audits(), isEmpty);
+    });
   });
 
   group('watchMonth', () {
