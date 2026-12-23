@@ -24,6 +24,8 @@ const _msgArticlesNotLoaded =
 const _msgNameRequired = 'Saisissez le nom du client.';
 const _msgNameTooLong = 'Le nom ne peut pas dépasser 120 caractères.';
 const _msgAddressTooLong = "L'adresse ne peut pas dépasser 300 caractères.";
+const _msgPhoneTooLong =
+    'Le téléphone ne peut pas dépasser $maxClientPhoneLength caractères.';
 const _msgDesignationRequired = 'Saisissez la désignation.';
 const _msgDesignationTooLong =
     'La désignation ne peut pas dépasser 300 caractères.';
@@ -53,7 +55,7 @@ String directoryErrorMessage(Object error) {
   return "L'enregistrement a échoué. Réessayez.";
 }
 
-/// Répertoire des clients et des articles (deux onglets). Réservé à ceux qui
+/// Répertoire des clients, des tiers et des articles (deux onglets). Réservé à ceux qui
 /// gèrent les documents : pour les autres, la page n'affiche qu'un message et
 /// ne lit rien.
 ///
@@ -91,7 +93,7 @@ class DirectoryPage extends StatelessWidget {
         children: [
           const TabBar(
             tabs: [
-              Tab(text: 'Clients'),
+              Tab(text: 'Clients et tiers'),
               Tab(text: 'Articles'),
             ],
           ),
@@ -110,6 +112,11 @@ class DirectoryPage extends StatelessWidget {
                   idOf: (c) => c.id,
                   nameOf: (c) => c.name,
                   searchText: (c) => '${c.name} ${c.address}',
+                  phoneOf: (c) => c.phone,
+                  detailOf: (c) => [
+                    if (c.phone.isNotEmpty) c.phone,
+                    if (c.kind != ClientKind.customer) c.kind.labelFr,
+                  ].join(' · '),
                   subtitleOf: (c) => c.address,
                   onAdd: (context) => _editClient(context, null),
                   onEdit: _editClient,
@@ -237,6 +244,8 @@ const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
 );
 
+String _withoutSpaces(String s) => s.replaceAll(RegExp(r'\s'), '');
+
 class _DirectoryTab<T> extends StatefulWidget {
   const _DirectoryTab({
     required this.suffix,
@@ -252,12 +261,20 @@ class _DirectoryTab<T> extends StatefulWidget {
     required this.onAdd,
     required this.onEdit,
     required this.onDelete,
+    this.phoneOf,
+    this.detailOf,
   });
 
   final String suffix;
   final Stream<Loaded<List<T>>> Function() stream;
   final String addLabel, searchLabel, emptyText, notLoadedText;
   final String Function(T) idOf, nameOf, searchText, subtitleOf;
+
+  /// Téléphone, cherché sans tenir compte des espaces.
+  final String Function(T)? phoneOf;
+
+  /// Ligne courte montrée en entier au-dessus du sous-titre, si non vide.
+  final String Function(T)? detailOf;
   final void Function(BuildContext) onAdd;
   final void Function(BuildContext, T) onEdit;
   final void Function(BuildContext, T) onDelete;
@@ -279,6 +296,12 @@ class _DirectoryTabState<T> extends State<_DirectoryTab<T>>
     _query.dispose();
     super.dispose();
   }
+
+  bool _matches(T v, String foldedQuery) =>
+      foldedQuery.isEmpty ||
+      foldText(widget.searchText(v)).contains(foldedQuery) ||
+      _withoutSpaces(widget.phoneOf?.call(v) ?? '')
+          .contains(_withoutSpaces(foldedQuery));
 
   Widget _message(String text, {Key? key}) => Center(
     child: Padding(
@@ -346,8 +369,7 @@ class _DirectoryTabState<T> extends State<_DirectoryTab<T>>
               final q = foldText(_query.text.trim());
               final items = [
                 for (final v in loaded.value)
-                  if (q.isEmpty || foldText(widget.searchText(v)).contains(q))
-                    v,
+                  if (_matches(v, q)) v,
               ];
               return ListView(
                 padding: const EdgeInsets.only(bottom: 16),
@@ -386,14 +408,22 @@ class _DirectoryTabState<T> extends State<_DirectoryTab<T>>
 
   Widget _tile(BuildContext context, T v) {
     final name = widget.nameOf(v);
+    final detail = widget.detailOf?.call(v) ?? '';
     final sub = widget.subtitleOf(v);
     final id = widget.idOf(v);
     return ListTile(
       key: Key('${widget.suffix}-$id'),
       title: Text(name, maxLines: 3, overflow: TextOverflow.ellipsis),
-      subtitle: sub.isEmpty
+      subtitle: detail.isEmpty && sub.isEmpty
           ? null
-          : Text(sub, maxLines: 3, overflow: TextOverflow.ellipsis),
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (detail.isNotEmpty) Text(detail),
+                if (sub.isNotEmpty)
+                  Text(sub, maxLines: 3, overflow: TextOverflow.ellipsis),
+              ],
+            ),
       onTap: () => widget.onEdit(context, v),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -433,11 +463,14 @@ class _ClientDialogState extends State<_ClientDialog> {
   late final _address = TextEditingController(
     text: widget.existing?.address ?? '',
   );
+  late final _phone = TextEditingController(text: widget.existing?.phone ?? '');
+  late ClientKind _kind = widget.existing?.kind ?? ClientKind.customer;
 
   @override
   void dispose() {
     _name.dispose();
     _address.dispose();
+    _phone.dispose();
     super.dispose();
   }
 
@@ -450,6 +483,9 @@ class _ClientDialogState extends State<_ClientDialog> {
   String? _validateAddress(String? v) =>
       (v ?? '').trim().length > 300 ? _msgAddressTooLong : null;
 
+  String? _validatePhone(String? v) =>
+      (v ?? '').trim().length > maxClientPhoneLength ? _msgPhoneTooLong : null;
+
   void _submit() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     // Les bornes se contrôlent sur le texte rogné : on enregistre ce texte.
@@ -458,6 +494,8 @@ class _ClientDialogState extends State<_ClientDialog> {
         id: widget.existing?.id ?? '',
         name: _name.text.trim(),
         address: _address.text.trim(),
+        phone: _phone.text.trim(),
+        kind: _kind,
       ),
     );
   }
@@ -493,6 +531,28 @@ class _ClientDialogState extends State<_ClientDialog> {
                   minLines: 1,
                   maxLines: 3,
                   validator: _validateAddress,
+                ),
+                const SizedBox(height: 16),
+                TextFormField(
+                  key: const Key('client-phone'),
+                  controller: _phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Téléphone (facultatif)',
+                  ),
+                  keyboardType: TextInputType.phone,
+                  validator: _validatePhone,
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<ClientKind>(
+                  key: const Key('client-kind'),
+                  initialValue: _kind,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Sorte'),
+                  items: [
+                    for (final k in ClientKind.values)
+                      DropdownMenuItem(value: k, child: Text(k.labelFr)),
+                  ],
+                  onChanged: (k) => setState(() => _kind = k ?? _kind),
                 ),
               ],
             ),

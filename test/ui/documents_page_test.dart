@@ -722,9 +722,25 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        await choose('menu-directory');
+        await tester.tap(find.byKey(const Key('documents-more')));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('menu-directory')),
+            matching: find.text('Clients, tiers et articles'),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('menu-directory')));
+        await tester.pumpAndSettle();
         expect(find.byType(DirectoryPage), findsOneWidget);
-        expect(find.text('Clients et articles'), findsWidgets);
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.text('Clients, tiers et articles'),
+          ),
+          findsOneWidget,
+        );
         await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
         await choose('menu-numbering');

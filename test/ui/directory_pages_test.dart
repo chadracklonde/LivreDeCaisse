@@ -88,9 +88,18 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> seedClient(String id, String name, [String address = '']) => db
-      .doc('workspaces/$_ws/clients/$id')
-      .set({'name': name, 'address': address, 'phone': '', 'kind': 'customer'});
+  Future<void> seedClient(
+    String id,
+    String name, [
+    String address = '',
+    String phone = '',
+    ClientKind kind = ClientKind.customer,
+  ]) => db.doc('workspaces/$_ws/clients/$id').set({
+    'name': name,
+    'address': address,
+    'phone': phone,
+    'kind': kind.name,
+  });
 
   Future<void> addClient(
     WidgetTester tester,
@@ -290,6 +299,197 @@ void main() {
         find.text('Le nom du client dépasse 120 caractères.'),
         findsOneWidget,
       );
+    });
+  });
+
+  group('téléphone et sorte', () {
+    Future<Map<String, dynamic>> stored(String id) async =>
+        (await db.doc('workspaces/$_ws/clients/$id').get()).data()!;
+
+    Future<void> chooseKind(WidgetTester tester, ClientKind kind) async {
+      await tester.tap(find.byKey(const Key('client-kind')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(kind.labelFr).last);
+      await tester.pumpAndSettle();
+    }
+
+    Finder inTile(String id, String text) => find.descendant(
+      of: find.byKey(Key('clients-$id')),
+      matching: find.textContaining(text),
+    );
+
+    testWidgets('l\'onglet s\'appelle « Clients et tiers »', (tester) async {
+      await pump(tester);
+      expect(find.widgetWithText(Tab, 'Clients et tiers'), findsOneWidget);
+      expect(find.widgetWithText(Tab, 'Articles'), findsOneWidget);
+    });
+
+    testWidgets('ajout : clavier téléphone, « Client » par défaut, rogné', (
+      tester,
+    ) async {
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('add-clients')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(
+                of: find.byKey(const Key('client-phone')),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .keyboardType,
+        TextInputType.phone,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('client-kind')),
+          matching: find.text('Client'),
+        ),
+        findsOneWidget,
+      );
+      await tester.enterText(find.byKey(const Key('client-name')), 'Étoile');
+      await tester.enterText(
+        find.byKey(const Key('client-phone')),
+        '  +243 812 345 678 ',
+      );
+      await tester.tap(find.byKey(const Key('client-save')));
+      await tester.pumpAndSettle();
+
+      final docs = (await db.collection('workspaces/$_ws/clients').get()).docs;
+      expect(docs.single.data(), {
+        'name': 'Étoile',
+        'address': '',
+        'phone': '+243 812 345 678',
+        'kind': 'customer',
+      });
+    });
+
+    testWidgets('la sorte choisie est enregistrée', (tester) async {
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('add-clients')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('client-name')), 'SNEL');
+      await chooseKind(tester, ClientKind.supplier);
+      await tester.tap(find.byKey(const Key('client-save')));
+      await tester.pumpAndSettle();
+
+      final docs = (await db.collection('workspaces/$_ws/clients').get()).docs;
+      expect(docs.single.data()['kind'], 'supplier');
+    });
+
+    testWidgets('téléphone : 32 caractères acceptés, 33 refusés', (
+      tester,
+    ) async {
+      await seedClient('c1', 'SNEL');
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('edit-clients-c1')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('client-phone')),
+        '1' * (maxClientPhoneLength + 1),
+      );
+      await tester.tap(find.byKey(const Key('client-save')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Le téléphone ne peut pas dépasser 32 caractères.'),
+        findsOneWidget,
+      );
+      expect((await stored('c1'))['phone'], '');
+
+      // Les espaces du bord ne comptent pas.
+      await tester.enterText(
+        find.byKey(const Key('client-phone')),
+        ' ${'1' * maxClientPhoneLength} ',
+      );
+      await tester.tap(find.byKey(const Key('client-save')));
+      await tester.pumpAndSettle();
+      expect((await stored('c1'))['phone'], '1' * maxClientPhoneLength);
+    });
+
+    testWidgets('modifier le nom garde le téléphone et la sorte', (
+      tester,
+    ) async {
+      await seedClient('c1', 'SNEL', 'Kindu', '0812 345 678', ClientKind.both);
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('edit-clients-c1')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('client-name')), 'SNEL SA');
+      await tester.tap(find.byKey(const Key('client-save')));
+      await tester.pumpAndSettle();
+
+      expect(await stored('c1'), {
+        'name': 'SNEL SA',
+        'address': 'Kindu',
+        'phone': '0812 345 678',
+        'kind': 'both',
+      });
+    });
+
+    testWidgets('modifier et vider le téléphone, changer la sorte', (
+      tester,
+    ) async {
+      await seedClient('c1', 'SNEL', '', '0812', ClientKind.supplier);
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('edit-clients-c1')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('client-phone')), '');
+      await chooseKind(tester, ClientKind.customer);
+      await tester.tap(find.byKey(const Key('client-save')));
+      await tester.pumpAndSettle();
+
+      expect((await stored('c1'))['phone'], '');
+      expect((await stored('c1'))['kind'], 'customer');
+    });
+
+    testWidgets('la ligne montre le téléphone, et la sorte sauf « Client »', (
+      tester,
+    ) async {
+      await seedClient('c1', 'Alpha', 'Kindu', '0812 345 678');
+      await seedClient('c2', 'Beta', '', '', ClientKind.supplier);
+      await seedClient('c3', 'Gamma', 'Goma', '0990', ClientKind.both);
+      await seedClient('c4', 'Delta');
+      await pump(tester);
+
+      expect(inTile('c1', '0812 345 678'), findsOneWidget);
+      expect(inTile('c1', 'Kindu'), findsOneWidget);
+      expect(inTile('c1', 'Client'), findsNothing);
+      expect(inTile('c2', 'Fournisseur'), findsOneWidget);
+      expect(inTile('c3', '0990'), findsOneWidget);
+      expect(inTile('c3', 'Client et fournisseur'), findsOneWidget);
+      expect(inTile('c3', 'Goma'), findsOneWidget);
+      expect(
+        tester.widget<ListTile>(find.byKey(const Key('clients-c4'))).subtitle,
+        isNull,
+      );
+    });
+
+    testWidgets('la recherche trouve par téléphone, espaces ignorés', (
+      tester,
+    ) async {
+      await seedClient('c1', 'Alpha', '', '+243 812 345 678');
+      await seedClient('c2', 'Beta', '', '0990111222');
+      await seedClient('c3', 'Radio 45 Kindu');
+      await pump(tester);
+
+      Future<void> search(String q) async {
+        await tester.enterText(find.byKey(const Key('search-clients')), q);
+        await tester.pumpAndSettle();
+      }
+
+      for (final q in ['812345', '81 23 45', ' +243812 ']) {
+        await search(q);
+        expect(find.text('Alpha'), findsOneWidget, reason: q);
+        expect(find.text('Beta'), findsNothing, reason: q);
+      }
+      await search('0990 111 222');
+      expect(find.text('Beta'), findsOneWidget);
+      expect(find.text('Alpha'), findsNothing);
+
+      // Le nom se cherche toujours avec ses espaces.
+      await search('radio 45');
+      expect(find.text('Radio 45 Kindu'), findsOneWidget);
+      expect(find.text('Alpha'), findsNothing);
     });
   });
 
@@ -529,7 +729,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await openArticles(tester);
-    await tester.tap(find.text('Clients'));
+    await tester.tap(find.text('Clients et tiers'));
     await tester.pumpAndSettle();
 
     expect(dir.clientReads, 1);
@@ -713,8 +913,14 @@ void main() {
       testWidgets('clients et articles longs sans débordement ($label)', (
         tester,
       ) async {
-        await seedClient('c1', long, 'Adresse $long');
-        await seedClient('c2', 'Court');
+        await seedClient(
+          'c1',
+          long,
+          'Adresse $long',
+          '+243 812 345 678 / 990 000 11122',
+          ClientKind.both,
+        );
+        await seedClient('c2', 'Court', '', '', ClientKind.both);
         await db.doc('workspaces/$_ws/articles/a1').set({
           'designation': long,
           'unit': 'forfait mensuel',

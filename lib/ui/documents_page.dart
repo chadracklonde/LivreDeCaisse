@@ -263,7 +263,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
           Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) => Scaffold(
-                appBar: AppBar(title: const Text('Clients et articles')),
+                appBar: AppBar(title: const Text('Clients, tiers et articles')),
                 body: DirectoryPage(
                   me: widget.me,
                   workspaceId: widget.workspaceId,
@@ -402,7 +402,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
               PopupMenuItem(
                 key: Key('menu-directory'),
                 value: 'directory',
-                child: Text('Clients et articles'),
+                child: Text('Clients, tiers et articles'),
               ),
               PopupMenuItem(
                 key: Key('menu-numbering'),
