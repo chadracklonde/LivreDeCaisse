@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -17,6 +18,7 @@ import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/payment_repository.dart';
+import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/doc_settings.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/member.dart';
@@ -179,6 +181,35 @@ class _Docs extends DocumentRepository {
   }
 }
 
+final bool _hasPdftotext = () {
+  try {
+    return Process.runSync('pdftotext', ['-v']).exitCode == 0;
+  } on ProcessException {
+    return false;
+  }
+}();
+
+/// Texte d'un PDF, espaces normalisés.
+String _pdfText(Uint8List bytes) {
+  final dir = Directory.systemTemp.createTempSync('ldc_fiche');
+  try {
+    final f = File('${dir.path}/a.pdf')..writeAsBytesSync(bytes);
+    final r = Process.runSync('pdftotext', [
+      '-layout',
+      '-enc',
+      'UTF-8',
+      f.path,
+      '${f.path}.txt',
+    ]);
+    expect(r.exitCode, 0);
+    return File('${f.path}.txt')
+        .readAsStringSync()
+        .replaceAll(RegExp(r'\s+'), ' ');
+  } finally {
+    dir.deleteSync(recursive: true);
+  }
+}
+
 void main() {
   late FakeFirebaseFirestore db;
   late DirectoryRepository directory;
@@ -210,10 +241,16 @@ void main() {
     return withDate;
   }
 
+  /// Fabrique le PDF que l'aperçu montrerait.
+  Future<Uint8List> Function(PdfPageFormat)? preview;
+
   Widget fakeView(
     BuildContext context,
     Future<Uint8List> Function(PdfPageFormat) build,
-  ) => const Center(child: Text('APERCU'));
+  ) {
+    preview = build;
+    return const Center(child: Text('APERCU'));
+  }
 
   final quoteSections = [
     QuoteSection(name: 'Matériel', items: [line(200, 5000, 'Micro')]),
@@ -1151,12 +1188,13 @@ void main() {
       });
     }
 
+    const missing =
+        'Les paiements ne sont pas confirmés : le PDF sort sans les paiements '
+        'ni le reste à payer.';
+
     testWidgets('paiements incertains : l\'aperçu et l\'export le disent', (
       tester,
     ) async {
-      const missing =
-          'Des paiements récents peuvent manquer : le reste à payer peut être '
-          'faux.';
       payments.answer = () => Stream.value(Loaded([pay()], skipped: 1));
       final d = await put(doc());
       await pump(tester, d, me: _cai, payments: payments);
@@ -1178,6 +1216,108 @@ void main() {
         find.descendant(of: dialog, matching: find.textContaining('profil')),
         findsNothing,
       );
+    });
+
+    group('paiements sur le PDF', skip: !_hasPdftotext, () {
+      /// Textes de l'aperçu et des trois exports.
+      Future<List<String>> pdfTexts(
+        WidgetTester tester, {
+        bool anyway = false,
+      }) async {
+        Future<void> real() => tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 900)),
+        );
+        final shown = await tester.runAsync(() => preview!(PdfPageFormat.a4));
+        for (final k in readKeys) {
+          await tapAction(tester, k);
+          if (anyway) await tapAction(tester, 'pdf-anyway');
+          await real();
+          await tester.pumpAndSettle();
+        }
+        return [
+          _pdfText(shown!),
+          for (final list in [
+            platform.shared,
+            platform.printed,
+            platform.saved,
+          ])
+            _pdfText(list.single.$1),
+        ];
+      }
+
+      testWidgets(
+        'aperçu et exports : les paiements, et le reste de la fiche',
+        (tester) async {
+          final d = await put(doc());
+          await putPayment(
+            pay(
+              currency: Currency.cdf,
+              amountCents: 10000000,
+              dateMs: day(2026, 12, 20),
+            ),
+          );
+          await putPayment(pay(id: 'p2', cancelled: true));
+          await putPayment(pay(id: 'p3', creditCurrency: Currency.cdf));
+          await pump(tester, d, payments: payments);
+          await settleStreams(tester);
+          String plain(String? s) =>
+              s!.replaceAll(RegExp('[\u00a0\u202f]'), ' ');
+          expect(
+            plain(tester.widget<Text>(key('payments-remaining')).data),
+            'Reste à payer : 64,86 \$',
+          );
+          expect(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is Text &&
+                  plain(w.data ?? '') == 'Retiré de la facture : 35,14 \$',
+            ),
+            findsOneWidget,
+          );
+          for (final t in await pdfTexts(tester)) {
+            expect(
+              t,
+              contains(
+                'Payé le 20/12/2026 (Espèces, 100 000 FC) -35,14 USD '
+                'Reste à payer 64,86 USD '
+                'Paiement (autre devise) non déduit : à vérifier 142 275 CDF',
+              ),
+            );
+            expect('Payé le'.allMatches(t), hasLength(1));
+          }
+        },
+      );
+
+      testWidgets('non confirmés : exporté quand même, ni paiement ni reste', (
+        tester,
+      ) async {
+        payments.answer = () =>
+            Stream.value(Loaded([pay(amountCents: 10000)], fromCache: true));
+        final d = await put(doc());
+        await pump(tester, d, payments: payments);
+        await tester.pump(const Duration(seconds: 3));
+        // La personne sait ce qui manquera au PDF avant de l'exporter.
+        expect(
+          tester.widget<Text>(key('detail-preview-note')).data,
+          'Aperçu provisoire. $missing',
+        );
+        await tapAction(tester, 'detail-share');
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: key('pdf-incomplete-dialog'),
+            matching: find.text(missing),
+          ),
+          findsOneWidget,
+        );
+        await tapAction(tester, 'pdf-incomplete-cancel');
+        for (final t in await pdfTexts(tester, anyway: true)) {
+          expect(t, contains('Total 100 USD'));
+          expect(t, isNot(contains('Payé le')));
+          expect(t, isNot(contains('Reste à payer')));
+        }
+      });
     });
 
     const notLoaded =
@@ -1277,6 +1417,20 @@ void main() {
       expect(find.textContaining(': ce document est annulé :'), findsOneWidget);
     });
 
+    testWidgets('seul un paiement annulé est connu, non confirmé : ni « En '
+        'attente », ni « En retard »', (tester) async {
+      payments.answer = () =>
+          Stream.value(Loaded([pay(cancelled: true)], fromCache: true));
+      final d = await put(doc(dueMs: day(2026, 12, 1)));
+      await pump(tester, d, payments: payments);
+      expect(find.text('Paiements non chargés'), findsOneWidget);
+      expect(key('settlement-badge-d1'), findsNothing);
+      expect(find.text('En attente'), findsNothing);
+      expect(find.text('En retard'), findsNothing);
+      expect(key('payments-remaining'), findsNothing);
+      expect(key('payment-p1'), findsOneWidget);
+    });
+
     testWidgets('paiement du cache : état montré sans « En retard », devise '
         'bloquée', (tester) async {
       payments.answer = () => Stream.value(Loaded([pay()], fromCache: true));
@@ -1295,6 +1449,181 @@ void main() {
       );
     });
 
+    String plain(String? s) =>
+        (s ?? '').replaceAll(RegExp('[\u00a0\u202f]'), ' ');
+    String? warning(WidgetTester tester) =>
+        key('detail-payment-warning').evaluate().isEmpty
+        ? null
+        : plain(tester.widget<Text>(key('detail-payment-warning')).data);
+
+    Future<void> putBook() => db
+        .doc('workspaces/$_ws/books/b1')
+        .set(
+          Book(
+            id: 'b1',
+            name: 'Caisse principale',
+            type: BookType.caisseEspeces,
+            color: 0xFF1565C0,
+            archived: false,
+            openingUsdCents: 0,
+            openingCdfCents: 0,
+            balanceUsdCents: 0,
+            balanceCdfCents: 0,
+            createdAt: DateTime.utc(2026),
+          ).toCreateMap(lastAuditId: 'a0'),
+        );
+
+    testWidgets('annuler le seul paiement : « En attente », boutons suivis', (
+      tester,
+    ) async {
+      await putBook();
+      final d = await put(doc());
+      await putPayment(pay(amountCents: 10000));
+      await pump(tester, d);
+      expect(badge('Payée'), findsOneWidget);
+      expect(find.text('Encaisser un autre paiement'), findsOneWidget);
+      await tapAction(tester, 'payment-cancel-p1');
+      await tester.enterText(key('payment-cancel-reason'), 'Erreur');
+      await tapAction(tester, 'payment-cancel-yes');
+      expect(badge('En attente'), findsOneWidget);
+      expect(find.text('Encaisser'), findsOneWidget);
+      expect(key('payment-cancel-p1'), findsNothing);
+    });
+
+    testWidgets('payée deux fois : excédent exact, puis un des deux annulé', (
+      tester,
+    ) async {
+      await putBook();
+      final d = await put(doc());
+      await putPayment(pay(amountCents: 10000));
+      await putPayment(pay(id: 'p2', amountCents: 10000));
+      await pump(tester, d);
+      Finder over() => find.descendant(
+        of: key('overpaid-badge-d1'),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Text &&
+              plain(w.data) == 'Payé en trop de 100,00 \$ — à examiner',
+        ),
+      );
+      expect(over(), findsOneWidget);
+      expect(key('excess-accept'), findsOneWidget);
+      await tapAction(tester, 'payment-cancel-p2');
+      await tester.enterText(key('payment-cancel-reason'), 'Doublon');
+      await tapAction(tester, 'payment-cancel-yes');
+      expect(key('overpaid-badge-d1'), findsNothing);
+      expect(key('excess-accept'), findsNothing);
+      expect(badge('Payée'), findsOneWidget);
+    });
+
+    testWidgets('payée en trop : le Caissier voit la pastille, pas le bouton', (
+      tester,
+    ) async {
+      final d = await put(doc());
+      await putPayment(pay(amountCents: 12000));
+      await pump(tester, d, me: _cai);
+      expect(key('overpaid-badge-d1'), findsOneWidget);
+      expect(key('excess-accept'), findsNothing);
+    });
+
+    testWidgets('facture annulée avec un paiement actif : avertie, sans '
+        'pastille d\'excédent', (tester) async {
+      final d = await put(doc(status: DocStatus.cancelled));
+      await putPayment(pay(amountCents: 12000));
+      await pump(tester, d);
+      expect(warning(tester), contains('annulée'));
+      expect(warning(tester), contains('paiement'));
+      expect(key('overpaid-badge-d1'), findsNothing);
+      expect(key('payment-add'), findsNothing);
+      await putPayment(pay(amountCents: 12000, cancelled: true));
+      await settleStreams(tester);
+      expect(warning(tester), isNull);
+    });
+
+    testWidgets('paiement d\'une autre devise : averti, non compté', (
+      tester,
+    ) async {
+      final d = await put(doc());
+      await pump(tester, d);
+      expect(warning(tester), isNull);
+      await putPayment(pay(creditCurrency: Currency.cdf));
+      await settleStreams(tester);
+      expect(warning(tester), contains('ne le compte pas'));
+      expect(badge('En attente'), findsOneWidget);
+    });
+
+    testWidgets(
+      '« Annuler le document » refusé tant qu\'un paiement est actif',
+      (tester) async {
+        const refusal = "annulez d'abord les paiements de cette facture.";
+        final d = await put(doc());
+        await putPayment(pay());
+        await pump(tester, d);
+        await tapAction(tester, 'detail-cancel');
+        expect(key('confirm-cancel-yes'), findsNothing);
+        expect(find.textContaining(refusal), findsOneWidget);
+        expect((await raw('d1'))['status'], 'pending');
+        expect(await audits(), isEmpty);
+      },
+    );
+
+    testWidgets('un paiement arrive pendant la question : rien n\'est annulé', (
+      tester,
+    ) async {
+      final d = await put(doc());
+      await pump(tester, d);
+      await tapAction(tester, 'detail-cancel');
+      expect(find.textContaining('peuvent manquer sur cet'), findsNothing);
+      await putPayment(pay());
+      await settleStreams(tester);
+      await tester.tap(key('confirm-cancel-yes'));
+      await settleStreams(tester);
+      expect(find.textContaining("annulez d'abord"), findsOneWidget);
+      expect((await raw('d1'))['status'], 'pending');
+    });
+
+    testWidgets('paiements non confirmés : le dialogue d\'annulation le dit', (
+      tester,
+    ) async {
+      payments.answer = silent;
+      final d = await put(doc());
+      await pump(tester, d, payments: payments);
+      await tapAction(tester, 'detail-cancel');
+      expect(
+        find.textContaining(
+          'Des paiements récents peuvent manquer sur cet appareil.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('échéance écrite si la facture en porte une', (tester) async {
+      final d = await put(doc(dueMs: day(2027, 1, 15)));
+      await pump(tester, d);
+      expect(find.text('Échéance'), findsOneWidget);
+      expect(find.text('15/01/2027'), findsOneWidget);
+      await put(d.copyWith(dueMs: null));
+      await settleStreams(tester);
+      expect(find.text('Échéance'), findsNothing);
+    });
+
+    testWidgets('écran tourné pendant la question : l\'annulation part', (
+      tester,
+    ) async {
+      await putBook();
+      final d = await put(doc());
+      await putPayment(pay());
+      await pump(tester, d, size: const Size(700, 1200));
+      await tapAction(tester, 'payment-cancel-p1');
+      await tester.enterText(key('payment-cancel-reason'), 'Erreur');
+      tester.view.physicalSize = const Size(1200, 700);
+      await tester.pumpAndSettle();
+      await tester.tap(key('payment-cancel-yes'));
+      await settleStreams(tester);
+      final p = (await db.doc('workspaces/$_ws/payments/p1').get()).data()!;
+      expect(p['status'], 'cancelled');
+    });
+
     testWidgets('profil et paiements incertains : le dialogue dit les deux', (
       tester,
     ) async {
@@ -1304,7 +1633,7 @@ void main() {
       await pump(tester, d, me: _cai, payments: payments);
       await tapAction(tester, 'detail-share');
       final dialog = key('pdf-incomplete-dialog');
-      for (final text in ['profil de la radio', 'Des paiements récents']) {
+      for (final text in ['profil de la radio', missing]) {
         expect(
           find.descendant(of: dialog, matching: find.textContaining(text)),
           findsOneWidget,

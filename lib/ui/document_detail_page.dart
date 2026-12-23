@@ -19,6 +19,7 @@ import '../domain/link_state.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart' show dayStart, formatDay;
+import '../domain/payment.dart';
 import '../domain/permission.dart';
 import '../domain/settlement.dart';
 import '../pdf/pdf_actions.dart';
@@ -28,6 +29,7 @@ import 'documents_page.dart';
 import 'document_form.dart';
 import 'offline_notice.dart';
 import 'operation_form.dart' show reportOperationFailure;
+import 'payments_section.dart';
 import 'pdf_export.dart';
 import 'pdf_preview_pane.dart';
 import 'settlement_badge.dart';
@@ -43,6 +45,13 @@ const _msgNoSeals =
 const _msgPaymentsNotLoaded =
     'Les paiements de cette facture ne sont pas encore chargés. Réessayez '
     'quand la connexion est revenue.';
+const _msgActivePayments = "Annulez d'abord les paiements de cette facture.";
+const _msgCancelledWithPayment =
+    'Cette facture est annulée, mais un paiement y est encore actif : son '
+    'argent est toujours dans la caisse. Annulez ce paiement.';
+const _msgMismatched =
+    'Un paiement a été imputé dans une autre devise que celle de la facture. '
+    'Le reste à payer ne le compte pas : à vérifier avant tout encaissement.';
 const _msgGone = "Ce document n'existe plus.";
 const _msgRefusedHere =
     'Le serveur a refusé ce document. Votre copie complète est dans '
@@ -151,6 +160,10 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     invoiceId: _isInvoice ? _doc.id : null,
   );
 
+  /// Garde l'état de la section (question ouverte, annulation en cours d'envoi)
+  /// quand l'écran passe d'une à deux colonnes.
+  final _paymentsKey = GlobalKey();
+
   /// Le serveur confirme que ce document n'existe plus.
   bool _gone = false;
   final _waiters = <String, Completer<Document?>>{};
@@ -257,6 +270,11 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
 
   // ----------------------------------------------------------------- PDF
 
+  /// Paiements à écrire sur le PDF : aucun s'il peut en manquer. Un reste à
+  /// payer imprimé engage la radio devant le client ; le total seul reste vrai.
+  static List<Payment> _printable(PdfInputs inputs) =>
+      inputs.paymentsConfirmed ? inputs.payments : const [];
+
   /// Aperçu : peut s'appuyer sur des valeurs de remplacement, ce que la page
   /// dit (voir [_previewNote]).
   Future<Uint8List> _buildPdf(Document d) async {
@@ -266,7 +284,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       org: inputs.org,
       branding: inputs.branding,
       settings: inputs.settings,
-      payments: inputs.payments,
+      payments: _printable(inputs),
     );
   }
 
@@ -285,7 +303,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         org: inputs.org,
         branding: inputs.branding,
         settings: inputs.settings,
-        payments: inputs.payments,
+        payments: _printable(inputs),
       );
       await act(bytes, pdfFileName(d));
     } on OperationException catch (e) {
@@ -345,6 +363,14 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
 
   bool get _hasActivePayment =>
       _source.snapshot.payments.any((p) => p.isActive);
+
+  /// Une facture annulée ne se règle plus : l'argent de ses paiements resterait
+  /// en caisse sans facture.
+  bool _blockedByPayments() {
+    if (!_hasActivePayment) return false;
+    _fail(ScaffoldMessenger.maybeOf(context), _msgActivePayments);
+    return true;
+  }
 
   /// Attend, 3 secondes au plus, de savoir si la facture a un paiement actif.
   /// Faux si on ne le sait toujours pas : changer sa devise la ferait passer
@@ -418,7 +444,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   });
 
   Future<void> _cancel() async {
-    if (_frozen()) return;
+    if (_frozen() || _blockedByPayments()) return;
     final d = _doc;
     final fem = _feminine(d.type);
     final ok = await showDialog<bool>(
@@ -430,7 +456,9 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
           '${fem ? 'Elle' : 'Il'} garde son numéro et reste consultable, '
           'mais ne pourra plus être modifié${fem ? 'e' : ''}, transformé'
           '${fem ? 'e' : ''} ni copié${fem ? 'e' : ''}. '
-          'Cette action est définitive.',
+          'Cette action est définitive.'
+          '${_source.snapshot.paymentsConfirmed ? '' : ' Des paiements récents '
+                    'peuvent manquer sur cet appareil.'}',
         ),
         actions: [
           TextButton(
@@ -450,7 +478,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     );
     if (ok != true || !mounted) return;
     await _guarded(() async {
-      if (_frozen()) return;
+      if (_frozen() || _blockedByPayments()) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
       final written = await _handOff<void>(
         (onSent) =>
@@ -707,8 +735,14 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     final duplicate = duplicateIds(_all).contains(d.id);
     final expired = d.status == DocStatus.sent && isExpired(d, today);
     final until = d.validUntilMs;
+    final due = _isInvoice ? d.dueMs : null;
     final settlement = _isInvoice && !_cancelled
         ? settlementOf(d, inputs.payments)
+        : null;
+    final paymentWarning = _isInvoice && _cancelled && _hasActivePayment
+        ? _msgCancelledWithPayment
+        : settlement?.mismatched ?? false
+        ? _msgMismatched
         : null;
 
     Widget fact(String label, String value, {Key? key}) => Padding(
@@ -755,7 +789,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         children: [
           if (settlement == null)
             StatusBadge(d)
-          else if (!inputs.paymentsConfirmed && inputs.payments.isEmpty)
+          else if (!inputs.paymentsConfirmed && !_hasActivePayment)
             // « Inconnu » n'est pas « impayée ».
             DocBadge(
               'Paiements non chargés',
@@ -770,6 +804,8 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
               overdue:
                   inputs.paymentsConfirmed && isOverdue(d, settlement, today),
             ),
+          if (settlement != null && settlement.overpaidCents > 0)
+            OverpaidBadge(settlement, d.currency, docId: d.id),
           if (duplicate) DuplicateBadge(d.id),
           if (expired) ExpiredBadge(d.id),
         ],
@@ -784,6 +820,12 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         ),
       if (_cancelled)
         note(const Key('detail-cancelled-note'), _msgCancelledNote),
+      if (paymentWarning != null)
+        note(
+          const Key('detail-payment-warning'),
+          paymentWarning,
+          warning: true,
+        ),
       if (!inputs.complete)
         note(
           const Key('detail-preview-note'),
@@ -815,6 +857,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       fact('Date', formatDay(dateFromMs(d.dateMs)!)),
       if (until != null)
         fact("Valable jusqu'au", formatDay(dateFromMs(until)!)),
+      if (due != null) fact('Échéance', formatDay(dateFromMs(due)!)),
       fact(
         'Total',
         formatMoney(d.totalCents, d.currency),
@@ -822,6 +865,20 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       ),
       fact('Créé par', d.createdByName),
       const SizedBox(height: 8),
+      if (_isInvoice && !_gone)
+        PaymentsSection(
+          key: _paymentsKey,
+          invoice: d,
+          payments: inputs.payments,
+          confirmed: inputs.paymentsConfirmed,
+          me: _me,
+          workspaceId: widget.workspaceId,
+          repository: widget.payments,
+          books: widget.books,
+          rates: widget.rates,
+          pickDate: widget.pickDate,
+          now: widget.now,
+        ),
       ..._actions(),
     ];
   }

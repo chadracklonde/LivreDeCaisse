@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 import '../domain/amount_words.dart';
@@ -7,6 +8,7 @@ import '../domain/document_math.dart';
 import '../domain/money.dart';
 import '../domain/organization.dart';
 import '../domain/payment.dart';
+import '../domain/settlement.dart';
 import 'doc_table.dart';
 import 'fonts.dart';
 import 'letterhead.dart';
@@ -46,13 +48,84 @@ TableBlock lineBlock(DocLine line, Currency currency, PdfFonts fonts) {
   );
 }
 
+/// Paiements écrits un par un sur une facture ; les plus anciens sont réunis en
+/// une ligne.
+const maxPrintedPayments = 5;
+
+/// Lignes à écrire sous le total de la facture [doc] : ses paiements, le reste
+/// à payer et l'avoir accepté. Vide sans paiement actif, et pour un document
+/// qui ne se règle pas (pro forma, facture annulée).
+///
+/// [payments] : du plus ancien au plus récent, annulés compris ; ceux-ci ne
+/// sont pas écrits. Un excédent à examiner n'est pas écrit non plus : c'est une
+/// question interne.
+List<TableSum> paymentSums(Document doc, List<Payment> payments) {
+  if (doc.type != DocType.invoice || doc.status == DocStatus.cancelled) {
+    return const [];
+  }
+  final settlement = settlementOf(doc, payments);
+  if (settlement.activeCount == 0) return const [];
+
+  final counted = <Payment>[], others = <Payment>[];
+  for (final p in payments) {
+    if (!p.isActive) continue;
+    (p.creditCurrency == doc.currency ? counted : others).add(p);
+  }
+  final hidden = max(0, counted.length - maxPrintedPayments);
+  String paid(Iterable<Payment> list) =>
+      pdfMoney(-_creditedCents(list), doc.currency);
+  return [
+    if (hidden > 0)
+      (
+        label: 'Paiements précédents ($hidden)',
+        value: paid(counted.take(hidden)),
+        bold: false,
+      ),
+    for (final p in counted.skip(hidden))
+      (label: _paidLabel(p), value: paid([p]), bold: false),
+    (
+      label: 'Reste à payer',
+      value: pdfMoney(settlement.remainingCents, doc.currency),
+      bold: true,
+    ),
+    if (settlement.overpaidCents > 0 && !settlement.excessToReview)
+      (
+        label: 'Trop-perçu (avoir)',
+        value: pdfMoney(settlement.overpaidCents, doc.currency),
+        bold: false,
+      ),
+    // Il n'y a que deux devises : tous ceux-ci sont dans la même.
+    if (others.isNotEmpty)
+      (
+        label: others.length == 1
+            ? 'Paiement (autre devise) non déduit : à vérifier'
+            : '${others.length} paiements (autre devise) non déduits : '
+                  'à vérifier',
+        value: pdfMoney(_creditedCents(others), others.first.creditCurrency),
+        bold: false,
+      ),
+  ];
+}
+
+int _creditedCents(Iterable<Payment> payments) =>
+    payments.fold(0, (sum, p) => sum + p.creditCents);
+
+/// Le montant reçu est écrit quand il n'est pas dans la devise de la facture.
+String _paidLabel(Payment p) {
+  final received = p.currency == p.creditCurrency
+      ? ''
+      : ', ${formatMoney(p.amountCents, p.currency)}';
+  return 'Payé le ${pdfDate(p.dateMs)} (${p.method.labelFr}$received)';
+}
+
 /// PDF A4 d'une facture ou d'une facture pro forma, fabriqué sur l'appareil.
 ///
 /// [draft] : filigrane « BROUILLON », sans cachet ni signatures. Un document
 /// annulé porte « ANNULÉE » sur chaque page et n'est jamais un brouillon.
 /// [embedSeals] à faux (version web) : le cachet et les signatures ne sont ni
 /// lus ni dessinés ; les noms et fonctions restent. [payments] : paiements de la
-/// facture, annulés compris ; pas encore dessinés.
+/// facture, annulés compris, du plus ancien au plus récent (voir
+/// [paymentSums]).
 Future<Uint8List> buildInvoicePdf({
   required Document doc,
   required Organization org,
@@ -78,8 +151,11 @@ Future<Uint8List> buildInvoicePdf({
       (label: 'Remise', value: money(-doc.discountCents), bold: false),
     ],
     (label: 'Total', value: money(doc.totalCents), bold: true),
+    ...paymentSums(doc, payments),
   ];
   final notes = [
+    if (doc.dueMs case final due? when doc.type == DocType.invoice)
+      PdfNote('Échéance : ${pdfDate(due)}', fonts),
     if (doc.showWords)
       PdfNote(
         amountInWordsSentence(doc.type, doc.totalCents, doc.currency),

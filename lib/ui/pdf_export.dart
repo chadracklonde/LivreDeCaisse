@@ -9,7 +9,8 @@ const _msgIncomplete =
 
 /// Dit d'un aperçu ou d'un PDF dont les paiements ne sont pas confirmés.
 const msgPaymentsMayMiss =
-    'Des paiements récents peuvent manquer : le reste à payer peut être faux.';
+    'Les paiements ne sont pas confirmés : le PDF sort sans les paiements ni '
+    'le reste à payer.';
 
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
