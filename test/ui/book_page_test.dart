@@ -82,6 +82,7 @@ Operation _op(
   bool photo = false,
   int hour = 8,
   String? transferId,
+  String? paymentId,
   Currency? toCurrency,
   int? toAmount,
 }) => Operation(
@@ -105,6 +106,7 @@ Operation _op(
   hasAttachment: photo,
   rev: 1,
   transferId: transferId,
+  paymentId: paymentId,
   toCurrency: toCurrency,
   toAmountCents: toAmount,
 );
@@ -803,6 +805,24 @@ void main() {
       await pumpPage(tester);
       expect(k('menu-a'), findsOneWidget);
       expect(k('menu-t'), findsNothing);
+    });
+
+    testWidgets('un paiement de facture dit où l\'annuler ; ni sa '
+        'contre-écriture, ni les autres opérations', (tester) async {
+      await seed([
+        _op('p', paymentId: 'p1'),
+        _op('r', paymentId: 'p2', kind: OpKind.sortie),
+        _op('t', transferId: 't1'),
+        _op('a'),
+      ]);
+      await pumpPage(tester);
+      expect(k('menu-p'), findsNothing);
+      expect(k('menu-r'), findsNothing);
+      final linked = find.text(
+        'Lié à une facture : annulez le paiement depuis la facture.',
+      );
+      expect(linked, findsOneWidget);
+      expect(find.descendant(of: k('op-p'), matching: linked), findsOneWidget);
     });
 
     Future<void> askDelete(WidgetTester tester) async {

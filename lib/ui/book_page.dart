@@ -27,6 +27,8 @@ import 'transfer_form.dart';
 import 'transfers_sheet.dart';
 
 const _msgEmpty = 'Aucune opération ce mois-ci.';
+const _msgPaymentLinked =
+    'Lié à une facture : annulez le paiement depuis la facture.';
 const _msgNoMatch = 'Aucune opération ne correspond à la recherche.';
 const _msgLoadError = 'Impossible de charger les opérations.';
 const _msgNoRate = "Fixez d'abord le taux du jour";
@@ -889,6 +891,9 @@ class _OperationTile extends StatelessWidget {
                     ),
                     if (op.note.isNotEmpty)
                       Text(op.note, style: theme.textTheme.bodySmall),
+                    // Pas sur la contre-écriture d'un paiement déjà annulé.
+                    if (op.paymentId != null && op.kind == OpKind.entree)
+                      Text(_msgPaymentLinked, style: theme.textTheme.bodySmall),
                     if (deleted)
                       Text(
                         'Supprimée, non comptée',
