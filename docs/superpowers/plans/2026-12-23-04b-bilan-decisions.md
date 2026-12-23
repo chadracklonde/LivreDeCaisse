@@ -50,7 +50,7 @@ Un coût marqué * n'était pas chiffré dans le journal de construction : il es
 Aucun n'a été jugé bloquant pendant la construction.
 
 ### Honnêteté des chiffres et de l'argent
-- **Un paiement illisible** a son propre message sur la fiche de la facture, mais encore un message général dans le refus de modification, la liste et la feuille « Encaisser ».
+- **Un paiement illisible** a son propre message sur la fiche de la facture, mais encore un message général dans le refus de modification, la liste et la feuille « Encaisser ». Si, en plus, la réponse n'est pas confirmée, la fiche ne dit plus qu'il peut manquer des paiements.
 - **« Peut-être en retard »** peut s'afficher un instant entre la réponse de l'appareil et celle du serveur.
 - **Liste d'annulations pleine** (50) dont toutes les lignes sont déjà vues ou faites par soi : l'accueil n'affiche rien ; seule la page dit que d'autres peuvent exister.
 - **Annulations toutes illisibles** : l'accueil le dit, mais la page n'est pas accessible depuis cette phrase.
@@ -78,6 +78,7 @@ Aucun n'a été jugé bloquant pendant la construction.
 - Marges et lectures des règles mesurées sur le serveur d'essai seulement.
 - Sans test : le branchement dans `main.dart` qui libère les annulations en cours à la déconnexion ; la fermeture de la fiche pendant l'attente des paiements ; une facture à l'ancien format dans les dépôts ; le PDF quand les paiements sont en erreur ou illisibles ; l'ordre de deux paiements du même jour dans le PDF. La première lecture du cache sous Windows n'est pas couverte par les essais de robustesse.
 - Le test du message « livres non chargés » n'a jamais été vu en échec pour sa propre raison.
+- Le test de bout en bout des paiements attend de vraies durées de 20 ms et ne calcule « aujourd'hui » qu'une fois : il peut échouer s'il tourne au passage de minuit.
 - Les tests qui lisent le texte des PDF sont sautés si `pdftotext` manque.
 
 ### Mise en page du PDF
