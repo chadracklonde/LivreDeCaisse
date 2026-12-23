@@ -30,6 +30,7 @@ Payment pay({
   String cancelledByName = 'Chargé',
   int? cancelledAtMs,
   bool cancelledAsInterim = false,
+  DateTime? cancelStampedAt,
   int? excessAcceptedCents,
 }) {
   final accepted = excessAcceptedCents != null;
@@ -67,6 +68,9 @@ Payment pay({
     cancelledByName: cancelled ? cancelledByName : null,
     cancelledAtMs: cancelled ? cancelledAtMs ?? day(2026, 12, 16) : null,
     cancelledAsInterim: cancelled ? cancelledAsInterim : null,
+    cancelStampedAt: cancelled
+        ? cancelStampedAt ?? DateTime.utc(2026, 12, 16)
+        : null,
     excessAcceptedCents: excessAcceptedCents,
     excessAcceptedByUid: accepted ? 'u3' : null,
     excessAcceptedByName: accepted ? 'Directeur' : null,

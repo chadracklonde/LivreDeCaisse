@@ -19,7 +19,7 @@ const firebase = require('firebase/compat/app').default;
 require('firebase/compat/firestore');
 const { INTERIM_CASES, interimCase } = require('./interim_cases.js');
 
-const { FieldValue } = firebase.firestore;
+const { FieldValue, Timestamp } = firebase.firestore;
 const HOUR = 60 * 60 * 1000;
 const DAY_MS = 1700006400000;
 const MAX = 100000000000;
@@ -92,7 +92,7 @@ const invoice = (over = {}) => ({
   updatedAt: null, lastAuditId: 'aOld', rev: 1, ...over,
 });
 
-/** Payment.toMap() : les 29 clés, paiement actif de 5,00 $ en espèces. */
+/** Payment.toMap() : les 30 clés, paiement actif de 5,00 $ en espèces. */
 const payment = (uid, over = {}) => ({
   docId: 'dInv', docNumber: '145/2026', clientId: 'c1', payer: 'Jean',
   bookId: 'b1', method: 'cash', currency: 'USD', amountCents: 500,
@@ -102,6 +102,7 @@ const payment = (uid, over = {}) => ({
   status: 'active',
   cancelOpId: null, cancelReason: null, cancelledByUid: null,
   cancelledByName: null, cancelledAtMs: null, cancelledAsInterim: null,
+  cancelStampedAt: null,
   excessAcceptedCents: null, excessAcceptedByUid: null,
   excessAcceptedByName: null, excessAcceptedAtMs: null, ...over,
 });
@@ -137,6 +138,7 @@ const PAYMENTS = {
     opId: 'opGone', status: 'cancelled', cancelOpId: 'opBack',
     cancelReason: 'Erreur', cancelledByUid: 'fin', cancelledByName: 'Nom',
     cancelledAtMs: 1700000000001, cancelledAsInterim: false,
+    cancelStampedAt: Timestamp.fromMillis(1700000000001),
   }),
   pArch: payment('fin', { opId: 'opArch', bookId: 'bArch' }),
   // Payé en francs : 14 000,00 FC pour 4,92 $.
@@ -199,7 +201,8 @@ function cancelBatch(uid, options = {}) {
     batch.update(db.doc(payPath(pid)), {
       status: 'cancelled', cancelOpId: id, cancelReason: 'Erreur de saisie',
       cancelledByUid: uid, cancelledByName: 'Nom', cancelledAtMs: at,
-      cancelledAsInterim: isInterim(uid), ...p,
+      cancelledAsInterim: isInterim(uid),
+      cancelStampedAt: FieldValue.serverTimestamp(), ...p,
     });
   }
   addOp(db, batch, {
@@ -286,7 +289,7 @@ describe('Paiements : encaisser', () => {
     await assertSucceeds(collect('cai'));
     assert.deepEqual(await balances(), [10500, 20000]);
     assert.deepEqual(await read(docPath('dInv')), before);
-    assert.equal(Object.keys(await read(payPath('pNew'))).length, 29);
+    assert.equal(Object.keys(await read(payPath('pNew'))).length, 30);
   });
 
   it('Directeur, Chargé, Caissier et intérimaire en période : oui', async () => {
@@ -395,8 +398,6 @@ describe('Paiements : encaisser', () => {
     'date hors de minuit UTC': { dateMs: DAY_MS + 1 },
     'date à 0': { dateMs: 0 },
     'date en texte': { dateMs: '1700006400000' },
-    'heure de saisie à 0': { createdAt: 0 },
-    'heure de saisie lointaine': { createdAt: 4102444800000 },
     'payeur de 121 caractères': { payer: 'x'.repeat(121) },
     'payeur nul': { payer: null },
     'note de 501 caractères': { note: 'x'.repeat(501) },
@@ -416,6 +417,7 @@ describe('Paiements : encaisser', () => {
       status: 'cancelled', cancelOpId: 'opBack2', cancelReason: 'Erreur',
       cancelledByUid: 'cai', cancelledByName: 'Nom',
       cancelledAtMs: 1700000000001, cancelledAsInterim: false,
+      cancelStampedAt: FieldValue.serverTimestamp(),
     },
     'statut « cancelled » seul': { status: 'cancelled' },
     'statut inconnu': { status: 'paid' },
@@ -425,6 +427,12 @@ describe('Paiements : encaisser', () => {
     'nom d\'annulation renseigné': { cancelledByName: 'Nom' },
     'heure d\'annulation renseignée': { cancelledAtMs: 1700000000001 },
     'intérim d\'annulation renseigné': { cancelledAsInterim: false },
+    'horodatage d\'annulation du serveur': {
+      cancelStampedAt: FieldValue.serverTimestamp(),
+    },
+    'horodatage d\'annulation choisi': {
+      cancelStampedAt: Timestamp.fromMillis(1700000000001),
+    },
     'accord : montant renseigné': { excessAcceptedCents: 500 },
     'accord : auteur renseigné': { excessAcceptedByUid: 'cai' },
     'accord : nom renseigné': { excessAcceptedByName: 'Nom' },
@@ -441,6 +449,27 @@ describe('Paiements : encaisser', () => {
       assert.deepEqual(await balances(), START);
     });
   }
+
+  // L'opération garde une heure valide : c'est donc bien celle du paiement
+  // qui est refusée.
+  for (const [name, createdAt] of Object.entries({
+    'à 0': 0,
+    'nulle': null,
+    'en texte': '1700000000000',
+    'après 2099': 4102444800000,
+    'dans deux jours': Date.now() + 48 * HOUR,
+  })) {
+    it(`refusé : heure de saisie ${name}`, async () => {
+      const op = { createdAt: 1700000000000 };
+      await assertFails(collect('cai', { p: { createdAt }, op }));
+      assert.deepEqual(await balances(), START);
+    });
+  }
+
+  it('appareil en avance de douze heures : accepté', () =>
+    assertSucceeds(collect('cai', {
+      p: { createdAt: Date.now() + 12 * HOUR },
+    })));
 
   it('refusé au Directeur aussi : accord déjà donné à la création', () =>
     assertFails(collect('dir', { p: {
@@ -572,6 +601,7 @@ describe('Paiements : rien à moitié', () => {
       status: 'cancelled', cancelOpId: 'opNew2', cancelReason: 'Erreur',
       cancelledByUid: 'dir', cancelledByName: 'Nom',
       cancelledAtMs: 1700000000002, cancelledAsInterim: false,
+      cancelStampedAt: FieldValue.serverTimestamp(),
     });
     batch.set(as('dir').doc(opPath('b2', 'opNew2')), back);
     batch.update(as('dir').doc(bookPath('b2')), moveOf(back, 'opNew2'));
@@ -665,6 +695,8 @@ describe('Paiements : annuler', () => {
     'motif vide': { cancelReason: '' },
     'motif nul': { cancelReason: null },
     'motif de 201 caractères': { cancelReason: 'x'.repeat(201) },
+    'motif fait d\'espaces': { cancelReason: '   ' },
+    'motif fait de blancs': { cancelReason: ' \t\n ' },
     'motif retiré': { cancelReason: FieldValue.delete() },
     'au nom d\'un autre': { cancelledByUid: 'fin' },
     'annulé par personne': { cancelledByUid: null },
@@ -674,6 +706,19 @@ describe('Paiements : annuler', () => {
     'heure nulle': { cancelledAtMs: null },
     'heure à 0': { cancelledAtMs: 0 },
     'heure lointaine': { cancelledAtMs: 4102444800000 },
+    'heure dans deux jours': { cancelledAtMs: Date.now() + 48 * HOUR },
+    'horodatage nul': { cancelStampedAt: null },
+    'horodatage retiré': { cancelStampedAt: FieldValue.delete() },
+    'horodatage choisi, ancien': {
+      cancelStampedAt: Timestamp.fromMillis(1700000000002),
+    },
+    'horodatage choisi, à une minute près': {
+      cancelStampedAt: Timestamp.fromMillis(Date.now() - 60000),
+    },
+    'horodatage choisi, futur': {
+      cancelStampedAt: Timestamp.fromMillis(Date.now() + 48 * HOUR),
+    },
+    'horodatage en millisecondes': { cancelStampedAt: Date.now() },
     'heure à virgule': { cancelledAtMs: 1700000000002.5 },
     'statut resté actif': { status: 'active' },
     'statut inconnu': { status: 'deleted' },
@@ -705,6 +750,28 @@ describe('Paiements : annuler', () => {
       assert.deepEqual(await balances(), START);
     });
   }
+
+  // Reculer l'horloge du téléphone ne cache pas une annulation à l'alerte.
+  it('datée de 1970 par l\'appareil : l\'horodatage la montre', async () => {
+    const since = Date.now() - 30 * 24 * HOUR;
+    await assertSucceeds(cancel('cai', { p: { cancelledAtMs: 1 } }));
+    for (const uid of ['dir', 'fin']) {
+      const found = await assertSucceeds(
+        as(uid).collection(`${WS}/payments`)
+          .where('cancelStampedAt', '>=', Timestamp.fromMillis(since))
+          .orderBy('cancelStampedAt', 'desc').limit(50).get(),
+      );
+      assert.deepEqual(found.docs.map((d) => d.id), ['pAct']);
+    }
+  });
+
+  it('appareil en avance de douze heures : accepté', () =>
+    assertSucceeds(cancel('cai', {
+      p: { cancelledAtMs: Date.now() + 12 * HOUR },
+    })));
+
+  it('un motif entouré d\'espaces est accepté', () =>
+    assertSucceeds(cancel('cai', { p: { cancelReason: ' Erreur ' } })));
 
   it('refusé : accord effacé en annulant', async () => {
     for (const p of [
@@ -748,6 +815,7 @@ describe('Paiements : annuler', () => {
       status: 'cancelled', cancelOpId: 'opNew', cancelReason: 'Erreur',
       cancelledByUid: 'dir', cancelledByName: 'Nom',
       cancelledAtMs: 1700000000002, cancelledAsInterim: false,
+      cancelStampedAt: FieldValue.serverTimestamp(),
     });
     await assertFails(batch.commit());
   });
@@ -834,6 +902,12 @@ describe('Paiements : accepter un excédent', () => {
     'heure nulle': { excessAcceptedAtMs: null },
     'heure à 0': { excessAcceptedAtMs: 0 },
     'heure retirée': { excessAcceptedAtMs: FieldValue.delete() },
+    'heure lointaine': { excessAcceptedAtMs: 4102444800000 },
+    'heure dans deux jours': { excessAcceptedAtMs: Date.now() + 48 * HOUR },
+    'horodatage d\'annulation ajouté': {
+      cancelStampedAt: FieldValue.serverTimestamp(),
+    },
+    'horodatage d\'annulation retiré': { cancelStampedAt: FieldValue.delete() },
     'montant du paiement changé': { amountCents: 1 },
     'imputation changée': { creditCents: 1 },
     'note changée': { note: 'Autre' },

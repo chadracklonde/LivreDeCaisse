@@ -196,7 +196,7 @@ void main() {
       createdAt: 1,
       status: PaymentStatus.active,
     );
-    expect(payment.toMap().keys, hasLength(29));
+    expect(payment.toMap().keys, hasLength(30));
     expect(payment.toMap().keys.toSet(), _strings(_body('paymentKeys')));
 
     final create = _body('isPaymentCreate'), cancel = _body('isPaymentCancel');
@@ -216,6 +216,8 @@ void main() {
     // Montants : isPaidCents passe par isCents, borné par maxAmountCents.
     expect(_body('isPaidCents'), contains('isCents(v) && v >= 1'));
     expect(create, contains('isText(d.payer, 0, $maxPayerLength)'));
+    expect(create, contains('d.cancelStampedAt == null'));
+    expect(cancel, contains('d.cancelStampedAt == request.time'));
     expect(
       cancel,
       contains('isText(d.cancelReason, 1, $maxCancelReasonLength)'),

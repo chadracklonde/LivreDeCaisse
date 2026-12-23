@@ -523,7 +523,7 @@ service cloud.firestore {
     //   opération d'un paiement ................................. 15
     //   opération d'une annulation de paiement .................. 13
     //   opération d'un envoi, d'une réception ............... 18, 16
-    //   paiement : encaisser, annuler ....................... 42, 82
+    //   paiement : encaisser, annuler ....................... 39, 78
     // Sans intérimaire : modification d'une opération 13, annulation d'un
     // transfert 28, validation d'une clôture 54, suppression 70.
     // Sous 10, ne plus rien ajouter sans alléger d'abord.
@@ -1246,8 +1246,8 @@ service cloud.firestore {
               'createdByName', 'createdAsInterim', 'createdAt', 'status',
               'cancelOpId', 'cancelReason', 'cancelledByUid',
               'cancelledByName', 'cancelledAtMs', 'cancelledAsInterim',
-              'excessAcceptedCents', 'excessAcceptedByUid',
-              'excessAcceptedByName', 'excessAcceptedAtMs'];
+              'cancelStampedAt', 'excessAcceptedCents',
+              'excessAcceptedByUid', 'excessAcceptedByName', 'excessAcceptedAtMs'];
     }
 
     // --- Côté opération (à n'appeler qu'avec un paymentId vérifié).
@@ -1338,13 +1338,14 @@ service cloud.firestore {
         && d.rateX100 is int
         && d.dateMs is int
         && d.createdByUid == request.auth.uid
-        && isDateMs(d.createdAt)
+        && isPastMs(d.createdAt)
         && d.cancelOpId == null
         && d.cancelReason == null
         && d.cancelledByUid == null
         && d.cancelledByName == null
         && d.cancelledAtMs == null
         && d.cancelledAsInterim == null
+        && d.cancelStampedAt == null
         && d.excessAcceptedCents == null
         && d.excessAcceptedByUid == null
         && d.excessAcceptedByName == null
@@ -1367,6 +1368,11 @@ service cloud.firestore {
 
     // Annulation, une seule fois, avec motif ; un accord sur l'excédent reste
     // écrit tel quel.
+    //
+    // cancelledAtMs vient de l'appareil : reculer son horloge suffit à la dater
+    // d'il y a des mois. cancelStampedAt est l'heure du serveur, qu'on ne
+    // choisit pas. L'alerte « paiements annulés » du Directeur et du Chargé doit
+    // donc filtrer et trier sur cancelStampedAt, jamais sur cancelledAtMs.
     function isPaymentCancel(ws, id) {
       let d = request.resource.data;
       let old = resource.data;
@@ -1375,11 +1381,13 @@ service cloud.firestore {
         && d.diff(old).affectedKeys()
              .hasOnly(['status', 'cancelOpId', 'cancelReason',
                        'cancelledByUid', 'cancelledByName', 'cancelledAtMs',
-                       'cancelledAsInterim'])
+                       'cancelledAsInterim', 'cancelStampedAt'])
         && isPaymentInt(d)
         && isText(d.cancelReason, 1, 200)
+        && d.cancelReason.trim().size() > 0
         && d.cancelledByUid == request.auth.uid
-        && isDateMs(d.cancelledAtMs)
+        && isPastMs(d.cancelledAtMs)
+        && d.cancelStampedAt == request.time
         && canRecordIn(ws, old.bookId, d.cancelledAtMs)
         && isMyName(ws, d.cancelledByName)
         && d.cancelledAsInterim == (memberRole(ws) == 'caissierInterim')
@@ -1405,7 +1413,7 @@ service cloud.firestore {
         && (old.excessAcceptedCents == null
             || d.excessAcceptedCents > old.excessAcceptedCents)
         && d.excessAcceptedByUid == request.auth.uid
-        && isDateMs(d.excessAcceptedAtMs)
+        && isPastMs(d.excessAcceptedAtMs)
         && isFinanceManager(ws)
         && isMyName(ws, d.excessAcceptedByName);
     }

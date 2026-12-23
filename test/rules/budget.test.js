@@ -472,6 +472,7 @@ const payment = (uid, over = {}) => ({
   createdByName: 'Nom', createdAsInterim: false, createdAt: 1700000000000,
   status: 'active', cancelOpId: null, cancelReason: null, cancelledByUid: null,
   cancelledByName: null, cancelledAtMs: null, cancelledAsInterim: null,
+  cancelStampedAt: null,
   excessAcceptedCents: null, excessAcceptedByUid: null,
   excessAcceptedByName: null, excessAcceptedAtMs: null, ...over,
 });
@@ -497,6 +498,7 @@ const cancelPayment = (uid) => (db) =>
       status: 'cancelled', cancelOpId: 'opNew', cancelReason: 'Erreur',
       cancelledByUid: uid, cancelledByName: 'Nom',
       cancelledAtMs: 1700000000002, cancelledAsInterim: false,
+      cancelStampedAt: FieldValue.serverTimestamp(),
     })
     .set(db.doc(`${BOOK}/operations/opNew`), paymentOp(uid, {
       kind: 'out', title: 'Annulation du paiement facture 145/2026',

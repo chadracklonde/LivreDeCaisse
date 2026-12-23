@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
@@ -31,6 +32,7 @@ Map<String, Object?> paymentMap() => {
   'cancelledByName': 'Intérimaire',
   'cancelledAtMs': 1797897600002,
   'cancelledAsInterim': false,
+  'cancelStampedAt': Timestamp.fromMillisecondsSinceEpoch(1797897600004),
   'excessAcceptedCents': 500,
   'excessAcceptedByUid': 'u3',
   'excessAcceptedByName': 'Directeur',
@@ -45,6 +47,7 @@ const nullableKeys = {
   'cancelledByName',
   'cancelledAtMs',
   'cancelledAsInterim',
+  'cancelStampedAt',
   'excessAcceptedCents',
   'excessAcceptedByUid',
   'excessAcceptedByName',
@@ -61,6 +64,10 @@ void main() {
     expect((p.status, p.isActive), (PaymentStatus.cancelled, false));
     expect((p.createdAt, p.cancelledAtMs), (1797897600001, 1797897600002));
     expect(p.excessAcceptedAtMs, 1797897600003);
+    expect(
+      p.cancelStampedAt,
+      DateTime.fromMillisecondsSinceEpoch(1797897600004, isUtc: true),
+    );
     expect(p.toMap(), paymentMap());
   });
 
@@ -74,6 +81,28 @@ void main() {
     final p = Payment.fromMap('p1', map);
     expect(p.isActive, isTrue);
     expect(p.toMap(), map);
+  });
+
+  test(
+    'annulation pas encore synchronisée : horodatage vide, lue quand même',
+    () {
+      final p = Payment.fromMap('p1', {
+        ...paymentMap(),
+        'cancelStampedAt': null,
+      });
+      expect((p.isActive, p.cancelStampedAt), (false, null));
+      expect(p.cancelledAtMs, 1797897600002);
+    },
+  );
+
+  test('horodatage en millisecondes refusé', () {
+    expect(
+      () => Payment.fromMap('p1', {
+        ...paymentMap(),
+        'cancelStampedAt': 1797897600004,
+      }),
+      throwsArgumentError,
+    );
   });
 
   test('clé inconnue refusée, id compris', () {

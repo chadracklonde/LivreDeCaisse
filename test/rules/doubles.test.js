@@ -108,6 +108,7 @@ const payDoc = (over = {}) => ({
   createdByName: 'Nom', createdAsInterim: false, createdAt: 1700000000000,
   status: 'active', cancelOpId: null, cancelReason: null, cancelledByUid: null,
   cancelledByName: null, cancelledAtMs: null, cancelledAsInterim: null,
+  cancelStampedAt: null,
   excessAcceptedCents: null, excessAcceptedByUid: null,
   excessAcceptedByName: null, excessAcceptedAtMs: null, ...over,
 });
@@ -323,6 +324,11 @@ async function commit(uid, docs) {
     currentDocument: { exists: name in SEED },
     ...(/\/(audit|rates)\//.test(name) && {
       updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }],
+    }),
+    ...(/\/payments\//.test(name) && data.status === 'cancelled' && {
+      updateTransforms: [{
+        fieldPath: 'cancelStampedAt', setToServerValue: 'REQUEST_TIME',
+      }],
     }),
   }));
   const res = await fetch(

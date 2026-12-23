@@ -1,3 +1,6 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import 'audit_entry.dart';
 import 'money.dart';
 
 /// Longueurs maximales du payeur, de la note et du motif d'annulation.
@@ -51,6 +54,7 @@ class Payment {
     this.cancelledByName,
     this.cancelledAtMs,
     this.cancelledAsInterim,
+    this.cancelStampedAt,
     this.excessAcceptedCents,
     this.excessAcceptedByUid,
     this.excessAcceptedByName,
@@ -89,8 +93,17 @@ class Payment {
 
   /// Contre-écriture et trace de l'annulation ; `null` tant qu'il est actif.
   final String? cancelOpId, cancelReason, cancelledByUid, cancelledByName;
-  final int? cancelledAtMs;
   final bool? cancelledAsInterim;
+
+  /// Heure de l'annulation selon l'appareil, en millisecondes : à afficher,
+  /// jamais à utiliser pour chercher les annulations récentes.
+  final int? cancelledAtMs;
+
+  /// Heure de l'annulation selon le serveur, en UTC, à la milliseconde. `null`
+  /// si le paiement est actif, ou annulé hors ligne et pas encore synchronisé.
+  /// Annuler l'écrit avec `FieldValue.serverTimestamp()` : les règles refusent
+  /// toute autre valeur.
+  final DateTime? cancelStampedAt;
 
   /// Excédent total de la facture accepté par un responsable, dans la devise
   /// de la facture ; `null` sans accord.
@@ -131,6 +144,10 @@ class Payment {
     'cancelledByName': cancelledByName,
     'cancelledAtMs': cancelledAtMs,
     'cancelledAsInterim': cancelledAsInterim,
+    'cancelStampedAt': switch (cancelStampedAt) {
+      final at? => Timestamp.fromDate(at),
+      null => null,
+    },
     'excessAcceptedCents': excessAcceptedCents,
     'excessAcceptedByUid': excessAcceptedByUid,
     'excessAcceptedByName': excessAcceptedByName,
@@ -179,6 +196,7 @@ class Payment {
       cancelledByName: read('cancelledByName'),
       cancelledAtMs: read('cancelledAtMs'),
       cancelledAsInterim: read('cancelledAsInterim'),
+      cancelStampedAt: serverTimeFrom(read<Timestamp?>('cancelStampedAt')),
       excessAcceptedCents: read('excessAcceptedCents'),
       excessAcceptedByUid: read('excessAcceptedByUid'),
       excessAcceptedByName: read('excessAcceptedByName'),
