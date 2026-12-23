@@ -49,6 +49,10 @@ class SeenRateGaps extends ChangeNotifier {
 
   bool isSeen(String paymentId) => _seen.containsKey(paymentId);
 
+  /// Vrai si l'écart de ce paiement est à taire : déjà vu, ou peut-être, tant
+  /// que la mémoire de l'appareil n'a pas répondu.
+  bool hides(String paymentId) => !_loaded || isSeen(paymentId);
+
   Future<void> mark(String paymentId, DateTime now) async {
     await load();
     final others = _seen.entries.where((e) => e.key != paymentId).toList();

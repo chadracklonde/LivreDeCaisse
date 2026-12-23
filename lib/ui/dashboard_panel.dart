@@ -11,18 +11,20 @@ import '../domain/book.dart';
 import '../domain/closure.dart';
 import '../domain/document.dart';
 import '../domain/document_math.dart';
+import '../domain/invoice_review.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart' show dayStart;
 import '../domain/payment.dart';
 import '../domain/permission.dart';
 import '../domain/settlement.dart';
+import 'invoice_review_tile.dart';
 
 /// Clôtures lues au plus par livre.
 const _closuresLimit = 20;
 
-/// Numéros de facture écrits au plus dans une alerte.
-const _maxNumbers = 5;
+/// Factures à examiner montrées au plus ; les autres sont dans « Voir tout ».
+const maxReviewRows = 5;
 
 const _minHeight = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
@@ -43,6 +45,7 @@ class DashboardPanel extends StatefulWidget {
     required this.onOpenCancellations,
     required this.onOpenReceivables,
     required this.onOpenDocuments,
+    required this.onOpenReview,
     required this.onOpenInvoice,
     required this.onOpenBook,
     required this.now,
@@ -63,11 +66,14 @@ class DashboardPanel extends StatefulWidget {
   /// La liste reçue est pleine : il peut y en avoir d'autres.
   final bool cancellationsCapped;
 
-  /// Écarts de taux déjà vus, que l'alerte tait ; `null` : elle les dit tous.
+  /// Écarts de taux déjà vus, que l'accueil tait ; `null` : il les dit tous.
   final SeenRateGaps? seenRateGaps;
   final VoidCallback onOpenCancellations, onOpenReceivables, onOpenDocuments;
 
-  /// Ouvre la seule facture dont parle une alerte.
+  /// Ouvre « Factures à examiner », écarts de taux déjà vus compris ou non.
+  final void Function({bool showSeen}) onOpenReview;
+
+  /// Ouvre la facture d'une ligne à examiner.
   final void Function(Document) onOpenInvoice;
   final void Function(Book) onOpenBook;
   final DateTime Function() now;
@@ -197,9 +203,14 @@ class _DashboardPanelState extends State<DashboardPanel>
       listenable: Listenable.merge([widget.invoices, widget.seenRateGaps]),
       builder: (context, _) {
         final snapshot = widget.invoices.snapshot;
+        final review = _review(
+          snapshot,
+          widget.seenRateGaps?.hides ?? (_) => false,
+        );
+        final seenGaps = _seenGaps(snapshot, review);
         final alerts = [
           ..._cancellations(),
-          ..._invoiceAlerts(snapshot),
+          ..._invoiceAlerts(snapshot, review),
           ..._closureAlerts(),
         ];
         return Column(
@@ -220,6 +231,22 @@ class _DashboardPanelState extends State<DashboardPanel>
                   onPressed: widget.onOpenCancellations,
                   icon: const Icon(Icons.money_off),
                   label: const Text('Voir les paiements annulés'),
+                ),
+              ),
+            // Hors des alertes : il n'y a plus rien à y faire.
+            if (seenGaps > 0)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const Key('rate-gap-seen'),
+                  style: _minHeight,
+                  onPressed: () => widget.onOpenReview(showSeen: true),
+                  icon: const Icon(Icons.currency_exchange),
+                  label: Text(
+                    seenGaps == 1
+                        ? '1 facture à écart de taux déjà vu'
+                        : '$seenGaps factures à écart de taux déjà vus',
+                  ),
                 ),
               ),
             if (alerts.isNotEmpty) ...[const _Heading('Alertes'), ...alerts],
@@ -251,18 +278,57 @@ class _DashboardPanelState extends State<DashboardPanel>
     ];
   }
 
-  /// [p] a un écart de taux que ce membre n'a pas marqué vu. Aucun tant que la
-  /// mémoire de l'appareil n'a pas répondu : il est peut-être déjà vu.
-  bool _hasGapToSee(Payment p) {
-    final seen = widget.seenRateGaps;
-    return rateGapOf(p) != null &&
-        (seen == null || seen.loaded && !seen.isSeen(p.id));
+  /// Les premières factures à examiner, une ligne chacune, puis « Voir tout ».
+  Widget _reviewRows(List<InvoiceReview> review, {required bool partial}) =>
+      Column(
+        key: const Key('alert-review'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final r in review.take(maxReviewRows))
+            InvoiceReviewTile(
+              r,
+              key: Key('alert-review-${r.invoice.id}'),
+              onOpen: widget.onOpenInvoice,
+            ),
+          if (review.length > maxReviewRows)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: const Key('review-see-all'),
+                style: _minHeight,
+                onPressed: widget.onOpenReview,
+                child: Text(
+                  'Voir tout (${partial ? 'au moins ' : ''}${review.length})',
+                ),
+              ),
+            ),
+        ],
+      );
+
+  /// Factures dont tous les écarts de taux ont été marqués vus. Aucune tant que
+  /// la mémoire de l'appareil n'a pas répondu.
+  int _seenGaps(InvoicesSnapshot snapshot, List<InvoiceReview> review) {
+    if (!_isManager || !(widget.seenRateGaps?.loaded ?? false)) return 0;
+    int gaps(List<InvoiceReview> list) =>
+        list.where((r) => r.reasons.contains(ReviewReason.rateGap)).length;
+    return gaps(_review(snapshot, (_) => false)) - gaps(review);
   }
 
-  List<Widget> _invoiceAlerts(InvoicesSnapshot snapshot) {
+  List<InvoiceReview> _review(
+    InvoicesSnapshot snapshot,
+    bool Function(String paymentId) gapSeen,
+  ) => invoicesToReview(
+    snapshot.documents?.value ?? const [],
+    snapshot.byDoc,
+    manager: _isManager,
+    gapSeen: gapSeen,
+  );
+
+  List<Widget> _invoiceAlerts(
+    InvoicesSnapshot snapshot,
+    List<InvoiceReview> review,
+  ) {
     final today = _todayMs;
-    final overpaid = <Document>[], mismatched = <Document>[];
-    final crossed = <Document>[], offRate = <Document>[];
     final late = <Currency, int>{};
     var lateCount = 0, lateUnknown = 0, expired = 0;
     for (final d in snapshot.documents?.value ?? const <Document>[]) {
@@ -272,20 +338,7 @@ class _DashboardPanelState extends State<DashboardPanel>
         if (d.status == DocStatus.sent && isExpired(d, today)) expired++;
         continue;
       }
-      final paid = snapshot.byDoc[d.id] ?? const <Payment>[];
-      final s = settlementOf(d, paid);
-      // `settlementOf` ne connaît pas l'annulation d'une facture.
-      if (d.status == DocStatus.cancelled) {
-        if (s.activeCount > 0) crossed.add(d);
-        continue;
-      }
-      // À part : une facture soldée ainsi ne se signale par rien d'autre.
-      if (paid.any(_hasGapToSee)) offRate.add(d);
-      if (s.excessToReview) {
-        overpaid.add(d);
-      } else if (s.mismatched) {
-        mismatched.add(d);
-      }
+      final s = settlementOf(d, snapshot.byDoc[d.id] ?? const <Payment>[]);
       if (snapshot.isLate(d, s, today)) {
         lateCount++;
         late[d.currency] = (late[d.currency] ?? 0) + s.remainingCents;
@@ -295,7 +348,6 @@ class _DashboardPanelState extends State<DashboardPanel>
         lateUnknown++;
       }
     }
-    final review = [...overpaid, ...mismatched];
     final lateSums = [
       for (final c in Currency.values)
         if (late[c] case final cents?) formatMoney(cents, c),
@@ -303,28 +355,7 @@ class _DashboardPanelState extends State<DashboardPanel>
     // Les documents non lus sont les plus anciens, donc souvent en retard.
     final atLeast = snapshot.partial ? 'Au moins ' : '';
     return [
-      if (_isManager && review.isNotEmpty)
-        _Alert(
-          key: const Key('alert-overpaid'),
-          icon: Icons.warning_amber,
-          text: _reviewText(overpaid.length, mismatched.length),
-          onTap: review.length == 1
-              ? () => widget.onOpenInvoice(review.single)
-              : widget.onOpenDocuments,
-        ),
-      if (_isManager && offRate.isNotEmpty)
-        _Alert(
-          key: const Key('alert-rate-gap'),
-          icon: Icons.currency_exchange,
-          text:
-              '${offRate.length == 1 ? '1 facture' : '${offRate.length} factures'}'
-              ' avec un paiement à écart de taux',
-          // La liste des documents ne montre pas cet écart.
-          detail: _numbers(offRate),
-          onTap: offRate.length == 1
-              ? () => widget.onOpenInvoice(offRate.single)
-              : widget.onOpenDocuments,
-        ),
+      if (review.isNotEmpty) _reviewRows(review, partial: snapshot.partial),
       if (lateCount > 0 && _can(Permission.collectPayment))
         _Alert(
           key: const Key('alert-overdue'),
@@ -345,24 +376,6 @@ class _DashboardPanelState extends State<DashboardPanel>
                     'confirmés : elles sont peut-être en retard.',
           key: const Key('overdue-unknown'),
         ),
-      // Une ligne par facture : la liste des documents cache les annulées.
-      if (crossed.isNotEmpty)
-        Column(
-          key: const Key('alert-cancelled-paid'),
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final d in crossed)
-              _Alert(
-                key: Key('alert-cancelled-paid-${d.id}'),
-                icon: Icons.warning_amber,
-                text: 'Facture annulée avec un paiement',
-                detail:
-                    'n° ${d.number}'
-                    '${d.clientName.isEmpty ? '' : ' · ${d.clientName}'}',
-                onTap: () => widget.onOpenInvoice(d),
-              ),
-          ],
-        ),
       if (expired > 0)
         _Alert(
           key: const Key('alert-expired-quotes'),
@@ -371,33 +384,6 @@ class _DashboardPanelState extends State<DashboardPanel>
           onTap: widget.onOpenDocuments,
         ),
     ];
-  }
-
-  /// `n° 1/X, n° 2/X et 3 autres`.
-  static String _numbers(List<Document> invoices) {
-    final more = invoices.length - _maxNumbers;
-    final shown = [for (final d in invoices.take(_maxNumbers)) 'n° ${d.number}']
-        .join(', ');
-    return switch (more) {
-      <= 0 => shown,
-      1 => '$shown et 1 autre',
-      _ => '$shown et $more autres',
-    };
-  }
-
-  static String _reviewText(int overpaid, int mismatched) {
-    final n = overpaid + mismatched;
-    final invoices = n == 1 ? '1 facture' : '$n factures';
-    if (mismatched == 0) {
-      return n == 1
-          ? '$invoices payée en trop à examiner'
-          : '$invoices payées en trop à examiner';
-    }
-    return overpaid == 0
-        ? '$invoices à examiner : paiement imputé dans une autre devise que la '
-              'facture'
-        : '$invoices à examiner : payées en trop, ou paiement imputé dans une '
-              'autre devise que la facture';
   }
 
   List<Widget> _closureAlerts() {
@@ -697,14 +683,12 @@ class _Alert extends StatelessWidget {
   const _Alert({
     required this.icon,
     required this.text,
-    this.detail,
     required this.onTap,
     super.key,
   });
 
   final IconData icon;
   final String text;
-  final String? detail;
   final VoidCallback onTap;
 
   @override
@@ -713,10 +697,6 @@ class _Alert extends StatelessWidget {
       minTileHeight: 48,
       leading: Icon(icon, color: Theme.of(context).colorScheme.error),
       title: Text(text),
-      subtitle: switch (detail) {
-        final d? => Text(d),
-        null => null,
-      },
       trailing: const Icon(Icons.chevron_right),
       onTap: onTap,
     ),

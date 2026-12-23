@@ -34,6 +34,7 @@ import 'connection_banner.dart';
 import 'dashboard_panel.dart';
 import 'document_detail_page.dart';
 import 'documents_page.dart';
+import 'invoices_to_review_page.dart';
 import 'operation_form.dart' show discardOperationBars;
 import 'organization_page.dart';
 import 'rate_sheet.dart';
@@ -642,6 +643,7 @@ class _HomeShellState extends State<HomeShell> {
       case _Dest.home:
         return _Home(
           me: widget.me,
+          member: _me,
           workspaceId: widget.workspaceId,
           cash: widget.cash,
           onOpenBook: _openBook,
@@ -895,6 +897,7 @@ class _SignOutDialog extends StatelessWidget {
 class _Home extends StatefulWidget {
   const _Home({
     required this.me,
+    required this.member,
     required this.workspaceId,
     required this.cash,
     required this.onOpenBook,
@@ -910,6 +913,9 @@ class _Home extends StatefulWidget {
   });
 
   final Member me;
+
+  /// La même fiche, à jour, pour une page posée sur l'accueil.
+  final ValueListenable<Member> member;
   final String workspaceId;
   final CashServices cash;
   final void Function(Book) onOpenBook;
@@ -992,6 +998,24 @@ class _HomeState extends State<_Home> {
     );
   }
 
+  void _openReview({bool showSeen = false}) {
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => InvoicesToReviewPage(
+            invoices: _invoices,
+            member: widget.member,
+            seenRateGaps: widget.seenRateGaps,
+            onOpen: widget.onPushInvoice,
+            now: widget.now,
+            showSeen: showSeen,
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Saisies de l'intérim que le serveur peut encore accepter, et jusqu'à
   /// quand ; `null` s'il n'y en a pas ou si le délai est passé. Dit après la
   /// fin de la période, ou dès son début si le délai est de 0 jour : ce qui
@@ -1067,6 +1091,7 @@ class _HomeState extends State<_Home> {
               onOpenCancellations: widget.onOpenCancellations,
               onOpenReceivables: _openReceivables,
               onOpenDocuments: widget.onOpenDocuments,
+              onOpenReview: _openReview,
               onOpenInvoice: widget.onOpenInvoice,
               onOpenBook: widget.onOpenBook,
               now: now,

@@ -522,8 +522,8 @@ void main() {
     const review = r'Payé en trop de 180,00 $ — à examiner';
     await open(tester, await device(), 'fin');
     expect(
-      texts(tester, k('alert-overpaid')),
-      contains('1 facture payée en trop à examiner'),
+      texts(tester, k('alert-review-d1')),
+      contains(r'Payée en trop de 180,00 $ — à examiner'),
     );
     await go(tester, 'Documents');
     expect(texts(tester, k('document-d1')), contains(review));
@@ -550,7 +550,7 @@ void main() {
     await back(tester);
     expect(texts(tester, k('document-d1')), contains(credit));
     await go(tester, 'Accueil');
-    expect(k('alert-overpaid'), findsNothing);
+    expect(k('alert-review-d1'), findsNothing);
     expect(text(tester, 'dash-tocollect-USD'), r'0,00 $');
   });
 
@@ -571,7 +571,7 @@ void main() {
     expect(k('excess-accept'), findsNothing);
     await back(tester);
     await go(tester, 'Accueil');
-    expect(k('alert-overpaid'), findsNothing);
+    expect(k('alert-review-d1'), findsNothing);
     expect(text(tester, 'dash-collected-USD'), r'180,00 $');
     expect(text(tester, 'dash-tocollect-USD'), r'0,00 $');
   });
@@ -688,7 +688,7 @@ void main() {
     expect(await balance(), (28000, 1000000));
 
     await open(tester, await device(), 'cai');
-    await tap(tester, k('alert-cancelled-paid-d1'));
+    await tap(tester, k('alert-review-d1'));
     expect(
       text(tester, 'detail-payment-warning'),
       contains('son argent est toujours dans la caisse'),
@@ -699,7 +699,7 @@ void main() {
     expect(await balance(), (10000, 1000000));
     expect(k('detail-payment-warning'), findsNothing);
     await back(tester);
-    expect(k('alert-cancelled-paid-d1'), findsNothing);
+    expect(k('alert-review-d1'), findsNothing);
   });
 
   testWidgets(
@@ -751,7 +751,7 @@ void main() {
       expect(k('payments-unconfirmed'), findsOneWidget);
 
       await open(tester, await device(), 'fin');
-      expect(k('alert-overpaid'), findsOneWidget);
+      expect(k('alert-review-d1'), findsOneWidget);
       expect(k('alert-overdue'), findsNothing);
       await openInvoice(tester);
       expect(
@@ -779,7 +779,7 @@ void main() {
     expect(texts(tester), contains('1 facture à vérifier est comptée'));
     expect(k('alert-overdue'), findsNothing);
     expect(
-      texts(tester, k('alert-overpaid')),
+      texts(tester, k('alert-review-d1')),
       contains('imputé dans une autre devise que la facture'),
     );
     await openReceivables(tester);

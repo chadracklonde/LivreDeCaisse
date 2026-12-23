@@ -43,6 +43,8 @@ import 'package:livre_de_caisse/ui/cancelled_payments_page.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
 import 'package:livre_de_caisse/ui/documents_page.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
+import 'package:livre_de_caisse/ui/invoice_review_tile.dart';
+import 'package:livre_de_caisse/ui/invoices_to_review_page.dart';
 import 'package:livre_de_caisse/ui/organization_page.dart';
 import 'package:livre_de_caisse/ui/receivables_page.dart';
 import 'package:livre_de_caisse/ui/refused_entries_page.dart';
@@ -1948,7 +1950,7 @@ void main() {
     });
 
     group('écart de taux', () {
-      const gapAlert = Key('alert-rate-gap');
+      const gapAlert = Key('alert-review-d1');
       const mark = Key('payment-gap-seen-g1');
       const unmark = Key('payment-gap-unseen-g1');
 
@@ -2036,6 +2038,50 @@ void main() {
         expect(find.byKey(gapAlert), findsOneWidget);
       });
 
+      testWidgets(
+        'déjà vu : le lien de l\'accueil ouvre la page, filtre coché ; '
+        'signalé à nouveau, puis marqué depuis la page, il la quitte',
+        (tester) async {
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            const MethodChannel('net.nfet.printing'),
+            (call) async => throw PlatformException(code: 'absent'),
+          );
+          addTearDown(
+            () =>
+                tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+                  const MethodChannel('net.nfet.printing'),
+                  null,
+                ),
+          );
+          SharedPreferences.setMockInitialValues({
+            'vu_ecarts_taux_${ws}_dir': jsonEncode({
+              'g1': now.millisecondsSinceEpoch,
+            }),
+          });
+          const row = Key('review-d1'), filter = Key('review-show-seen');
+          await pumpApp(tester, size: const Size(400, 2400));
+          expect(find.byKey(gapAlert), findsNothing);
+          await tapThere(tester, find.byKey(const Key('rate-gap-seen')));
+          expect(find.byType(InvoicesToReviewPage), findsOneWidget);
+          expect(
+            tester.widget<FilterChip>(find.byKey(filter)).selected,
+            isTrue,
+          );
+          await tapThere(tester, find.byKey(row));
+          await pressAndBack(tester, unmark);
+          await tapThere(tester, find.byKey(filter));
+          expect(find.byKey(row), findsOneWidget);
+          await tapThere(tester, find.byKey(row));
+          await pressAndBack(tester, mark);
+          expect(find.byType(InvoicesToReviewPage), findsOneWidget);
+          expect(find.byKey(row), findsNothing);
+          await tester.tap(find.byType(BackButton));
+          await flow(tester);
+          expect(find.byKey(gapAlert), findsNothing);
+          expect(find.byKey(const Key('rate-gap-seen')), findsOneWidget);
+        },
+      );
+
       final old = now.subtract(const Duration(days: 40)).millisecondsSinceEpoch;
 
       Future<Map<String, Object?>> marks() async => jsonDecode(
@@ -2081,6 +2127,59 @@ void main() {
         await pumpApp(tester);
         expect(await marks(), {'g1': old, 'parti': old});
       });
+    });
+
+    /// Quarante factures, chacune payée 20 \$ de trop.
+    Future<void> putManyToReview() async {
+      for (var i = 1; i <= 40; i++) {
+        await db
+            .doc('workspaces/$ws/documents/r$i')
+            .set(doc(id: 'r$i', number: '$i/X/2026').toMap());
+        await db
+            .doc('workspaces/$ws/payments/r$i')
+            .set(pay(id: 'r$i', docId: 'r$i', amountCents: 12000).toMap());
+      }
+    }
+
+    testWidgets('quarante factures à examiner : la page s\'ouvre sans rien '
+        'relire, la source reste ouverte au retour', (tester) async {
+      await putManyToReview();
+      await pumpApp(tester, size: const Size(400, 800), textScale: 1.6);
+      expect((documents.asked, documents.open), (1, 1));
+      const seeAll = Key('review-see-all');
+      await tapHome(tester, seeAll);
+      expect(find.byType(InvoicesToReviewPage), findsOneWidget);
+      expect((documents.asked, documents.open), (1, 1));
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect((documents.asked, documents.open), (1, 1));
+      // Toujours vivante : un paiement retiré de la base change l'accueil.
+      await db.doc('workspaces/$ws/payments/r1').delete();
+      await tester.pumpAndSettle();
+      expect(find.text('Voir tout (39)'), findsOneWidget);
+      expect(find.byType(InvoiceReviewTile), findsAtLeastNWidgets(1));
+      // Les livres restent accessibles sous les cinq lignes.
+      await openBook(tester, 'b1');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('révocation : la page des factures à examiner se ferme', (
+      tester,
+    ) async {
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await putManyToReview();
+      await pumpApp(tester, user: _cai, size: const Size(400, 800));
+      await tapHome(tester, const Key('review-see-all'));
+      expect(find.byType(InvoicesToReviewPage), findsOneWidget);
+      // Rôle réduit, page ouverte : plus rien à examiner pour lui.
+      await putMember(Role.caissier, bookIds: ['b1']);
+      await tester.pumpAndSettle();
+      expect(find.byType(InvoiceReviewTile), findsNothing);
+      await db.doc('workspaces/$ws/members/cai').update({'status': 'revoked'});
+      await tester.pumpAndSettle();
+      expect(find.byType(InvoicesToReviewPage), findsNothing);
+      expect(find.text(_msgRevoked), findsOneWidget);
+      expect(documents.open, 0);
     });
 
     testWidgets('360 px, texte à 200 % : aucun débordement', (tester) async {

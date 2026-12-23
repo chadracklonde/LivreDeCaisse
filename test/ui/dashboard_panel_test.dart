@@ -23,6 +23,7 @@ import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/dashboard_panel.dart';
+import 'package:livre_de_caisse/ui/invoice_review_tile.dart';
 import 'package:livre_de_caisse/ui/receivables_page.dart';
 
 import '../domain/doc_fixtures.dart';
@@ -173,6 +174,8 @@ void main() {
     onOpenCancellations: () => actions.add('annulations'),
     onOpenReceivables: () => actions.add('encaisser'),
     onOpenDocuments: () => actions.add('documents'),
+    onOpenReview: ({showSeen = false}) =>
+        actions.add(showSeen ? 'examiner les vus' : 'examiner'),
     onOpenInvoice: (d) => actions.add('facture ${d.id}'),
     onOpenBook: (b) => actions.add('livre ${b.id}'),
     now: () => _noon,
@@ -442,9 +445,8 @@ void main() {
       ]);
       for (final k in [
         'cancelled-payments',
-        'overpaid',
+        'review',
         'overdue',
-        'cancelled-paid',
         'expired-quotes',
         'closures',
       ]) {
@@ -520,10 +522,30 @@ void main() {
       expect(key('alert-cancelled-unavailable'), findsOneWidget);
     });
 
-    testWidgets('trop payée : une seule ouvre la facture, plusieurs les '
-        'documents, un excédent accepté se tait', (tester) async {
+    /// 1 000 FC reçus, 50,00 \$ retirés : loin du taux du jour.
+    Payment odd(String id, String docId, {bool cancelled = false}) => pay(
+      id: id,
+      docId: docId,
+      currency: Currency.cdf,
+      amountCents: 100000,
+      creditCents: 5000,
+      cancelled: cancelled,
+    );
+
+    testWidgets('trop payées : une ligne chacune, qui ouvre SA facture ; un '
+        'excédent accepté se tait', (tester) async {
       await pump(tester);
-      final list = [doc(id: 'a'), doc(id: 'b'), doc(id: 'c')];
+      final list = [
+        doc(id: 'a', number: '1/X/2026', clientName: 'WCS'),
+        doc(
+          id: 'b',
+          number: '2/X/2026',
+          clientName: '',
+          currency: Currency.cdf,
+          lines: [line(100, 500000)],
+        ),
+        doc(id: 'c'),
+      ];
       final accepted = pay(
         id: '3',
         docId: 'c',
@@ -535,150 +557,232 @@ void main() {
         list,
         paid: [
           pay(id: '1', docId: 'a', amountCents: 12000),
+          pay(
+            id: '2',
+            docId: 'b',
+            currency: Currency.cdf,
+            amountCents: 600000,
+            creditCurrency: Currency.cdf,
+          ),
           accepted,
         ],
       );
+      expect(find.byType(InvoiceReviewTile), findsNWidgets(2));
       expect(
-        alert(tester, 'alert-overpaid'),
-        '1 facture payée en trop à examiner',
-      );
-      await tap(tester, 'alert-overpaid');
-      await emit(
-        tester,
-        list,
-        paid: [
-          pay(id: '1', docId: 'a', amountCents: 12000),
-          pay(id: '2', docId: 'b', amountCents: 12000),
-          accepted,
-        ],
+        alert(tester, 'alert-review-a'),
+        'n° 1/X/2026 · 100,00 \$ | WCS | '
+        'Payée en trop de 20,00 \$ — à examiner',
       );
       expect(
-        alert(tester, 'alert-overpaid'),
-        '2 factures payées en trop à examiner',
+        alert(tester, 'alert-review-b'),
+        'n° 2/X/2026 · 5 000 FC | Payée en trop de 1 000 FC — à examiner',
       );
-      await tap(tester, 'alert-overpaid');
-      expect(actions, ['facture a', 'documents']);
+      await tap(tester, 'alert-review-b');
+      await tap(tester, 'alert-review-a');
+      expect(actions, ['facture b', 'facture a']);
       await emit(tester, list, paid: [accepted]);
-      expect(key('alert-overpaid'), findsNothing);
+      expect(key('alert-review'), findsNothing);
+      expect(find.text('Alertes'), findsNothing);
     });
 
-    testWidgets('paiement à écart de taux : comptée une fois par facture, '
+    testWidgets('paiements à écart de taux : une seule ligne par facture, '
         'annulés exclus', (tester) async {
-      Payment odd(String id, String docId, {bool cancelled = false}) => pay(
-        id: id,
-        docId: docId,
-        currency: Currency.cdf,
-        amountCents: 100000,
-        creditCents: 5000,
-        cancelled: cancelled,
-      );
       await pump(tester);
       final list = [
         doc(id: 'a', number: '1/X'),
         doc(id: 'b', number: '2/X'),
         doc(id: 'c', number: '3/X'),
-        doc(id: 'x', number: '4/X', status: DocStatus.cancelled),
       ];
       final quiet = [
         odd('3', 'c', cancelled: true),
-        odd('4', 'x'),
         // Au taux du jour.
         pay(id: '5', docId: 'c', currency: Currency.cdf, amountCents: 28455000),
       ];
       await emit(tester, list, paid: quiet);
-      expect(key('alert-rate-gap'), findsNothing);
+      expect(key('alert-review'), findsNothing);
       await emit(tester, list, paid: [...quiet, odd('1', 'a'), odd('2', 'a')]);
-      expect(
-        alert(tester, 'alert-rate-gap'),
-        '1 facture avec un paiement à écart de taux | n° 1/X',
-      );
       // Soldée : ni trop payée, ni en retard, et pourtant à examiner.
-      expect(key('alert-overpaid'), findsNothing);
-      await tap(tester, 'alert-rate-gap');
-      await emit(tester, list, paid: [...quiet, odd('1', 'a'), odd('2', 'b')]);
+      expect(find.byType(InvoiceReviewTile), findsOneWidget);
       expect(
-        alert(tester, 'alert-rate-gap'),
-        '2 factures avec un paiement à écart de taux | n° 1/X, n° 2/X',
+        alert(tester, 'alert-review-a'),
+        'n° 1/X · 100,00 \$ | Client | Paiement à écart de taux — à examiner',
       );
-      await tap(tester, 'alert-rate-gap');
-      expect(actions, ['facture a', 'documents']);
+      await tap(tester, 'alert-review-a');
+      expect(actions, ['facture a']);
     });
 
-    testWidgets('écarts de taux vus : l\'alerte part quand tous le sont, et '
-        'revient', (tester) async {
+    testWidgets('écarts de taux vus : la ligne part quand tous le sont, un '
+        'lien les rouvre, et elle revient', (tester) async {
       final prefs = FlakyPrefs();
       final gaps = SeenRateGaps(
         uid: 'dir',
         workspaceId: _ws,
         prefs: () async => prefs,
       );
-      Payment odd(String id, String docId) => pay(
-        id: id,
-        docId: docId,
-        currency: Currency.cdf,
-        amountCents: 100000,
-        creditCents: 5000,
-      );
-      await pump(tester, gaps: gaps);
+      final a = key('alert-review-a'), b = key('alert-review-b');
+      final link = key('rate-gap-seen');
+      await pump(tester, gaps: gaps, scale: 1.6);
       await emit(
         tester,
         [doc(id: 'a', number: '1/X'), doc(id: 'b', number: '2/X')],
         paid: [odd('1', 'a'), odd('2', 'a'), odd('3', 'b')],
       );
-      expect(
-        key('alert-rate-gap'),
-        findsNothing,
-        reason: 'mémoire pas encore lue',
-      );
+      expect(a, findsNothing, reason: 'mémoire pas encore lue');
+      expect(link, findsNothing, reason: 'mémoire pas encore lue');
       await gaps.load();
       await tester.pumpAndSettle();
-      expect(alert(tester, 'alert-rate-gap'), endsWith('n° 1/X, n° 2/X'));
+      expect(a, findsOneWidget);
       await gaps.mark('1', _noon);
       await tester.pumpAndSettle();
-      expect(alert(tester, 'alert-rate-gap'), endsWith('n° 1/X, n° 2/X'));
+      expect(a, findsOneWidget, reason: 'un autre écart reste à voir');
+      expect(link, findsNothing);
       await gaps.mark('2', _noon);
       await tester.pumpAndSettle();
+      expect(a, findsNothing);
+      expect(b, findsOneWidget);
       expect(
-        alert(tester, 'alert-rate-gap'),
-        '1 facture avec un paiement à écart de taux | n° 2/X',
+        alert(tester, 'rate-gap-seen'),
+        '1 facture à écart de taux déjà vu',
       );
       await gaps.mark('3', _noon);
       await tester.pumpAndSettle();
-      expect(key('alert-rate-gap'), findsNothing);
+      expect(key('alert-review'), findsNothing);
       expect(find.text('Alertes'), findsNothing);
+      expect(
+        alert(tester, 'rate-gap-seen'),
+        '2 factures à écart de taux déjà vus',
+      );
+      expect(tester.getSize(link).height, greaterThanOrEqualTo(48));
+      expect(tester.takeException(), isNull);
+      await tap(tester, 'rate-gap-seen');
+      expect(actions, ['examiner les vus']);
       await gaps.unmark('2');
       await tester.pumpAndSettle();
-      expect(alert(tester, 'alert-rate-gap'), endsWith('n° 1/X'));
+      expect(a, findsOneWidget);
     });
 
-    testWidgets('plus de cinq factures à écart de taux : les autres comptées', (
-      tester,
-    ) async {
-      await pump(tester);
+    testWidgets('écart vu sur une facture trop payée : la ligne reste, sans ce '
+        'motif', (tester) async {
+      final prefs = FlakyPrefs();
+      final gaps = SeenRateGaps(
+        uid: 'dir',
+        workspaceId: _ws,
+        prefs: () async => prefs,
+      );
+      await gaps.load();
+      await pump(tester, gaps: gaps);
       await emit(
         tester,
-        [for (var i = 1; i <= 7; i++) doc(id: 'd$i', number: '$i/X')],
+        [doc(id: 'a')],
         paid: [
-          for (var i = 1; i <= 7; i++)
-            pay(
-              id: 'p$i',
-              docId: 'd$i',
-              currency: Currency.cdf,
-              amountCents: 100000,
-              creditCents: 5000,
-            ),
+          odd('1', 'a'),
+          pay(id: '2', docId: 'a', amountCents: 9000),
         ],
       );
       expect(
-        alert(tester, 'alert-rate-gap'),
-        '7 factures avec un paiement à écart de taux | '
-        'n° 1/X, n° 2/X, n° 3/X, n° 4/X, n° 5/X et 2 autres',
+        alert(tester, 'alert-review-a'),
+        endsWith(
+          'Payée en trop de 40,00 \$ — à examiner | '
+          'Paiement à écart de taux — à examiner',
+        ),
       );
+      await gaps.mark('1', _noon);
+      await tester.pumpAndSettle();
+      expect(
+        alert(tester, 'alert-review-a'),
+        endsWith('Payée en trop de 40,00 \$ — à examiner'),
+      );
+      expect(key('rate-gap-seen'), findsOneWidget);
     });
 
-    testWidgets('payée dans une autre devise : à examiner, jamais en retard', (
+    List<Document> many(int n) => [for (var i = 1; i <= n; i++) doc(id: 'd$i')];
+    List<Payment> tooMuch(int n) => [
+      for (var i = 1; i <= n; i++)
+        pay(id: 'p$i', docId: 'd$i', amountCents: 12000),
+    ];
+
+    testWidgets('cinq factures à examiner : cinq lignes ; à la sixième, « Voir '
+        'tout »', (tester) async {
+      await pump(tester);
+      await emit(tester, many(5), paid: tooMuch(5));
+      expect(find.byType(InvoiceReviewTile), findsNWidgets(5));
+      expect(key('review-see-all'), findsNothing);
+      await emit(tester, many(6), paid: tooMuch(6));
+      expect(find.byType(InvoiceReviewTile), findsNWidgets(maxReviewRows));
+      expect(find.text('Voir tout (6)'), findsOneWidget);
+    });
+
+    testWidgets('quarante factures : cinq lignes et un seul « Voir tout »', (
       tester,
     ) async {
+      await pump(tester);
+      await emit(tester, many(40), paid: tooMuch(40));
+      expect(find.byType(InvoiceReviewTile), findsNWidgets(5));
+      expect(find.text('Voir tout (40)'), findsOneWidget);
+      await tap(tester, 'review-see-all');
+      expect(actions, ['examiner']);
+      await tap(tester, 'alert-review-d3');
+      expect(actions, ['examiner', 'facture d3']);
+      await emit(tester, many(40), paid: tooMuch(40), paidFromCache: true);
+      expect(find.text('Voir tout (au moins 40)'), findsOneWidget);
+    });
+
+    testWidgets('quarante factures, 400 px, texte à 160 % : lisible, sans '
+        'débordement', (tester) async {
+      await pump(tester, scale: 1.6, size: const Size(400, 6000));
+      const max = 100000000000;
+      for (final c in Currency.values) {
+        await emit(
+          tester,
+          [
+            for (var i = 1; i <= 40; i++)
+              doc(
+                id: 'd$i',
+                number: '${1000 + i}/DR-RTCMALI-KINDU-MANIEMA/2026',
+                clientName:
+                    'Une organisation non gouvernementale au nom très long',
+                currency: c,
+                lines: [line(100, max)],
+              ),
+          ],
+          paid: [
+            for (var i = 1; i <= 40; i++) ...[
+              for (final n in [1, 2])
+                pay(
+                  id: 'p$i-$n',
+                  docId: 'd$i',
+                  amountCents: max,
+                  currency: c,
+                  creditCurrency: c,
+                ),
+              pay(
+                id: 'q$i',
+                docId: 'd$i',
+                currency: c,
+                creditCurrency: Currency.values.firstWhere((o) => o != c),
+                amountCents: 100000,
+                creditCents: 5000,
+              ),
+            ],
+          ],
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.byType(InvoiceReviewTile), findsNWidgets(5));
+        for (final k in [
+          for (var i = 1; i <= 5; i++) 'alert-review-d$i',
+          'review-see-all',
+        ]) {
+          final box = tester.getRect(key(k));
+          expect(box.height, greaterThanOrEqualTo(48), reason: k);
+          expect(box.right, lessThanOrEqualTo(400), reason: k);
+        }
+      }
+    });
+
+    testWidgets('payée dans une autre devise : à vérifier, jamais en retard ; '
+        'excédent et autre devise : une ligne, deux motifs', (tester) async {
+      const text =
+          'À vérifier : paiement imputé dans une autre devise que la facture';
       await pump(tester);
       final mismatch = pay(
         id: '1',
@@ -686,31 +790,24 @@ void main() {
         amountCents: 12000,
         creditCurrency: Currency.cdf,
       );
-      await emit(
-        tester,
-        [doc(id: 'a', dateMs: old)],
-        paid: [mismatch],
-      );
+      final list = [doc(id: 'a', dateMs: old)];
+      await emit(tester, list, paid: [mismatch]);
       expect(key('alert-overdue'), findsNothing);
-      expect(
-        alert(tester, 'alert-overpaid'),
-        '1 facture à examiner : paiement imputé dans une autre devise que la '
-        'facture',
-      );
-      await tap(tester, 'alert-overpaid');
+      expect(alert(tester, 'alert-review-a'), endsWith('| $text'));
+      await tap(tester, 'alert-review-a');
       expect(actions, ['facture a']);
       await emit(
         tester,
-        [doc(id: 'a', dateMs: old), doc(id: 'b')],
+        list,
         paid: [
           mismatch,
-          pay(id: '2', docId: 'b', amountCents: 12000),
+          pay(id: '2', docId: 'a', amountCents: 12000),
         ],
       );
+      expect(find.byType(InvoiceReviewTile), findsOneWidget);
       expect(
-        alert(tester, 'alert-overpaid'),
-        '2 factures à examiner : payées en trop, ou paiement imputé dans une '
-        'autre devise que la facture',
+        alert(tester, 'alert-review-a'),
+        endsWith('| Payée en trop de 20,00 \$ — à examiner | $text'),
       );
     });
 
@@ -872,7 +969,7 @@ void main() {
       final list = [doc(id: 'a'), doc(id: 'b'), doc(id: 'c')];
       await emit(tester, list, paid: [wrong('a')]);
       expect(figure(tester, 'dash-tocollect-USD'), '300,00 \$');
-      expect(key('alert-overpaid'), findsNothing);
+      expect(key('alert-review'), findsNothing);
       expect(
         find.text(
           '1 facture à vérifier est comptée pour tout son reste : un paiement '
@@ -916,10 +1013,12 @@ void main() {
           pay(id: '2', docId: 'b', cancelled: true),
         ],
       );
-      expect(find.text('Facture annulée avec un paiement'), findsOneWidget);
-      expect(alert(tester, 'alert-cancelled-paid'), contains('9/X'));
-      expect(key('alert-overpaid'), findsNothing);
-      await tap(tester, 'alert-cancelled-paid');
+      expect(find.byType(InvoiceReviewTile), findsOneWidget);
+      expect(
+        alert(tester, 'alert-review-a'),
+        'n° 9/X · 100,00 \$ | Client | Facture annulée avec un paiement',
+      );
+      await tap(tester, 'alert-review-a');
       expect(actions, ['facture a']);
     });
 
@@ -1039,26 +1138,35 @@ void main() {
     ];
 
     for (final (label, me) in [('Directeur', _dir), ('Chargé', _fin)]) {
-      testWidgets('$label : trop payées et retards', (tester) async {
+      testWidgets('$label : tout à examiner, et les retards', (tester) async {
         await pump(tester, me: me);
         await emit(tester, all, paid: paid);
-        expect(key('alert-overpaid'), findsOneWidget);
-        expect(key('alert-rate-gap'), findsOneWidget);
+        for (final id in ['a', 'b', 'x']) {
+          expect(key('alert-review-$id'), findsOneWidget, reason: id);
+        }
         expect(key('alert-overdue'), findsOneWidget);
-        expect(key('alert-cancelled-paid'), findsOneWidget);
       });
     }
 
-    testWidgets('Caissier : retards, ni trop payées, ni annulations, ni '
+    testWidgets('Caissier : retards et facture annulée payée, ni le reste à '
+        'examiner, ni écarts vus, ni annulations, ni '
         'requête de livre ou de clôture', (tester) async {
       await putBook('b1', 'Studio');
       await putClosure('b1', 'c1');
-      await pump(tester, me: _cai, unseen: 3, unavailable: true);
+      final prefs = FlakyPrefs();
+      final gaps = SeenRateGaps(
+        uid: 'cai',
+        workspaceId: _ws,
+        prefs: () async => prefs,
+      );
+      await gaps.mark('3', _noon);
+      await pump(tester, me: _cai, unseen: 3, unavailable: true, gaps: gaps);
       await emit(tester, all, paid: paid);
       expect(key('dash-tocollect-USD'), findsOneWidget);
       expect(key('alert-overdue'), findsOneWidget);
-      expect(key('alert-overpaid'), findsNothing);
-      expect(key('alert-rate-gap'), findsNothing);
+      expect(find.byType(InvoiceReviewTile), findsOneWidget);
+      expect(key('alert-review-x'), findsOneWidget);
+      expect(key('rate-gap-seen'), findsNothing);
       expect(key('alert-cancelled-payments'), findsNothing);
       expect(key('alert-cancelled-unavailable'), findsNothing);
       expect(key('alert-closures'), findsNothing);
@@ -1072,8 +1180,9 @@ void main() {
       await emit(tester, all, paid: paid);
       expect(key('dash-tocollect-USD'), findsOneWidget);
       expect(key('alert-overdue'), findsNothing);
-      expect(key('alert-overpaid'), findsNothing);
-      expect(key('alert-rate-gap'), findsNothing);
+      expect(find.byType(InvoiceReviewTile), findsOneWidget);
+      expect(key('alert-review-x'), findsOneWidget);
+      expect(key('rate-gap-seen'), findsNothing);
     });
 
     testWidgets('rôle retiré : les clôtures ne sont plus suivies', (
@@ -1122,9 +1231,12 @@ void main() {
           pay(id: '2', docId: 'b', amountCents: 99999999),
         ],
       );
-      expect(key('alert-overpaid'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      for (final t in ['alert-overpaid', 'open-receivables']) {
+      for (final t in [
+        'alert-review-b',
+        'alert-review-x',
+        'open-receivables',
+      ]) {
         expect(tester.getSize(key(t)).height, greaterThanOrEqualTo(48));
       }
     });
