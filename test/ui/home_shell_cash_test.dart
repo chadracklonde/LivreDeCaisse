@@ -19,6 +19,7 @@ import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/data/payment_repository.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
+import 'package:livre_de_caisse/data/seen_cancellations.dart';
 import 'package:livre_de_caisse/data/team_repository.dart';
 import 'package:livre_de_caisse/data/workspace_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
@@ -108,7 +109,7 @@ class _Payments extends PaymentRepository {
   Stream<Loaded<List<Payment>>> watchCancelled(
     String ws, {
     required int sinceMs,
-    int limit = 50,
+    int limit = cancelledLimit,
   }) {
     cancelledWatches++;
     if (failing) return Stream.error(StateError('refusé'));
@@ -1648,20 +1649,24 @@ void main() {
         )
         .data!;
 
+    /// Fait défiler l'accueil depuis le haut jusqu'à [key] et appuie dessus.
+    Future<void> tapHome(WidgetTester tester, Key key) async {
+      final list = find
+          .descendant(
+            of: find.byType(BooksPage),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      tester.state<ScrollableState>(list).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.byKey(key), 100, scrollable: list);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(key));
+      await tester.pumpAndSettle();
+    }
+
     Future<void> openAlert(WidgetTester tester) async {
-      await tester.scrollUntilVisible(
-        find.byKey(alertKey),
-        100,
-        scrollable: find
-            .descendant(
-              of: find.byType(BooksPage),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(alertKey));
-      await tester.pumpAndSettle();
+      await tapHome(tester, alertKey);
       expect(find.byType(CancelledPaymentsPage), findsOneWidget);
     }
 
@@ -1724,6 +1729,34 @@ void main() {
         expect(count(tester), '1');
       });
     }
+
+    const openCancelled = Key('open-cancelled-payments');
+
+    testWidgets('sans annulation : le bouton ouvre quand même la page', (
+      tester,
+    ) async {
+      await pumpApp(tester, size: _phone);
+      expect(find.byKey(alertKey), findsNothing);
+      await tapHome(tester, openCancelled);
+      expect(
+        find.text('Aucun paiement annulé depuis 30 jours.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('annulation déjà vue : le bouton rouvre la page', (
+      tester,
+    ) async {
+      final id = await runReal(tester, () => cancelOne(bob));
+      await pumpApp(tester, size: const Size(400, 800), textScale: 1.6);
+      await openAlert(tester);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.byKey(alertKey), findsNothing);
+      await tapHome(tester, openCancelled);
+      expect(find.byKey(Key('cancelled-$id')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
 
     testWidgets('chacun sa liste « vu » sur le même appareil ; ses propres '
         'annulations ne comptent pas', (tester) async {
@@ -1815,17 +1848,20 @@ void main() {
           'amountCents': ?amount,
         });
 
-    testWidgets('50 annulations reçues : « 50+ » et « Au moins »', (
+    testWidgets('300 annulations reçues : « 300+ » et « Au moins »', (
       tester,
     ) async {
-      for (var i = 0; i < 51; i++) {
+      for (var i = 0; i < 301; i++) {
         await putCancelled('c$i');
       }
       await pumpApp(tester);
-      expect(count(tester), '50+');
-      expect(find.text('Au moins 50 paiements annulés à voir'), findsOneWidget);
+      expect(count(tester), '300+');
+      expect(
+        find.text('Au moins 300 paiements annulés à voir'),
+        findsOneWidget,
+      );
       await openAlert(tester);
-      expect(find.textContaining('Les 50 plus récentes'), findsOneWidget);
+      expect(find.textContaining('Les 300 plus récentes'), findsOneWidget);
     });
 
     testWidgets('seule annulation reçue illisible : dit à l\'accueil', (
@@ -1837,6 +1873,13 @@ void main() {
       expect(
         find.byKey(const Key('alert-cancelled-unavailable')),
         findsOneWidget,
+      );
+      await putCancelled('d', amount: 'illisible');
+      await tester.pumpAndSettle();
+      await tapHome(tester, openCancelled);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('cancelled-skipped'))).data,
+        startsWith('2 annulation(s) illisible(s)'),
       );
     });
 

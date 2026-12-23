@@ -124,21 +124,21 @@ void main() {
     expect(opened, ['d1']);
   });
 
-  testWidgets('50 annulations reçues : la liste ne se dit pas complète', (
+  testWidgets('300 annulations reçues : la liste ne se dit pas complète', (
     tester,
   ) async {
     const note =
-        'Les 50 plus récentes ; les autres sont sur la fiche de chaque facture.';
-    cancelled.value = Loaded([for (var i = 0; i < 49; i++) gone('$i')]);
+        'Les 300 plus récentes ; les autres sont sur la fiche de chaque facture.';
+    cancelled.value = Loaded([for (var i = 0; i < 299; i++) gone('$i')]);
     await pump(tester);
     expect(find.text(note), findsNothing);
-    cancelled.value = Loaded([for (var i = 0; i < 50; i++) gone('$i')]);
+    cancelled.value = Loaded([for (var i = 0; i < 300; i++) gone('$i')]);
     await tester.pumpAndSettle();
     expect(find.text(note), findsOneWidget);
-    expect(seen.ids, hasLength(50));
-    // Une illisible occupe aussi une des 50 places.
+    expect(seen.ids, hasLength(300));
+    // Une illisible occupe aussi une des 300 places.
     cancelled.value = Loaded([
-      for (var i = 0; i < 49; i++) gone('$i'),
+      for (var i = 0; i < 299; i++) gone('$i'),
     ], skipped: 1);
     await tester.pumpAndSettle();
     expect(find.text(note), findsOneWidget);

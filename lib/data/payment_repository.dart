@@ -14,6 +14,7 @@ import '../domain/role.dart';
 import 'loaded.dart';
 import 'operation_repository.dart';
 import 'pending_writes.dart';
+import 'seen_cancellations.dart' show cancelledLimit;
 
 /// Paiements de factures (`workspaces/{ws}/payments`).
 ///
@@ -79,7 +80,7 @@ class PaymentRepository {
   Stream<Loaded<List<Payment>>> watchCancelled(
     String ws, {
     required int sinceMs,
-    int limit = 50,
+    int limit = cancelledLimit,
   }) => Stream.multi((out) {
     _Page? stamped;
     var waiting = const _Page([]);

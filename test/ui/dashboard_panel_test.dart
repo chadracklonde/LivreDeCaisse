@@ -463,16 +463,50 @@ void main() {
     });
 
     testWidgets('liste d\'annulations pleine : « Au moins »', (tester) async {
-      await pump(tester, unseen: 50, capped: true);
+      await pump(tester, unseen: 300, capped: true);
       expect(
         alert(tester, 'alert-cancelled-payments'),
-        'Au moins 50 paiements annulés à voir',
+        'Au moins 300 paiements annulés à voir',
       );
       await pump(tester, unseen: 1, capped: true);
       expect(
         alert(tester, 'alert-cancelled-payments'),
         'Au moins 1 paiement annulé à voir',
       );
+    });
+
+    for (final (label, me) in [('Directeur', _dir), ('Chargé', _fin)]) {
+      testWidgets('$label : paiements annulés ouverts à tout moment, sans '
+          'alerte ni facture reçue', (tester) async {
+        await pump(tester, me: me);
+        final button = key('open-cancelled-payments');
+        expect(key('alert-cancelled-payments'), findsNothing);
+        expect(
+          find.descendant(
+            of: button,
+            matching: find.text('Voir les paiements annulés'),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+        await tap(tester, 'open-cancelled-payments');
+        expect(actions, ['annulations']);
+        await emit(tester, [doc(id: 'a')]);
+        expect(button, findsOneWidget);
+        await pump(tester, me: me, unavailable: true);
+        expect(button, findsOneWidget);
+      });
+    }
+
+    testWidgets('Caissier et intérimaire : pas d\'accès aux annulations', (
+      tester,
+    ) async {
+      for (final me in [_cai, _ended]) {
+        await pump(tester, me: me);
+        await emit(tester, [doc(id: 'a')]);
+        expect(key('dash-tocollect-USD'), findsOneWidget);
+        expect(key('open-cancelled-payments'), findsNothing);
+      }
     });
 
     testWidgets('annulations illisibles : dit, pas tu', (tester) async {
@@ -1000,6 +1034,17 @@ void main() {
       expect(key('alert-closures'), findsNothing);
       expect(books.watches, 1);
     });
+  });
+
+  testWidgets('400 px, texte à 160 % : les boutons tiennent', (tester) async {
+    await pump(tester, scale: 1.6);
+    await emit(tester, [doc(id: 'a')]);
+    for (final k in ['open-receivables', 'open-cancelled-payments']) {
+      final size = tester.getSize(key(k));
+      expect(size.height, greaterThanOrEqualTo(48), reason: k);
+      expect(size.width, lessThanOrEqualTo(400), reason: k);
+    }
+    expect(tester.takeException(), isNull);
   });
 
   for (final width in [360.0, 1000.0]) {

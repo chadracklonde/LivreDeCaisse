@@ -14,6 +14,8 @@ void main() {
   SeenCancellations seen({String uid = 'dir', String ws = 'w1'}) =>
       SeenCancellations(uid: uid, workspaceId: ws, prefs: () async => prefs);
 
+  test('300 annulations lues au plus', () => expect(cancelledLimit, 300));
+
   test('vu : retenu sur l\'appareil, y compris après un redémarrage', () async {
     final s = seen();
     var notified = 0;

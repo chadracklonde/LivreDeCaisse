@@ -10,7 +10,7 @@ import 'loaded.dart';
 const cancelledWindowDays = 30;
 
 /// Annulations lues au plus.
-const cancelledLimit = 50;
+const cancelledLimit = 300;
 
 /// La liste est pleine : il peut y avoir d'autres annulations. Une illisible y
 /// occupe aussi une place.

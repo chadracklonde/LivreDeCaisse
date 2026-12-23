@@ -205,6 +205,18 @@ class _DashboardPanelState extends State<DashboardPanel>
               todayMs: _todayMs,
               onOpenReceivables: widget.onOpenReceivables,
             ),
+            // Toujours là : une alerte vue disparaît, les annulations restent.
+            if (_isManager)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const Key('open-cancelled-payments'),
+                  style: _minHeight,
+                  onPressed: widget.onOpenCancellations,
+                  icon: const Icon(Icons.money_off),
+                  label: const Text('Voir les paiements annulés'),
+                ),
+              ),
             if (alerts.isNotEmpty) ...[const _Heading('Alertes'), ...alerts],
           ],
         );

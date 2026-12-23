@@ -15,6 +15,7 @@ import 'package:livre_de_caisse/data/operation_repository.dart';
 import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/data/payment_repository.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
+import 'package:livre_de_caisse/data/seen_cancellations.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/member.dart';
@@ -852,7 +853,7 @@ void main() {
 
   group('watchCancelled', () {
     final since = DateTime.utc(2026, 12, 10);
-    Stream<Loaded<List<Payment>>> watch({int limit = 50}) =>
+    Stream<Loaded<List<Payment>>> watch({int limit = cancelledLimit}) =>
         repo.watchCancelled(
           _ws,
           sinceMs: since.millisecondsSinceEpoch,
@@ -885,6 +886,20 @@ void main() {
         await put(gone('c', DateTime.utc(2026, 12, 14)));
         await expectLater(watch().map(ids), emitsThrough(['c', 'b', 'limite']));
         await expectLater(watch(limit: 2).map(ids), emitsThrough(['c', 'b']));
+      },
+    );
+
+    test(
+      '301 annulations : les 300 plus récentes, sans donner de limite',
+      () async {
+        final first = DateTime.utc(2026, 12, 11);
+        for (var i = 0; i < 301; i++) {
+          await put(gone('c$i', first.add(Duration(minutes: i))));
+        }
+        final l = await repo
+            .watchCancelled(_ws, sinceMs: since.millisecondsSinceEpoch)
+            .first;
+        expect(ids(l), [for (var i = 300; i > 0; i--) 'c$i']);
       },
     );
 
