@@ -7,11 +7,13 @@ import 'directory_repository.dart';
 import 'document_outbox.dart';
 import 'document_repository.dart';
 import 'operation_repository.dart';
+import 'organization_repository.dart';
 import 'outbox.dart';
 import 'payment_repository.dart';
 import 'pending_writes.dart';
 import 'rate_repository.dart';
 import 'transfer_repository.dart';
+import 'verification_repository.dart';
 
 /// Les dépôts de la caisse, partageant le même journal d'audit et le
 /// même compteur d'écritures en attente.
@@ -25,6 +27,7 @@ class CashServices {
     required this.rates,
     required this.directory,
     required this.documents,
+    required this.verifications,
     required this.audit,
     required this.pendingWrites,
     this.outbox,
@@ -44,6 +47,7 @@ class CashServices {
       outbox: outbox,
     );
     final directory = DirectoryRepository(db, pending: pending);
+    final verifications = VerificationRepository(db, audit, pending);
     return CashServices(
       books: BookRepository(db, audit, pending: pending),
       operations: operations,
@@ -64,7 +68,10 @@ class CashServices {
         directory,
         pending: pending,
         outbox: documentOutbox,
+        verifications: verifications,
+        organizations: OrganizationRepository(db),
       ),
+      verifications: verifications,
       audit: audit,
       pendingWrites: pending,
       outbox: outbox,
@@ -79,6 +86,9 @@ class CashServices {
   final RateRepository rates;
   final DirectoryRepository directory;
   final DocumentRepository documents;
+
+  /// Fiches publiques, ouvertes par le code QR.
+  final VerificationRepository verifications;
   final AuditLog audit;
   final PendingWrites pendingWrites;
 

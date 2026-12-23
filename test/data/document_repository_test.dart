@@ -10,13 +10,17 @@ import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
 import 'package:livre_de_caisse/data/document_repository.dart';
+import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
+import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/domain/client.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/document_math.dart';
 import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/domain/verification.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../helpers/gated_firestore.dart';
@@ -84,6 +88,27 @@ class _StuckDirectory extends DirectoryRepository {
       Completer<String>().future;
 }
 
+/// Profil qui répond tout de suite : [org], ou l'erreur [error].
+class _Orgs extends OrganizationRepository {
+  _Orgs(super.db, this.org);
+
+  Organization? org;
+  Object? error;
+
+  @override
+  Stream<Loaded<Organization?>> watchLoaded(String ws) =>
+      error == null ? Stream.value(Loaded(org)) : Stream.error(error!);
+}
+
+Organization _org(String name) => Organization(
+  legalName: 'Radio',
+  country: 'RDC',
+  province: 'Maniema',
+  city: 'Kindu',
+  frequency: '105.1 MHz',
+  signatories: [Signatory(name: name, title: 'Directeur')],
+);
+
 void main() {
   late FakeFirebaseFirestore db;
   late DirectoryRepository directory;
@@ -94,11 +119,13 @@ void main() {
     FirebaseFirestore db, {
     DirectoryRepository? dir,
     PendingWrites? pending,
+    OrganizationRepository? orgs,
   }) => DocumentRepository(
     db,
     AuditLog(db),
     dir ?? DirectoryRepository(db),
     pending: pending,
+    organizations: orgs,
     now: () => now,
   );
 
@@ -565,6 +592,148 @@ void main() {
     });
   });
 
+  group('fiche publique', () {
+    late RecordingFirestore recording;
+    late _Orgs orgs;
+    setUp(() {
+      db = recording = RecordingFirestore();
+      directory = DirectoryRepository(db);
+      orgs = _Orgs(db, _org('Awa'));
+      repo = build(db, dir: directory, orgs: orgs);
+    });
+
+    Future<Map<String, Object?>> fiche(String id) async =>
+        (await db.doc('verifications/$id').get()).data()!;
+    List<Object?> paths() => [
+      for (final w in recording.batches.last)
+        '${w['op']} ${'${w['path']}'.split('/').reversed.skip(1).first}',
+    ];
+
+    test('créée avec le document, dans le même lot', () async {
+      final d = await make(
+        _draft().copyWith(deposit: '50 %', delay: '10 jours', intro: 'Privé'),
+      );
+      expect(paths(), ['set documents', 'set verifications', 'set audit']);
+      expect(await fiche(d.id), {
+        ...documentVerification(_ws, d.toMap(), signer: 'Awa, Directeur'),
+        'replacedBy': null,
+        'withdrawn': false,
+        'withdrawAuditId': null,
+      });
+      final read = Verification.fromMap(await fiche(d.id));
+      expect((read.rev, read.status), (1, VerificationStatus.valid));
+      expect((read.deposit, read.delay), ('50 %', '10 jours'));
+      expect((await fiche(d.id)).values, isNot(contains('Privé')));
+    });
+
+    test('suit une modification, avec le signataire du jour', () async {
+      final d = await make(_draft());
+      orgs.org = _org('Bea');
+      await repo.update(
+        _ws,
+        _fin,
+        d,
+        d.copyWith(subject: 'Studio', warranty: '1 an'),
+      );
+      expect(paths(), [
+        'update documents',
+        'update verifications',
+        'set audit',
+      ]);
+      final f = await fiche(d.id);
+      expect(
+        (f['subject'], f['warranty'], f['rev'], f['signer']),
+        ('Studio', '1 an', 2, 'Bea, Directeur'),
+      );
+      final sent = recording.batches.last[1]['data']! as Map<String, Object?>;
+      for (final key in [
+        'ws',
+        'kind',
+        'docNumber',
+        'replacedBy',
+        'withdrawn',
+        'withdrawAuditId',
+      ]) {
+        expect(sent, isNot(contains(key)));
+      }
+      final edited = (await audits(d.id))
+          .singleWhere((a) => a['action'] == 'documentEdited');
+      expect(edited['detail'], contains('(présentation, conditions)'));
+    });
+
+    test('statut et annulation gardent le signataire à l\'émission', () async {
+      final q = await make(_draft(type: DocType.quote));
+      orgs.org = _org('Bea');
+      await repo.setStatus(_ws, _fin, q, DocStatus.accepted);
+      expect(recording.batches.last[1]['data'], isNot(contains('signer')));
+      await repo.cancel(_ws, _fin, await read(q.id));
+      expect(recording.batches.last[1]['data'], isNot(contains('signer')));
+      final f = await fiche(q.id);
+      expect(
+        (f['status'], f['rev'], f['signer']),
+        ('cancelled', 3, 'Awa, Directeur'),
+      );
+    });
+
+    test('une transformation en écrit deux', () async {
+      final q = await make(_draft(type: DocType.quote));
+      final id = await repo.transform(
+        _ws,
+        _fin,
+        q,
+        DocType.invoice,
+        number: '9',
+      );
+      expect(paths(), [
+        'set documents',
+        'set verifications',
+        'set audit',
+        'update documents',
+        'update verifications',
+        'set audit',
+      ]);
+      expect((await fiche(id))['kind'], 'invoice');
+      final source = await fiche(q.id);
+      expect((source['status'], source['rev']), ('valid', 2));
+    });
+
+    test('profil absent ou illisible : signataire vide à la création, '
+        'inchangé ensuite', () async {
+      for (final error in [null, StateError('illisible')]) {
+        orgs
+          ..org = _org('Awa')
+          ..error = null;
+        final known = await make(_draft(number: 'a$error'));
+        orgs
+          ..org = null
+          ..error = error;
+        final d = await make(_draft(number: 'b$error'));
+        expect((await fiche(d.id))['signer'], '');
+        await repo.update(_ws, _fin, known, known.copyWith(subject: 'S'));
+        final f = await fiche(known.id);
+        expect((f['subject'], f['signer']), ('S', 'Awa, Directeur'));
+      }
+    });
+
+    test('profil qui ne répond pas : 500 ms au plus', () async {
+      final scripted = ScriptedFirestore();
+      final r = build(scripted);
+      var sent = 0;
+      unawaited(
+        r.create(
+          _ws,
+          _fin,
+          _draft().copyWith(clientId: 'c1'),
+          onSent: () => sent++,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(sent, 0);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(sent, 1);
+    });
+  });
+
   group('statut et annulation', () {
     test('setStatus bascule et trace', () async {
       final d = await make(_draft(type: DocType.quote));
@@ -686,52 +855,55 @@ void main() {
   group('transform', () {
     setUp(() => directory.setSeed(_ws, DocType.invoice, '145/X/2026', _dir));
 
-    test('devis en facture : un lot, deux audits distincts', () async {
-      final recording = RecordingFirestore();
-      db = recording;
-      directory = DirectoryRepository(db);
-      repo = build(db, dir: directory);
-      await directory.setSeed(_ws, DocType.invoice, '145/X/2026', _dir);
-      final q = await make(_draft(type: DocType.quote));
-      final before = await raw(q.id);
-      var sent = 0;
-      final id = await repo.transform(
-        _ws,
-        _dir,
-        q,
-        DocType.invoice,
-        onSent: () => sent++,
-      );
-      expect(sent, 1);
-      expect(recording.batches.last, hasLength(4));
+    test(
+      'devis en facture : un lot, deux fiches, deux audits distincts',
+      () async {
+        final recording = RecordingFirestore();
+        db = recording;
+        directory = DirectoryRepository(db);
+        repo = build(db, dir: directory);
+        await directory.setSeed(_ws, DocType.invoice, '145/X/2026', _dir);
+        final q = await make(_draft(type: DocType.quote));
+        final before = await raw(q.id);
+        var sent = 0;
+        final id = await repo.transform(
+          _ws,
+          _dir,
+          q,
+          DocType.invoice,
+          onSent: () => sent++,
+        );
+        expect(sent, 1);
+        expect(recording.batches.last, hasLength(6));
 
-      final f = await read(id);
-      expect(f.type, DocType.invoice);
-      expect(f.number, '146/X/2026');
-      expect(f.sourceDocId, q.id);
-      expect(f.status, DocStatus.pending);
-      expect(f.dateMs, day(2026, 12, 22));
-      expect(f.lines.map((l) => l.designation), ['Micro', 'Câble', 'Mât']);
-      expect(f.totalCents, q.totalCents);
-      expect((f.createdByUid, f.createdByName), ('dir', 'Nom dir'));
-      expect((f.rev, f.clientId), (1, q.clientId));
-      expect(f.createdAt, now.toUtc());
+        final f = await read(id);
+        expect(f.type, DocType.invoice);
+        expect(f.number, '146/X/2026');
+        expect(f.sourceDocId, q.id);
+        expect(f.status, DocStatus.pending);
+        expect(f.dateMs, day(2026, 12, 22));
+        expect(f.lines.map((l) => l.designation), ['Micro', 'Câble', 'Mât']);
+        expect(f.totalCents, q.totalCents);
+        expect((f.createdByUid, f.createdByName), ('dir', 'Nom dir'));
+        expect((f.rev, f.clientId), (1, q.clientId));
+        expect(f.createdAt, now.toUtc());
 
-      final created = (await audits(id)).single;
-      final edited = (await audits(q.id))
-          .singleWhere((a) => a['action'] == 'documentEdited');
-      expect(created['action'], 'documentCreated');
-      expect(f.lastAuditId, created['id']);
-      expect(created['id'], isNot(edited['id']));
-      expect(edited['detail'], startsWith('Statut : Accepté'));
-      expect(await raw(q.id), {
-        ...before,
-        'status': 'accepted',
-        'updatedAt': dateToMs(now),
-        'lastAuditId': edited['id'],
-        'rev': 2,
-      });
-    });
+        final created = (await audits(id)).single;
+        final edited = (await audits(q.id))
+            .singleWhere((a) => a['action'] == 'documentEdited');
+        expect(created['action'], 'documentCreated');
+        expect(f.lastAuditId, created['id']);
+        expect(created['id'], isNot(edited['id']));
+        expect(edited['detail'], startsWith('Statut : Accepté'));
+        expect(await raw(q.id), {
+          ...before,
+          'status': 'accepted',
+          'updatedAt': dateToMs(now),
+          'lastAuditId': edited['id'],
+          'rev': 2,
+        });
+      },
+    );
 
     test('origine déjà acceptée : elle n\'est pas réécrite', () async {
       final q = await make(_draft(type: DocType.quote));
@@ -909,7 +1081,7 @@ void main() {
     test('onSent suit la remise du lot, sans attendre le serveur', () async {
       final scripted = ScriptedFirestore()..getData = doc(id: 'd1').toMap();
       final pending = PendingWrites();
-      final r = build(scripted, pending: pending);
+      final r = build(scripted, pending: pending, orgs: _Orgs(scripted, null));
       final withClient = _draft().copyWith(clientId: 'c1');
       final quote = doc(
         type: DocType.quote,
@@ -919,23 +1091,23 @@ void main() {
       var expected = 0;
       for (final (data, writes, step)
           in <(Document, int, Future<Object?> Function(void Function()))>[
-            (d, 2, (s) => r.create(_ws, _fin, withClient, onSent: s)),
+            (d, 3, (s) => r.create(_ws, _fin, withClient, onSent: s)),
             (
               d,
-              2,
+              3,
               (s) => r.update(_ws, _fin, d, d.copyWith(title: 'T'), onSent: s),
             ),
             (
               quote,
-              2,
+              3,
               (s) =>
                   r.setStatus(_ws, _fin, quote, DocStatus.accepted, onSent: s),
             ),
-            (d, 2, (s) => r.cancel(_ws, _fin, d, onSent: s)),
-            (d, 2, (s) => r.duplicate(_ws, _fin, d, number: '2', onSent: s)),
+            (d, 3, (s) => r.cancel(_ws, _fin, d, onSent: s)),
+            (d, 3, (s) => r.duplicate(_ws, _fin, d, number: '2', onSent: s)),
             (
               quote,
-              4,
+              6,
               (s) => r.transform(
                 _ws,
                 _fin,
@@ -963,7 +1135,7 @@ void main() {
       'onCreated : l\'identifiant, avec onSent, une fois, après le lot',
       () async {
         final scripted = ScriptedFirestore()..getData = doc(id: 'd1').toMap();
-        final r = build(scripted);
+        final r = build(scripted, orgs: _Orgs(scripted, null));
         final log = <String>[];
         final created = <String>[];
         final src = doc(id: 'd1');
@@ -1160,7 +1332,7 @@ void main() {
   test('lots conformes à test/rules/document_batches.json', () async {
     final recording = RecordingFirestore();
     db = recording;
-    repo = build(db);
+    repo = build(db, orgs: _Orgs(db, _org('Awa')));
     now = DateTime.utc(2026, 12, 22, 12);
     final me = _m('fin', Role.chargeFinances, name: 'Nom');
     final q = await read(
@@ -1196,10 +1368,10 @@ void main() {
     await repo.cancel(_ws, me, await read(copy));
 
     // Identifiants tirés au hasard : renommés dans l'ordre d'apparition.
-    var text = recording.batchesJson().replaceAll(
-      'workspaces/$_ws/',
-      'workspaces/wsA/',
-    );
+    var text = recording
+        .batchesJson()
+        .replaceAll('workspaces/$_ws/', 'workspaces/wsA/')
+        .replaceAll('"ws":"$_ws"', '"ws":"wsA"');
     final names = <String, String>{q.clientId!: 'client1'};
     final seen = <String, int>{};
     for (final m in RegExp(

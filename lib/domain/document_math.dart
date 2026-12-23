@@ -13,6 +13,9 @@ const int maxSubjectLength = 300;
 const int maxTitleLength = 120;
 const int maxSectionNameLength = 120;
 
+/// Acompte demandé, délai d'exécution et garantie : chacun.
+const int maxConditionLength = 120;
+
 /// Produit quantité (en centièmes) × prix unitaire, arrondi à la moitié
 /// supérieure, calculé en `BigInt`. Au-delà de ±(`maxAmountCents` + 1) le
 /// résultat est plafonné : il reste hors limite sans déborder.
@@ -73,6 +76,11 @@ DocumentIssue? validate(Document d) {
       d.subject.length > maxSubjectLength ||
       d.intro.length > maxIntroLength ||
       d.footnote.length > maxFootnoteLength ||
+      [
+        d.deposit,
+        d.delay,
+        d.warranty,
+      ].any((text) => text.length > maxConditionLength) ||
       d.sections.any((s) => s.name.length > maxSectionNameLength) ||
       lines.any(
         (l) =>

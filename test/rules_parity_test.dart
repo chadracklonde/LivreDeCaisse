@@ -13,6 +13,7 @@ import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
+import 'package:livre_de_caisse/domain/verification.dart';
 
 /// Les règles Firestore recopient des listes du domaine Dart : ce test échoue
 /// dès que l'une change sans l'autre. Les commentaires des règles sont ôtés
@@ -60,8 +61,8 @@ void main() {
     });
   });
 
-  test('les 12 actions d\'audit sont celles des règles', () {
-    expect(AuditAction.values, hasLength(12));
+  test('les 14 actions d\'audit sont celles des règles', () {
+    expect(AuditAction.values, hasLength(14));
     expect(_allowed('isAuditCreate', 'd.action'), {
       for (final a in AuditAction.values) a.name,
     });
@@ -362,6 +363,13 @@ void main() {
     ]) {
       expect(shape, contains('isText(d.$field, $min, $max)'));
     }
+    expect(
+      shape,
+      contains(
+        'isText(d.deposit + d.delay + d.warranty, 0, '
+        '${3 * maxConditionLength})',
+      ),
+    );
     final invoice = _body('isInvoiceBody'), quote = _body('isQuoteBody');
     expect(invoice, contains('d.lines.size() <= $maxDocLines\n'));
     expect(quote, contains('d.sections.size() <= $maxQuoteSections\n'));
@@ -396,6 +404,68 @@ void main() {
       _body('isNumberingShape'),
       contains('isText(d.lastNumber, 1, $maxNumberLength)'),
     );
+  });
+
+  test('Verification : clés, copie, états et actions des règles', () {
+    const verification = Verification(
+      ws: 'w',
+      kind: VerificationKind.invoice,
+      number: '1',
+      dateMs: 1,
+      currency: Currency.usd,
+      amountCents: 0,
+      client: 'Client',
+      subject: '',
+      validUntilMs: null,
+      lines: [],
+      sections: [],
+      discountCents: 0,
+      deposit: '',
+      delay: '',
+      warranty: '',
+      docNumber: null,
+      signer: '',
+      status: VerificationStatus.valid,
+      replacedBy: null,
+      withdrawn: false,
+      withdrawAuditId: null,
+      rev: 1,
+    );
+    final keys = verification.toMap().keys.toSet();
+    expect(keys, hasLength(22));
+    expect(keys, _strings(_body('verificationKeys')));
+    // Tout ce qui change dans une copie : le reste est figé, ou au retrait.
+    expect(
+      _strings(_body('isVerificationSync')),
+      keys.difference({
+        'ws',
+        'kind',
+        'docNumber',
+        'replacedBy',
+        'withdrawn',
+        'withdrawAuditId',
+      }),
+    );
+    // Chaque champ copié est comparé.
+    final mirror = _body('mirrorsSource');
+    for (final key in keys.difference({
+      'ws',
+      'replacedBy',
+      'withdrawn',
+      'withdrawAuditId',
+    })) {
+      expect(mirror, contains('d.$key'), reason: key);
+    }
+    expect(mirror, contains('isText(d.signer, 0, $maxSignerLength)'));
+    expect(_strings(_body('publicStatus')), {
+      DocStatus.cancelled.code,
+      VerificationStatus.cancelled.name,
+      VerificationStatus.valid.name,
+    });
+    expect(_strings(_body('withdrawAction')), {
+      AuditAction.verificationWithdrawn.name,
+      AuditAction.verificationRestored.name,
+    });
   });
 
   test('Book.toCreateMap a exactement les clés des règles', () {

@@ -28,6 +28,9 @@ Document doc({
   String title = '',
   String subject = '',
   String intro = '',
+  String deposit = '',
+  String delay = '',
+  String warranty = '',
   int? validUntilMs,
   int? dueMs,
   String? sourceDocId,
@@ -51,6 +54,9 @@ Document doc({
     discountCents: discountCents,
     showWords: true,
     footnote: footnote,
+    deposit: deposit,
+    delay: delay,
+    warranty: warranty,
     sourceDocId: sourceDocId,
     status:
         status ??

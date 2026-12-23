@@ -49,6 +49,9 @@
         "discountCents": 0,
         "showWords": true,
         "footnote": "",
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
         "sourceDocId": null,
         "status": "sent",
         "totalCents": 7300,
@@ -59,6 +62,63 @@
         "updatedAt": null,
         "lastAuditId": "audit1",
         "rev": 1
+      }
+    },
+    {
+      "op": "set",
+      "path": "verifications/documents1",
+      "data": {
+        "ws": "wsA",
+        "kind": "quote",
+        "number": "1/Q/2026",
+        "dateMs": 1797292800000,
+        "currency": "USD",
+        "amountCents": 7300,
+        "client": "Étoile ONG",
+        "subject": "",
+        "validUntilMs": 1799971200000,
+        "lines": [],
+        "sections": [
+          {
+            "name": "Studio",
+            "items": [
+              {
+                "qtyHundredths": 100,
+                "unit": "",
+                "designation": "Micro",
+                "unitPriceCents": 5000
+              },
+              {
+                "qtyHundredths": 200,
+                "unit": "",
+                "designation": "Câble",
+                "unitPriceCents": 1000
+              }
+            ]
+          },
+          {
+            "name": "Antenne",
+            "items": [
+              {
+                "qtyHundredths": 100,
+                "unit": "",
+                "designation": "Mât",
+                "unitPriceCents": 300
+              }
+            ]
+          }
+        ],
+        "discountCents": 0,
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
+        "docNumber": null,
+        "signer": "Awa, Directeur",
+        "status": "valid",
+        "rev": 1,
+        "replacedBy": null,
+        "withdrawn": false,
+        "withdrawAuditId": null
       }
     },
     {
@@ -86,6 +146,57 @@
         "subject": "Studio",
         "updatedAt": 1797940800000,
         "lastAuditId": "audit2",
+        "rev": 2
+      }
+    },
+    {
+      "op": "update",
+      "path": "verifications/documents1",
+      "data": {
+        "number": "2/Q/2026",
+        "dateMs": 1797292800000,
+        "currency": "USD",
+        "amountCents": 7300,
+        "client": "Étoile ONG",
+        "subject": "Studio",
+        "validUntilMs": 1799971200000,
+        "lines": [],
+        "sections": [
+          {
+            "name": "Studio",
+            "items": [
+              {
+                "qtyHundredths": 100,
+                "unit": "",
+                "designation": "Micro",
+                "unitPriceCents": 5000
+              },
+              {
+                "qtyHundredths": 200,
+                "unit": "",
+                "designation": "Câble",
+                "unitPriceCents": 1000
+              }
+            ]
+          },
+          {
+            "name": "Antenne",
+            "items": [
+              {
+                "qtyHundredths": 100,
+                "unit": "",
+                "designation": "Mât",
+                "unitPriceCents": 300
+              }
+            ]
+          }
+        ],
+        "discountCents": 0,
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
+        "signer": "Awa, Directeur",
+        "status": "valid",
         "rev": 2
       }
     },
@@ -145,6 +256,9 @@
         "discountCents": 0,
         "showWords": true,
         "footnote": "",
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
         "sourceDocId": "documents1",
         "status": "pending",
         "totalCents": 7300,
@@ -155,6 +269,53 @@
         "updatedAt": null,
         "lastAuditId": "audit3",
         "rev": 1
+      }
+    },
+    {
+      "op": "set",
+      "path": "verifications/documents2",
+      "data": {
+        "ws": "wsA",
+        "kind": "invoice",
+        "number": "146/DR/2026",
+        "dateMs": 1797897600000,
+        "currency": "USD",
+        "amountCents": 7300,
+        "client": "Étoile ONG",
+        "subject": "Studio",
+        "validUntilMs": null,
+        "lines": [
+          {
+            "qtyHundredths": 100,
+            "unit": "",
+            "designation": "Micro",
+            "unitPriceCents": 5000
+          },
+          {
+            "qtyHundredths": 200,
+            "unit": "",
+            "designation": "Câble",
+            "unitPriceCents": 1000
+          },
+          {
+            "qtyHundredths": 100,
+            "unit": "",
+            "designation": "Mât",
+            "unitPriceCents": 300
+          }
+        ],
+        "sections": [],
+        "discountCents": 0,
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
+        "docNumber": null,
+        "signer": "Awa, Directeur",
+        "status": "valid",
+        "rev": 1,
+        "replacedBy": null,
+        "withdrawn": false,
+        "withdrawAuditId": null
       }
     },
     {
@@ -179,6 +340,56 @@
         "status": "accepted",
         "updatedAt": 1797940800000,
         "lastAuditId": "audit4",
+        "rev": 3
+      }
+    },
+    {
+      "op": "update",
+      "path": "verifications/documents1",
+      "data": {
+        "number": "2/Q/2026",
+        "dateMs": 1797292800000,
+        "currency": "USD",
+        "amountCents": 7300,
+        "client": "Étoile ONG",
+        "subject": "Studio",
+        "validUntilMs": 1799971200000,
+        "lines": [],
+        "sections": [
+          {
+            "name": "Studio",
+            "items": [
+              {
+                "qtyHundredths": 100,
+                "unit": "",
+                "designation": "Micro",
+                "unitPriceCents": 5000
+              },
+              {
+                "qtyHundredths": 200,
+                "unit": "",
+                "designation": "Câble",
+                "unitPriceCents": 1000
+              }
+            ]
+          },
+          {
+            "name": "Antenne",
+            "items": [
+              {
+                "qtyHundredths": 100,
+                "unit": "",
+                "designation": "Mât",
+                "unitPriceCents": 300
+              }
+            ]
+          }
+        ],
+        "discountCents": 0,
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
+        "status": "valid",
         "rev": 3
       }
     },
@@ -248,6 +459,9 @@
         "discountCents": 0,
         "showWords": true,
         "footnote": "",
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
         "sourceDocId": null,
         "status": "sent",
         "totalCents": 7300,
@@ -258,6 +472,63 @@
         "updatedAt": null,
         "lastAuditId": "audit5",
         "rev": 1
+      }
+    },
+    {
+      "op": "set",
+      "path": "verifications/documents3",
+      "data": {
+        "ws": "wsA",
+        "kind": "quote",
+        "number": "3/Q/2026",
+        "dateMs": 1797292800000,
+        "currency": "USD",
+        "amountCents": 7300,
+        "client": "Étoile ONG",
+        "subject": "",
+        "validUntilMs": null,
+        "lines": [],
+        "sections": [
+          {
+            "name": "Studio",
+            "items": [
+              {
+                "qtyHundredths": 100,
+                "unit": "",
+                "designation": "Micro",
+                "unitPriceCents": 5000
+              },
+              {
+                "qtyHundredths": 200,
+                "unit": "",
+                "designation": "Câble",
+                "unitPriceCents": 1000
+              }
+            ]
+          },
+          {
+            "name": "Antenne",
+            "items": [
+              {
+                "qtyHundredths": 100,
+                "unit": "",
+                "designation": "Mât",
+                "unitPriceCents": 300
+              }
+            ]
+          }
+        ],
+        "discountCents": 0,
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
+        "docNumber": null,
+        "signer": "Awa, Directeur",
+        "status": "valid",
+        "rev": 1,
+        "replacedBy": null,
+        "withdrawn": false,
+        "withdrawAuditId": null
       }
     },
     {
@@ -284,6 +555,56 @@
         "status": "accepted",
         "updatedAt": 1797940800000,
         "lastAuditId": "audit6",
+        "rev": 2
+      }
+    },
+    {
+      "op": "update",
+      "path": "verifications/documents3",
+      "data": {
+        "number": "3/Q/2026",
+        "dateMs": 1797292800000,
+        "currency": "USD",
+        "amountCents": 7300,
+        "client": "Étoile ONG",
+        "subject": "",
+        "validUntilMs": null,
+        "lines": [],
+        "sections": [
+          {
+            "name": "Studio",
+            "items": [
+              {
+                "qtyHundredths": 100,
+                "unit": "",
+                "designation": "Micro",
+                "unitPriceCents": 5000
+              },
+              {
+                "qtyHundredths": 200,
+                "unit": "",
+                "designation": "Câble",
+                "unitPriceCents": 1000
+              }
+            ]
+          },
+          {
+            "name": "Antenne",
+            "items": [
+              {
+                "qtyHundredths": 100,
+                "unit": "",
+                "designation": "Mât",
+                "unitPriceCents": 300
+              }
+            ]
+          }
+        ],
+        "discountCents": 0,
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
+        "status": "valid",
         "rev": 2
       }
     },
@@ -343,6 +664,9 @@
         "discountCents": 0,
         "showWords": true,
         "footnote": "",
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
         "sourceDocId": null,
         "status": "pending",
         "totalCents": 7300,
@@ -353,6 +677,53 @@
         "updatedAt": null,
         "lastAuditId": "audit7",
         "rev": 1
+      }
+    },
+    {
+      "op": "set",
+      "path": "verifications/documents4",
+      "data": {
+        "ws": "wsA",
+        "kind": "invoice",
+        "number": "0001/DR/2027",
+        "dateMs": 1800576000000,
+        "currency": "USD",
+        "amountCents": 7300,
+        "client": "Étoile ONG",
+        "subject": "Studio",
+        "validUntilMs": null,
+        "lines": [
+          {
+            "qtyHundredths": 100,
+            "unit": "",
+            "designation": "Micro",
+            "unitPriceCents": 5000
+          },
+          {
+            "qtyHundredths": 200,
+            "unit": "",
+            "designation": "Câble",
+            "unitPriceCents": 1000
+          },
+          {
+            "qtyHundredths": 100,
+            "unit": "",
+            "designation": "Mât",
+            "unitPriceCents": 300
+          }
+        ],
+        "sections": [],
+        "discountCents": 0,
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
+        "docNumber": null,
+        "signer": "Awa, Directeur",
+        "status": "valid",
+        "rev": 1,
+        "replacedBy": null,
+        "withdrawn": false,
+        "withdrawAuditId": null
       }
     },
     {
@@ -379,6 +750,46 @@
         "status": "cancelled",
         "updatedAt": 1797940800000,
         "lastAuditId": "audit8",
+        "rev": 2
+      }
+    },
+    {
+      "op": "update",
+      "path": "verifications/documents4",
+      "data": {
+        "number": "0001/DR/2027",
+        "dateMs": 1800576000000,
+        "currency": "USD",
+        "amountCents": 7300,
+        "client": "Étoile ONG",
+        "subject": "Studio",
+        "validUntilMs": null,
+        "lines": [
+          {
+            "qtyHundredths": 100,
+            "unit": "",
+            "designation": "Micro",
+            "unitPriceCents": 5000
+          },
+          {
+            "qtyHundredths": 200,
+            "unit": "",
+            "designation": "Câble",
+            "unitPriceCents": 1000
+          },
+          {
+            "qtyHundredths": 100,
+            "unit": "",
+            "designation": "Mât",
+            "unitPriceCents": 300
+          }
+        ],
+        "sections": [],
+        "discountCents": 0,
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
+        "status": "cancelled",
         "rev": 2
       }
     },

@@ -27,6 +27,7 @@ import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/domain/verification.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
 import 'package:livre_de_caisse/ui/document_form.dart';
@@ -241,6 +242,13 @@ void main() {
       createdAt: DateTime.utc(2026, 12, 1).add(Duration(minutes: created)),
     );
     await db.doc('workspaces/$_ws/documents/${d.id}').set(withDate.toMap());
+    // Un document a toujours sa fiche publique : la modifier l'exige.
+    await db.doc('verifications/${d.id}').set({
+      ...documentVerification(_ws, withDate.toMap(), signer: ''),
+      'replacedBy': null,
+      'withdrawn': false,
+      'withdrawAuditId': null,
+    });
     return withDate;
   }
 

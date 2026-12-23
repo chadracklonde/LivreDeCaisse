@@ -173,6 +173,43 @@ void main() {
     });
   });
 
+  test('état manquant ou inconnu : jamais « valide » par défaut', () {
+    final invoice = doc().toMap(), paid = receipt().toMap();
+    for (final status in [null, '', 'archived', 'paid', 'valid', 'active', 1]) {
+      expect(
+        () => documentVerification('w', {
+          ...invoice,
+          'status': status,
+        }, signer: s),
+        throwsArgumentError,
+        reason: 'document : $status',
+      );
+    }
+    for (final status in [null, '', 'pending', 'valid', 'replaced', 1]) {
+      expect(
+        () => receiptVerification('w', {...paid, 'status': status}, signer: s),
+        throwsArgumentError,
+        reason: 'reçu : $status',
+      );
+    }
+    // État d'un autre type de document.
+    expect(
+      () => documentVerification('w', {
+        ...invoice,
+        'status': 'accepted',
+      }, signer: s),
+      throwsArgumentError,
+    );
+    expect(
+      () => documentVerification('w', invoice..remove('status'), signer: s),
+      throwsArgumentError,
+    );
+    expect(
+      () => receiptVerification('w', paid..remove('status'), signer: s),
+      throwsArgumentError,
+    );
+  });
+
   group('Verification', () {
     Map<String, Object?> full() => {
       ...documentVerification(
@@ -229,6 +266,13 @@ void main() {
         'sections': ['x'],
         'withdrawn': null,
       };
+      for (final status in [null, '', 'Valid', 'pending', 'paid', true]) {
+        expect(
+          () => Verification.fromMap({...full(), 'status': status}),
+          throwsArgumentError,
+          reason: 'état lu : $status',
+        );
+      }
       for (final e in wrong.entries) {
         expect(
           () => Verification.fromMap({...full(), e.key: e.value}),

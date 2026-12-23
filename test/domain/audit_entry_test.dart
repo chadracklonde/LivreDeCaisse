@@ -53,6 +53,8 @@ void main() {
       'documentCreated',
       'documentEdited',
       'documentCancelled',
+      'verificationWithdrawn',
+      'verificationRestored',
     ]);
   });
 

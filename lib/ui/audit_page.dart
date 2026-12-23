@@ -29,6 +29,8 @@ String auditActionSentence(AuditAction action) => switch (action) {
   AuditAction.documentCreated => 'Document créé',
   AuditAction.documentEdited => 'Document modifié',
   AuditAction.documentCancelled => 'Document annulé',
+  AuditAction.verificationWithdrawn => 'QR retiré',
+  AuditAction.verificationRestored => 'QR rétabli',
 };
 
 /// Journal d'audit : du plus récent au plus ancien, 100 entrées à la fois.

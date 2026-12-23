@@ -15,12 +15,15 @@ import '../domain/numbering.dart';
 import '../domain/operation.dart' show dayStart, formatDay;
 import '../domain/permission.dart';
 import '../domain/role.dart';
+import '../domain/verification.dart';
 import 'audit_log.dart';
 import 'directory_repository.dart';
 import 'document_outbox.dart';
 import 'loaded.dart';
 import 'operation_repository.dart';
+import 'organization_repository.dart';
 import 'pending_writes.dart';
+import 'verification_repository.dart';
 
 export '../domain/numbering.dart' show duplicateIds;
 
@@ -98,7 +101,8 @@ String documentErrorMessage(Object error) {
 /// Factures, factures pro forma et devis (`workspaces/{ws}/documents`).
 ///
 /// Chaque écriture part dans un seul lot avec son entrée d'audit, que le
-/// document nomme dans `lastAuditId` : les règles refusent l'un sans l'autre.
+/// document nomme dans `lastAuditId`, et sa fiche publique, à la même révision
+/// ([VerificationRepository]) : les règles refusent l'un sans les autres.
 ///
 /// Comme pour les opérations, le futur d'une écriture se termine à la réponse
 /// du serveur, donc reste en suspens hors ligne ; `onSent` est appelé dès que
@@ -116,15 +120,22 @@ class DocumentRepository {
     PendingWrites? pending,
     DateTime Function()? now,
     DocumentOutbox? outbox,
+    VerificationRepository? verifications,
+    OrganizationRepository? organizations,
   }) : outbox = outbox ?? DocumentOutbox(null),
-       _pending = pending ?? PendingWrites(),
-       _now = now ?? DateTime.now;
+       _pending = pending ??= PendingWrites(),
+       _now = now ?? DateTime.now,
+       _verifications =
+           verifications ?? VerificationRepository(_db, _audit, pending),
+       _organizations = organizations ?? OrganizationRepository(_db);
 
   final FirebaseFirestore _db;
   final AuditLog _audit;
   final DirectoryRepository _directory;
   final PendingWrites _pending;
   final DateTime Function() _now;
+  final VerificationRepository _verifications;
+  final OrganizationRepository _organizations;
 
   /// File durable des écritures. Si l'appareil n'a pas de mémoire, elle ne
   /// dure que jusqu'à la fermeture de l'application, et le dit.
@@ -356,9 +367,13 @@ class DocumentRepository {
     Document after,
     void Function()? onSent,
   ) async {
+    // Lu en même temps que le reste : hors ligne, les attentes ne s'ajoutent
+    // pas.
+    final signing = _signer(ws);
     if (normalizeNumber(after.number) != normalizeNumber(before.number)) {
       await _checkNumber(ws, after, exceptId: before.id);
     }
+    final signer = await signing;
     final current = await _cachedOr(ws, before);
     final old = current.toMap();
     final changes = {
@@ -378,6 +393,7 @@ class DocumentRepository {
       kind: DocumentOutboxEntry.update,
       action: AuditAction.documentEdited,
       detail: _editDetail(current, after, changes.keys.toSet()),
+      signer: signer,
       onSent: onSent,
     );
   }
@@ -567,8 +583,10 @@ class DocumentRepository {
     void Function()? onSent,
     void Function(String id)? onCreated,
   }) async {
+    final signing = _signer(ws);
     await _checkNumber(ws, d);
     final clientId = d.clientId ?? await _clientId(ws, d.clientName);
+    final signer = await signing ?? '';
     // Relue au dernier moment : les attentes ci-dessus ont pu la périmer.
     final source = accepting == null ? null : await _cachedOr(ws, accepting);
 
@@ -587,6 +605,11 @@ class DocumentRepository {
       'rev': 1,
     };
     batch.set(ref, data);
+    _verifications.addCreate(
+      batch,
+      ref.id,
+      documentVerification(ws, data, signer: signer),
+    );
     _audit.addTo(
       batch,
       ws,
@@ -772,6 +795,7 @@ class DocumentRepository {
     required String kind,
     required AuditAction action,
     required String detail,
+    String? signer,
     void Function()? onSent,
   }) {
     final batch = _db.batch();
@@ -784,12 +808,14 @@ class DocumentRepository {
       kind: kind,
       action: action,
       detail: detail,
+      signer: signer,
     );
     return _commitQueued(ws, batch, [entry], onSent);
   }
 
-  /// Ajoute au lot la révision suivante de [current] et son entrée d'audit ;
-  /// renvoie de quoi la mettre en file.
+  /// Ajoute au lot la révision suivante de [current], sa fiche publique et son
+  /// entrée d'audit ; renvoie de quoi la mettre en file. Sans [signer], la
+  /// fiche garde le sien.
   DocumentOutboxEntry _addStep(
     WriteBatch batch,
     String ws,
@@ -799,6 +825,7 @@ class DocumentRepository {
     required String kind,
     required AuditAction action,
     required String detail,
+    String? signer,
     String? sentWith,
   }) {
     final auditId = _audit.newId(ws);
@@ -808,7 +835,11 @@ class DocumentRepository {
       'lastAuditId': auditId,
       'rev': current.rev + 1,
     };
+    final next = {...current.toMap(), ...written};
     batch.update(_documents(ws).doc(current.id), written);
+    final fiche = documentVerification(ws, next, signer: signer ?? '');
+    if (signer == null) fiche.remove('signer');
+    _verifications.addSync(batch, current.id, fiche);
     _audit.addTo(
       batch,
       ws,
@@ -825,7 +856,7 @@ class DocumentRepository {
       by,
       current.id,
       kind,
-      {...current.toMap(), ...written},
+      next,
       changed: changes.keys,
       sentWith: sentWith,
     );
@@ -890,6 +921,22 @@ class DocumentRepository {
   Future<void> _checkNumber(String ws, Document d, {String? exceptId}) async {
     if (await isNumberTaken(ws, d.type, d.number, exceptId: exceptId)) {
       throw NumberTaken(d.type, d.number);
+    }
+  }
+
+  /// Signataires du profil, pour la fiche publique ; `null` si le profil n'est
+  /// pas dans le cache, est illisible ou tarde : il ne retient pas l'écriture.
+  Future<String?> _signer(String ws) async {
+    try {
+      final profile = await _organizations
+          .watchLoaded(ws)
+          // `Stream.timeout` libère aussi l'abonnement si rien n'arrive.
+          .timeout(_cacheLimit, onTimeout: (sink) => sink.close())
+          .first;
+      final org = profile.value;
+      return org == null ? null : signerLine(org, receipt: false);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -977,6 +1024,8 @@ class DocumentRepository {
         }.contains,
       ))
         'présentation',
+      if (changed.any(const {'deposit', 'delay', 'warranty'}.contains))
+        'conditions',
     ];
     final name = changed.contains('number') ? old.type.label : _label(old);
     return '$name (${parts.join(', ')})';

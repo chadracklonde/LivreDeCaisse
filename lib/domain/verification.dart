@@ -1,6 +1,7 @@
 import 'document.dart';
 import 'money.dart';
 import 'organization.dart';
+import 'receipt.dart';
 import 'strict_reader.dart';
 import 'truncate.dart';
 
@@ -157,12 +158,14 @@ Map<String, Object?> documentVerification(
   'lines': doc['lines'],
   'sections': doc['sections'],
   'discountCents': doc['discountCents'],
-  'deposit': doc['deposit'] ?? '',
-  'delay': doc['delay'] ?? '',
-  'warranty': doc['warranty'] ?? '',
+  'deposit': doc['deposit'],
+  'delay': doc['delay'],
+  'warranty': doc['warranty'],
   'docNumber': null,
   'signer': signer,
-  'status': _publicStatus(doc),
+  'status': _publicStatus(doc['status'], {
+    for (final s in DocType.fromCode('${doc['type']}').statuses) s.code,
+  }),
   'rev': doc['rev'],
 };
 
@@ -190,16 +193,24 @@ Map<String, Object?> receiptVerification(
   'warranty': '',
   'docNumber': receipt['docNumber'],
   'signer': signer,
-  'status': _publicStatus(receipt),
+  'status': _publicStatus(receipt['status'], {
+    for (final s in ReceiptStatus.values) s.name,
+  }),
   'rev': receipt['rev'],
 };
 
 /// Les documents et les reçus écrivent tous deux `cancelled` une fois annulés.
-String _publicStatus(Map<String, Object?> source) =>
-    (source['status'] == DocStatus.cancelled.code
-            ? VerificationStatus.cancelled
-            : VerificationStatus.valid)
-        .name;
+/// Un état absent de [known], ou manquant, lève un [ArgumentError] : une fiche
+/// n'est jamais « valide » par défaut.
+String _publicStatus(Object? status, Set<String> known) {
+  if (!known.contains(status)) {
+    throw ArgumentError.value(status, 'status', 'fiche : état inconnu');
+  }
+  return (status == DocStatus.cancelled.code
+          ? VerificationStatus.cancelled
+          : VerificationStatus.valid)
+      .name;
+}
 
 /// Signataire à l'émission, « Nom, fonction » : tous ceux du profil pour un
 /// document, le dernier seul pour un [receipt]. Vide sans profil.

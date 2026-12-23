@@ -4,7 +4,9 @@
 // Même lancement que rules.test.js. Chaque refus part d'une écriture complète
 // et bien formée, acceptée telle quelle (premier test de chaque groupe), dont
 // une seule chose change : un refus ne peut donc pas venir d'un document mal
-// formé. Les entiers réécrits à virgule sont dans doubles.test.js.
+// formé. Les entiers réécrits à virgule sont dans doubles.test.js. Chaque
+// écriture part avec sa fiche publique, qui suit le document même quand il est
+// faux ; la fiche a ses propres tests dans verifications.test.js.
 
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -17,6 +19,7 @@ const {
 } = require('@firebase/rules-unit-testing');
 const firebase = require('firebase/compat/app').default;
 require('firebase/compat/firestore');
+const { ficheOf, ficheChanges, fichePath } = require('./fiches');
 
 const { FieldValue } = firebase.firestore;
 const HOUR = 60 * 60 * 1000;
@@ -88,7 +91,8 @@ const document = (uid, type = 'invoice', over = {}) => ({
   type, number: '145/DR-RTCMALI/2026', dateMs: TODAY, currency: 'USD',
   clientId: 'c1', clientName: 'Étoile ONG', title: '', subject: 'Diffusion',
   intro: '', validUntilMs: null, dueMs: null, discountCents: 0,
-  showWords: true, footnote: '', sourceDocId: null, totalCents: 9500,
+  showWords: true, footnote: '', deposit: '', delay: '', warranty: '',
+  sourceDocId: null, totalCents: 9500,
   createdByUid: uid, createdByName: 'Nom',
   createdAsInterim: MEMBERS[uid]?.role === 'caissierInterim',
   createdAt: 1700000000000, updatedAt: null, lastAuditId: 'aNew', rev: 1,
@@ -102,11 +106,13 @@ const auditEntry = (uid, action, targetId, over = {}) => ({
   action, bookId: null, targetId, detail: 'Facture 145', ...over,
 });
 
-/** Lot {document, audit}. `entry` modifie l'audit (`null` l'omet). */
+/**
+ * Lot {document et sa fiche, audit}. `entry` modifie l'audit (`null` l'omet).
+ */
 function commit(uid, action, write, { id, entry = {}, auditId = 'aNew' }) {
   const db = as(uid);
   const batch = db.batch();
-  write(batch, db.doc(docPath(id)));
+  write(batch, db.doc(docPath(id)), db.doc(fichePath(id)));
   if (entry !== null) {
     batch.set(db.doc(auditPath(auditId)), auditEntry(uid, action, id, entry));
   }
@@ -117,21 +123,27 @@ function commit(uid, action, write, { id, entry = {}, auditId = 'aNew' }) {
 function create(uid, { type, d = {}, without, id = 'dNew', ...rest } = {}) {
   const data = document(uid, type, d);
   if (without) delete data[without];
-  return commit(uid, 'documentCreated', (batch, ref) => batch.set(ref, data), {
-    id, ...rest,
-  });
+  return commit(
+    uid,
+    'documentCreated',
+    (batch, ref, fiche) => batch.set(ref, data).set(fiche, ficheOf(data)),
+    { id, ...rest },
+  );
 }
 
 const change = (action, base) =>
-  (uid, { d = {}, id = 'invoice', auditId = 'aNew', ...rest } = {}) =>
-    commit(
+  (uid, { d = {}, id = 'invoice', auditId = 'aNew', ...rest } = {}) => {
+    const changes = {
+      updatedAt: 1700000000001, lastAuditId: auditId, rev: 2, ...base, ...d,
+    };
+    return commit(
       uid,
       action,
-      (batch, ref) => batch.update(ref, {
-        updatedAt: 1700000000001, lastAuditId: auditId, rev: 2, ...base, ...d,
-      }),
+      (batch, ref, fiche) =>
+        batch.update(ref, changes).update(fiche, ficheChanges(changes)),
       { id, auditId, ...rest },
     );
+  };
 const edit = change('documentEdited', { subject: 'Corrigé' });
 const cancel = change('documentCancelled', { status: 'cancelled' });
 
@@ -185,10 +197,13 @@ beforeEach(async () => {
     }
     const old = { lastAuditId: 'aOld' };
     for (const type of TYPES) {
-      await db.doc(docPath(type)).set(document('fin', type, old));
-      await db.doc(docPath(`${type}Off`)).set(
-        document('fin', type, { ...old, status: 'cancelled' }),
-      );
+      for (const [id, over] of [
+        [type, old], [`${type}Off`, { ...old, status: 'cancelled' }],
+      ]) {
+        const data = document('fin', type, over);
+        await db.doc(docPath(id)).set(data);
+        await db.doc(fichePath(id)).set(ficheOf(data));
+      }
     }
     await db.doc(`${WS}/clients/c1`).set(CLIENT);
     await db.doc(`${WS}/articles/a1`).set(ARTICLE);
@@ -265,7 +280,8 @@ describe('Documents : création', () => {
     'textes au plafond': ['invoice', {
       number: 'n'.repeat(60), clientName: 'c'.repeat(120),
       title: 't'.repeat(120), subject: 's'.repeat(300), intro: 'i'.repeat(500),
-      footnote: 'f'.repeat(500),
+      footnote: 'f'.repeat(500), deposit: 'a'.repeat(120),
+      delay: 'd'.repeat(120), warranty: 'g'.repeat(120),
     }],
     'textes au plus court': ['invoice', {
       number: '1', clientName: 'c', subject: '', clientId: null,
@@ -360,6 +376,20 @@ describe('Documents : création', () => {
     'introduction en liste': ['invoice', { intro: ['x'] }],
     'mention trop longue': ['invoice', { footnote: 'f'.repeat(501) }],
     'mention en liste': ['invoice', { footnote: ['x'] }],
+    'acompte en nombre': ['invoice', { deposit: 50 }],
+    'acompte nul': ['invoice', { deposit: null }],
+    'acompte en liste': ['invoice', { deposit: ['50 %'] }],
+    'garantie nulle': ['invoice', { warranty: null }],
+    'délai en nombre': ['quote', { delay: 10 }],
+    'acompte, délai et garantie en nombres': ['invoice', {
+      deposit: 1, delay: 2, warranty: 3,
+    }],
+    'acompte, délai et garantie en listes': ['invoice', {
+      deposit: [], delay: [], warranty: [],
+    }],
+    'acompte, délai et garantie de 361 caractères': ['invoice', {
+      deposit: 'a'.repeat(120), delay: 'd'.repeat(120), warranty: 'g'.repeat(121),
+    }],
     'montant en lettres non booléen': ['invoice', { showWords: 1 }],
     'source vide': ['invoice', { sourceDocId: '' }],
     'source entière': ['invoice', { sourceDocId: 1 }],
@@ -432,6 +462,7 @@ describe('Documents : modification', () => {
         clientId: null, clientName: 'Autre', lines: [line(), line()],
         title: 'T', intro: 'I', validUntilMs: TODAY + DAY, discountCents: 1000,
         dueMs: TODAY + 2 * DAY, showWords: false, footnote: 'F', totalCents: 18000,
+        deposit: '50 %', delay: '10 jours', warranty: '1 an',
       },
     })));
 
@@ -465,6 +496,10 @@ describe('Documents : modification', () => {
     'date de modification hors bornes': ['invoice', { updatedAt: Y2100 }],
     'clé en trop': ['invoice', { approved: true }],
     'clé ôtée': ['invoice', { footnote: FieldValue.delete() }],
+    'acompte en nombre': ['invoice', { deposit: 50 }],
+    'acompte, délai et garantie de 361 caractères': ['invoice', {
+      warranty: 'g'.repeat(361),
+    }],
     'statut d\'un autre type': ['invoice', { status: 'accepted' }],
     'facture marquée payée': ['invoice', { status: 'paid' }],
     'devis payé': ['quote', { status: 'paid' }],
@@ -504,13 +539,17 @@ describe('Documents : transformation', () => {
   /** Nouvelle facture tirée du devis, qui passe à « Accepté » : un seul lot. */
   function transform(uid, { source = 'quote', second = true } = {}) {
     const db = as(uid);
+    const data = document(uid, 'invoice', { sourceDocId: source });
+    const changes = {
+      status: 'accepted', updatedAt: 1700000000001,
+      lastAuditId: second ? 'aNew2' : 'aNew', rev: 2,
+    };
     const batch = db.batch()
-      .set(db.doc(docPath('dNew')), document(uid, 'invoice', { sourceDocId: source }))
+      .set(db.doc(docPath('dNew')), data)
+      .set(db.doc(fichePath('dNew')), ficheOf(data))
       .set(db.doc(auditPath('aNew')), auditEntry(uid, 'documentCreated', 'dNew'))
-      .update(db.doc(docPath(source)), {
-        status: 'accepted', updatedAt: 1700000000001,
-        lastAuditId: second ? 'aNew2' : 'aNew', rev: 2,
-      });
+      .update(db.doc(docPath(source)), changes)
+      .update(db.doc(fichePath(source)), ficheChanges(changes));
     if (second) {
       batch.set(db.doc(auditPath('aNew2')), auditEntry(uid, 'documentEdited', source));
     }
@@ -800,7 +839,7 @@ it('les lots du dépôt Dart passent, chacun en entier', async () => {
   const batches = JSON.parse(
     readFileSync(path.join(__dirname, 'document_batches.json'), 'utf8'),
   );
-  assert.deepEqual(batches.map((writes) => writes.length), [2, 2, 4, 2, 2, 2, 2]);
+  assert.deepEqual(batches.map((writes) => writes.length), [3, 3, 6, 3, 3, 3, 3]);
   const send = (writes) => {
     const db = as('fin');
     const batch = db.batch();
@@ -815,6 +854,11 @@ it('les lots du dépôt Dart passent, chacun en entier', async () => {
   for (const writes of batches) {
     // Sans sa dernière entrée d'audit, le lot est refusé.
     await assertFails(send(writes.slice(0, -1)));
+    // Ni sans l'une de ses fiches publiques.
+    for (const write of writes) {
+      if (!write.path.startsWith('verifications/')) continue;
+      await assertFails(send(writes.filter((w) => w !== write)));
+    }
     await assertSucceeds(send(writes));
   }
   const status = async (id) =>
@@ -823,4 +867,7 @@ it('les lots du dépôt Dart passent, chacun en entier', async () => {
   assert.equal(await status('documents2'), 'pending');
   assert.equal(await status('documents3'), 'accepted');
   assert.equal(await status('documents4'), 'cancelled');
+  const fiche = async (id) => (await anon().doc(fichePath(id)).get()).data();
+  assert.equal((await fiche('documents1')).status, 'valid');
+  assert.equal((await fiche('documents4')).status, 'cancelled');
 });

@@ -28,6 +28,9 @@ Map<String, Object?> invoiceMap() => {
   'discountCents': 0,
   'showWords': true,
   'footnote': '',
+  'deposit': '50 %',
+  'delay': '10 jours',
+  'warranty': '1 an',
   'sourceDocId': null,
   'status': 'pending',
   'totalCents': 18000,
@@ -140,6 +143,14 @@ void main() {
       expect(d.copyWith(dueMs: null).dueMs, isNull);
       expect(d.copyWith(dueMs: 5).dueMs, 5);
     });
+    test('acompte, délai et garantie : gardés, changés, vides par défaut', () {
+      final d = Document.fromMap('d1', invoiceMap()).copyWith(rev: 2);
+      expect((d.deposit, d.delay, d.warranty), ('50 %', '10 jours', '1 an'));
+      final e = d.copyWith(deposit: '', delay: '3 j', warranty: '2 ans');
+      expect((e.deposit, e.delay, e.warranty), ('', '3 j', '2 ans'));
+      final blank = doc();
+      expect((blank.deposit, blank.delay, blank.warranty), ('', '', ''));
+    });
     test('rejette les données inconnues ou mal typées', () {
       void bad(String key, Object? value) => expect(
         () => Document.fromMap('d1', {...invoiceMap(), key: value}),
@@ -161,6 +172,9 @@ void main() {
       bad('dueMs', 1.5);
       bad('dueMs', '2027');
       bad('depositCents', 0);
+      bad('deposit', 50);
+      bad('delay', null);
+      bad('warranty', ['1 an']);
       bad('status', 'paid');
       expect(
         () => Document.fromMap('d1', {...invoiceMap(), 'inconnu': 1}),

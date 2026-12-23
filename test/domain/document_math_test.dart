@@ -199,6 +199,18 @@ void main() {
         validate(doc().copyWith(footnote: 'f' * 501)),
         DocumentIssue.textTooLong,
       );
+      final full = 'x' * maxConditionLength, over = '${full}x';
+      expect(
+        validate(doc().copyWith(deposit: full, delay: full, warranty: full)),
+        isNull,
+      );
+      for (final d in [
+        doc().copyWith(deposit: over),
+        doc().copyWith(delay: over),
+        doc().copyWith(warranty: over),
+      ]) {
+        expect(validate(d), DocumentIssue.textTooLong);
+      }
     });
     test('statut incompatible avec le type', () {
       expect(

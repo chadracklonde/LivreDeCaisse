@@ -143,6 +143,7 @@ void main() {
       rates: real.rates,
       directory: real.directory,
       documents: docs,
+      verifications: real.verifications,
       audit: real.audit,
       pendingWrites: real.pendingWrites,
     );

@@ -140,6 +140,8 @@ void main() {
       AuditAction.documentCreated: 'Document créé',
       AuditAction.documentEdited: 'Document modifié',
       AuditAction.documentCancelled: 'Document annulé',
+      AuditAction.verificationWithdrawn: 'QR retiré',
+      AuditAction.verificationRestored: 'QR rétabli',
     };
     expect(expected.values.toSet().length, AuditAction.values.length);
     await _pump(

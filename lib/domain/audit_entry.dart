@@ -17,6 +17,8 @@ enum AuditAction {
   documentCreated,
   documentEdited,
   documentCancelled,
+  verificationWithdrawn,
+  verificationRestored,
 }
 
 /// Lit un horodatage serveur : `Timestamp`, millisecondes entières, ou `null`

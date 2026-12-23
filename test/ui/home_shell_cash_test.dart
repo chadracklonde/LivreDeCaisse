@@ -219,6 +219,7 @@ void main() {
       rates: rates,
       directory: real.directory,
       documents: documents,
+      verifications: real.verifications,
       audit: real.audit,
       pendingWrites: real.pendingWrites,
     );
@@ -1524,6 +1525,7 @@ void main() {
         rates: real.rates,
         directory: real.directory,
         documents: documents ?? real.documents,
+        verifications: real.verifications,
         audit: real.audit,
         pendingWrites: real.pendingWrites,
         outbox: box,

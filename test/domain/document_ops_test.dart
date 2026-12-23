@@ -205,6 +205,22 @@ void main() {
     });
   });
 
+  test('acompte, délai et garantie suivent copies et transformations', () {
+    final src = doc(
+      type: DocType.proforma,
+      deposit: '50 %',
+      delay: '10 jours',
+      warranty: '1 an',
+    );
+    for (final d in [
+      draftFrom(src, DocType.invoice, number: '2', todayMs: day(2027, 1, 1)),
+      duplicateOf(src, number: '2', dateMs: day(2027, 1, 1)),
+      duplicateForNextMonth(src, number: '2'),
+    ]) {
+      expect((d.deposit, d.delay, d.warranty), ('50 %', '10 jours', '1 an'));
+    }
+  });
+
   test('les copies gardent la remise', () {
     final src = doc(discountCents: 1000);
     for (final d in [

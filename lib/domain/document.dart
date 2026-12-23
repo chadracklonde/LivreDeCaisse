@@ -202,6 +202,9 @@ class Document {
     required this.discountCents,
     required this.showWords,
     required this.footnote,
+    this.deposit = '',
+    this.delay = '',
+    this.warranty = '',
     required this.sourceDocId,
     required this.status,
     required this.totalCents,
@@ -215,6 +218,10 @@ class Document {
   });
 
   final String id, number, clientName, title, subject, intro, footnote;
+
+  /// Conditions écrites, facultatives : acompte demandé, délai d'exécution et
+  /// garantie. L'acompte n'est pas un paiement.
+  final String deposit, delay, warranty;
   final String createdByUid, createdByName;
   final DocType type;
   final DocStatus status;
@@ -249,6 +256,9 @@ class Document {
     int? discountCents,
     bool? showWords,
     String? footnote,
+    String? deposit,
+    String? delay,
+    String? warranty,
     Object? sourceDocId = _unset,
     DocStatus? status,
     int? totalCents,
@@ -276,6 +286,9 @@ class Document {
     discountCents: discountCents ?? this.discountCents,
     showWords: showWords ?? this.showWords,
     footnote: footnote ?? this.footnote,
+    deposit: deposit ?? this.deposit,
+    delay: delay ?? this.delay,
+    warranty: warranty ?? this.warranty,
     sourceDocId: identical(sourceDocId, _unset)
         ? this.sourceDocId
         : sourceDocId as String?,
@@ -316,6 +329,9 @@ class Document {
     'discountCents': discountCents,
     'showWords': showWords,
     'footnote': footnote,
+    'deposit': deposit,
+    'delay': delay,
+    'warranty': warranty,
     'sourceDocId': sourceDocId,
     'status': status.code,
     'totalCents': totalCents,
@@ -345,6 +361,9 @@ class Document {
     'discountCents',
     'showWords',
     'footnote',
+    'deposit',
+    'delay',
+    'warranty',
     'sourceDocId',
     'status',
     'totalCents',
@@ -379,6 +398,9 @@ class Document {
       discountCents: _int(map, 'discountCents'),
       showWords: _bool(map, 'showWords'),
       footnote: _str(map, 'footnote'),
+      deposit: _str(map, 'deposit'),
+      delay: _str(map, 'delay'),
+      warranty: _str(map, 'warranty'),
       sourceDocId: _strOrNull(map, 'sourceDocId'),
       status: DocStatus.fromCode(_str(map, 'status')),
       totalCents: _int(map, 'totalCents'),

@@ -18,6 +18,7 @@ const { describe, it, before, after, beforeEach } = require('node:test');
 const {
   initializeTestEnvironment,
 } = require('@firebase/rules-unit-testing');
+const { ficheOf, fichePath } = require('./fiches');
 
 const PROJECT_ID = 'demo-livre-de-caisse';
 const DAY = 86400000;
@@ -89,7 +90,8 @@ const docDoc = (type, over = {}) => {
     title: '', subject: '', intro: '', validUntilMs: 19730 * DAY,
     dueMs: quote ? null : 19730 * DAY,
     discountCents: quote ? 0 : 500,
-    showWords: true, footnote: '', sourceDocId: null,
+    showWords: true, footnote: '', deposit: '', delay: '', warranty: '',
+    sourceDocId: null,
     status: quote ? 'sent' : 'pending', totalCents: quote ? 10000 : 9500,
     createdByUid: 'fin', createdByName: 'Nom', createdAsInterim: false,
     createdAt: 1700000000000, updatedAt: null, lastAuditId: 'aOld', rev: 1,
@@ -118,6 +120,10 @@ const payOp = (paymentId, over = {}) => opDoc('cai', {
   title: 'Paiement facture 1/2026', paymentId, ...over,
 });
 const documentPath = (id) => `${WS}/documents/${id}`;
+/** Un document et sa fiche publique. */
+const withFiche = (id, data) => ({
+  [documentPath(id)]: data, [fichePath(id)]: ficheOf(data),
+});
 const entry = (uid, action, targetId, bookId = 'b1') => ({
   uid, name: 'Nom', role: ROLES[uid], asInterim: false, action, bookId,
   targetId, detail: '',
@@ -136,8 +142,8 @@ const SEED = {
   [op('b1', 'opIn')]: opDoc('cai'),
   [op('b1', 'opEx')]: opDoc('cai', EXCHANGE),
   [transfer('t1')]: SEEDED_TRANSFER,
-  [documentPath('invoice')]: docDoc('invoice'),
-  [documentPath('quote')]: docDoc('quote'),
+  ...withFiche('invoice', docDoc('invoice')),
+  ...withFiche('quote', docDoc('quote')),
   [payment('p1')]: payDoc(ACCEPTED),
   [payment('p2')]: payDoc(),
   [op('b1', 'opPaid')]: payOp('p1'),
@@ -264,15 +270,15 @@ const STEPS = [
   }],
   ...['invoice', 'quote'].flatMap((type) => [
     [`document : création (${type})`, 'fin', {
-      [documentPath('dNew')]: docDoc(type, { lastAuditId: 'aNew' }),
+      ...withFiche('dNew', docDoc(type, { lastAuditId: 'aNew' })),
       [audit]: entry('fin', 'documentCreated', 'dNew', null),
     }],
     [`document : modification (${type})`, 'fin', {
-      [documentPath(type)]: docDoc(type, { subject: 'Corrigé', ...step2 }),
+      ...withFiche(type, docDoc(type, { subject: 'Corrigé', ...step2 })),
       [audit]: entry('fin', 'documentEdited', type, null),
     }],
     [`document : annulation (${type})`, 'fin', {
-      [documentPath(type)]: docDoc(type, { status: 'cancelled', ...step2 }),
+      ...withFiche(type, docDoc(type, { status: 'cancelled', ...step2 })),
       [audit]: entry('fin', 'documentCancelled', type, null),
     }],
   ]),

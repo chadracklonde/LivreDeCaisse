@@ -28,6 +28,7 @@ const {
 } = require('@firebase/rules-unit-testing');
 const firebase = require('firebase/compat/app').default;
 require('firebase/compat/firestore');
+const { ficheOf, ficheChanges, fichePath } = require('./fiches');
 
 const PER_WRITE = 10;
 const PER_BATCH = 20;
@@ -421,8 +422,8 @@ const document = (uid, over = {}) => ({
     qtyHundredths: 100, unit: '', designation: 'Spot', unitPriceCents: 500,
   }],
   sections: [], title: '', subject: '', intro: '', validUntilMs: null,
-  dueMs: null, discountCents: 0, showWords: true, footnote: '',
-  sourceDocId: null, status: 'pending', totalCents: 500, createdByUid: uid,
+  dueMs: null, discountCents: 0, showWords: true, footnote: '', deposit: '',
+  delay: '', warranty: '', sourceDocId: null, status: 'pending', totalCents: 500, createdByUid: uid,
   createdByName: 'Nom', createdAsInterim: false, createdAt: 1700000000000,
   updatedAt: null, lastAuditId: 'aNew', rev: 1, ...over,
 });
@@ -435,13 +436,17 @@ const documentAudit = (uid, role, action, targetId) => ({
   ...directorAudit(action, targetId), bookId: null, uid, role,
 });
 const createDocument = (uid, role) => traced(
-  (batch, db) => batch.set(db.doc(`${WS}/documents/dNew`), document(uid)),
+  (batch, db) => batch
+    .set(db.doc(`${WS}/documents/dNew`), document(uid))
+    .set(db.doc(fichePath('dNew')), ficheOf(document(uid))),
   documentAudit(uid, role, 'documentCreated', 'dNew'),
 );
 const documentStep = (action, change) => (uid, role) => traced(
-  (batch, db) => batch.update(db.doc(`${WS}/documents/dInv`), {
-    ...change, updatedAt: 1700000000002, lastAuditId: 'aNew', rev: 2,
-  }),
+  (batch, db) => batch
+    .update(db.doc(`${WS}/documents/dInv`), {
+      ...change, updatedAt: 1700000000002, lastAuditId: 'aNew', rev: 2,
+    })
+    .update(db.doc(fichePath('dInv')), ficheChanges({ ...change, rev: 2 })),
   documentAudit(uid, role, action, 'dInv'),
 );
 const editDocument = documentStep('documentEdited', { subject: 'Autre' });
@@ -453,15 +458,30 @@ const transformDocument = (uid, role) => (db) =>
   db
     .batch()
     .set(db.doc(`${WS}/documents/dNew`), document(uid, { sourceDocId: 'dQuo' }))
+    .set(db.doc(fichePath('dNew')), ficheOf(document(uid)))
     .set(db.doc(AUDIT), documentAudit(uid, role, 'documentCreated', 'dNew'))
     .update(db.doc(`${WS}/documents/dQuo`), {
       status: 'accepted', updatedAt: 1700000000002, lastAuditId: 'aNew2',
       rev: 2,
     })
+    .update(db.doc(fichePath('dQuo')), { status: 'valid', rev: 2 })
     .set(
       db.doc(`${WS}/audit/aNew2`),
       documentAudit(uid, role, 'documentEdited', 'dQuo'),
     );
+/** La fiche de `dInv` est visible, celle de `dQuo` est retirée. */
+const withdrawFiche = (uid, role) => traced(
+  (batch, db) => batch.update(db.doc(fichePath('dInv')), {
+    withdrawn: true, withdrawAuditId: 'aNew',
+  }),
+  documentAudit(uid, role, 'verificationWithdrawn', 'dInv'),
+);
+const restoreFiche = (uid, role) => traced(
+  (batch, db) => batch.update(db.doc(fichePath('dQuo')), {
+    withdrawn: false, withdrawAuditId: 'aNew',
+  }),
+  documentAudit(uid, role, 'verificationRestored', 'dQuo'),
+);
 
 /** Paiement de `dInv` ; `pOld` est actif, encaissé dans b1. */
 const payment = (uid, over = {}) => ({
@@ -588,26 +608,44 @@ const CLOSURE_STEP_WRITES = [
   { match: 'audit', operation: 'create' },
 ];
 
+// La copie s'arrête à la première branche ; un retrait en sort sur les clés
+// changées, sans rien lire.
+const ficheUpdate = (evaluated) => ({
+  match: 'verifications',
+  operation: 'update',
+  allow: 'isVerificationSync(id) || isVerificationToggle(id)',
+  evaluated,
+});
+const FICHE_TOGGLE_WRITES = [
+  ficheUpdate('isVerificationToggle(id)'),
+  { match: 'audit', operation: 'create' },
+];
+
 const DOCUMENT_CREATE_WRITES = [
   { match: 'documents', operation: 'create' },
+  { match: 'verifications', operation: 'create' },
   { match: 'audit', operation: 'create' },
 ];
 // Modification et annulation : les deux branches sont comptées ensemble.
 const DOCUMENT_UPDATE_WRITES = [
   { match: 'documents', operation: 'update' },
+  ficheUpdate('isVerificationSync(id)'),
   { match: 'audit', operation: 'create' },
 ];
 const DOCUMENT_BATCHES = [
   ['dir', 'directeur', 'le Directeur'],
   ['fin', 'chargeFinances', 'le Chargé'],
 ].flatMap(([uid, role, who]) => [
-  ['crée un document', createDocument, DOCUMENT_CREATE_WRITES],
-  ['modifie un document', editDocument, DOCUMENT_UPDATE_WRITES],
-  ['annule un document', cancelDocument, DOCUMENT_UPDATE_WRITES],
+  ['crée un document', createDocument, DOCUMENT_CREATE_WRITES, 8],
+  ['modifie un document', editDocument, DOCUMENT_UPDATE_WRITES, 8],
+  ['annule un document', cancelDocument, DOCUMENT_UPDATE_WRITES, 8],
   ['transforme un devis en facture', transformDocument,
-    [...DOCUMENT_CREATE_WRITES, ...DOCUMENT_UPDATE_WRITES]],
-].map(([what, batch, writes]) => ({
+    [...DOCUMENT_CREATE_WRITES, ...DOCUMENT_UPDATE_WRITES], 16],
+  ['retire une fiche publique', withdrawFiche, FICHE_TOGGLE_WRITES, 6],
+  ['rétablit une fiche publique', restoreFiche, FICHE_TOGGLE_WRITES, 6],
+].map(([what, batch, writes, reads]) => ({
   name: `${who} ${what}, avec audit`, uid, batch: batch(uid, role), writes,
+  reads,
 })));
 
 /**
@@ -830,7 +868,7 @@ const BATCHES = [
     writes: CLOSURE_STEP_WRITES,
   },
   ...DOCUMENT_BATCHES,
-  // `reads` : compte exact prévu au plan (D7).
+  // `reads` : compte exact prévu au plan.
   ...[['cai', 'le Caissier'], ['dir', 'le Directeur']].flatMap(([uid, who]) => [
     {
       name: `${who} encaisse`, uid, batch: collectPayment(uid),
@@ -914,6 +952,10 @@ for (const [title, rules] of Object.entries(RULESETS)) {
           .set({ ...document('fin'), lastAuditId: 'aOld' });
         await db.doc(`${WS}/documents/dQuo`)
           .set({ ...quote('fin'), lastAuditId: 'aOld' });
+        await db.doc(fichePath('dInv')).set(ficheOf(document('fin')));
+        await db.doc(fichePath('dQuo')).set(
+          ficheOf(quote('fin'), { withdrawn: true, withdrawAuditId: 'aOld' }),
+        );
         await db.doc(`${WS}/payments/pOld`)
           .set(payment('fin', { opId: 'opPaid' }));
         await db.doc(`${BOOK}/operations/op1`).set(operation('cai'));

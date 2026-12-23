@@ -19,16 +19,18 @@ rules_version = '2';
 //     seul quand un responsable accepte un excédent
 //   - clôture : books/{b}/closures/{id} seule à la soumission, avec audit/{id}
 //     à la validation et à la suppression ; jamais de mouvement de solde
-//   - document (facture, pro forma, devis) : lot {documents/{id}, audit/{id}}
-//     à chaque écriture ; une transformation réunit deux de ces lots
+//   - document (facture, pro forma, devis) : lot {documents/{id},
+//     verifications/{id}, audit/{id}} à chaque écriture ; une transformation
+//     réunit deux de ces lots
+//   - fiche publique retirée ou rétablie : lot {verifications/{id}, audit/{id}}
 //   - clients, articles, numbering et docSettings : une écriture seule
 //
 // Données : rôles 'directeur' | 'chargeFinances' | 'caissier' |
 // 'caissierInterim' ; statuts 'active' | 'revoked' ; interimFrom et
 // interimUntil en millisecondes UTC (entiers) ; adresses en minuscules.
 //
-// Tests : test/rules/ (rules, transfers, closures, documents, payments, doubles
-// et budget ; émulateur Firestore).
+// Tests : test/rules/ (rules, transfers, closures, documents, verifications,
+// payments, doubles et budget ; émulateur Firestore).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -490,7 +492,8 @@ service cloud.firestore {
         && (d.action in ['rateSet', 'operationEdited', 'operationDeleted',
                          'transferCancelled', 'closureValidated',
                          'closureDeleted', 'documentCreated',
-                         'documentEdited', 'documentCancelled']
+                         'documentEdited', 'documentCancelled',
+                         'verificationWithdrawn', 'verificationRestored']
             || (d.action in ['bookCreated', 'bookUpdated', 'bookAccessChanged']
                 && isDirector(ws)))
         && (d.bookId == null || d.bookId is string)
@@ -1109,9 +1112,10 @@ service cloud.firestore {
       return ['type', 'number', 'dateMs', 'currency', 'clientId', 'clientName',
               'lines', 'sections', 'title', 'subject', 'intro', 'validUntilMs',
               'dueMs', 'discountCents', 'showWords', 'footnote',
-              'sourceDocId', 'status', 'totalCents', 'createdByUid',
-              'createdByName', 'createdAsInterim', 'createdAt', 'updatedAt',
-              'lastAuditId', 'rev'];
+              'deposit', 'delay', 'warranty', 'sourceDocId', 'status',
+              'totalCents', 'createdByUid', 'createdByName',
+              'createdAsInterim', 'createdAt', 'updatedAt', 'lastAuditId',
+              'rev'];
     }
 
     // Texte de `min` à `max` caractères.
@@ -1149,8 +1153,11 @@ service cloud.firestore {
     // Forme d'un document, annulation à part (isDocumentCancel). Tous les
     // nombres y sont vérifiés, même inchangés (voir isInterimInt). Plafonds de
     // texte : lib/domain/document_math.dart.
-    // Marge mesurée sous la limite de 1000 expressions par requête : 29
-    // conditions simples à la création, 33 à la modification, 30 à l'annulation.
+    // Marge mesurée sous la limite de 1000 expressions par requête, fiche
+    // publique comprise, pour le plus grand document et le Chargé des finances :
+    // 22 conditions simples à la création, 26 à la modification, 23 à
+    // l'annulation. Ne pas descendre sous 13. Les écritures de la fiche
+    // elle-même, retrait compris, en gardent plus de 110.
     function isDocumentShape(d) {
       return d.keys().hasAll(documentKeys())
         && d.keys().hasOnly(documentKeys())
@@ -1171,6 +1178,10 @@ service cloud.firestore {
         && isCents(d.totalCents)
         && d.showWords is bool
         && isText(d.footnote, 0, 500)
+        // Vérifiés ensemble : un nombre, un null ou une liste y sont refusés,
+        // et un par un la marge ci-dessus perdrait six conditions.
+        // L'application limite chacun à 120 caractères.
+        && isText(d.deposit + d.delay + d.warranty, 0, 360)
         && (d.sourceDocId == null || isDocId(d.sourceDocId))
         && (isInvoiceBody(d) || isQuoteBody(d))
         && isDateMs(d.createdAt)
@@ -1197,7 +1208,8 @@ service cloud.firestore {
         && d.updatedAt == null
         && d.rev == 1
         && auditCreatedWith(ws, d.lastAuditId, id)
-        && auditActionIs(ws, d.lastAuditId, 'documentCreated');
+        && auditActionIs(ws, d.lastAuditId, 'documentCreated')
+        && verifiedAt(id, d.rev);
     }
 
     // Commun à la modification et à l'annulation : document encore vivant, une
@@ -1210,7 +1222,8 @@ service cloud.firestore {
         && d.rev == resource.data.rev + 1
         && isDateMs(d.updatedAt)
         && auditCreatedWith(ws, d.lastAuditId, id)
-        && auditActionIs(ws, d.lastAuditId, action);
+        && auditActionIs(ws, d.lastAuditId, action)
+        && verifiedAt(id, d.rev);
     }
 
     // Tout le contenu se corrige, numéro et statut compris ; jamais le type,
@@ -1232,6 +1245,113 @@ service cloud.firestore {
         && d.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'updatedAt', 'lastAuditId', 'rev'])
         && isDocumentStep(ws, id, 'documentCancelled');
+    }
+
+    // ------------------------------------------- Fiches publiques (code QR)
+    //
+    // `verifications/{id}`, hors de l'espace, porte l'identifiant de son
+    // document. Quiconque a cet identifiant (20 caractères au hasard) la lit
+    // sans compte : elle ne contient que les clés ci-dessous. Elle est la copie
+    // prouvée de sa source : chaque écriture du document exige une fiche à la
+    // même révision, et la fiche exige d'être égale au document d'après le lot.
+    // Qui ne peut pas écrire le document ne peut donc rien écrire ici.
+    //
+    // Limites connues : `signer` est déclaré par l'application, comme à
+    // l'écran ; et 500.0 == 500, donc un nombre à virgule caché DANS une ligne
+    // passe, ici comme dans le document (les champs simples sont vérifiés).
+
+    function verificationPath(id) {
+      return /databases/$(database)/documents/verifications/$(id);
+    }
+
+    // Fiche de ce document à la révision `rev`, une fois le lot appliqué.
+    function verifiedAt(id, rev) {
+      return getAfter(verificationPath(id)).data.rev == rev;
+    }
+
+    // Clés de Verification.toMap (test/rules_parity_test.dart).
+    function verificationKeys() {
+      return ['ws', 'kind', 'number', 'dateMs', 'currency', 'amountCents',
+              'client', 'subject', 'validUntilMs', 'lines', 'sections',
+              'discountCents', 'deposit', 'delay', 'warranty', 'docNumber',
+              'signer', 'status', 'replacedBy', 'withdrawn', 'withdrawAuditId',
+              'rev'];
+    }
+
+    // État public du document `s`.
+    function publicStatus(s) {
+      return s.status == 'cancelled' ? 'cancelled' : 'valid';
+    }
+
+    // Fiche `d` égale au document `s`, listes comparées en entier. Pour les
+    // règles, 500.0 == 500 : les entiers sont vérifiés à part.
+    function mirrorsSource(d, s) {
+      return d.kind == s.type
+        && d.number == s.number
+        && d.dateMs is int
+        && d.dateMs == s.dateMs
+        && d.currency == s.currency
+        && d.amountCents is int
+        && d.amountCents == s.totalCents
+        && d.client == s.clientName
+        && d.subject == s.subject
+        && (d.validUntilMs == null || d.validUntilMs is int)
+        && d.validUntilMs == s.validUntilMs
+        && d.lines == s.lines
+        && d.sections == s.sections
+        && d.discountCents is int
+        && d.discountCents == s.discountCents
+        && d.deposit == s.deposit
+        && d.delay == s.delay
+        && d.warranty == s.warranty
+        && d.docNumber == null
+        && isText(d.signer, 0, 250)
+        && d.status == publicStatus(s)
+        && d.rev is int
+        && d.rev == s.rev;
+    }
+
+    function isVerificationCreate(id) {
+      let d = request.resource.data;
+      return signedIn()
+        && d.keys().hasAll(verificationKeys())
+        && d.keys().hasOnly(verificationKeys())
+        && isDocId(d.ws)
+        && d.rev == 1
+        && d.withdrawn == false
+        && d.withdrawAuditId == null
+        && d.replacedBy == null
+        && mirrorsSource(d, getAfter(documentPath(d.ws, id)).data);
+    }
+
+    // Copie suivante : le document a avancé d'une révision dans le même lot. Le
+    // retrait, l'espace et le type n'y changent jamais.
+    function isVerificationSync(id) {
+      let d = request.resource.data;
+      return signedIn()
+        && d.diff(resource.data).affectedKeys().hasOnly(
+             ['number', 'dateMs', 'currency', 'amountCents', 'client',
+              'subject', 'validUntilMs', 'lines', 'sections', 'discountCents',
+              'deposit', 'delay', 'warranty', 'signer', 'status', 'rev'])
+        && d.rev == resource.data.rev + 1
+        && mirrorsSource(d, getAfter(documentPath(d.ws, id)).data);
+    }
+
+    function withdrawAction(withdrawn) {
+      return withdrawn ? 'verificationWithdrawn' : 'verificationRestored';
+    }
+
+    // Retirer la fiche au public, ou la rétablir : Directeur ou Chargé des
+    // finances, avec une entrée d'audit de ce lot. Rien d'autre ne change.
+    function isVerificationToggle(id) {
+      let d = request.resource.data;
+      return d.diff(resource.data).affectedKeys()
+             .hasOnly(['withdrawn', 'withdrawAuditId'])
+        && d.withdrawn is bool
+        && d.withdrawn != resource.data.withdrawn
+        && isFinanceManager(d.ws)
+        && auditCreatedWith(d.ws, d.withdrawAuditId, id)
+        && auditActionIs(d.ws, d.withdrawAuditId, withdrawAction(d.withdrawn));
     }
 
     // ----------------------------------------------- Paiements de factures
@@ -1665,6 +1785,22 @@ service cloud.firestore {
         allow create: if isAuditCreate(ws);
         allow update, delete: if false;
       }
+    }
+
+    // Fiche publique : lue une par une, jamais listée ni cherchée, donc
+    // impossible à parcourir sans l'identifiant imprimé dans le code QR.
+    // Retirée, seuls les membres non révoqués la lisent encore. Une fiche
+    // absente se lit comme telle. Pour fermer d'urgence la page publique : ne
+    // garder à `allow get` que la dernière de ses trois conditions.
+    match /verifications/{id} {
+      allow get: if resource == null
+        || resource.data.withdrawn == false
+        || isNotRevokedMember(resource.data.ws);
+      allow list: if false;
+      allow create: if isVerificationCreate(id);
+      // La copie d'abord : un retrait en sort sur les clés changées.
+      allow update: if isVerificationSync(id) || isVerificationToggle(id);
+      allow delete: if false;
     }
 
     // ------------------------------------------------------ REFUS PAR DÉFAUT
