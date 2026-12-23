@@ -7,7 +7,7 @@
 1. **Livres partagés** : un livre peut être géré par plusieurs personnes, attribué par le Directeur comme dans Cashbook (déjà le cas : accès par livre, plusieurs membres par livre). Le transfert vers un livre qu'on ne peut pas ouvrir reste hors de l'écran (R8) : on partage le livre avec les personnes concernées.
 2. **Dépôt privé** : le propriétaire passera le dépôt en privé avec la construction de l'application (les modèles PDF avec cachet et signature y restent d'ici là).
 3. **Quota gratuit** : moins de 10 opérations par jour, donc le flux mensuel non paginé tient largement dans le quota ; la pagination « Voir plus » n'est plus prioritaire (à reprendre si le volume grandit). La politique des photos reste à surveiller (1 Go gratuit, photos jamais supprimées).
-4. **Pas de période de grâce** pour le Caissier par intérim ; extensible plus tard si besoin.
+4. **Pas de période de grâce** pour le Caissier par intérim ; extensible plus tard si besoin. *(Remplacé le 23 décembre 2026 par D4 du plan 4 : 7 jours pour envoyer ce qui a été saisi pendant la période.)*
 5. **Branche par défaut** : le proxy refuse de la changer ; à faire dans GitHub → Settings → Branches (propriétaire). Le journal reste réservé au Directeur (R18 du plan 2).
 
 ## À faire sur le vrai projet juste après la publication des règles
