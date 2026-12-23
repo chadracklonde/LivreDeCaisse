@@ -10,8 +10,9 @@ import 'dashboard_panel.dart' show InvoicesNotes, InvoicesRetry, totalsTitle;
 import 'documents_page.dart' show documentTitle;
 
 /// « À encaisser » : factures qui ont un reste à payer, de la plus ancienne
-/// échéance à la plus récente. La source est celle de l'accueil : la page
-/// n'ajoute aucune lecture, et ne la ferme pas.
+/// échéance à la plus récente. La source est celle de l'accueil : la page n'en
+/// ouvre pas d'autre et ne la ferme pas ; seul « Voir plus » lui fait lire des
+/// documents plus anciens.
 class ReceivablesPage extends StatefulWidget {
   const ReceivablesPage({
     required this.invoices,
@@ -125,15 +126,36 @@ class _ReceivablesPageState extends State<ReceivablesPage> {
       if (shown.isEmpty && unknown == 0 && toCheck == 0)
         _empty(snapshot, all.isEmpty),
     ];
+    // Les plus anciennes, souvent en retard, sont les premières hors limite.
+    final footer = <Widget>[
+      if (snapshot.limitReached)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton(
+              key: const Key('receivables-load-more'),
+              style: const ButtonStyle(
+                minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+              ),
+              onPressed: widget.invoices.loadMore,
+              child: const Text('Voir plus'),
+            ),
+          ),
+        ),
+    ];
+    final last = header.length + shown.length;
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),
         child: ListView.builder(
           padding: const EdgeInsets.all(16),
-          itemCount: header.length + shown.length,
+          itemCount: last + footer.length,
           itemBuilder: (context, i) => i < header.length
               ? header[i]
+              : i >= last
+              ? footer[i - last]
               : _row(context, snapshot, shown[i - header.length], isLate),
         ),
       ),

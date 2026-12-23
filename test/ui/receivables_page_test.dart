@@ -21,11 +21,12 @@ final _noon = DateTime(2026, 12, 22, 12);
 
 class _Docs implements DocumentRepository {
   final ctrl = StreamController<Loaded<List<Document>>>.broadcast();
-  int asked = 0;
+  final limits = <int>[];
+  int get asked => limits.length;
 
   @override
   Stream<Loaded<List<Document>>> watch(String ws, {int limit = 150}) {
-    asked++;
+    limits.add(limit);
     return ctrl.stream;
   }
 
@@ -343,6 +344,28 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('« Voir plus » : à la limite seulement, lit 150 documents de '
+      'plus et montre les anciennes factures', (tester) async {
+    final more = find.byKey(const Key('receivables-load-more'));
+    final recent = [
+      for (var i = 0; i < 150; i++) doc(id: 'p$i', type: DocType.proforma),
+    ];
+    await pump(tester);
+    await emit(tester, recent.take(149).toList());
+    expect(more, findsNothing);
+    // Même sans aucune facture parmi les plus récents.
+    await emit(tester, recent);
+    expect(more, findsOneWidget);
+    expect(tester.getSize(more).height, greaterThanOrEqualTo(48));
+    await tester.tap(more);
+    await tester.pump();
+    expect(docs.limits, [150, 300]);
+    await emit(tester, [...recent, late10]);
+    expect(row('retard'), findsOneWidget);
+    expect(more, findsNothing);
+    expect(find.textContaining('total partiel'), findsNothing);
   });
 
   testWidgets('360 px, texte à 200 % : aucun débordement', (tester) async {
