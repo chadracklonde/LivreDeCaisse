@@ -18,8 +18,8 @@ class InvoiceReviewTile extends StatelessWidget {
 
   final InvoiceReview review;
 
-  /// Le serveur a confirmé les paiements de la facture. Sinon, la ligne dit le
-  /// règlement connu, sans le donner pour certain.
+  /// Le serveur a confirmé les paiements de la facture. Sinon, la ligne dit ce
+  /// que l'appareil connaît, sans le donner pour certain.
   final bool confirmed;
   final void Function(Document) onOpen;
 
@@ -32,11 +32,16 @@ class InvoiceReviewTile extends StatelessWidget {
           '${formatMoney(review.settlement.overpaidCents, review.invoice.currency)}'
           ' — à examiner',
     ReviewReason.mismatched =>
-      'À vérifier : paiement imputé dans une autre devise que la facture',
+      'À vérifier : paiement imputé dans une autre devise que la facture'
+          '$_reserve',
     ReviewReason.rateGap =>
       'Paiement à écart de taux — ${gapSeen ? 'déjà vu' : 'à examiner'}',
-    ReviewReason.cancelledPaid => 'Facture annulée avec un paiement',
+    ReviewReason.cancelledPaid => 'Facture annulée avec un paiement$_reserve',
   };
+
+  /// Pour les motifs que la ligne du règlement ne couvre pas toujours : le
+  /// paiement vient peut-être du cache, ou le serveur peut encore le refuser.
+  String get _reserve => confirmed ? '' : ' (non confirmé)';
 
   /// Une facture annulée ne se règle plus ; sans rien d'imputé, il n'y a pas de
   /// règlement à dire.

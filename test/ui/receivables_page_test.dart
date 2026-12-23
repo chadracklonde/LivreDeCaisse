@@ -244,6 +244,20 @@ void main() {
     expect(find.byKey(const Key('receivables-unknown-note')), findsOneWidget);
   });
 
+  testWidgets('acompte non confirmé : déduit, et dit « non confirmés », pas '
+      '« non chargés »', (tester) async {
+    await pump(tester, scale: 1.6);
+    final paid = [pay(docId: 'retard', amountCents: 4000)];
+    await emit(tester, [late10], paid: paid, paidFromCache: true);
+    expect(textOf(tester, 'retard'), contains('Reste : 60,00 \$'));
+    expect(textOf(tester, 'retard'), endsWith('| Paiements non confirmés'));
+    expect(textOf(tester, 'retard'), isNot(contains('non chargés')));
+    expect(tester.takeException(), isNull);
+    await emit(tester, [late10], paid: paid);
+    expect(textOf(tester, 'retard'), contains('Reste : 60,00 \$'));
+    expect(textOf(tester, 'retard'), isNot(contains('Paiements non')));
+  });
+
   testWidgets('payée dans une autre devise : à vérifier, jamais en retard', (
     tester,
   ) async {

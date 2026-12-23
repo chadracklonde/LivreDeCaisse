@@ -611,10 +611,8 @@ void main() {
       expect(actions, ['facture a']);
     });
 
-    testWidgets('paiements non confirmés : la ligne dit le règlement, sauf '
-        'facture annulée ou sans rien d\'imputé ; confirmés, rien de plus', (
-      tester,
-    ) async {
+    testWidgets('paiements non confirmés : chaque ligne le dit, par le '
+        'règlement ou par le motif ; confirmés, rien de plus', (tester) async {
       await pump(tester, scale: 1.6);
       final list = [
         doc(id: 'a'),
@@ -632,21 +630,28 @@ void main() {
       ];
       const full = '| Payée (non confirmé) |';
       const part = '| Partiellement payée (non confirmé) |';
+      const unsure = ' (non confirmé)';
       await emit(tester, list, paid: paid, paidFromCache: true);
       expect(alert(tester, 'alert-review-a'), contains(full));
       expect(alert(tester, 'alert-review-b'), contains(part));
-      for (final id in ['m', 'x']) {
-        expect(
-          alert(tester, 'alert-review-$id'),
-          isNot(contains('non confirmé')),
-          reason: id,
-        );
+      const mismatch =
+          '| À vérifier : paiement imputé dans une autre devise que la facture';
+      const cancelled = '| Facture annulée avec un paiement';
+      expect(alert(tester, 'alert-review-b'), endsWith('$mismatch$unsure'));
+      expect(alert(tester, 'alert-review-m'), endsWith('$mismatch$unsure'));
+      expect(alert(tester, 'alert-review-x'), endsWith('$cancelled$unsure'));
+      double top(String id) => tester.getTopLeft(key('alert-review-$id')).dy;
+      for (final id in ['a', 'b', 'm']) {
+        expect(top('x'), lessThan(top(id)), reason: id);
       }
+      expect(tester.view.physicalSize.width, 400);
       expect(tester.takeException(), isNull);
       await emit(tester, list, paid: paid);
       expect(find.byType(InvoiceReviewTile), findsNWidgets(4));
       expect(find.textContaining('non confirmé'), findsNothing);
       expect(find.textContaining('Partiellement'), findsNothing);
+      expect(alert(tester, 'alert-review-m'), endsWith(mismatch));
+      expect(alert(tester, 'alert-review-x'), endsWith(cancelled));
     });
 
     testWidgets('écarts de taux vus : la ligne part quand tous le sont, un '

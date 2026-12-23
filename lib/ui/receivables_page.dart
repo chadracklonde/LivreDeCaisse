@@ -233,7 +233,12 @@ class _ReceivablesPageState extends State<ReceivablesPage> {
                     'À vérifier : paiement imputé dans une autre devise que la '
                     'facture',
                   ),
-                if (unsure) const Text('Paiements non chargés'),
+                if (unsure)
+                  Text(
+                    r.settlement.creditedCents > 0
+                        ? 'Paiements non confirmés'
+                        : 'Paiements non chargés',
+                  ),
               ],
             ),
           ),
