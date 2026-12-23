@@ -12,6 +12,7 @@ import '../data/operation_repository.dart' show OperationException;
 import '../data/organization_repository.dart';
 import '../data/payment_repository.dart';
 import '../data/rate_repository.dart';
+import '../data/seen_rate_gaps.dart';
 import '../domain/document.dart';
 import '../domain/document_math.dart';
 import '../domain/document_ops.dart';
@@ -107,6 +108,7 @@ class DocumentDetailPage extends StatefulWidget {
     required this.payments,
     required this.books,
     required this.rates,
+    this.seenRateGaps,
     this.listLimit = documentsPageSize,
     this.pickDate,
     this.previewBuilder,
@@ -129,6 +131,9 @@ class DocumentDetailPage extends StatefulWidget {
   final PaymentRepository payments;
   final BookRepository books;
   final RateRepository rates;
+
+  /// Écarts de taux déjà vus sur cet appareil.
+  final SeenRateGaps? seenRateGaps;
 
   /// Nombre de documents lus pour suivre celui-ci et repérer les doublons.
   final int listLimit;
@@ -886,6 +891,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
           repository: widget.payments,
           books: widget.books,
           rates: widget.rates,
+          seenRateGaps: widget.seenRateGaps,
           pickDate: widget.pickDate,
           now: widget.now,
         ),

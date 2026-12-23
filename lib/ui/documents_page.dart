@@ -10,6 +10,7 @@ import '../data/loaded.dart';
 import '../data/organization_repository.dart';
 import '../data/payment_repository.dart';
 import '../data/rate_repository.dart';
+import '../data/seen_rate_gaps.dart';
 import '../domain/document.dart';
 import '../domain/document_math.dart';
 import '../domain/document_ops.dart';
@@ -158,6 +159,7 @@ class DocumentsPage extends StatefulWidget {
     required this.payments,
     required this.books,
     required this.rates,
+    this.seenRateGaps,
     this.pickDate,
     this.previewBuilder,
     this.link,
@@ -174,6 +176,9 @@ class DocumentsPage extends StatefulWidget {
   final PaymentRepository payments;
   final BookRepository books;
   final RateRepository rates;
+
+  /// Écarts de taux déjà vus, pour la fiche d'une facture.
+  final SeenRateGaps? seenRateGaps;
   final PickDate? pickDate;
   final PdfViewBuilder? previewBuilder;
 
@@ -280,6 +285,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
             payments: widget.payments,
             books: widget.books,
             rates: widget.rates,
+            seenRateGaps: widget.seenRateGaps,
             listLimit: _source.snapshot.limit,
             pickDate: widget.pickDate,
             previewBuilder: widget.previewBuilder,

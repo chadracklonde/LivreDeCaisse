@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
@@ -1944,6 +1945,142 @@ void main() {
         find.byType(DocumentDetailPage, skipOffstage: false),
         findsOneWidget,
       );
+    });
+
+    group('écart de taux', () {
+      const gapAlert = Key('alert-rate-gap');
+      const mark = Key('payment-gap-seen-g1');
+      const unmark = Key('payment-gap-unseen-g1');
+
+      /// 1 000 FC reçus, 50,00 \$ retirés de la facture d1.
+      setUp(
+        () => db
+            .doc('workspaces/$ws/payments/g1')
+            .set(
+              pay(
+                id: 'g1',
+                currency: Currency.cdf,
+                amountCents: 100000,
+                creditCents: 5000,
+              ).toMap(),
+            ),
+      );
+
+      // L'aperçu réel du PDF s'anime sans fin : on laisse couler le temps.
+      Future<void> flow(WidgetTester tester) async {
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      Future<void> tapThere(WidgetTester tester, Finder target) async {
+        await tester.ensureVisible(target);
+        await flow(tester);
+        await tester.tap(target);
+        await flow(tester);
+      }
+
+      /// Sur la fiche ouverte, appuie sur [button], puis revient.
+      Future<void> pressAndBack(WidgetTester tester, Key button) async {
+        expect(find.byType(DocumentDetailPage), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.byKey(button),
+          200,
+          scrollable: find
+              .descendant(
+                of: find.byType(DocumentDetailPage),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tapThere(tester, find.byKey(button));
+        await tester.tap(find.byType(BackButton));
+        await flow(tester);
+        expect(find.byType(DocumentDetailPage), findsNothing);
+      }
+
+      testWidgets('marqué depuis l\'accueil ou la liste des documents : '
+          'l\'alerte part, pour cette personne seulement', (tester) async {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('net.nfet.printing'),
+          (call) async => throw PlatformException(code: 'absent'),
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            const MethodChannel('net.nfet.printing'),
+            null,
+          ),
+        );
+        await putMember(Role.chargeFinances, bookIds: ['b1']);
+        const tall = Size(400, 2400);
+        await pumpApp(tester, size: tall);
+        await tapThere(tester, find.byKey(gapAlert));
+        await pressAndBack(tester, mark);
+        expect(find.byKey(gapAlert), findsNothing);
+
+        await go(tester, 'Documents');
+        await tapThere(tester, find.byKey(const Key('document-d1')));
+        await pressAndBack(tester, unmark);
+        await go(tester, 'Accueil');
+        expect(find.byKey(gapAlert), findsOneWidget);
+
+        await go(tester, 'Documents');
+        await tapThere(tester, find.byKey(const Key('document-d1')));
+        await pressAndBack(tester, mark);
+        await go(tester, 'Accueil');
+        expect(find.byKey(gapAlert), findsNothing);
+
+        await pumpApp(tester, size: tall);
+        expect(find.byKey(gapAlert), findsNothing);
+        await pumpApp(tester, user: _cai, size: tall);
+        expect(find.byKey(gapAlert), findsOneWidget);
+      });
+
+      final old = now.subtract(const Duration(days: 40)).millisecondsSinceEpoch;
+
+      Future<Map<String, Object?>> marks() async => jsonDecode(
+        (await SharedPreferences.getInstance()).getString(
+          'vu_ecarts_taux_${ws}_dir',
+        )!,
+      );
+
+      void putOldMarks() => SharedPreferences.setMockInitialValues({
+        'vu_ecarts_taux_${ws}_dir': jsonEncode({'g1': old, 'parti': old}),
+      });
+
+      testWidgets('marques de 40 jours : renouvelée si le paiement est là, '
+          'sinon oubliée', (tester) async {
+        putOldMarks();
+        await pumpApp(tester);
+        final kept = await marks();
+        expect(kept.keys, ['g1']);
+        expect(kept['g1'], greaterThan(old));
+        expect(find.byKey(gapAlert), findsNothing);
+      });
+
+      testWidgets('un paiement illisible : aucune marque n\'est touchée', (
+        tester,
+      ) async {
+        putOldMarks();
+        await db.doc('workspaces/$ws/payments/parti').set({
+          ...pay(id: 'parti').toMap(),
+          'amountCents': 'illisible',
+        });
+        await pumpApp(tester);
+        expect(await marks(), {'g1': old, 'parti': old});
+      });
+
+      testWidgets('un document illisible : aucune marque n\'est touchée', (
+        tester,
+      ) async {
+        putOldMarks();
+        await db.doc('workspaces/$ws/documents/d2').set({
+          ...doc(id: 'd2').toMap(),
+          'totalCents': 'illisible',
+        });
+        await pumpApp(tester);
+        expect(await marks(), {'g1': old, 'parti': old});
+      });
     });
 
     testWidgets('360 px, texte à 200 % : aucun débordement', (tester) async {

@@ -8,6 +8,7 @@ import '../data/loaded.dart';
 import '../data/operation_repository.dart' show OperationException;
 import '../data/payment_repository.dart';
 import '../data/rate_repository.dart';
+import '../data/seen_rate_gaps.dart';
 import '../domain/book.dart';
 import '../domain/document.dart';
 import '../domain/member.dart';
@@ -52,6 +53,7 @@ class PaymentsSection extends StatefulWidget {
     required this.repository,
     required this.books,
     required this.rates,
+    this.seenRateGaps,
     this.pickDate,
     required this.now,
     super.key,
@@ -74,6 +76,9 @@ class PaymentsSection extends StatefulWidget {
   final PaymentRepository repository;
   final BookRepository books;
   final RateRepository rates;
+
+  /// Écarts de taux déjà vus ; `null` : ils ne peuvent pas être marqués.
+  final SeenRateGaps? seenRateGaps;
   final PickDate? pickDate;
   final DateTime Function() now;
 
@@ -482,6 +487,37 @@ class _PaymentsSectionState extends State<PaymentsSection>
     return twin ? ', paiement ${all.indexOf(p) + 1} sur ${all.length}' : '';
   }
 
+  /// [p] pour un lecteur d'écran.
+  String _spoken(Payment p) =>
+      'paiement de ${formatMoney(p.amountCents, p.currency)} du '
+      '${formatDay(dateFromMs(p.dateMs)!)}${_rank(p)}';
+
+  /// Marque vu l'écart de taux de [p], ou le signale à nouveau. L'écart, lui,
+  /// reste écrit : seule l'alerte de l'accueil se tait.
+  Widget _gapSeen(ThemeData theme, Payment p, SeenRateGaps seen) {
+    if (!seen.loaded) return const SizedBox.shrink();
+    final isSeen = seen.isSeen(p.id);
+    final label = isSeen ? 'Signaler à nouveau' : 'Marquer comme vu';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (isSeen)
+          Text('Vu sur cet appareil.', style: theme.textTheme.bodySmall),
+        TextButton(
+          key: Key('payment-gap-${isSeen ? 'unseen' : 'seen'}-${p.id}'),
+          style: _minButton,
+          onPressed: () => unawaited(
+            isSeen ? seen.unmark(p.id) : seen.mark(p.id, widget.now()),
+          ),
+          child: Text(
+            label,
+            semanticsLabel: '$label : écart de taux du ${_spoken(p)}',
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _row(ThemeData theme, Payment p) {
     final open = _isOpen(p.bookId);
     final book = open ? _books[p.bookId] : null;
@@ -518,6 +554,12 @@ class _PaymentsSectionState extends State<PaymentsSection>
               key: Key('payment-gap-${p.id}'),
               style: small?.copyWith(color: theme.colorScheme.error),
             ),
+          if (widget.seenRateGaps case final seen?
+              when rateGapOf(p) != null && _can(Permission.editOrDeleteCash))
+            ListenableBuilder(
+              listenable: seen,
+              builder: (_, _) => _gapSeen(theme, p, seen),
+            ),
           Text('${p.method.labelFr} · $bookName', style: small?.merge(struck)),
           if (p.payer.isNotEmpty)
             Text('Payeur : ${p.payer}', style: small?.merge(struck)),
@@ -546,10 +588,7 @@ class _PaymentsSectionState extends State<PaymentsSection>
                     : () => unawaited(_cancel(p, book)),
                 child: Text(
                   'Annuler le paiement',
-                  semanticsLabel:
-                      'Annuler le paiement de '
-                      '${formatMoney(p.amountCents, p.currency)} du '
-                      '${formatDay(dateFromMs(p.dateMs)!)}${_rank(p)}',
+                  semanticsLabel: 'Annuler le ${_spoken(p)}',
                 ),
               ),
             ),

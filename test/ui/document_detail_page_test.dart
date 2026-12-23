@@ -18,6 +18,7 @@ import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/payment_repository.dart';
+import 'package:livre_de_caisse/data/seen_rate_gaps.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/doc_settings.dart';
 import 'package:livre_de_caisse/domain/document.dart';
@@ -32,6 +33,7 @@ import 'package:livre_de_caisse/ui/document_form.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
+import '../helpers/flaky_prefs.dart';
 import '../helpers/scripted_firestore.dart';
 
 const _ws = 'w1';
@@ -268,6 +270,7 @@ void main() {
     int listLimit = 150,
     DocumentRepository? repo,
     PaymentRepository? payments,
+    SeenRateGaps? seenRateGaps,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -294,6 +297,7 @@ void main() {
                         payments: payments ?? cash.payments,
                         books: cash.books,
                         rates: cash.rates,
+                        seenRateGaps: seenRateGaps,
                         listLimit: listLimit,
                         previewBuilder: fakeView,
                         now: () => _noon,
@@ -1259,6 +1263,149 @@ void main() {
         find.descendant(of: dialog, matching: find.textContaining('profil')),
         findsNothing,
       );
+    });
+
+    group('écart de taux marqué vu', () {
+      const gap = 'payment-gap-p1';
+      const mark = 'payment-gap-seen-p1', unmark = 'payment-gap-unseen-p1';
+      const seenHere = 'Vu sur cet appareil.';
+
+      /// 1 000 FC reçus, 100,00 \$ retirés de la facture.
+      Payment odd({String id = 'p1', bool cancelled = false}) => pay(
+        id: id,
+        currency: Currency.cdf,
+        amountCents: 100000,
+        creditCents: 10000,
+        cancelled: cancelled,
+      );
+
+      late SeenRateGaps gaps;
+      // Lue dans chaque test : son temps simulé n'attend pas un futur de setUp.
+      setUp(() {
+        final prefs = FlakyPrefs();
+        gaps = SeenRateGaps(
+          uid: 'dir',
+          workspaceId: _ws,
+          prefs: () async => prefs,
+        );
+      });
+
+      for (final me in [_dir, _fin]) {
+        testWidgets('${me.role.name} : marquer, puis signaler à nouveau', (
+          tester,
+        ) async {
+          await gaps.load();
+          final d = await put(doc());
+          await putPayment(odd());
+          await pump(
+            tester,
+            d,
+            me: me,
+            payments: payments,
+            seenRateGaps: gaps,
+            scale: 1.6,
+          );
+          await settleStreams(tester);
+          final text = tester.widget<Text>(key(gap)).data;
+          void check({required bool seen}) {
+            // L'écart reste écrit, vu ou non.
+            expect(tester.widget<Text>(key(gap)).data, text);
+            expect(key(mark), seen ? findsNothing : findsOneWidget);
+            expect(key(unmark), seen ? findsOneWidget : findsNothing);
+            expect(find.text(seenHere), seen ? findsOneWidget : findsNothing);
+            final button = seen ? unmark : mark;
+            expect(
+              find.descendant(
+                of: key(button),
+                matching: find.text(
+                  seen ? 'Signaler à nouveau' : 'Marquer comme vu',
+                ),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              tester.getSize(key(button)).height,
+              greaterThanOrEqualTo(48),
+            );
+            expect(tester.takeException(), isNull);
+          }
+
+          check(seen: false);
+          await tapAction(tester, mark);
+          check(seen: true);
+          expect(gaps.isSeen('p1'), isTrue);
+          await tapAction(tester, unmark);
+          check(seen: false);
+          expect(gaps.isSeen('p1'), isFalse);
+        });
+      }
+
+      testWidgets('le lecteur d\'écran sait de quel paiement il s\'agit', (
+        tester,
+      ) async {
+        await gaps.load();
+        final semantics = tester.ensureSemantics();
+        final d = await put(doc());
+        await putPayment(odd());
+        await putPayment(odd(id: 'p2'));
+        await pump(tester, d, payments: payments, seenRateGaps: gaps);
+        await settleStreams(tester);
+        for (final rank in [1, 2]) {
+          expect(
+            find.bySemanticsLabel(
+              RegExp(
+                r'^Marquer comme vu : écart de taux du paiement de 1.000.FC du '
+                '15/12/2026, paiement $rank sur 2\$',
+              ),
+            ),
+            findsOneWidget,
+          );
+        }
+        semantics.dispose();
+      });
+
+      testWidgets('Caissier : l\'écart, aucun bouton', (tester) async {
+        final d = await put(doc());
+        await putPayment(odd());
+        await gaps.load();
+        await gaps.mark('p1', _noon);
+        await pump(tester, d, me: _cai, payments: payments, seenRateGaps: gaps);
+        await settleStreams(tester);
+        expect(key(gap), findsOneWidget);
+        expect(key(mark), findsNothing);
+        expect(key(unmark), findsNothing);
+        expect(find.text(seenHere), findsNothing);
+      });
+
+      testWidgets('sans mémoire donnée, ou pas encore lue : aucun bouton', (
+        tester,
+      ) async {
+        final d = await put(doc());
+        await putPayment(odd());
+        for (final seen in [null, SeenRateGaps(uid: 'x', workspaceId: _ws)]) {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await pump(tester, d, payments: payments, seenRateGaps: seen);
+          await settleStreams(tester);
+          expect(key(gap), findsOneWidget);
+          expect(key(mark), findsNothing);
+        }
+      });
+
+      testWidgets('paiement sans écart ou annulé : rien', (tester) async {
+        final d = await put(doc());
+        await gaps.load();
+        await putPayment(odd(cancelled: true));
+        await putPayment(pay(id: 'p2'));
+        await pump(tester, d, payments: payments, seenRateGaps: gaps);
+        await settleStreams(tester);
+        expect(key('payment-p1'), findsOneWidget);
+        expect(key('payment-p2'), findsOneWidget);
+        for (final id in ['p1', 'p2']) {
+          expect(key('payment-gap-$id'), findsNothing);
+          expect(key('payment-gap-seen-$id'), findsNothing);
+          expect(key('payment-gap-unseen-$id'), findsNothing);
+        }
+      });
     });
 
     group('paiements sur le PDF', skip: !_hasPdftotext, () {

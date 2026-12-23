@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/cash_services.dart';
 import '../data/invoices_source.dart';
 import '../data/loaded.dart';
+import '../data/seen_rate_gaps.dart';
 import '../domain/book.dart';
 import '../domain/closure.dart';
 import '../domain/document.dart';
@@ -38,6 +39,7 @@ class DashboardPanel extends StatefulWidget {
     required this.unseenCancellations,
     this.cancellationsUnavailable = false,
     this.cancellationsCapped = false,
+    this.seenRateGaps,
     required this.onOpenCancellations,
     required this.onOpenReceivables,
     required this.onOpenDocuments,
@@ -60,6 +62,9 @@ class DashboardPanel extends StatefulWidget {
 
   /// La liste reçue est pleine : il peut y en avoir d'autres.
   final bool cancellationsCapped;
+
+  /// Écarts de taux déjà vus, que l'alerte tait ; `null` : elle les dit tous.
+  final SeenRateGaps? seenRateGaps;
   final VoidCallback onOpenCancellations, onOpenReceivables, onOpenDocuments;
 
   /// Ouvre la seule facture dont parle une alerte.
@@ -189,7 +194,7 @@ class _DashboardPanelState extends State<DashboardPanel>
   Widget build(BuildContext context) {
     super.build(context);
     return ListenableBuilder(
-      listenable: widget.invoices,
+      listenable: Listenable.merge([widget.invoices, widget.seenRateGaps]),
       builder: (context, _) {
         final snapshot = widget.invoices.snapshot;
         final alerts = [
@@ -246,6 +251,14 @@ class _DashboardPanelState extends State<DashboardPanel>
     ];
   }
 
+  /// [p] a un écart de taux que ce membre n'a pas marqué vu. Aucun tant que la
+  /// mémoire de l'appareil n'a pas répondu : il est peut-être déjà vu.
+  bool _hasGapToSee(Payment p) {
+    final seen = widget.seenRateGaps;
+    return rateGapOf(p) != null &&
+        (seen == null || seen.loaded && !seen.isSeen(p.id));
+  }
+
   List<Widget> _invoiceAlerts(InvoicesSnapshot snapshot) {
     final today = _todayMs;
     final overpaid = <Document>[], mismatched = <Document>[];
@@ -267,7 +280,7 @@ class _DashboardPanelState extends State<DashboardPanel>
         continue;
       }
       // À part : une facture soldée ainsi ne se signale par rien d'autre.
-      if (paid.any((p) => rateGapOf(p) != null)) offRate.add(d);
+      if (paid.any(_hasGapToSee)) offRate.add(d);
       if (s.excessToReview) {
         overpaid.add(d);
       } else if (s.mismatched) {

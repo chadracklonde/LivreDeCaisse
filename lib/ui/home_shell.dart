@@ -11,6 +11,7 @@ import '../data/organization_repository.dart';
 import '../data/outbox.dart';
 import '../data/rate_repository.dart';
 import '../data/seen_cancellations.dart';
+import '../data/seen_rate_gaps.dart';
 import '../data/team_repository.dart';
 import '../data/workspace_repository.dart';
 import '../domain/book.dart';
@@ -23,6 +24,7 @@ import '../domain/organization.dart';
 import '../domain/payment.dart';
 import '../domain/permission.dart';
 import '../domain/role.dart';
+import '../domain/settlement.dart' show rateGapOf;
 import 'audit_page.dart';
 import 'book_page.dart';
 import 'books_page.dart';
@@ -138,6 +140,20 @@ class _HomeShellState extends State<HomeShell> {
       _refreshInterim();
     }, onError: (Object _) {});
     _followCancellations();
+    _seenRateGaps = _newSeenRateGaps();
+  }
+
+  /// Écarts de taux que ce membre a marqués vus sur cet appareil. Créée pour
+  /// tous les rôles : les boutons vérifient le droit.
+  late SeenRateGaps _seenRateGaps;
+
+  SeenRateGaps _newSeenRateGaps() {
+    final seen = SeenRateGaps(
+      uid: widget.me.uid,
+      workspaceId: widget.workspaceId,
+    );
+    unawaited(seen.load());
+    return seen;
   }
 
   // ------------------------------------------------- Annulations de paiements
@@ -352,6 +368,10 @@ class _HomeShellState extends State<HomeShell> {
         _cancelled.value = null;
       });
     }
+    if (old.me.uid != widget.me.uid || old.workspaceId != widget.workspaceId) {
+      // L'ancienne n'est pas fermée : une fiche ouverte l'écoute peut-être encore.
+      _seenRateGaps = _newSeenRateGaps();
+    }
     if (old.me == widget.me) return;
     // Après l'image en cours : prévenir la page du livre pendant une
     // construction est interdit.
@@ -466,6 +486,7 @@ class _HomeShellState extends State<HomeShell> {
           payments: widget.cash.payments,
           books: widget.cash.books,
           rates: widget.cash.rates,
+          seenRateGaps: _seenRateGaps,
           pickDate: widget.pickDate,
           link: widget.link,
           pendingWrites: widget.pendingWrites,
@@ -629,6 +650,7 @@ class _HomeShellState extends State<HomeShell> {
               _seen != null &&
               (_cancelledFailed || (_cancelled.value?.skipped ?? 0) > 0),
           cancellationsCapped: cancellationsCapped(_cancelled.value),
+          seenRateGaps: _seenRateGaps,
           onOpenCancellations: _openCancellations,
           onOpenDocuments: () => setState(() => _selected = _Dest.documents),
           onOpenInvoice: _openDocument,
@@ -645,6 +667,7 @@ class _HomeShellState extends State<HomeShell> {
           payments: widget.cash.payments,
           books: widget.cash.books,
           rates: widget.cash.rates,
+          seenRateGaps: _seenRateGaps,
           pickDate: widget.pickDate,
           link: widget.link,
           pendingWrites: widget.pendingWrites,
@@ -878,6 +901,7 @@ class _Home extends StatefulWidget {
     required this.unseenCancellations,
     required this.cancellationsUnavailable,
     required this.cancellationsCapped,
+    required this.seenRateGaps,
     required this.onOpenCancellations,
     required this.onOpenDocuments,
     required this.onOpenInvoice,
@@ -891,6 +915,7 @@ class _Home extends StatefulWidget {
   final void Function(Book) onOpenBook;
   final int unseenCancellations;
   final bool cancellationsUnavailable, cancellationsCapped;
+  final SeenRateGaps seenRateGaps;
   final VoidCallback onOpenCancellations, onOpenDocuments;
 
   /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
@@ -918,6 +943,8 @@ class _HomeState extends State<_Home> {
         old.workspaceId != widget.workspaceId) {
       _invoices.dispose();
       _invoices = _newInvoices();
+    } else if (old.seenRateGaps != widget.seenRateGaps) {
+      _keepRateGaps();
     }
   }
 
@@ -927,11 +954,28 @@ class _HomeState extends State<_Home> {
     super.dispose();
   }
 
-  InvoicesSource _newInvoices() => InvoicesSource(
-    documents: widget.cash.documents,
-    payments: widget.cash.payments,
-    workspaceId: widget.workspaceId,
-  )..start();
+  InvoicesSource _newInvoices() =>
+      InvoicesSource(
+          documents: widget.cash.documents,
+          payments: widget.cash.payments,
+          workspaceId: widget.workspaceId,
+        )
+        ..addListener(_keepRateGaps)
+        ..start();
+
+  /// Garde les écarts vus dont le paiement est encore là. Une liste partielle ne
+  /// prouve pas une disparition : rien n'est alors oublié.
+  void _keepRateGaps() {
+    final snapshot = _invoices.snapshot;
+    if (snapshot.documentsUncertain || !snapshot.paymentsConfirmed) return;
+    unawaited(
+      widget.seenRateGaps.keepAlive([
+        for (final paid in snapshot.byDoc.values)
+          for (final p in paid)
+            if (rateGapOf(p) != null) p.id,
+      ], widget.now()),
+    );
+  }
 
   void _openReceivables() {
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
@@ -1019,6 +1063,7 @@ class _HomeState extends State<_Home> {
               unseenCancellations: widget.unseenCancellations,
               cancellationsUnavailable: widget.cancellationsUnavailable,
               cancellationsCapped: widget.cancellationsCapped,
+              seenRateGaps: widget.seenRateGaps,
               onOpenCancellations: widget.onOpenCancellations,
               onOpenReceivables: _openReceivables,
               onOpenDocuments: widget.onOpenDocuments,

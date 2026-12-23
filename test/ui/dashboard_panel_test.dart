@@ -14,6 +14,7 @@ import 'package:livre_de_caisse/data/invoices_source.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/payment_repository.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
+import 'package:livre_de_caisse/data/seen_rate_gaps.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/closure.dart';
 import 'package:livre_de_caisse/domain/document.dart';
@@ -26,6 +27,7 @@ import 'package:livre_de_caisse/ui/receivables_page.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
+import '../helpers/flaky_prefs.dart';
 
 const _ws = 'w1';
 final _noon = DateTime(2026, 12, 22, 12);
@@ -158,6 +160,7 @@ void main() {
     int unseen = 0,
     bool unavailable = false,
     bool capped = false,
+    SeenRateGaps? gaps,
   }) => DashboardPanel(
     invoices: source,
     me: me,
@@ -166,6 +169,7 @@ void main() {
     unseenCancellations: unseen,
     cancellationsUnavailable: unavailable,
     cancellationsCapped: capped,
+    seenRateGaps: gaps,
     onOpenCancellations: () => actions.add('annulations'),
     onOpenReceivables: () => actions.add('encaisser'),
     onOpenDocuments: () => actions.add('documents'),
@@ -180,6 +184,7 @@ void main() {
     int unseen = 0,
     bool unavailable = false,
     bool capped = false,
+    SeenRateGaps? gaps,
     Size size = const Size(400, 2400),
     double scale = 1,
   }) async {
@@ -198,6 +203,7 @@ void main() {
                 unseen: unseen,
                 unavailable: unavailable,
                 capped: capped,
+                gaps: gaps,
               ),
             ],
           ),
@@ -596,6 +602,53 @@ void main() {
       );
       await tap(tester, 'alert-rate-gap');
       expect(actions, ['facture a', 'documents']);
+    });
+
+    testWidgets('écarts de taux vus : l\'alerte part quand tous le sont, et '
+        'revient', (tester) async {
+      final prefs = FlakyPrefs();
+      final gaps = SeenRateGaps(
+        uid: 'dir',
+        workspaceId: _ws,
+        prefs: () async => prefs,
+      );
+      Payment odd(String id, String docId) => pay(
+        id: id,
+        docId: docId,
+        currency: Currency.cdf,
+        amountCents: 100000,
+        creditCents: 5000,
+      );
+      await pump(tester, gaps: gaps);
+      await emit(
+        tester,
+        [doc(id: 'a', number: '1/X'), doc(id: 'b', number: '2/X')],
+        paid: [odd('1', 'a'), odd('2', 'a'), odd('3', 'b')],
+      );
+      expect(
+        key('alert-rate-gap'),
+        findsNothing,
+        reason: 'mémoire pas encore lue',
+      );
+      await gaps.load();
+      await tester.pumpAndSettle();
+      expect(alert(tester, 'alert-rate-gap'), endsWith('n° 1/X, n° 2/X'));
+      await gaps.mark('1', _noon);
+      await tester.pumpAndSettle();
+      expect(alert(tester, 'alert-rate-gap'), endsWith('n° 1/X, n° 2/X'));
+      await gaps.mark('2', _noon);
+      await tester.pumpAndSettle();
+      expect(
+        alert(tester, 'alert-rate-gap'),
+        '1 facture avec un paiement à écart de taux | n° 2/X',
+      );
+      await gaps.mark('3', _noon);
+      await tester.pumpAndSettle();
+      expect(key('alert-rate-gap'), findsNothing);
+      expect(find.text('Alertes'), findsNothing);
+      await gaps.unmark('2');
+      await tester.pumpAndSettle();
+      expect(alert(tester, 'alert-rate-gap'), endsWith('n° 1/X'));
     });
 
     testWidgets('plus de cinq factures à écart de taux : les autres comptées', (
