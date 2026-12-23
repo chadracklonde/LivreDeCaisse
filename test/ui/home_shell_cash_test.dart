@@ -1777,78 +1777,83 @@ void main() {
     });
   });
 
-  testWidgets(
-    'documents : créer une facture, la retrouver dans la liste, l\'ouvrir '
-    'et en produire le PDF',
-    (tester) async {
-      // L'aperçu réel du PDF s'anime sans fin : on laisse couler le temps.
-      Future<void> flow() async {
-        for (var i = 0; i < 10; i++) {
-          await tester.pump(const Duration(milliseconds: 100));
-        }
+  testWidgets('documents : créer une facture, la retrouver dans la liste, l\'ouvrir '
+      'et en produire le PDF', (tester) async {
+    // L'aperçu réel du PDF s'anime sans fin : on laisse couler le temps.
+    Future<void> flow() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
       }
+    }
 
-      // Pas de moteur d'aperçu dans les tests : le plugin répond par un refus.
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    // Pas de moteur d'aperçu dans les tests : le plugin répond par un refus.
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('net.nfet.printing'),
+      (call) async => throw PlatformException(code: 'absent'),
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('net.nfet.printing'),
-        (call) async => throw PlatformException(code: 'absent'),
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          const MethodChannel('net.nfet.printing'),
-          null,
-        ),
-      );
-      final platform = _SavedPdfs();
-      final old = pdfPlatform;
-      pdfPlatform = platform;
-      addTearDown(() => pdfPlatform = old);
-      await pumpApp(tester);
-      await go(tester, 'Documents');
-      expect(find.byType(DocumentsPage), findsOneWidget);
-      expect(find.byKey(const Key('documents-empty')), findsOneWidget);
+        null,
+      ),
+    );
+    final platform = _SavedPdfs();
+    final old = pdfPlatform;
+    pdfPlatform = platform;
+    addTearDown(() => pdfPlatform = old);
+    await pumpApp(tester);
+    await go(tester, 'Documents');
+    expect(find.byType(DocumentsPage), findsOneWidget);
+    expect(find.byKey(const Key('documents-empty')), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('new-document')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('new-invoice')));
-      await flow();
-      Finder field(String k) => find.byKey(Key(k));
-      await tester.enterText(field('doc-number'), '1/DR/2026');
-      await tester.enterText(field('doc-client'), 'WCS/PNKB');
-      await tester.enterText(field('line-qty-0'), '3');
-      await tester.enterText(field('line-designation-0'), 'Spot radio');
-      await tester.enterText(field('line-price-0'), '60');
-      await tester.pump();
-      await tester.ensureVisible(field('doc-save'));
-      await flow();
-      await tester.tap(field('doc-save'));
-      await flow();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 200)),
-      );
-      await flow();
+    await tester.tap(find.byKey(const Key('new-document')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('new-invoice')));
+    await flow();
+    Finder field(String k) => find.byKey(Key(k));
+    await tester.enterText(field('doc-number'), '1/DR/2026');
+    await tester.enterText(field('doc-client'), 'WCS/PNKB');
+    await tester.enterText(field('line-qty-0'), '3');
+    await tester.enterText(field('line-designation-0'), 'Spot radio');
+    await tester.enterText(field('line-price-0'), '60');
+    await tester.pump();
+    await tester.ensureVisible(field('doc-save'));
+    await flow();
+    await tester.tap(field('doc-save'));
+    await flow();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
+    await flow();
 
-      // Dans la liste : numéro, client, total.
-      expect(find.text('Facture n° 1/DR/2026'), findsOneWidget);
-      expect(find.text('WCS/PNKB'), findsOneWidget);
-      // Devise par défaut : le franc congolais.
-      expect(
-        find.textContaining(formatMoney(18000, Currency.cdf)),
-        findsWidgets,
-      );
+    // Dans la liste : numéro, client, total.
+    expect(find.text('Facture n° 1/DR/2026'), findsOneWidget);
+    expect(find.text('WCS/PNKB'), findsOneWidget);
+    // Devise par défaut : le franc congolais.
+    expect(find.textContaining(formatMoney(18000, Currency.cdf)), findsWidgets);
 
-      await tester.tap(find.text('Facture n° 1/DR/2026'));
-      await flow();
-      expect(find.byType(DocumentDetailPage), findsOneWidget);
-      await tester.ensureVisible(field('detail-save'));
-      await flow();
-      await tester.runAsync(() async {
-        await tester.tap(field('detail-save'));
-        await Future<void>.delayed(const Duration(seconds: 1));
-      });
-      await flow();
-      expect(platform.saved, hasLength(1));
-      expect(String.fromCharCodes(platform.saved.single.$1.take(4)), '%PDF');
-    },
-  );
+    await tester.tap(find.text('Facture n° 1/DR/2026'));
+    await flow();
+    expect(find.byType(DocumentDetailPage), findsOneWidget);
+    // La liste ne construit que ce qui est proche de l'écran : selon ce que la
+    // fiche montre au-dessus, le bouton n'existe pas encore.
+    await tester.scrollUntilVisible(
+      field('detail-save'),
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(DocumentDetailPage),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await flow();
+    await tester.runAsync(() async {
+      await tester.tap(field('detail-save'));
+      await Future<void>.delayed(const Duration(seconds: 1));
+    });
+    await flow();
+    expect(platform.saved, hasLength(1));
+    expect(String.fromCharCodes(platform.saved.single.$1.take(4)), '%PDF');
+  });
 }

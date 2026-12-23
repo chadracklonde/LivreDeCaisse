@@ -194,7 +194,7 @@ class _DashboardPanelState extends State<DashboardPanel>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _Invoices(
-              snapshot: snapshot,
+              invoices: widget.invoices,
               todayMs: _todayMs,
               onOpenReceivables: widget.onOpenReceivables,
             ),
@@ -390,20 +390,42 @@ class InvoicesNotes extends StatelessWidget {
   }
 }
 
+/// « Réessayer », quand une lecture des factures ou de leurs paiements a échoué.
+class InvoicesRetry extends StatelessWidget {
+  const InvoicesRetry(this.invoices, {super.key});
+
+  final InvoicesSource invoices;
+
+  @override
+  Widget build(BuildContext context) => invoices.snapshot.canRetry
+      ? Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: const Key('invoices-retry'),
+            style: _minHeight,
+            onPressed: invoices.retry,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Réessayer'),
+          ),
+        )
+      : const SizedBox.shrink();
+}
+
 /// Une carte par devise de facture.
 class _Invoices extends StatelessWidget {
   const _Invoices({
-    required this.snapshot,
+    required this.invoices,
     required this.todayMs,
     required this.onOpenReceivables,
   });
 
-  final InvoicesSnapshot snapshot;
+  final InvoicesSource invoices;
   final int todayMs;
   final VoidCallback onOpenReceivables;
 
   @override
   Widget build(BuildContext context) {
+    final snapshot = invoices.snapshot;
     final loaded = snapshot.documents;
     final totals = computeInvoiceTotals(
       loaded?.value ?? const [],
@@ -426,6 +448,7 @@ class _Invoices extends StatelessWidget {
                 : 'Aucune facture pour le moment.',
             key: const Key('dash-no-invoices'),
           ),
+          InvoicesRetry(invoices),
         ],
       );
     }
@@ -483,6 +506,7 @@ class _Invoices extends StatelessWidget {
               ),
             ),
         InvoicesNotes(snapshot),
+        InvoicesRetry(invoices),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(

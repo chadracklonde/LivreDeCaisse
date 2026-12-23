@@ -249,6 +249,56 @@ void main() {
       expect(source.snapshot.paymentsConfirmed, isTrue);
     });
 
+    test('retry ne relit que le groupe en erreur, et garde ses paiements', () {
+      source.start();
+      docs.subs.single.emit(_invoices(31));
+      payments.subs[0].emit([pay(id: 'x', docId: 'f0')]);
+      payments.subs[1].emit([pay(id: 'y', docId: 'f30')]);
+      expect(source.snapshot.canRetry, isFalse);
+      source.retry();
+      expect((docs.subs.length, payments.subs.length), (1, 2));
+
+      payments.subs[1].fail();
+      expect(source.snapshot.canRetry, isTrue);
+      source.retry();
+      expect((docs.subs.length, payments.subs.length), (1, 3));
+      expect(payments.subs[2].request, ['f30']);
+      expect(source.snapshot.byDoc['f30']!.single.id, 'y');
+      expect(source.snapshot.paymentsConfirmedFor('f30'), isFalse);
+      expect(source.snapshot.canRetry, isFalse, reason: 'déjà en cours');
+      payments.subs[2].emit(const []);
+      expect(source.snapshot.paymentsConfirmed, isTrue);
+      expect(source.snapshot.byDoc['f30'], isNull);
+    });
+
+    test('retry relit les documents refusés ou périmés, à la même limite', () {
+      source.start();
+      docs.subs.single.fail();
+      expect(source.snapshot.canRetry, isTrue);
+      source.retry();
+      expect(source.snapshot.failed, isFalse);
+      docs.subs[1].emit(_invoices(150));
+      expect(source.snapshot.canRetry, isFalse);
+      source.loadMore();
+      docs.subs[2].fail();
+      expect(source.snapshot.canRetry, isTrue);
+      source.retry();
+      expect(docs.subs[3].request, 150);
+      expect(source.snapshot.documents!.value, hasLength(150));
+      docs.subs[3].emit(_invoices(150));
+      expect(source.snapshot.stale, isFalse);
+    });
+
+    test('retry : rien avant start ni après la fermeture', () {
+      source.retry();
+      expect(docs.subs, isEmpty);
+      source
+        ..start()
+        ..dispose()
+        ..retry();
+      expect(docs.subs, hasLength(1));
+    });
+
     test('partiel : limite atteinte, illisibles comptés', () {
       source.start();
       docs.subs.single.emit([

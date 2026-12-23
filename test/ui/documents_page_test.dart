@@ -133,6 +133,8 @@ void main() {
     Size size = const Size(400, 2400),
     double scale = 1,
     bool settle = true,
+    String ws = _ws,
+    PaymentRepository? from,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -146,11 +148,11 @@ void main() {
             child: Scaffold(
               body: DocumentsPage(
                 me: me ?? _dir,
-                workspaceId: _ws,
+                workspaceId: ws,
                 documents: docs,
                 directory: directory,
                 organizations: orgs,
-                payments: payments,
+                payments: from ?? payments,
                 books: cash.books,
                 rates: cash.rates,
                 previewBuilder: fakeView,
@@ -762,6 +764,108 @@ void main() {
       expect(inTile('a', 'En attente'), findsNothing);
     });
 
+    testWidgets('cache : un paiement d\'une autre devise ne dit pas « En '
+        'attente », mais « À vérifier »', (tester) async {
+      await put(doc(id: 'a', dateMs: day(2026, 11, 1)));
+      payments.answer = (_) => Stream.value(
+        Loaded([
+          pay(docId: 'a', creditCurrency: Currency.cdf),
+        ], fromCache: true),
+      );
+      await pump(tester);
+      expect(inTile('a', none), findsOneWidget);
+      expect(inTile('a', 'À vérifier'), findsOneWidget);
+      expect(inTile('a', 'En attente'), findsNothing);
+      expect(
+        spoken(tester, 'a'),
+        endsWith('paiements non chargés, à vérifier'),
+      );
+      await choose(tester, 'filter-type', 'Facture');
+      await choose(tester, 'filter-status', 'En attente');
+      expect(tile('a'), findsNothing);
+      expect(find.byKey(unknownNote), findsOneWidget);
+      await choose(tester, 'filter-status', 'En retard');
+      expect(tile('a'), findsNothing);
+      expect(find.byKey(unknownNote), findsNothing);
+    });
+
+    testWidgets('payée dans une autre devise, échéance passée : jamais « En '
+        'retard »', (tester) async {
+      await put(doc(id: 'a', dateMs: day(2026, 11, 1)));
+      await paid(pay(docId: 'a', creditCurrency: Currency.cdf));
+      await pump(tester);
+      expect(inTile('a', 'À vérifier'), findsOneWidget);
+      expect(inTile('a', 'En retard'), findsNothing);
+      expect(spoken(tester, 'a'), isNot(contains('en retard')));
+      await choose(tester, 'filter-type', 'Facture');
+      await choose(tester, 'filter-status', 'En retard');
+      expect(tile('a'), findsNothing);
+    });
+
+    testWidgets('facture en francs payée en partie en dollars', (tester) async {
+      await put(
+        doc(id: 'a', currency: Currency.cdf, lines: [line(100, 5000000)]),
+      );
+      await paid(
+        pay(
+          docId: 'a',
+          amountCents: 1000,
+          rateX100: 280000,
+          creditCurrency: Currency.cdf,
+        ),
+      );
+      await pump(tester);
+      expect(inTile('a', 'Partiellement payée'), findsOneWidget);
+      expect(inTile('a', 'À vérifier'), findsNothing);
+      // 10 \$ à 2 800 FC, puis 10 \$ de plus : 56 000 FC pour 50 000.
+      await paid(
+        pay(
+          id: 'p2',
+          docId: 'a',
+          amountCents: 1000,
+          rateX100: 280000,
+          creditCurrency: Currency.cdf,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(inTile('a', 'Payée'), findsOneWidget);
+      expect(plain(spoken(tester, 'a')), contains('payé en trop de 6 000 FC'));
+    });
+
+    testWidgets('paiements en erreur : « Réessayer » les relit', (
+      tester,
+    ) async {
+      await put(doc(id: 'a'));
+      payments.answer = (_) => Stream.error(StateError('refusé'));
+      await pump(tester);
+      expect(inTile('a', none), findsOneWidget);
+      payments.answer = null;
+      await tester.tap(find.byKey(const Key('invoices-retry')));
+      await tester.pumpAndSettle();
+      expect(inTile('a', 'En attente'), findsOneWidget);
+      expect(find.byKey(const Key('invoices-retry')), findsNothing);
+      expect((docs.limits.length, payments.asked.length), (1, 2));
+    });
+
+    testWidgets('autre dépôt de paiements, puis autre espace : la liste suit', (
+      tester,
+    ) async {
+      await put(doc(id: 'a'));
+      await pump(tester);
+      expect(inTile('a', 'En attente'), findsOneWidget);
+      final other = _Payments(cash.payments)
+        ..answer = (_) =>
+            Stream.value(Loaded([pay(docId: 'a', amountCents: 10000)]));
+      await pump(tester, from: other);
+      expect(inTile('a', 'Payée'), findsOneWidget);
+
+      await db.doc('workspaces/w2/documents/z').set(doc(id: 'z').toMap());
+      // Seul l'espace change : c'est lui qui doit faire relire.
+      await pump(tester, from: other, ws: 'w2');
+      expect(tile('a'), findsNothing);
+      expect(inTile('z', 'En attente'), findsOneWidget);
+    });
+
     testWidgets('sans facture : rien à signaler ni à lire', (tester) async {
       await put(doc(id: 'q', type: DocType.proforma));
       await pump(tester);
@@ -794,12 +898,13 @@ void main() {
             ),
           );
           await paid(pay(id: 'p2', docId: 'a'));
-          await paid(pay(id: 'p3', docId: 'b', creditCurrency: Currency.cdf));
+          await paid(pay(id: 'p3', docId: 'b', amountCents: 1000));
           await pump(tester, size: Size(width, 2400), scale: scale);
           await choose(tester, 'filter-type', 'Facture');
           expect(tester.takeException(), isNull);
           expect(find.byKey(const Key('mismatched-badge-a')), findsOneWidget);
           expect(find.byKey(const Key('overpaid-badge-a')), findsOneWidget);
+          expect(inTile('b', 'Partiellement payée'), findsOneWidget);
           expect(inTile('b', 'En retard'), findsOneWidget);
         });
       }

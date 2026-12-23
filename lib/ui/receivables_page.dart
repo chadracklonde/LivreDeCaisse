@@ -6,7 +6,7 @@ import '../domain/member.dart' show dateFromMs;
 import '../domain/money.dart';
 import '../domain/operation.dart' show dayStart, formatDay;
 import '../domain/settlement.dart';
-import 'dashboard_panel.dart' show InvoicesNotes, totalsTitle;
+import 'dashboard_panel.dart' show InvoicesNotes, InvoicesRetry, totalsTitle;
 import 'documents_page.dart' show documentTitle;
 
 /// « À encaisser » : factures qui ont un reste à payer, de la plus ancienne
@@ -92,6 +92,7 @@ class _ReceivablesPageState extends State<ReceivablesPage> {
             ),
       ],
       InvoicesNotes(snapshot),
+      InvoicesRetry(widget.invoices),
       if (all.isNotEmpty)
         Align(
           alignment: Alignment.centerLeft,

@@ -41,6 +41,7 @@ class InvoicesSnapshot {
     required this.limitReached,
     required this.paymentsConfirmed,
     required this.partial,
+    this.canRetry = false,
     this._confirmedIds = const {},
   });
 
@@ -71,6 +72,9 @@ class InvoicesSnapshot {
   /// Un total calculé d'ici peut être faux : il manque peut-être des documents
   /// ou des paiements.
   final bool partial;
+
+  /// Une lecture a échoué, et [InvoicesSource.retry] peut la refaire.
+  final bool canRetry;
 
   final Set<String> _confirmedIds;
 
@@ -154,6 +158,20 @@ class InvoicesSource extends ChangeNotifier {
     _watchDocuments();
   }
 
+  /// Refait les seules lectures en erreur, qui ne reprennent pas d'elles-mêmes.
+  /// Ce qui est déjà reçu reste en attendant, non confirmé.
+  void retry() {
+    if (_disposed || !snapshot.canRetry) return;
+    if (_failed || _stale) {
+      _failed = false;
+      _watchDocuments();
+    }
+    for (final (i, g) in _groups.indexed.toList()) {
+      if (g.failed) _followGroup(i, g.ids);
+    }
+    _changed();
+  }
+
   /// Résultat d'après ce qui est reçu ; n'attend rien.
   InvoicesSnapshot get snapshot => _snapshot ??= _compose();
 
@@ -198,33 +216,40 @@ class InvoicesSource extends ChangeNotifier {
       final old = i < _groups.length ? _groups[i] : null;
       // Un abonnement en erreur ne reprend pas de lui-même : on relit.
       if (old != null && !old.failed && old.ids.length == ids.length) continue;
-      unawaited(old?.sub?.cancel());
-      // Les paiements connus restent, non confirmés : une facture payée ne
-      // passe pas un instant pour impayée.
-      final group = _Group(ids, switch (old?.last) {
-        final l? => Loaded(l.value, fromCache: true, skipped: l.skipped),
-        null => null,
-      });
-      if (old == null) {
-        _groups.add(group);
-      } else {
-        _groups[i] = group;
-      }
-      group.sub = payments
-          .watchForDocs(workspaceId, ids)
-          .listen(
-            (l) {
-              group
-                ..last = l
-                ..failed = false;
-              _changed();
-            },
-            onError: (Object _) {
-              group.failed = true;
-              _changed();
-            },
-          );
+      _followGroup(i, ids);
     }
+  }
+
+  /// Suit les paiements de [ids] à la place [i], en remplaçant l'abonnement qui
+  /// l'occupe.
+  void _followGroup(int i, List<String> ids) {
+    final old = i < _groups.length ? _groups[i] : null;
+    unawaited(old?.sub?.cancel());
+    // Les paiements connus restent, non confirmés : une facture payée ne passe
+    // pas un instant pour impayée.
+    final group = _Group(ids, switch (old?.last) {
+      final l? => Loaded(l.value, fromCache: true, skipped: l.skipped),
+      null => null,
+    });
+    if (old == null) {
+      _groups.add(group);
+    } else {
+      _groups[i] = group;
+    }
+    group.sub = payments
+        .watchForDocs(workspaceId, ids)
+        .listen(
+          (l) {
+            group
+              ..last = l
+              ..failed = false;
+            _changed();
+          },
+          onError: (Object _) {
+            group.failed = true;
+            _changed();
+          },
+        );
   }
 
   void _changed() {
@@ -260,6 +285,7 @@ class InvoicesSource extends ChangeNotifier {
           l.fromCache ||
           l.incomplete ||
           l.skipped > 0,
+      canRetry: _failed || _stale || _groups.any((g) => g.failed),
       confirmedIds: {
         for (final g in _groups)
           if (g.confirmed) ...g.ids,

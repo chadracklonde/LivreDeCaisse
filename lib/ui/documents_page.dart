@@ -20,6 +20,7 @@ import '../domain/operation.dart' show dayStart, formatDay;
 import '../domain/payment.dart';
 import '../domain/permission.dart';
 import '../domain/settlement.dart';
+import 'dashboard_panel.dart' show InvoicesRetry;
 import 'directory_pages.dart';
 import 'doc_settings_sheet.dart';
 import 'document_detail_page.dart';
@@ -79,11 +80,11 @@ class _Paid {
 
   final Settlement settlement;
 
-  /// Faux si aucun paiement actif n'est reçu et que le serveur n'a pas confirmé
-  /// qu'il n'y en a pas : « inconnu » n'est pas « impayée ».
+  /// Faux si rien n'est imputé sur la facture et que le serveur n'a pas confirmé
+  /// ses paiements : « inconnu » n'est pas « impayée ».
   final bool known;
 
-  /// En retard, paiements confirmés.
+  /// En retard à coup sûr : voir [InvoicesSnapshot.isLate].
   final bool overdue;
 
   bool matches(_StatusFilter f) =>
@@ -98,8 +99,13 @@ class _Paid {
 
   /// Les mêmes mots que les pastilles, pour un lecteur d'écran.
   String spoken(Currency currency) {
-    if (!known) return 'paiements non chargés';
     final s = settlement;
+    if (!known) {
+      return [
+        'paiements non chargés',
+        if (s.mismatched) 'à vérifier',
+      ].join(', ');
+    }
     return [
       s.status.labelFr,
       if (overdue) 'en retard',
@@ -336,8 +342,13 @@ class _DocumentsPageState extends State<DocumentsPage> {
   Widget build(BuildContext context) {
     // Le menu « Nouveau document » reste là dans tous les états : créer ne
     // dépend pas de la lecture de la liste.
-    Widget state(Widget message) =>
-        ListView(children: [if (_canManage) _toolbar(context), message]);
+    Widget state(Widget message) => ListView(
+      children: [
+        if (_canManage) _toolbar(context),
+        message,
+        InvoicesRetry(_source),
+      ],
+    );
     final snapshot = _source.snapshot;
     if (snapshot.failed) {
       return state(
@@ -464,8 +475,8 @@ class _DocumentsPageState extends State<DocumentsPage> {
     final s = settlementOf(d, payments);
     return _Paid(
       s,
-      known: confirmed || s.activeCount > 0,
-      overdue: confirmed && isOverdue(d, s, today),
+      known: confirmed || s.creditedCents > 0,
+      overdue: snapshot.isLate(d, s, today),
     );
   }
 
@@ -499,6 +510,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
         if (paid.matches(status)) return true;
         if (status == _StatusFilter.overdue
             ? !snapshot.paymentsConfirmedFor(d.id) &&
+                  !paid.settlement.mismatched &&
                   isOverdue(d, paid.settlement, today)
             : !paid.known) {
           unknown++;
@@ -540,6 +552,10 @@ class _DocumentsPageState extends State<DocumentsPage> {
             key: Key('documents-payments-stale'),
           ),
         ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: InvoicesRetry(_source),
+      ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
         child: TextField(
@@ -991,9 +1007,10 @@ class _DocumentTile extends StatelessWidget {
                       Text(date, style: theme.textTheme.bodySmall),
                       if (paid == null)
                         StatusBadge(d)
-                      else if (!paid.known)
-                        _UnknownPaymentsBadge(d.id)
-                      else ...[
+                      else if (!paid.known) ...[
+                        _UnknownPaymentsBadge(d.id),
+                        if (paid.settlement.mismatched) _MismatchedBadge(d.id),
+                      ] else ...[
                         if (paid.settlement.mismatched) _MismatchedBadge(d.id),
                         SettlementBadge(
                           paid.settlement,

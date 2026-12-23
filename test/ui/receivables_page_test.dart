@@ -220,6 +220,12 @@ void main() {
     docs.ctrl.addError(StateError('refusé'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('receivables-not-loaded')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('invoices-retry')));
+    await tester.pumpAndSettle();
+    expect(docs.asked, 2);
+    await emit(tester, [soon]);
+    expect(row('bientot'), findsOneWidget);
+    expect(find.byKey(const Key('invoices-retry')), findsNothing);
   });
 
   testWidgets('paiements non confirmés : total partiel, jamais « En retard »', (

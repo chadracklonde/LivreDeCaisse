@@ -360,6 +360,22 @@ void main() {
       expect(find.text('Factures non chargées'), findsOneWidget);
     });
 
+    testWidgets('lecture en erreur : « Réessayer » relit', (tester) async {
+      await pump(tester);
+      docs.ctrl.addError(StateError('refusé'));
+      await tester.pumpAndSettle();
+      await tap(tester, 'invoices-retry');
+      expect(key('invoices-retry'), findsNothing);
+      await emit(tester, [doc(id: 'a')], paid: null);
+      payments.ctrl.addError(StateError('refusé'));
+      await tester.pumpAndSettle();
+      await tap(tester, 'invoices-retry');
+      payments.ctrl.add(const Loaded([]));
+      await tester.pumpAndSettle();
+      expect(key('invoices-retry'), findsNothing);
+      expect(figure(tester, 'dash-collected-USD'), '0,00 \$');
+    });
+
     testWidgets('devis du cache, sans facture : non chargées', (tester) async {
       await pump(tester);
       await emit(tester, [doc(type: DocType.quote)], cache: true, paid: null);
