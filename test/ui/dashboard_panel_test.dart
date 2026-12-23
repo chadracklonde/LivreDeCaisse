@@ -712,6 +712,65 @@ void main() {
       expect(find.text('Voir tout (6)'), findsOneWidget);
     });
 
+    testWidgets('facture annulée avec un paiement, reçue après six trop '
+        'payées : la première des cinq lignes', (tester) async {
+      await pump(tester);
+      await emit(
+        tester,
+        [...many(6), doc(id: 'x', status: DocStatus.cancelled)],
+        paid: [
+          ...tooMuch(6),
+          pay(id: 'px', docId: 'x'),
+        ],
+      );
+      expect(find.byType(InvoiceReviewTile), findsNWidgets(5));
+      expect(
+        tester
+            .widget<InvoiceReviewTile>(find.byType(InvoiceReviewTile).first)
+            .review
+            .invoice
+            .id,
+        'x',
+      );
+      expect(find.text('Voir tout (7)'), findsOneWidget);
+    });
+
+    testWidgets('écarts déjà vus, liste partielle : « Au moins »', (
+      tester,
+    ) async {
+      final prefs = FlakyPrefs();
+      final gaps = SeenRateGaps(
+        uid: 'dir',
+        workspaceId: _ws,
+        prefs: () async => prefs,
+      );
+      await gaps.mark('1', _noon);
+      await gaps.mark('2', _noon);
+      await pump(tester, gaps: gaps, scale: 1.6);
+      final one = [
+        doc(id: 'a'),
+        for (var i = 0; i < 149; i++) doc(id: 'p$i', type: DocType.proforma),
+      ];
+      await emit(tester, one, paid: [odd('1', 'a')]);
+      expect(
+        alert(tester, 'rate-gap-seen'),
+        'Au moins 1 facture à écart de taux déjà vu',
+      );
+      final two = [doc(id: 'a'), doc(id: 'b')];
+      final both = [odd('1', 'a'), odd('2', 'b')];
+      await emit(tester, two, paid: both, paidFromCache: true);
+      expect(
+        alert(tester, 'rate-gap-seen'),
+        'Au moins 2 factures à écart de taux déjà vus',
+      );
+      expect(tester.takeException(), isNull);
+      await emit(tester, two, paid: both);
+      expect(
+        alert(tester, 'rate-gap-seen'),
+        '2 factures à écart de taux déjà vus',
+      );
+    });
+
     testWidgets('quarante factures : cinq lignes et un seul « Voir tout »', (
       tester,
     ) async {

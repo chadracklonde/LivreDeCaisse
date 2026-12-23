@@ -219,6 +219,30 @@ void main() {
     expect(row('a'), findsOneWidget);
   });
 
+  testWidgets('filtre coché : « déjà vu » seulement si tous les écarts de la '
+      'facture le sont', (tester) async {
+    const seen = 'Paiement à écart de taux — déjà vu';
+    const unseen = 'Paiement à écart de taux — à examiner';
+    Finder inRow(String id, String text) =>
+        find.descendant(of: row(id), matching: find.text(text));
+    await pump(tester, showSeen: true, scale: 1.6);
+    await gaps.mark('1', _noon);
+    await gaps.mark('2', _noon);
+    await emit(
+      tester,
+      [doc(id: 'a'), doc(id: 'b')],
+      paid: [odd('1', 'a'), odd('2', 'b'), odd('3', 'b')],
+    );
+    expect(inRow('a', seen), findsOneWidget);
+    expect(inRow('a', unseen), findsNothing);
+    expect(inRow('b', unseen), findsOneWidget);
+    expect(inRow('b', seen), findsNothing);
+    await gaps.unmark('1');
+    await tester.pumpAndSettle();
+    expect(inRow('a', unseen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('mémoire de l\'appareil pas encore lue : ni écart montré, ni '
       '« aucune » certain', (tester) async {
     await pump(tester, loadGaps: false);

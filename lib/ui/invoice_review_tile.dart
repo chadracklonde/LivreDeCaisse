@@ -7,10 +7,18 @@ import '../domain/money.dart';
 /// Une facture à examiner : son numéro, son total, son client, et un motif par
 /// ligne. La même à l'accueil et dans « Factures à examiner ».
 class InvoiceReviewTile extends StatelessWidget {
-  const InvoiceReviewTile(this.review, {required this.onOpen, super.key});
+  const InvoiceReviewTile(
+    this.review, {
+    required this.onOpen,
+    this.gapSeen = false,
+    super.key,
+  });
 
   final InvoiceReview review;
   final void Function(Document) onOpen;
+
+  /// Tous les écarts de taux de la facture ont déjà été vus.
+  final bool gapSeen;
 
   String _reason(ReviewReason reason) => switch (reason) {
     ReviewReason.overpaid =>
@@ -19,7 +27,8 @@ class InvoiceReviewTile extends StatelessWidget {
           ' — à examiner',
     ReviewReason.mismatched =>
       'À vérifier : paiement imputé dans une autre devise que la facture',
-    ReviewReason.rateGap => 'Paiement à écart de taux — à examiner',
+    ReviewReason.rateGap =>
+      'Paiement à écart de taux — ${gapSeen ? 'déjà vu' : 'à examiner'}',
     ReviewReason.cancelledPaid => 'Facture annulée avec un paiement',
   };
 

@@ -243,9 +243,8 @@ class _DashboardPanelState extends State<DashboardPanel>
                   onPressed: () => widget.onOpenReview(showSeen: true),
                   icon: const Icon(Icons.currency_exchange),
                   label: Text(
-                    seenGaps == 1
-                        ? '1 facture à écart de taux déjà vu'
-                        : '$seenGaps factures à écart de taux déjà vus',
+                    '${snapshot.partial ? 'Au moins ' : ''}'
+                    '${seenGaps == 1 ? '1 facture à écart de taux déjà vu' : '$seenGaps factures à écart de taux déjà vus'}',
                   ),
                 ),
               ),

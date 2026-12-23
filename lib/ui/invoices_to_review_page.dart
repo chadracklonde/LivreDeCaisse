@@ -68,12 +68,19 @@ class _InvoicesToReviewPageState extends State<InvoicesToReviewPage> {
       widget.now(),
     );
     final seen = widget.seenRateGaps;
-    final review = invoicesToReview(
-      snapshot.documents?.value ?? const [],
-      snapshot.byDoc,
-      manager: manager,
-      gapSeen: _showSeen ? (_) => false : seen.hides,
-    );
+    List<InvoiceReview> reviewWith(bool Function(String paymentId) gapSeen) =>
+        invoicesToReview(
+          snapshot.documents?.value ?? const [],
+          snapshot.byDoc,
+          manager: manager,
+          gapSeen: gapSeen,
+        );
+    final review = reviewWith(_showSeen ? (_) => false : seen.hides);
+    // Factures dont un écart reste à voir ; les autres sont dites déjà vues.
+    final gapToSee = {
+      for (final r in _showSeen ? reviewWith(seen.isSeen) : review)
+        if (r.reasons.contains(ReviewReason.rateGap)) r.invoice.id,
+    };
     final header = <Widget>[
       // La page n'affiche aucun total.
       InvoicesNotes(snapshot, mismatchedCounted: false),
@@ -120,6 +127,7 @@ class _InvoicesToReviewPageState extends State<InvoicesToReviewPage> {
               r,
               key: Key('review-${r.invoice.id}'),
               onOpen: _open,
+              gapSeen: !gapToSee.contains(r.invoice.id),
             );
           },
         ),

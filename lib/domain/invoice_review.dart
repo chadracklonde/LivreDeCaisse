@@ -3,7 +3,11 @@ import 'payment.dart';
 import 'settlement.dart';
 
 /// Pourquoi une facture est à examiner, du plus pressant au moins pressant.
-enum ReviewReason { overpaid, mismatched, rateGap, cancelledPaid }
+///
+/// [cancelledPaid] vient en premier : la caisse garde l'argent d'une facture qui
+/// n'existe plus, et l'accueil, qui ne montre que les premières lignes, est seul
+/// à le dire. Il ne se combine avec aucun autre motif.
+enum ReviewReason { cancelledPaid, overpaid, mismatched, rateGap }
 
 /// Une facture à examiner, avec tous ses motifs.
 class InvoiceReview {

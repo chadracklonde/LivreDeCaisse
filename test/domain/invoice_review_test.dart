@@ -47,7 +47,6 @@ void main() {
 
   // Mêlées exprès : l'ordre rendu suit d'abord le premier motif.
   final docs = [
-    doc(id: 'annulee', status: DocStatus.cancelled),
     doc(id: 'taux'),
     doc(id: 'saine'),
     doc(id: 'trop'),
@@ -55,6 +54,7 @@ void main() {
     doc(id: 'deux'),
     doc(id: 'devis', type: DocType.quote),
     doc(id: 'proforma', type: DocType.proforma),
+    doc(id: 'annulee', status: DocStatus.cancelled),
   ];
   final paid = [
     pay(id: '1', docId: 'annulee', amountCents: 90000),
@@ -71,13 +71,13 @@ void main() {
       'l\'ordre reçu', () {
     final review = run(docs, paid);
     expect(brief(review), [
+      'annulee : cancelledPaid',
       'trop : overpaid',
       'deux : overpaid + rateGap',
       'devise : mismatched',
       'taux : rateGap',
-      'annulee : cancelledPaid',
     ]);
-    expect(review.first.settlement.overpaidCents, 2000);
+    expect(review[1].settlement.overpaidCents, 2000);
   });
 
   test('sans le droit d\'examiner : la seule facture annulée', () {
