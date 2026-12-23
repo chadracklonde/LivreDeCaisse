@@ -69,7 +69,11 @@ class _Payments extends PaymentRepository {
           );
 }
 
-/// Un appareil : ses dépôts, ses compteurs et sa file.
+/// Un lancement de l'application : ses dépôts et ses compteurs. La mémoire
+/// durable (`SharedPreferences`), elle, est unique dans le test : la file et ce
+/// qui a été vu y sont partagés par tous les « appareils », chaque entrée au
+/// nom de son auteur. Deux appareils hors ligne sont donc simulés par leurs
+/// écritures retenues, invisibles l'une à l'autre, pas par deux mémoires.
 class _Device {
   _Device(this.cash, this.payments, this.outbox);
 
@@ -787,7 +791,13 @@ void main() {
       text(tester, 'detail-payment-warning'),
       contains('dans une autre devise'),
     );
-    expect(badge(tester), isNot(contains('En retard')));
+    // Partout, les mêmes pastilles : l'argent est là, mais n'est pas compté.
+    expect(badge(tester), 'En attente');
+    expect(texts(tester, k('mismatched-badge-d1')), 'À vérifier');
+    await back(tester);
+    expect(badge(tester), 'En attente');
+    expect(texts(tester, k('mismatched-badge-d1')), 'À vérifier');
+    expect(texts(tester, k('document-d1')), isNot(contains('En retard')));
   });
 
   testWidgets('40 factures payées au hasard dans les deux devises : accueil = '
@@ -797,6 +807,7 @@ void main() {
     final remaining = <String, int>{}, collected = <Currency, int>{};
     final currencies = <String, Currency>{};
     var usd = 10000, cdf = 1000000;
+    var crossed = 0, cancelled = 0, overpaid = 0;
     final phone = await device();
     await tester.runAsync(() async {
       final book = Book.fromMap('b1', await one('books/b1'));
@@ -839,7 +850,9 @@ void main() {
             rateX100: _rate,
             date: DateTime.now(),
           );
+          if (paid != c) crossed++;
           if (random.nextInt(5) == 0) {
+            cancelled++;
             await phone.payments.cancel(
               ws,
               fin,
@@ -856,6 +869,7 @@ void main() {
             }
           }
         }
+        if (credited > d.totalCents) overpaid++;
         remaining[d.id] = max(0, d.totalCents - credited);
         collected[c] = (collected[c] ?? 0) + credited;
       }
@@ -865,6 +879,10 @@ void main() {
     expect(remaining.values.where((r) => r == 0), isNotEmpty);
     expect(remaining.values.where((r) => r > 0).length, greaterThan(10));
     expect(currencies.values.toSet(), Currency.values.toSet());
+    // Une autre graine ou un autre ordre de tirage ne doit pas les perdre.
+    expect(crossed, greaterThan(0), reason: 'payées dans l\'autre devise');
+    expect(cancelled, greaterThan(0), reason: 'paiements annulés');
+    expect(overpaid, greaterThan(0), reason: 'factures payées en trop');
 
     int sumOf(Currency c) => [
       for (final e in remaining.entries)

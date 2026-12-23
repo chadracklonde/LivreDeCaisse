@@ -1150,14 +1150,43 @@ void main() {
       expect(badge('En retard'), findsNothing);
     });
 
-    testWidgets('échéance passée, paiement d\'une autre devise : jamais « En '
-        'retard »', (tester) async {
-      final d = await put(doc(dueMs: day(2026, 12, 21)));
-      await putPayment(pay(creditCurrency: Currency.cdf));
-      await pump(tester, d, payments: payments);
-      expect(badge('En attente'), findsOneWidget);
-      expect(badge('En retard'), findsNothing);
-    });
+    testWidgets(
+      'échéance passée, paiement d\'une autre devise : « À vérifier », '
+      'jamais « En retard »',
+      (tester) async {
+        final d = await put(doc(dueMs: day(2026, 12, 21)));
+        await putPayment(pay(creditCurrency: Currency.cdf));
+        await pump(tester, d, payments: payments);
+        expect(badge('En attente'), findsOneWidget);
+        expect(badge('En retard'), findsNothing);
+        final toCheck = find.descendant(
+          of: key('mismatched-badge-d1'),
+          matching: find.text('À vérifier'),
+        );
+        expect(toCheck, findsOneWidget);
+        await putPayment(pay(cancelled: true, creditCurrency: Currency.cdf));
+        await settleStreams(tester);
+        expect(toCheck, findsNothing);
+        expect(badge('En retard'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'paiement d\'une autre devise, non confirmé : ni « En attente », '
+      'ni « En retard »',
+      (tester) async {
+        payments.answer = () => Stream.value(
+          Loaded([pay(creditCurrency: Currency.cdf)], fromCache: true),
+        );
+        final d = await put(doc(dueMs: day(2026, 12, 21)));
+        await pump(tester, d, payments: payments);
+        await settleStreams(tester);
+        expect(key('payments-unknown-badge-d1'), findsOneWidget);
+        expect(find.text('En attente'), findsNothing);
+        expect(find.text('En retard'), findsNothing);
+        expect(key('mismatched-badge-d1'), findsOneWidget);
+      },
+    );
 
     testWidgets('annulée : « Annulée » ; devis : son statut, sans lecture', (
       tester,

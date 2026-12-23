@@ -886,8 +886,8 @@ class _UnknownPaymentsBadge extends StatelessWidget {
 
 /// Pastille « À vérifier » : un paiement est imputé dans une autre devise que
 /// celle de la facture, il n'est pas compté dans son règlement.
-class _MismatchedBadge extends StatelessWidget {
-  const _MismatchedBadge(this.id);
+class MismatchedBadge extends StatelessWidget {
+  const MismatchedBadge(this.id, {super.key});
 
   final String id;
 
@@ -1009,9 +1009,9 @@ class _DocumentTile extends StatelessWidget {
                         StatusBadge(d)
                       else if (!paid.known) ...[
                         _UnknownPaymentsBadge(d.id),
-                        if (paid.settlement.mismatched) _MismatchedBadge(d.id),
+                        if (paid.settlement.mismatched) MismatchedBadge(d.id),
                       ] else ...[
-                        if (paid.settlement.mismatched) _MismatchedBadge(d.id),
+                        if (paid.settlement.mismatched) MismatchedBadge(d.id),
                         SettlementBadge(
                           paid.settlement,
                           docId: d.id,

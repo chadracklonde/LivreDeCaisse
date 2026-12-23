@@ -789,8 +789,9 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         children: [
           if (settlement == null)
             StatusBadge(d)
-          else if (!inputs.paymentsConfirmed && !_hasActivePayment)
-            // « Inconnu » n'est pas « impayée ».
+          else if (!inputs.paymentsConfirmed && settlement.creditedCents == 0)
+            // « Inconnu » n'est pas « impayée ». Un paiement imputé dans l'autre
+            // devise ne crédite rien : il ne prouve rien non plus.
             DocBadge(
               'Paiements non chargés',
               key: Key('payments-unknown-badge-${d.id}'),
@@ -808,6 +809,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
                   !settlement.mismatched &&
                   isOverdue(d, settlement, today),
             ),
+          if (settlement?.mismatched ?? false) MismatchedBadge(d.id),
           if (settlement != null && settlement.overpaidCents > 0)
             OverpaidBadge(settlement, d.currency, docId: d.id),
           if (duplicate) DuplicateBadge(d.id),
