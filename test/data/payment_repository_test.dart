@@ -611,12 +611,62 @@ void main() {
       expect((await stored(p.id)).excessAcceptedCents, isNull);
     });
 
+    test('posé sur le paiement actif le plus récent de la facture', () async {
+      Future<void> put(Payment p) =>
+          db.doc('$_payments/${p.id}').set(p.toMap());
+      final old = pay(id: 'old', dateMs: day(2026, 12, 1), createdAt: 5);
+      final same = pay(id: 'same', dateMs: day(2026, 12, 1), createdAt: 6);
+      final last = pay(id: 'last', dateMs: day(2026, 12, 2), createdAt: 1);
+      for (final p in [
+        old,
+        same,
+        last,
+        // Plus récents, mais aucun ne peut porter l'accord.
+        pay(id: 'x', dateMs: day(2026, 12, 9), cancelled: true),
+        pay(id: 'y', dateMs: day(2026, 12, 9), creditCurrency: Currency.cdf),
+        pay(id: 'z', docId: 'd2', dateMs: day(2026, 12, 9)),
+      ]) {
+        await put(p);
+      }
+      for (final p in [old, same]) {
+        await expectLater(accept(p, 2000), _refused('plus récent'));
+        expect((await stored(p.id)).excessAcceptedCents, isNull);
+      }
+      await accept(last, 2000);
+      expect((await stored('last')).excessAcceptedCents, 2000);
+    });
+
+    test('paiements absents du cache : l\'accord part, les règles '
+        'décident', () async {
+      final scripted = ScriptedFirestore()..cacheDocs = {};
+      repo = CashServices.fromFirestore(scripted).payments;
+      unawaited(accept(pay(), 2000));
+      await pumpEventQueue();
+      expect(scripted.commits, [
+        ['$_payments/p1'],
+      ]);
+    });
+
     test('refus du serveur : expliqué, rien en file', () async {
       final gated = GatedFirestore();
       await build(gated);
       final p = await stored(await record(amountCents: 20000));
       gated.gate = Completer<void>();
-      final check = expectLater(accept(p, 2000), _refused('Action refusée'));
+      final check = expectLater(
+        accept(p, 2000),
+        throwsA(
+          isA<OperationException>().having(
+            (e) => e.messageFr,
+            'messageFr',
+            allOf(
+              contains('un autre responsable a peut-être déjà accepté'),
+              contains('la date et l\'heure de cet appareil'),
+              isNot(contains('facture a peut-être été annulée')),
+              isNot(contains('ce livre')),
+            ),
+          ),
+        ),
+      );
       await pumpEventQueue();
       expect(pending.current, 1);
       gated.gate!.completeError(_error('permission-denied'));
@@ -690,6 +740,27 @@ void main() {
       );
       expect((await stored(p.id)).isActive, isTrue);
       expect(await balances(), [28000, 20000]);
+    });
+
+    test('deux annulations presque ensemble : une seule part', () async {
+      final p = await stored(await record());
+      gated.gate = Completer<void>();
+      final first = cancel(p);
+      await expectLater(cancel(p), _refused('déjà en cours'));
+      await pumpEventQueue();
+      await expectLater(cancel(p), _refused('déjà en cours'));
+      expect((box.pending.length, pending.current), (1, 1));
+      // Un échec libère le paiement : on peut recommencer.
+      final failed = expectLater(first, _refused('Action refusée'));
+      gated.gate!.completeError(_error('permission-denied'));
+      await failed;
+      gated.gate = null;
+      await cancel(p);
+      expect((await stored(p.id)).isActive, isFalse);
+      expect(await balances(), [10000, 20000]);
+      expect(await count('books/b1/operations'), 2);
+      // Une réussite aussi : le refus vient alors du paiement lui-même.
+      await expectLater(cancel(p), _refused('déjà annulé'));
     });
 
     test('réponse perdue, opération présente : rien n\'est refusé', () async {
@@ -813,6 +884,99 @@ void main() {
         await pumpEventQueue();
         expect(ids(seen.single), ['sent']);
         expect(seen.single.fromCache, isTrue);
+      });
+    });
+
+    group('appareil qui ne sait pas suivre le cache seul (Windows)', () {
+      late ScriptedFirestore scripted;
+      late PendingWrites writes;
+      late List<Loaded<List<Payment>>> seen;
+      late Future<void> Function() stop;
+      final sent = gone('sent', DateTime.utc(2026, 12, 12)).toMap();
+      final stampedW = gone('w', DateTime.utc(2026, 12, 14)).toMap();
+      final waiting = {...stampedW, 'cancelStampedAt': null};
+
+      /// Suit les annulations ; la liste principale a déjà répondu.
+      Future<void> start({Map<String, JsonMap> cached = const {}}) async {
+        scripted = ScriptedFirestore()
+          ..cacheListenUnsupported = true
+          ..cacheDocs = cached;
+        final cash = CashServices.fromFirestore(scripted);
+        writes = cash.pendingWrites;
+        repo = cash.payments;
+        seen = [];
+        stop = watch().listen(seen.add).cancel;
+        addTearDown(stop);
+        scripted.emitQuery(_payments, {'sent': sent});
+        await pumpEventQueue();
+      }
+
+      test('restée d\'une session précédente : montrée une fois, puis '
+          'remplacée par l\'annulation horodatée', () async {
+        await start(cached: {'w': waiting, 'sent': sent});
+        expect(ids(seen.last), ['w', 'sent']);
+        expect(seen.last.value.first.cancelStampedAt, isNull);
+        expect(scripted.gets.map((g) => g.$2).toSet(), {Source.cache});
+        scripted
+          ..cacheDocs = {'w': stampedW, 'sent': sent}
+          ..emitQuery(_payments, {'w': stampedW, 'sent': sent});
+        await pumpEventQueue();
+        expect(ids(seen.last), ['w', 'sent']);
+        expect(seen.last.value.first.cancelStampedAt, isNotNull);
+        // Plus en attente : elle ne reste pas si la liste principale la perd.
+        scripted.emitQuery(_payments, {'sent': sent});
+        await pumpEventQueue();
+        expect(ids(seen.last), ['sent']);
+      });
+
+      test('relue quand le nombre d\'écritures en attente change', () async {
+        await start();
+        expect(ids(seen.last), ['sent']);
+        scripted.cacheDocs = {'w': waiting};
+        final write = Completer<void>();
+        final tracked = writes.track(write.future);
+        await pumpEventQueue();
+        expect(ids(seen.last), ['w', 'sent']);
+        scripted.cacheDocs = {};
+        write.complete();
+        await tracked;
+        await pumpEventQueue();
+        expect(ids(seen.last), ['sent']);
+      });
+
+      test('relue après la remise du lot, pas seulement avant', () async {
+        await start();
+        // Le cache n'a l'annulation qu'une fois le lot remis, bien après la
+        // hausse du compteur ; le serveur ne répond jamais.
+        // Les lectures d'avant ne répondent pas : la vérification locale prend
+        // ses 500 ms, et seule une lecture d'après la remise peut aboutir.
+        scripted
+          ..getHangs = true
+          ..onCommit = () => scripted
+            ..getHangs = false
+            ..cacheDocs = {'w': waiting};
+        var handed = 0;
+        unawaited(
+          cancel(
+            pay(id: 'w', docId: 'd1'),
+            onSent: () => handed++,
+          ),
+        );
+        await pumpEventQueue();
+        expect(handed, 0);
+        expect(ids(seen.last), ['sent']);
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+        expect((handed, writes.current), (1, 1));
+        expect(ids(seen.last), ['w', 'sent']);
+      });
+
+      test('plus rien n\'est lu après l\'arrêt', () async {
+        await start();
+        final before = scripted.gets.length;
+        await stop();
+        await writes.track(Future<void>.value());
+        await pumpEventQueue();
+        expect(scripted.gets.length, before);
       });
     });
   });

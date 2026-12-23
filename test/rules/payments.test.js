@@ -1061,8 +1061,8 @@ describe('Paiements : les lots du dépôt Dart', () => {
   /** L'auteur d'un lot est celui que nomme le paiement, première écriture. */
   const authorOf = ([{ data }]) =>
     data.createdByUid ?? data.cancelledByUid ?? data.excessAcceptedByUid;
-  const send = (writes) => {
-    const db = as(authorOf(writes));
+  const send = (writes, author = authorOf(writes)) => {
+    const db = as(author);
     const batch = db.batch();
     for (const { op, path: target, data } of writes) {
       batch[op](db.doc(target), Object.fromEntries(
@@ -1098,8 +1098,9 @@ describe('Paiements : les lots du dépôt Dart', () => {
     ];
     for (const [i, writes] of batches.entries()) {
       // Il manque une écriture : le lot est refusé.
-      for (let skip = 1; skip < writes.length; skip++) {
-        await assertFails(send(writes.filter((_, n) => n !== skip)));
+      const author = authorOf(writes);
+      for (let skip = 0; writes.length > 1 && skip < writes.length; skip++) {
+        await assertFails(send(writes.filter((_, n) => n !== skip), author));
       }
       await assertSucceeds(send(writes));
       assert.deepEqual(await balances(), after[i]);

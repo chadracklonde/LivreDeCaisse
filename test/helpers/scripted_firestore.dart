@@ -33,6 +33,12 @@ class ScriptedFirestore implements FirebaseFirestore {
   /// Filtres d'égalité demandés, dans l'ordre, jamais appliqués.
   final filters = <(Object field, Object? value)>[];
 
+  /// Comme sous Windows : suivre le cache seul lève une [UnimplementedError].
+  bool cacheListenUnsupported = false;
+
+  /// Appelé quand un lot est remis, une fois noté dans [commits].
+  void Function()? onCommit;
+
   /// Lots remis, sans réponse du serveur : chemins écrits par chacun.
   final commits = <List<String>>[];
   int _ids = 0;
@@ -85,6 +91,9 @@ class _Col implements CollectionReference<JsonMap> {
     ListenSource? source,
   }) {
     if (!includeMetadataChanges) throw StateError('includeMetadataChanges');
+    if (source == ListenSource.cache && _db.cacheListenUnsupported) {
+      throw UnimplementedError('Listening from cache is not supported');
+    }
     final path = source == ListenSource.cache ? cacheOnly(_path) : _path;
     return _db._at(path).stream.cast<QuerySnapshot<JsonMap>>();
   }
@@ -167,6 +176,7 @@ class _Batch implements WriteBatch {
   @override
   Future<void> commit() {
     _db.commits.add(_paths);
+    _db.onCommit?.call();
     return Completer<void>().future;
   }
 

@@ -35,6 +35,12 @@ class PaymentRepository {
   final OperationRepository _operations;
   final DateTime Function() _now;
 
+  /// Paiements dont l'annulation est en cours d'envoi, hors ligne compris.
+  final _cancelling = <String>{};
+
+  /// Signalé quand une annulation vient d'être remise à Firestore.
+  final _handedOver = StreamController<void>.broadcast();
+
   /// Nombre maximal d'identifiants d'une requête `whereIn`.
   static const int maxDocIds = 30;
 
@@ -68,7 +74,8 @@ class PaymentRepository {
   /// Une annulation que cet appareil n'a pas encore envoyée n'a pas d'heure du
   /// serveur, et la première requête ne la trouve pas. Une seconde, sur le cache
   /// seulement (aucune lecture facturée), l'ajoute en tête de liste, quel que
-  /// soit [sinceMs] : `cancelStampedAt` y est `null`.
+  /// soit [sinceMs] : `cancelStampedAt` y est `null`. Windows ne sait pas suivre
+  /// le cache seul : il y est relu à chaque changement qui peut le concerner.
   Stream<Loaded<List<Payment>>> watchCancelled(
     String ws, {
     required int sinceMs,
@@ -92,22 +99,52 @@ class PaymentRepository {
       );
     }
 
-    final subs = [
-      _cancelledInCache(ws).listen(
-        (snap) {
-          waiting = _page(
-            snap,
-            where: (data) => data['cancelStampedAt'] == null,
-          );
-          waiting.list.sort(
-            (a, b) => (b.cancelledAtMs ?? 0).compareTo(a.cancelledAtMs ?? 0),
-          );
-          emit();
-        },
-        // Le cache n'est qu'un complément : sans lui, l'alerte reste juste.
-        onError: (Object _) =>
-            debugPrint('Annulations en attente : cache illisible'),
-      ),
+    void setWaiting(QuerySnapshot<Map<String, dynamic>> snap) {
+      waiting = _page(snap, where: (data) => data['cancelStampedAt'] == null);
+      waiting.list.sort(
+        (a, b) => (b.cancelledAtMs ?? 0).compareTo(a.cancelledAtMs ?? 0),
+      );
+      emit();
+    }
+
+    // Le cache n'est qu'un complément : une erreur n'arrête pas l'alerte.
+    void unreadable(Object _) =>
+        debugPrint('Annulations en attente : cache illisible');
+
+    final cancelled = _payments(ws)
+        .where('status', isEqualTo: PaymentStatus.cancelled.name);
+    var lastRead = 0;
+    Future<void> readCache() async {
+      final read = ++lastRead;
+      try {
+        final snap = await cancelled.get(
+          const GetOptions(source: Source.cache),
+        );
+        // Une lecture plus récente remplace celle-ci.
+        if (read == lastRead) setWaiting(snap);
+      } catch (e) {
+        unreadable(e);
+      }
+    }
+
+    Stream<QuerySnapshot<Map<String, dynamic>>>? cache;
+    try {
+      cache = cancelled.snapshots(
+        includeMetadataChanges: true,
+        source: ListenSource.cache,
+      );
+    } on UnimplementedError catch (_) {
+      // Windows.
+    }
+    final subs = <StreamSubscription<Object?>>[
+      if (cache != null)
+        cache.listen(setWaiting, onError: unreadable)
+      else ...[
+        // `count` donne aussi sa valeur actuelle : c'est la première lecture.
+        // Quand il monte, le lot n'est pas encore remis : [_handedOver] suit.
+        _pending.count.listen((_) => readCache()),
+        _handedOver.stream.listen((_) => readCache()),
+      ],
       _payments(ws)
           .where(
             'cancelStampedAt',
@@ -121,6 +158,7 @@ class PaymentRepository {
           .listen((snap) {
             stamped = _page(snap);
             emit();
+            if (cache == null) readCache();
           }, onError: out.addError),
     ];
     out.onCancel = () async {
@@ -129,18 +167,6 @@ class PaymentRepository {
       }
     };
   });
-
-  /// Annulations connues de cet appareil. Windows ne sait pas suivre le cache
-  /// seul : l'annulation n'y paraît dans l'alerte qu'une fois envoyée.
-  Stream<QuerySnapshot<Map<String, dynamic>>> _cancelledInCache(String ws) {
-    try {
-      return _payments(ws)
-          .where('status', isEqualTo: PaymentStatus.cancelled.name)
-          .snapshots(includeMetadataChanges: true, source: ListenSource.cache);
-    } on UnimplementedError catch (_) {
-      return const Stream.empty();
-    }
-  }
 
   /// Paiements des factures [docIds] (1 à [maxDocIds]), annulés compris, du plus
   /// ancien au plus récent. Un paiement illisible est compté dans `skipped`.
@@ -158,16 +184,19 @@ class PaymentRepository {
         .snapshots(includeMetadataChanges: true)
         .map((snap) {
           final page = _page(snap);
-          page.list.sort((a, b) {
-            final byDay = a.dateMs.compareTo(b.dateMs);
-            return byDay != 0 ? byDay : a.createdAt.compareTo(b.createdAt);
-          });
+          page.list.sort(_byDate);
           return Loaded(
             page.list,
             fromCache: page.fromCache,
             skipped: page.skipped,
           );
         });
+  }
+
+  /// Par jour de paiement, puis par heure de saisie.
+  static int _byDate(Payment a, Payment b) {
+    final byDay = a.dateMs.compareTo(b.dateMs);
+    return byDay != 0 ? byDay : a.createdAt.compareTo(b.createdAt);
   }
 
   static _Page _page(
@@ -289,7 +318,9 @@ class PaymentRepository {
 
   /// Annule [p], encaissé dans [book] : une sortie du même montant, datée du
   /// jour, rend l'argent, et les deux lignes restent. [reason] est obligatoire.
-  /// [onSent] et erreurs comme pour [record].
+  /// [onSent] et erreurs comme pour [record]. Un second appel pendant l'envoi
+  /// est refusé : le serveur le refuserait, et l'écran montrerait un refus pour
+  /// un paiement bien annulé.
   Future<void> cancel(
     String ws,
     Member by,
@@ -347,21 +378,34 @@ class PaymentRepository {
         // Exigée par les règles ; voir [watchCancelled].
         'cancelStampedAt': FieldValue.serverTimestamp(),
       });
-    await _pending.track(
-      _commitLeg(
-        batch,
-        ws,
-        op,
-        book,
-        p,
-        label: 'Annulation du paiement de ${_what(p)}',
-        localCheck: () async {
-          _checkStillActive(await _cached(_payments(ws).doc(p.id)));
-          return null;
-        },
-        onSent: onSent,
-      ),
-    );
+    final key = '$ws/${p.id}';
+    if (!_cancelling.add(key)) {
+      throw const OperationException(
+        'L\'annulation de ce paiement est déjà en cours d\'envoi.',
+      );
+    }
+    try {
+      await _pending.track(
+        _commitLeg(
+          batch,
+          ws,
+          op,
+          book,
+          p,
+          label: 'Annulation du paiement de ${_what(p)}',
+          localCheck: () async {
+            _checkStillActive(await _cached(_payments(ws).doc(p.id)));
+            return null;
+          },
+          onSent: () {
+            _handedOver.add(null);
+            onSent?.call();
+          },
+        ),
+      );
+    } finally {
+      _cancelling.remove(key);
+    }
   }
 
   /// Accepte l'excédent total [excessCents] de la facture, dans la devise de
@@ -419,11 +463,16 @@ class PaymentRepository {
         'excessAcceptedByName': by.displayName,
         'excessAcceptedAtMs': now.millisecondsSinceEpoch,
       });
-    await _explained(() {
-      final sent = batch.commit();
-      onSent?.call();
-      return sent;
-    }());
+    await _explained(
+      () {
+        final sent = batch.commit();
+        onSent?.call();
+        return sent;
+      }(),
+      'Accord refusé : un autre responsable a peut-être déjà accepté cet '
+      'excédent ou un plus grand, le paiement a été annulé, ou vos droits ont '
+      'changé. $_checkClock',
+    );
   }
 
   /// Opération de caisse de [p] : les règles exigent qu'elle le reprenne tel
@@ -497,6 +546,8 @@ class PaymentRepository {
         localCheck: localCheck,
         onSent: onSent,
       ),
+      'Action refusée : la facture a peut-être été annulée, le paiement déjà '
+      'annulé, ou vos droits sur ce livre ont changé. $_checkClock',
     );
   }
 
@@ -505,6 +556,11 @@ class PaymentRepository {
       '${formatMoney(p.amountCents, p.currency)} sur la facture ${p.docNumber}';
 
   // --------------------------------------------------------------- Contrôles
+
+  /// Les règles refusent un appareil en avance de plus d'un jour, sans que le
+  /// refus permette de le distinguer d'un autre.
+  static const _checkClock =
+      'Vérifiez aussi la date et l\'heure de cet appareil.';
 
   static const _invoiceCancelled = OperationException(
     'Cette facture est annulée : elle ne reçoit plus de paiement.',
@@ -623,24 +679,40 @@ class PaymentRepository {
         'peut pas porter l\'accord sur l\'excédent.',
       );
     }
+    // Un accord posé sur un paiement plus ancien survivrait à l'annulation du
+    // dernier, et cacherait un nouvel excédent. Seuls les paiements déjà sur cet
+    // appareil sont comparés ; s'il n'en a aucun, l'accord part tel quel : les
+    // règles ne savent pas le vérifier, et l'écran a choisi [p].
+    final known = _page(
+      await _payments(ws)
+          .where('docId', isEqualTo: p.docId)
+          .get(const GetOptions(source: Source.cache)),
+    );
+    if (known.list.any(
+      (o) =>
+          o.id != p.id &&
+          o.isActive &&
+          o.creditCurrency == p.creditCurrency &&
+          _byDate(o, p) > 0,
+    )) {
+      throw const OperationException(
+        'Cette facture a un paiement plus récent, qui doit porter l\'accord. '
+        'Rouvrez-la et recommencez.',
+      );
+    }
   }
 
   DocumentReference<Map<String, dynamic>> _document(String ws, String id) =>
       _workspace(ws).collection('documents').doc(id);
 
-  /// Une autre personne a pu changer la facture ou le paiement entre-temps : un
-  /// refus le dit. Les règles refusent aussi un appareil en avance de plus d'un
-  /// jour, sans que le refus permette de le distinguer.
-  static Future<void> _explained(Future<void> commit) async {
+  /// Une autre personne a pu changer la facture ou le paiement entre-temps :
+  /// [refused] le dit.
+  static Future<void> _explained(Future<void> commit, String refused) async {
     try {
       await commit;
     } on FirebaseException catch (e) {
       if (e.code != 'permission-denied') rethrow;
-      throw const OperationException(
-        'Action refusée : la facture a peut-être été annulée, le paiement déjà '
-        'annulé, ou vos droits sur ce livre ont changé. Vérifiez aussi la date '
-        'et l\'heure de cet appareil.',
-      );
+      throw OperationException(refused);
     }
   }
 }
