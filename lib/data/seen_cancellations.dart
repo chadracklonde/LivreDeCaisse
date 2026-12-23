@@ -4,9 +4,18 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../domain/payment.dart';
+import 'loaded.dart';
 
 /// Jours pendant lesquels une annulation de paiement est signalée.
 const cancelledWindowDays = 30;
+
+/// Annulations lues au plus.
+const cancelledLimit = 50;
+
+/// La liste est pleine : il peut y avoir d'autres annulations. Une illisible y
+/// occupe aussi une place.
+bool cancellationsCapped(Loaded<List<Payment>>? list) =>
+    list != null && list.value.length + list.skipped >= cancelledLimit;
 
 /// Annulations de paiements déjà vues par une personne sur cet appareil.
 ///

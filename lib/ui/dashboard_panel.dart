@@ -34,6 +34,7 @@ class DashboardPanel extends StatefulWidget {
     required this.cash,
     required this.unseenCancellations,
     this.cancellationsUnavailable = false,
+    this.cancellationsCapped = false,
     required this.onOpenCancellations,
     required this.onOpenReceivables,
     required this.onOpenDocuments,
@@ -51,8 +52,11 @@ class DashboardPanel extends StatefulWidget {
   /// Annulations de paiements que ce membre n'a pas encore vues.
   final int unseenCancellations;
 
-  /// Leur lecture a échoué : [unseenCancellations] peut être trop bas.
+  /// Leur lecture a échoué, ou certaines sont illisibles : [unseenCancellations] peut être trop bas.
   final bool cancellationsUnavailable;
+
+  /// La liste reçue est pleine : il peut y en avoir d'autres.
+  final bool cancellationsCapped;
   final VoidCallback onOpenCancellations, onOpenReceivables, onOpenDocuments;
 
   /// Ouvre la seule facture dont parle une alerte.
@@ -215,14 +219,13 @@ class _DashboardPanelState extends State<DashboardPanel>
         _Alert(
           key: const Key('alert-cancelled-payments'),
           icon: Icons.money_off,
-          text: n == 1
-              ? '1 paiement annulé à voir'
-              : '$n paiements annulés à voir',
+          text: cancelledToSeeText(n, capped: widget.cancellationsCapped),
           onTap: widget.onOpenCancellations,
         ),
       if (widget.cancellationsUnavailable)
         const _Note(
-          'Annulations de paiements non chargées : il peut en manquer.',
+          "Des annulations de paiements n'ont pas pu être lues : il peut en "
+          'manquer.',
           key: Key('alert-cancelled-unavailable'),
         ),
     ];
@@ -233,7 +236,7 @@ class _DashboardPanelState extends State<DashboardPanel>
     final overpaid = <Document>[], mismatched = <Document>[];
     final crossed = <Document>[];
     final late = <Currency, int>{};
-    var lateCount = 0, expired = 0;
+    var lateCount = 0, lateUnknown = 0, expired = 0;
     for (final d in snapshot.documents?.value ?? const <Document>[]) {
       if (d.type != DocType.invoice) {
         // Comme la pastille « Expiré » de la liste : un devis accepté ou annulé
@@ -255,6 +258,10 @@ class _DashboardPanelState extends State<DashboardPanel>
       if (snapshot.isLate(d, s, today)) {
         lateCount++;
         late[d.currency] = (late[d.currency] ?? 0) + s.remainingCents;
+      } else if (!s.mismatched &&
+          !snapshot.paymentsConfirmedFor(d.id) &&
+          isOverdue(d, s, today)) {
+        lateUnknown++;
       }
     }
     final review = [...overpaid, ...mismatched];
@@ -262,6 +269,8 @@ class _DashboardPanelState extends State<DashboardPanel>
       for (final c in Currency.values)
         if (late[c] case final cents?) formatMoney(cents, c),
     ].join(' et ');
+    // Les documents non lus sont les plus anciens, donc souvent en retard.
+    final atLeast = snapshot.partial ? 'Au moins ' : '';
     return [
       if (_isManager && review.isNotEmpty)
         _Alert(
@@ -277,9 +286,18 @@ class _DashboardPanelState extends State<DashboardPanel>
           key: const Key('alert-overdue'),
           icon: Icons.schedule,
           text: lateCount == 1
-              ? '1 facture en retard : $lateSums'
-              : '$lateCount factures en retard : $lateSums',
+              ? '${atLeast}1 facture en retard : $lateSums'
+              : '$atLeast$lateCount factures en retard : $lateSums',
           onTap: widget.onOpenReceivables,
+        ),
+      if (lateUnknown > 0 && _can(Permission.collectPayment))
+        _Note(
+          lateUnknown == 1
+              ? "1 facture à l'échéance passée, aux paiements non confirmés : "
+                    'elle est peut-être en retard.'
+              : "$lateUnknown factures à l'échéance passée, aux paiements non "
+                    'confirmés : elles sont peut-être en retard.',
+          key: const Key('overdue-unknown'),
         ),
       // Une ligne par facture : la liste des documents cache les annulées.
       if (crossed.isNotEmpty)
@@ -318,8 +336,10 @@ class _DashboardPanelState extends State<DashboardPanel>
           : '$invoices payées en trop à examiner';
     }
     return overpaid == 0
-        ? '$invoices à examiner : paiement dans une autre devise'
-        : '$invoices à examiner : payées en trop ou dans une autre devise';
+        ? '$invoices à examiner : paiement imputé dans une autre devise que la '
+              'facture'
+        : '$invoices à examiner : payées en trop, ou paiement imputé dans une '
+              'autre devise que la facture';
   }
 
   List<Widget> _closureAlerts() {
@@ -356,6 +376,11 @@ class _DashboardPanelState extends State<DashboardPanel>
   }
 }
 
+/// Nombre d'annulations à voir ; [capped] si la liste reçue est pleine.
+String cancelledToSeeText(int n, {required bool capped}) =>
+    '${capped ? 'Au moins ' : ''}'
+    '${n == 1 ? '1 paiement annulé' : '$n paiements annulés'} à voir';
+
 /// Titre d'une carte de chiffres ; le dit partiel s'il peut manquer quelque
 /// chose.
 String totalsTitle(String title, {required bool partial}) =>
@@ -363,14 +388,30 @@ String totalsTitle(String title, {required bool partial}) =>
 
 /// Pourquoi les chiffres des factures peuvent être faux ; rien s'ils sont sûrs.
 class InvoicesNotes extends StatelessWidget {
-  const InvoicesNotes(this.snapshot, {super.key});
+  const InvoicesNotes(
+    this.snapshot, {
+    this.mismatchedCounted = true,
+    super.key,
+  });
 
   final InvoicesSnapshot snapshot;
+
+  /// Les factures à vérifier sont dans le total affiché.
+  final bool mismatchedCounted;
+
+  /// Factures à vérifier qui ont un reste : le total les compte sans le
+  /// paiement imputé dans une autre devise.
+  int get _mismatched => [
+    for (final d in snapshot.documents?.value ?? const <Document>[])
+      if (d.type == DocType.invoice && d.status != DocStatus.cancelled)
+        settlementOf(d, snapshot.byDoc[d.id] ?? const <Payment>[]),
+  ].where((s) => s.mismatched && s.remainingCents > 0).length;
 
   @override
   Widget build(BuildContext context) {
     final loaded = snapshot.documents;
     if (loaded == null) return const SizedBox.shrink();
+    final mismatched = mismatchedCounted ? _mismatched : 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -385,6 +426,14 @@ class InvoicesNotes extends StatelessWidget {
           const _Note('Des factures récentes peuvent manquer.'),
         if (loaded.skipped > 0)
           _Note('${loaded.skipped} document(s) illisible(s) ignoré(s).'),
+        if (mismatched > 0)
+          _Note(
+            mismatched == 1
+                ? '1 facture à vérifier est comptée pour tout son reste : un '
+                      "paiement n'y est pas imputé."
+                : '$mismatched factures à vérifier sont comptées pour tout '
+                      "leur reste : un paiement n'y est pas imputé.",
+          ),
       ],
     );
   }

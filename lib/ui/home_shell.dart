@@ -177,6 +177,7 @@ class _HomeShellState extends State<HomeShell> {
               .now()
               .subtract(const Duration(days: cancelledWindowDays))
               .millisecondsSinceEpoch,
+          limit: cancelledLimit,
         )
         .listen(
           (l) {
@@ -537,13 +538,12 @@ class _HomeShellState extends State<HomeShell> {
   Widget _homeIcon(IconData icon) {
     final n = _unseenCancellations;
     if (n == 0) return Icon(icon);
+    final capped = cancellationsCapped(_cancelled.value);
     return Badge(
       key: const Key('nav-home-badge'),
       label: Text(
-        '$n',
-        semanticsLabel: n == 1
-            ? '1 paiement annulé à voir'
-            : '$n paiements annulés à voir',
+        capped ? '$n+' : '$n',
+        semanticsLabel: cancelledToSeeText(n, capped: capped),
       ),
       child: Icon(icon),
     );
@@ -624,7 +624,10 @@ class _HomeShellState extends State<HomeShell> {
           cash: widget.cash,
           onOpenBook: _openBook,
           unseenCancellations: _unseenCancellations,
-          cancellationsUnavailable: _cancelledFailed,
+          cancellationsUnavailable:
+              _seen != null &&
+              (_cancelledFailed || (_cancelled.value?.skipped ?? 0) > 0),
+          cancellationsCapped: cancellationsCapped(_cancelled.value),
           onOpenCancellations: _openCancellations,
           onOpenDocuments: () => setState(() => _selected = _Dest.documents),
           onOpenInvoice: _openDocument,
@@ -873,6 +876,7 @@ class _Home extends StatefulWidget {
     required this.onOpenBook,
     required this.unseenCancellations,
     required this.cancellationsUnavailable,
+    required this.cancellationsCapped,
     required this.onOpenCancellations,
     required this.onOpenDocuments,
     required this.onOpenInvoice,
@@ -885,7 +889,7 @@ class _Home extends StatefulWidget {
   final CashServices cash;
   final void Function(Book) onOpenBook;
   final int unseenCancellations;
-  final bool cancellationsUnavailable;
+  final bool cancellationsUnavailable, cancellationsCapped;
   final VoidCallback onOpenCancellations, onOpenDocuments;
 
   /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
@@ -1009,6 +1013,7 @@ class _HomeState extends State<_Home> {
               cash: cash,
               unseenCancellations: widget.unseenCancellations,
               cancellationsUnavailable: widget.cancellationsUnavailable,
+              cancellationsCapped: widget.cancellationsCapped,
               onOpenCancellations: widget.onOpenCancellations,
               onOpenReceivables: _openReceivables,
               onOpenDocuments: widget.onOpenDocuments,

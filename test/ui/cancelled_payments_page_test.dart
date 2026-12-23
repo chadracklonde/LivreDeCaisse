@@ -124,6 +124,26 @@ void main() {
     expect(opened, ['d1']);
   });
 
+  testWidgets('50 annulations reçues : la liste ne se dit pas complète', (
+    tester,
+  ) async {
+    const note =
+        'Les 50 plus récentes ; les autres sont sur la fiche de chaque facture.';
+    cancelled.value = Loaded([for (var i = 0; i < 49; i++) gone('$i')]);
+    await pump(tester);
+    expect(find.text(note), findsNothing);
+    cancelled.value = Loaded([for (var i = 0; i < 50; i++) gone('$i')]);
+    await tester.pumpAndSettle();
+    expect(find.text(note), findsOneWidget);
+    expect(seen.ids, hasLength(50));
+    // Une illisible occupe aussi une des 50 places.
+    cancelled.value = Loaded([
+      for (var i = 0; i < 49; i++) gone('$i'),
+    ], skipped: 1);
+    await tester.pumpAndSettle();
+    expect(find.text(note), findsOneWidget);
+  });
+
   testWidgets('horloge reculée : l\'heure du serveur d\'abord, celle de '
       'l\'appareil ensuite', (tester) async {
     cancelled.value = Loaded([gone('a', device: DateTime(2026, 11, 1, 8, 30))]);

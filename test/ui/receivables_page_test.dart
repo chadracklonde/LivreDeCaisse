@@ -260,6 +260,34 @@ void main() {
     expect(row('retard'), findsNothing);
   });
 
+  testWidgets('le total dit les factures à vérifier comptées en entier ; pas '
+      'le filtre « En retard », qui les exclut', (tester) async {
+    await pump(tester);
+    await emit(
+      tester,
+      [late10, soon],
+      paid: [
+        pay(docId: 'bientot', amountCents: 10000, creditCurrency: Currency.cdf),
+      ],
+    );
+    final note = find.text(
+      '1 facture à vérifier est comptée pour tout son reste : un paiement '
+      "n'y est pas imputé.",
+    );
+    expect(total(tester, 'USD'), '200,00 \$');
+    expect(note, findsOneWidget);
+    expect(
+      textOf(tester, 'bientot'),
+      contains(
+        'À vérifier : paiement imputé dans une autre devise que la facture',
+      ),
+    );
+    await tester.tap(find.byKey(const Key('receivables-overdue-filter')));
+    await tester.pumpAndSettle();
+    expect(total(tester, 'USD'), '100,00 \$');
+    expect(note, findsNothing);
+  });
+
   testWidgets('un appui ouvre la facture ; la page suit la source sans rien '
       'relire', (tester) async {
     await pump(tester);

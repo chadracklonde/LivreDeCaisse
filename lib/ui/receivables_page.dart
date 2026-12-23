@@ -91,7 +91,8 @@ class _ReceivablesPageState extends State<ReceivablesPage> {
               style: theme.headlineSmall,
             ),
       ],
-      InvoicesNotes(snapshot),
+      // Le filtre « En retard » exclut les factures à vérifier.
+      InvoicesNotes(snapshot, mismatchedCounted: !_lateOnly),
       InvoicesRetry(widget.invoices),
       if (all.isNotEmpty)
         Align(
@@ -194,7 +195,10 @@ class _ReceivablesPageState extends State<ReceivablesPage> {
                       : null,
                 ),
                 if (r.settlement.mismatched)
-                  const Text('À vérifier : paiement dans une autre devise'),
+                  const Text(
+                    'À vérifier : paiement imputé dans une autre devise que la '
+                    'facture',
+                  ),
                 if (unsure) const Text('Paiements non chargés'),
               ],
             ),

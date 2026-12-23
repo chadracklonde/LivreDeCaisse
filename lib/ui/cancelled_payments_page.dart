@@ -146,6 +146,12 @@ class _CancelledPaymentsPageState extends State<CancelledPaymentsPage> {
           'est incomplète.',
           key: const Key('cancelled-skipped'),
         ),
+      if (cancellationsCapped(loaded))
+        const Text(
+          'Les $cancelledLimit plus récentes ; les autres sont sur la fiche de '
+          'chaque facture.',
+          key: Key('cancelled-capped'),
+        ),
       if (list.isEmpty)
         if (loaded == null || loaded.fromCache)
           const _Message(

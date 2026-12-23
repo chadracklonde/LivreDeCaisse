@@ -1705,6 +1705,42 @@ void main() {
       expect(payments.cancelledWatches, 2);
     });
 
+    Future<void> putCancelled(String id, {Object? amount}) =>
+        db.doc('workspaces/$ws/payments/$id').set({
+          ...pay(
+            id: id,
+            cancelled: true,
+            cancelledByUid: 'autre',
+            cancelStampedAt: DateTime.now().toUtc(),
+          ).toMap(),
+          'amountCents': ?amount,
+        });
+
+    testWidgets('50 annulations reçues : « 50+ » et « Au moins »', (
+      tester,
+    ) async {
+      for (var i = 0; i < 51; i++) {
+        await putCancelled('c$i');
+      }
+      await pumpApp(tester);
+      expect(count(tester), '50+');
+      expect(find.text('Au moins 50 paiements annulés à voir'), findsOneWidget);
+      await openAlert(tester);
+      expect(find.textContaining('Les 50 plus récentes'), findsOneWidget);
+    });
+
+    testWidgets('seule annulation reçue illisible : dit à l\'accueil', (
+      tester,
+    ) async {
+      await putCancelled('c', amount: 'illisible');
+      await pumpApp(tester);
+      expect(find.byKey(badge), findsNothing);
+      expect(
+        find.byKey(const Key('alert-cancelled-unavailable')),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('« À encaisser » : aucun abonnement de plus ; quitter '
         'l\'accueil les coupe ; la révocation ferme la page', (tester) async {
       await putMember(Role.caissier, bookIds: ['b1']);

@@ -70,9 +70,16 @@ class _Docs implements DocumentRepository {
 class _Payments implements PaymentRepository {
   final ctrl = StreamController<Loaded<List<Payment>>>.broadcast();
 
+  /// Un flux par groupe de factures, dans l'ordre des demandes.
+  bool byGroup = false;
+  final ctrls = <StreamController<Loaded<List<Payment>>>>[];
+
   @override
-  Stream<Loaded<List<Payment>>> watchForDocs(String ws, List<String> docIds) =>
-      ctrl.stream;
+  Stream<Loaded<List<Payment>>> watchForDocs(String ws, List<String> docIds) {
+    if (!byGroup) return ctrl.stream;
+    ctrls.add(StreamController.broadcast());
+    return ctrls.last.stream;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -146,27 +153,33 @@ void main() {
 
   tearDown(() => source.dispose());
 
-  Widget panel(Member me, {int unseen = 0, bool unavailable = false}) =>
-      DashboardPanel(
-        invoices: source,
-        me: me,
-        workspaceId: _ws,
-        cash: cash,
-        unseenCancellations: unseen,
-        cancellationsUnavailable: unavailable,
-        onOpenCancellations: () => actions.add('annulations'),
-        onOpenReceivables: () => actions.add('encaisser'),
-        onOpenDocuments: () => actions.add('documents'),
-        onOpenInvoice: (d) => actions.add('facture ${d.id}'),
-        onOpenBook: (b) => actions.add('livre ${b.id}'),
-        now: () => _noon,
-      );
+  Widget panel(
+    Member me, {
+    int unseen = 0,
+    bool unavailable = false,
+    bool capped = false,
+  }) => DashboardPanel(
+    invoices: source,
+    me: me,
+    workspaceId: _ws,
+    cash: cash,
+    unseenCancellations: unseen,
+    cancellationsUnavailable: unavailable,
+    cancellationsCapped: capped,
+    onOpenCancellations: () => actions.add('annulations'),
+    onOpenReceivables: () => actions.add('encaisser'),
+    onOpenDocuments: () => actions.add('documents'),
+    onOpenInvoice: (d) => actions.add('facture ${d.id}'),
+    onOpenBook: (b) => actions.add('livre ${b.id}'),
+    now: () => _noon,
+  );
 
   Future<void> pump(
     WidgetTester tester, {
     Member? me,
     int unseen = 0,
     bool unavailable = false,
+    bool capped = false,
     Size size = const Size(400, 2400),
     double scale = 1,
   }) async {
@@ -180,7 +193,12 @@ void main() {
         home: Scaffold(
           body: ListView(
             children: [
-              panel(me ?? _dir, unseen: unseen, unavailable: unavailable),
+              panel(
+                me ?? _dir,
+                unseen: unseen,
+                unavailable: unavailable,
+                capped: capped,
+              ),
             ],
           ),
         ),
@@ -242,6 +260,10 @@ void main() {
       );
 
   Finder key(String k) => find.byKey(Key(k));
+
+  /// Le texte d'une note.
+  Finder inKey(String k) =>
+      find.descendant(of: key(k), matching: find.byType(Text));
   String figure(WidgetTester tester, String k) =>
       _plain(tester.widget<Text>(key(k)).data!);
 
@@ -440,6 +462,19 @@ void main() {
       );
     });
 
+    testWidgets('liste d\'annulations pleine : « Au moins »', (tester) async {
+      await pump(tester, unseen: 50, capped: true);
+      expect(
+        alert(tester, 'alert-cancelled-payments'),
+        'Au moins 50 paiements annulés à voir',
+      );
+      await pump(tester, unseen: 1, capped: true);
+      expect(
+        alert(tester, 'alert-cancelled-payments'),
+        'Au moins 1 paiement annulé à voir',
+      );
+    });
+
     testWidgets('annulations illisibles : dit, pas tu', (tester) async {
       await pump(tester, unavailable: true);
       expect(key('alert-cancelled-unavailable'), findsOneWidget);
@@ -505,7 +540,8 @@ void main() {
       expect(key('alert-overdue'), findsNothing);
       expect(
         alert(tester, 'alert-overpaid'),
-        '1 facture à examiner : paiement dans une autre devise',
+        '1 facture à examiner : paiement imputé dans une autre devise que la '
+        'facture',
       );
       await tap(tester, 'alert-overpaid');
       expect(actions, ['facture a']);
@@ -519,7 +555,8 @@ void main() {
       );
       expect(
         alert(tester, 'alert-overpaid'),
-        '2 factures à examiner : payées en trop ou dans une autre devise',
+        '2 factures à examiner : payées en trop, ou paiement imputé dans une '
+        'autre devise que la facture',
       );
     });
 
@@ -562,6 +599,128 @@ void main() {
       expect(key('alert-overdue'), findsNothing);
       await emit(tester, [doc(id: 'a', dateMs: old)], paidFromCache: true);
       expect(key('alert-overdue'), findsNothing);
+    });
+
+    testWidgets('en retard, 150 documents lus : « Au moins »', (tester) async {
+      await pump(tester, me: _cai);
+      await emit(tester, [
+        doc(id: 'a', dateMs: old),
+        for (var i = 0; i < 149; i++) doc(id: 'p$i', type: DocType.proforma),
+      ]);
+      expect(
+        alert(tester, 'alert-overdue'),
+        'Au moins 1 facture en retard : 100,00 \$',
+      );
+      expect(key('overdue-unknown'), findsNothing);
+    });
+
+    testWidgets(
+      'en retard, un groupe de paiements non confirmé : « Au moins », '
+      'et les factures en doute sont comptées',
+      (tester) async {
+        await pump(tester, me: _cai);
+        payments.byGroup = true;
+        docs.ctrl.add(
+          Loaded([
+            for (var i = 0; i < 30; i++) doc(id: 'n$i'),
+            doc(id: 'x', dateMs: old),
+            doc(id: 'y', dateMs: old),
+          ]),
+        );
+        await tester.pump();
+        payments.ctrls[1].add(const Loaded([]));
+        await tester.pumpAndSettle();
+        expect(
+          alert(tester, 'alert-overdue'),
+          'Au moins 2 factures en retard : 200,00 \$',
+        );
+        expect(key('overdue-unknown'), findsNothing);
+
+        docs.ctrl.add(
+          Loaded([
+            for (var i = 0; i < 30; i++)
+              doc(id: 'n$i', dateMs: i < 3 ? old : null),
+            doc(id: 'x', dateMs: old),
+            doc(id: 'y', dateMs: old),
+          ]),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          alert(tester, 'alert-overdue'),
+          startsWith('Au moins 2 factures'),
+        );
+        expect(
+          tester.widget<Text>(inKey('overdue-unknown')).data,
+          "3 factures à l'échéance passée, aux paiements non confirmés : elles "
+          'sont peut-être en retard.',
+        );
+      },
+    );
+
+    testWidgets('tous les paiements non confirmés : pas de retard annoncé, mais '
+        'le doute est dit', (tester) async {
+      await pump(tester, me: _cai);
+      final list = [
+        doc(id: 'a', dateMs: old),
+        doc(id: 'm', dateMs: old),
+        doc(id: 'b'),
+        doc(id: 'x', dateMs: old, status: DocStatus.cancelled),
+      ];
+      await emit(
+        tester,
+        list,
+        paid: [pay(docId: 'm', creditCurrency: Currency.cdf)],
+        paidFromCache: true,
+      );
+      expect(key('alert-overdue'), findsNothing);
+      expect(
+        tester.widget<Text>(inKey('overdue-unknown')).data,
+        "1 facture à l'échéance passée, aux paiements non confirmés : elle est "
+        'peut-être en retard.',
+      );
+      await pump(tester, me: _ended);
+      expect(key('overdue-unknown'), findsNothing);
+    });
+
+    testWidgets('Caissier : les factures à vérifier comptées en entier sont '
+        'dites', (tester) async {
+      await pump(tester, me: _cai);
+      Payment wrong(String id) => pay(
+        id: 'p$id',
+        docId: id,
+        amountCents: 10000,
+        creditCurrency: Currency.cdf,
+      );
+      final list = [doc(id: 'a'), doc(id: 'b'), doc(id: 'c')];
+      await emit(tester, list, paid: [wrong('a')]);
+      expect(figure(tester, 'dash-tocollect-USD'), '300,00 \$');
+      expect(key('alert-overpaid'), findsNothing);
+      expect(
+        find.text(
+          '1 facture à vérifier est comptée pour tout son reste : un paiement '
+          "n'y est pas imputé.",
+        ),
+        findsOneWidget,
+      );
+      await emit(tester, list, paid: [wrong('a'), wrong('b')]);
+      expect(
+        find.text(
+          '2 factures à vérifier sont comptées pour tout leur reste : un '
+          "paiement n'y est pas imputé.",
+        ),
+        findsOneWidget,
+      );
+      // Soldée par ailleurs, ou annulée : elle n'est dans aucun total.
+      await emit(
+        tester,
+        [doc(id: 'a'), doc(id: 'b', status: DocStatus.cancelled)],
+        paid: [
+          wrong('a'),
+          wrong('b'),
+          pay(id: 'z', docId: 'a', amountCents: 10000),
+        ],
+      );
+      expect(find.textContaining('à vérifier'), findsNothing);
     });
 
     testWidgets('facture annulée avec un paiement : ouvre la facture', (
