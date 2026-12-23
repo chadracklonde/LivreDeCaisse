@@ -290,7 +290,9 @@ class _DashboardPanelState extends State<DashboardPanel>
               : '$atLeast$lateCount factures en retard : $lateSums',
           onTap: widget.onOpenReceivables,
         ),
-      if (lateUnknown > 0 && _can(Permission.collectPayment))
+      if (lateUnknown > 0 &&
+          snapshot.paymentsAnswered &&
+          _can(Permission.collectPayment))
         _Note(
           lateUnknown == 1
               ? "1 facture à l'échéance passée, aux paiements non confirmés : "

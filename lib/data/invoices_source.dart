@@ -41,6 +41,7 @@ class InvoicesSnapshot {
     required this.limitReached,
     required this.paymentsConfirmed,
     required this.partial,
+    required this.paymentsAnswered,
     this.canRetry = false,
     this._confirmedIds = const {},
   });
@@ -72,6 +73,10 @@ class InvoicesSnapshot {
   /// Un total calculé d'ici peut être faux : il manque peut-être des documents
   /// ou des paiements.
   final bool partial;
+
+  /// Chaque groupe de paiements a répondu, du cache ou du serveur, ou échoué.
+  /// Avant, « non confirmé » veut seulement dire « pas encore lu ».
+  final bool paymentsAnswered;
 
   /// Une lecture a échoué, et [InvoicesSource.retry] peut la refaire.
   final bool canRetry;
@@ -285,6 +290,7 @@ class InvoicesSource extends ChangeNotifier {
           l.fromCache ||
           l.incomplete ||
           l.skipped > 0,
+      paymentsAnswered: _groups.every((g) => g.last != null || g.failed),
       canRetry: _failed || _stale || _groups.any((g) => g.failed),
       confirmedIds: {
         for (final g in _groups)

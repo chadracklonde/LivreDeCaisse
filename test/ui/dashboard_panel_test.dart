@@ -628,6 +628,7 @@ void main() {
           ]),
         );
         await tester.pump();
+        payments.ctrls[0].add(const Loaded([], fromCache: true));
         payments.ctrls[1].add(const Loaded([]));
         await tester.pumpAndSettle();
         expect(
@@ -653,6 +654,29 @@ void main() {
           tester.widget<Text>(inKey('overdue-unknown')).data,
           "3 factures à l'échéance passée, aux paiements non confirmés : elles "
           'sont peut-être en retard.',
+        );
+      },
+    );
+
+    testWidgets(
+      '« peut-être en retard » attend la première réponse, ou l\'échec, '
+      'de chaque groupe',
+      (tester) async {
+        await pump(tester, me: _cai);
+        payments.byGroup = true;
+        docs.ctrl.add(
+          Loaded([for (var i = 0; i < 31; i++) doc(id: 'n$i', dateMs: old)]),
+        );
+        await tester.pumpAndSettle();
+        expect(key('overdue-unknown'), findsNothing);
+        payments.ctrls[0].add(const Loaded([], fromCache: true));
+        await tester.pumpAndSettle();
+        expect(key('overdue-unknown'), findsNothing);
+        payments.ctrls[1].addError(StateError('refusé'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<Text>(inKey('overdue-unknown')).data,
+          startsWith('31 factures'),
         );
       },
     );
