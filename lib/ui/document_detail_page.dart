@@ -801,8 +801,12 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
             SettlementBadge(
               settlement,
               docId: d.id,
+              // Même règle que `InvoicesSnapshot.isLate` : de l'argent est entré
+              // dans l'autre devise, « en retard » serait peut-être faux.
               overdue:
-                  inputs.paymentsConfirmed && isOverdue(d, settlement, today),
+                  inputs.paymentsConfirmed &&
+                  !settlement.mismatched &&
+                  isOverdue(d, settlement, today),
             ),
           if (settlement != null && settlement.overpaidCents > 0)
             OverpaidBadge(settlement, d.currency, docId: d.id),

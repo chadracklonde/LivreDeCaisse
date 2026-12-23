@@ -1150,6 +1150,15 @@ void main() {
       expect(badge('En retard'), findsNothing);
     });
 
+    testWidgets('échéance passée, paiement d\'une autre devise : jamais « En '
+        'retard »', (tester) async {
+      final d = await put(doc(dueMs: day(2026, 12, 21)));
+      await putPayment(pay(creditCurrency: Currency.cdf));
+      await pump(tester, d, payments: payments);
+      expect(badge('En attente'), findsOneWidget);
+      expect(badge('En retard'), findsNothing);
+    });
+
     testWidgets('annulée : « Annulée » ; devis : son statut, sans lecture', (
       tester,
     ) async {
