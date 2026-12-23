@@ -1188,12 +1188,13 @@ void main() {
       });
     }
 
+    const missing =
+        'Les paiements ne sont pas confirmés : le PDF sort sans les paiements '
+        'ni le reste à payer.';
+
     testWidgets('paiements incertains : l\'aperçu et l\'export le disent', (
       tester,
     ) async {
-      const missing =
-          'Des paiements récents peuvent manquer : le reste à payer peut être '
-          'faux.';
       payments.answer = () => Stream.value(Loaded([pay()], skipped: 1));
       final d = await put(doc());
       await pump(tester, d, me: _cai, payments: payments);
@@ -1279,7 +1280,7 @@ void main() {
               contains(
                 'Payé le 20/12/2026 (Espèces, 100 000 FC) -35,14 USD '
                 'Reste à payer 64,86 USD '
-                'Paiement en autre devise, non déduit : à vérifier 142 275 CDF',
+                'Paiement (autre devise) non déduit : à vérifier 142 275 CDF',
               ),
             );
             expect('Payé le'.allMatches(t), hasLength(1));
@@ -1295,6 +1296,22 @@ void main() {
         final d = await put(doc());
         await pump(tester, d, payments: payments);
         await tester.pump(const Duration(seconds: 3));
+        // La personne sait ce qui manquera au PDF avant de l'exporter.
+        expect(
+          tester.widget<Text>(key('detail-preview-note')).data,
+          'Aperçu provisoire. $missing',
+        );
+        await tapAction(tester, 'detail-share');
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: key('pdf-incomplete-dialog'),
+            matching: find.text(missing),
+          ),
+          findsOneWidget,
+        );
+        await tapAction(tester, 'pdf-incomplete-cancel');
         for (final t in await pdfTexts(tester, anyway: true)) {
           expect(t, contains('Total 100 USD'));
           expect(t, isNot(contains('Payé le')));
@@ -1616,7 +1633,7 @@ void main() {
       await pump(tester, d, me: _cai, payments: payments);
       await tapAction(tester, 'detail-share');
       final dialog = key('pdf-incomplete-dialog');
-      for (final text in ['profil de la radio', 'Des paiements récents']) {
+      for (final text in ['profil de la radio', missing]) {
         expect(
           find.descendant(of: dialog, matching: find.textContaining(text)),
           findsOneWidget,

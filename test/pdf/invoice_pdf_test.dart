@@ -628,7 +628,7 @@ void main() {
         ('Payé le 20/12/2026 (Espèces)', '-80 USD', false),
         ('Reste à payer', '100 USD', true),
         (
-          'Paiement en autre devise, non déduit : à vérifier',
+          'Paiement (autre devise) non déduit : à vérifier',
           '284 550 CDF',
           false,
         ),
@@ -641,7 +641,7 @@ void main() {
         [
           ('Reste à payer', '180 USD', true),
           (
-            '2 paiements en autre devise, non déduits : à vérifier',
+            '2 paiements (autre devise) non déduits : à vérifier',
             '287 395,50 CDF',
             false,
           ),
@@ -674,15 +674,26 @@ void main() {
         // Au plus grand montant : sur la case P.U, vide, jamais au-delà.
         fits(label(m, maxAmountCents - 1), tableCols[3]);
       }
-      for (final n in [1, 40]) {
+      for (final n in [1, 2, 10, 40]) {
         fits(
           paymentSums(doc(), [
             for (var i = 0; i < n; i++)
               pay(id: 'p$i', creditCurrency: Currency.cdf),
           ]).last.label,
-          tableCols[3],
+          tableCols[2],
         );
       }
+    });
+
+    test('deux devises seulement', () {
+      expect(
+        Currency.values,
+        hasLength(2),
+        reason:
+            'paymentSums additionne en une ligne les paiements imputés dans '
+            "l'autre devise : avec une troisième, les grouper par "
+            'creditCurrency.',
+      );
     });
 
     test('avec des paiements, sans sceaux : aucune image de plus', () async {

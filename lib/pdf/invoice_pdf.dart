@@ -98,8 +98,8 @@ List<TableSum> paymentSums(Document doc, List<Payment> payments) {
     if (others.isNotEmpty)
       (
         label: others.length == 1
-            ? 'Paiement en autre devise, non déduit : à vérifier'
-            : '${others.length} paiements en autre devise, non déduits : '
+            ? 'Paiement (autre devise) non déduit : à vérifier'
+            : '${others.length} paiements (autre devise) non déduits : '
                   'à vérifier',
         value: pdfMoney(_creditedCents(others), others.first.creditCurrency),
         bold: false,
