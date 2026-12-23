@@ -452,6 +452,8 @@ class _PaymentsSectionState extends State<PaymentsSection>
   /// Jour local d'une heure enregistrée (et non d'un jour du calendrier).
   static String _instant(int ms) => formatDay(dateFromMs(ms)!.toLocal());
 
+  static String _percent(int tenths) => '${tenths ~/ 10},${tenths % 10} %';
+
   static String _by(String? name, bool? interim) =>
       '$name${interim ?? false ? ' (intérim)' : ''}';
 
@@ -505,6 +507,16 @@ class _PaymentsSectionState extends State<PaymentsSection>
               'Retiré de la facture : '
               '${formatMoney(p.creditCents, p.creditCurrency)}',
               style: small?.merge(struck),
+            ),
+          // La feuille n'avertit que la personne qui encaisse.
+          if (rateGapOf(p) case final gap?)
+            Text(
+              'Écart de taux : ${_percent(gap.tenthsOfPercent)} '
+              '(1 ${Currency.usd.symbol} = '
+              '${formatMoney(gap.effectiveX100, Currency.cdf)} au lieu de '
+              '${formatMoney(gap.rateX100, Currency.cdf)})',
+              key: Key('payment-gap-${p.id}'),
+              style: small?.copyWith(color: theme.colorScheme.error),
             ),
           Text('${p.method.labelFr} · $bookName', style: small?.merge(struck)),
           if (p.payer.isNotEmpty)

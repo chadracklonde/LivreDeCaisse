@@ -424,4 +424,52 @@ void main() {
       expect(computeInvoiceTotals([], {}, today), isEmpty);
     });
   });
+
+  group('rateGapOf : écart entre les montants et le taux du paiement', () {
+    // Taux : 1 $ = 2 845,50 FC.
+    Payment francs(int amount, int credit, {bool cancelled = false}) => pay(
+      currency: Currency.cdf,
+      amountCents: amount,
+      creditCents: credit,
+      cancelled: cancelled,
+    );
+    Payment dollars(int amount, int credit) => pay(
+      amountCents: amount,
+      creditCurrency: Currency.cdf,
+      creditCents: credit,
+    );
+
+    test('1 000 FC reçus, 1 000 \$ retirés de la facture', () {
+      final gap = rateGapOf(francs(100000, 100000))!;
+      expect((gap.effectiveX100, gap.rateX100), (100, 284550));
+      expect(gap.tenthsOfPercent, 999, reason: 'jamais arrondi à 100 %');
+    });
+
+    test('plus de 5 % seulement, dans les deux sens et les deux devises', () {
+      // 100,00 $ au taux du jour : 284 550 FC.
+      expect(rateGapOf(francs(28455000, 10000)), isNull);
+      expect(rateGapOf(francs(27032250, 10000)), isNull, reason: '-5 %');
+      expect(rateGapOf(francs(27032000, 10000)), isNotNull);
+      expect(rateGapOf(francs(29877700, 10000)), isNull, reason: '+5 %');
+      expect(rateGapOf(francs(29878000, 10000))!.tenthsOfPercent, 50);
+      expect(rateGapOf(dollars(10000, 28455000)), isNull);
+      expect(rateGapOf(dollars(10000, 27032000)), isNotNull);
+      expect(rateGapOf(dollars(10000, 56910000))!.tenthsOfPercent, 1000);
+    });
+
+    test('un écart d\'arrondi sur un petit montant ne compte pas', () {
+      // 40 FC font 1,4 centime de dollar, arrondi à 1 : 40 % d'écart apparent.
+      expect(rateGapOf(francs(4000, 1)), isNull);
+      expect(rateGapOf(francs(4000, 3)), isNotNull);
+      // 100 FC restants, soldés par 4 centimes : 13 % d'écart apparent.
+      expect(rateGapOf(dollars(4, 10000)), isNull);
+      // Un reste d'un centime de franc se solde par un centime de dollar.
+      expect(rateGapOf(dollars(1, 1)), isNull);
+    });
+
+    test('rien sans conversion ; un paiement annulé ne compte plus', () {
+      expect(rateGapOf(pay()), isNull);
+      expect(rateGapOf(francs(100000, 100000, cancelled: true)), isNull);
+    });
+  });
 }

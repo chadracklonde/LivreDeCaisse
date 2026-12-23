@@ -522,6 +522,73 @@ void main() {
       expect(key('alert-overpaid'), findsNothing);
     });
 
+    testWidgets('paiement à écart de taux : comptée une fois par facture, '
+        'annulés exclus', (tester) async {
+      Payment odd(String id, String docId, {bool cancelled = false}) => pay(
+        id: id,
+        docId: docId,
+        currency: Currency.cdf,
+        amountCents: 100000,
+        creditCents: 5000,
+        cancelled: cancelled,
+      );
+      await pump(tester);
+      final list = [
+        doc(id: 'a', number: '1/X'),
+        doc(id: 'b', number: '2/X'),
+        doc(id: 'c', number: '3/X'),
+        doc(id: 'x', number: '4/X', status: DocStatus.cancelled),
+      ];
+      final quiet = [
+        odd('3', 'c', cancelled: true),
+        odd('4', 'x'),
+        // Au taux du jour.
+        pay(id: '5', docId: 'c', currency: Currency.cdf, amountCents: 28455000),
+      ];
+      await emit(tester, list, paid: quiet);
+      expect(key('alert-rate-gap'), findsNothing);
+      await emit(tester, list, paid: [...quiet, odd('1', 'a'), odd('2', 'a')]);
+      expect(
+        alert(tester, 'alert-rate-gap'),
+        '1 facture avec un paiement à écart de taux | n° 1/X',
+      );
+      // Soldée : ni trop payée, ni en retard, et pourtant à examiner.
+      expect(key('alert-overpaid'), findsNothing);
+      await tap(tester, 'alert-rate-gap');
+      await emit(tester, list, paid: [...quiet, odd('1', 'a'), odd('2', 'b')]);
+      expect(
+        alert(tester, 'alert-rate-gap'),
+        '2 factures avec un paiement à écart de taux | n° 1/X, n° 2/X',
+      );
+      await tap(tester, 'alert-rate-gap');
+      expect(actions, ['facture a', 'documents']);
+    });
+
+    testWidgets('plus de cinq factures à écart de taux : les autres comptées', (
+      tester,
+    ) async {
+      await pump(tester);
+      await emit(
+        tester,
+        [for (var i = 1; i <= 7; i++) doc(id: 'd$i', number: '$i/X')],
+        paid: [
+          for (var i = 1; i <= 7; i++)
+            pay(
+              id: 'p$i',
+              docId: 'd$i',
+              currency: Currency.cdf,
+              amountCents: 100000,
+              creditCents: 5000,
+            ),
+        ],
+      );
+      expect(
+        alert(tester, 'alert-rate-gap'),
+        '7 factures avec un paiement à écart de taux | '
+        'n° 1/X, n° 2/X, n° 3/X, n° 4/X, n° 5/X et 2 autres',
+      );
+    });
+
     testWidgets('payée dans une autre devise : à examiner, jamais en retard', (
       tester,
     ) async {
@@ -875,6 +942,13 @@ void main() {
     final paid = [
       pay(id: '1', docId: 'b', amountCents: 12000),
       pay(id: '2', docId: 'x'),
+      pay(
+        id: '3',
+        docId: 'a',
+        currency: Currency.cdf,
+        amountCents: 100000,
+        creditCents: 5000,
+      ),
     ];
 
     for (final (label, me) in [('Directeur', _dir), ('Chargé', _fin)]) {
@@ -882,6 +956,7 @@ void main() {
         await pump(tester, me: me);
         await emit(tester, all, paid: paid);
         expect(key('alert-overpaid'), findsOneWidget);
+        expect(key('alert-rate-gap'), findsOneWidget);
         expect(key('alert-overdue'), findsOneWidget);
         expect(key('alert-cancelled-paid'), findsOneWidget);
       });
@@ -896,6 +971,7 @@ void main() {
       expect(key('dash-tocollect-USD'), findsOneWidget);
       expect(key('alert-overdue'), findsOneWidget);
       expect(key('alert-overpaid'), findsNothing);
+      expect(key('alert-rate-gap'), findsNothing);
       expect(key('alert-cancelled-payments'), findsNothing);
       expect(key('alert-cancelled-unavailable'), findsNothing);
       expect(key('alert-closures'), findsNothing);
@@ -910,6 +986,7 @@ void main() {
       expect(key('dash-tocollect-USD'), findsOneWidget);
       expect(key('alert-overdue'), findsNothing);
       expect(key('alert-overpaid'), findsNothing);
+      expect(key('alert-rate-gap'), findsNothing);
     });
 
     testWidgets('rôle retiré : les clôtures ne sont plus suivies', (

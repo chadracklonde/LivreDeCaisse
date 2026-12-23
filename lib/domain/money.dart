@@ -67,6 +67,10 @@ int? effectiveRateX100({required int usdCents, required int cdfCents}) {
   ).toInt();
 }
 
+/// Écart avec le taux du jour, en pour cent, au-delà duquel un encaissement est
+/// signalé.
+const int rateWarnPercent = 5;
+
 /// Vrai si [rateX100] s'écarte de plus de [percent] % de [referenceX100]
 /// (comparaison exacte sur des entiers).
 bool differsByMoreThan(int rateX100, int referenceX100, int percent) =>

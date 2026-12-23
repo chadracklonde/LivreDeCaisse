@@ -285,6 +285,50 @@ void main() {
       expect(row.where((t) => t.startsWith('Payeur')), isEmpty);
     });
 
+    group('écart avec le taux du jour', () {
+      // 1 000 FC reçus, 180,00 $ retirés de la facture.
+      Payment odd({bool cancelled = false}) => pay(
+        currency: Currency.cdf,
+        amountCents: 100000,
+        creditCents: 18000,
+        cancelled: cancelled,
+      );
+      const shown =
+          'Écart de taux : 99,8 % (1 \$ = 5,56 FC au lieu de 2 845,50 FC)';
+
+      for (final member in [_dir, _fin, _cai, _interimOver]) {
+        testWidgets('dit à tous, intérim fini compris : ${member.role.name}', (
+          tester,
+        ) async {
+          me.value = member;
+          await put(odd());
+          await pump(tester);
+          expect(texts(tester, 'payment-gap-p1'), [shown]);
+        });
+      }
+
+      testWidgets('rien au taux du jour, à l\'arrondi près, ou annulé', (
+        tester,
+      ) async {
+        await put(pay(currency: Currency.cdf, amountCents: 28455000));
+        await put(pay(id: 'p2', currency: Currency.cdf, amountCents: 4000));
+        await put(pay(id: 'p3'));
+        await pump(tester);
+        expect(saying('Écart de taux'), findsNothing);
+        await put(odd(cancelled: true));
+        await settle(tester);
+        expect(saying('Annulé le'), findsOneWidget);
+        expect(saying('Écart de taux'), findsNothing);
+      });
+
+      testWidgets('320 px, texte à 200 % : rien ne déborde', (tester) async {
+        await put(odd());
+        await pump(tester, size: const Size(320, 1600), scale: 2);
+        expect(k('payment-gap-p1'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    });
+
     testWidgets('annulé : barré, avec qui, quand et pourquoi', (tester) async {
       await put(
         pay(

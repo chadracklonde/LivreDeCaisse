@@ -38,10 +38,6 @@ const _msgAskRate =
 const _msgRateError = 'Taux du jour indisponible.';
 const _msgDateTooLate = 'La date ne peut pas dépasser demain.';
 
-/// Écart du taux effectif, en pourcentage du taux du jour, au-delà duquel la
-/// feuille avertit (sans bloquer).
-const int _warnPercent = 5;
-
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
 );
@@ -678,7 +674,7 @@ class _PaymentFormState extends State<_PaymentForm> {
     final effective = _effectiveRateX100;
     final differs =
         effective != null &&
-        differsByMoreThan(effective, _rateX100, _warnPercent);
+        differsByMoreThan(effective, _rateX100, rateWarnPercent);
     return [
       const SizedBox(height: 12),
       _amountField(

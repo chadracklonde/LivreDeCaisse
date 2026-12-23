@@ -240,3 +240,54 @@ List<Receivable> receivablesOf(
     return byDate != 0 ? byDate : a.invoice.id.compareTo(b.invoice.id);
   });
 }
+
+/// Écart entre le taux qui ressort des deux montants d'un paiement et celui
+/// qu'il porte ; les deux sont des francs congolais pour 1 USD, ×100.
+class RateGap {
+  const RateGap({required this.effectiveX100, required this.rateX100});
+
+  final int effectiveX100, rateX100;
+
+  /// Écart en dixièmes de pour cent, sans signe. Tronqué : un écart de 99,98 %
+  /// ne se lit pas 100 %.
+  int get tenthsOfPercent =>
+      (BigInt.from(effectiveX100 - rateX100).abs() *
+              BigInt.from(1000) ~/
+              BigInt.from(rateX100))
+          .toInt();
+}
+
+/// Écart de plus de [rateWarnPercent] % du paiement [p], comme l'avertit la
+/// feuille « Encaisser » ; `null` sinon, ou si [p] est annulé ou sans
+/// conversion.
+///
+/// Un montant obtenu de l'autre au centime près n'est pas un écart : sur de
+/// petites sommes, l'arrondi seul dépasse 5 %.
+RateGap? rateGapOf(Payment p) {
+  if (!p.isActive || p.currency == p.creditCurrency || p.rateX100 < 1) {
+    return null;
+  }
+  final (usd, cdf) = p.currency == Currency.usd
+      ? (p.amountCents, p.creditCents)
+      : (p.creditCents, p.amountCents);
+  final effective = effectiveRateX100(usdCents: usd, cdfCents: cdf);
+  if (effective == null ||
+      !differsByMoreThan(effective, p.rateX100, rateWarnPercent)) {
+    return null;
+  }
+  final credit = convertCents(
+    p.amountCents,
+    from: p.currency,
+    to: p.creditCurrency,
+    rateX100: p.rateX100,
+  );
+  final amount = suggestedAmountCents(
+    p.creditCents,
+    invoice: p.creditCurrency,
+    paid: p.currency,
+    rateX100: p.rateX100,
+  );
+  return credit == p.creditCents || amount == p.amountCents
+      ? null
+      : RateGap(effectiveX100: effective, rateX100: p.rateX100);
+}

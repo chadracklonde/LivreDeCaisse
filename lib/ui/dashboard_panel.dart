@@ -20,6 +20,9 @@ import '../domain/settlement.dart';
 /// Clôtures lues au plus par livre.
 const _closuresLimit = 20;
 
+/// Numéros de facture écrits au plus dans une alerte.
+const _maxNumbers = 5;
+
 const _minHeight = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
 );
@@ -234,7 +237,7 @@ class _DashboardPanelState extends State<DashboardPanel>
   List<Widget> _invoiceAlerts(InvoicesSnapshot snapshot) {
     final today = _todayMs;
     final overpaid = <Document>[], mismatched = <Document>[];
-    final crossed = <Document>[];
+    final crossed = <Document>[], offRate = <Document>[];
     final late = <Currency, int>{};
     var lateCount = 0, lateUnknown = 0, expired = 0;
     for (final d in snapshot.documents?.value ?? const <Document>[]) {
@@ -244,12 +247,15 @@ class _DashboardPanelState extends State<DashboardPanel>
         if (d.status == DocStatus.sent && isExpired(d, today)) expired++;
         continue;
       }
-      final s = settlementOf(d, snapshot.byDoc[d.id] ?? const <Payment>[]);
+      final paid = snapshot.byDoc[d.id] ?? const <Payment>[];
+      final s = settlementOf(d, paid);
       // `settlementOf` ne connaît pas l'annulation d'une facture.
       if (d.status == DocStatus.cancelled) {
         if (s.activeCount > 0) crossed.add(d);
         continue;
       }
+      // À part : une facture soldée ainsi ne se signale par rien d'autre.
+      if (paid.any((p) => rateGapOf(p) != null)) offRate.add(d);
       if (s.excessToReview) {
         overpaid.add(d);
       } else if (s.mismatched) {
@@ -279,6 +285,19 @@ class _DashboardPanelState extends State<DashboardPanel>
           text: _reviewText(overpaid.length, mismatched.length),
           onTap: review.length == 1
               ? () => widget.onOpenInvoice(review.single)
+              : widget.onOpenDocuments,
+        ),
+      if (_isManager && offRate.isNotEmpty)
+        _Alert(
+          key: const Key('alert-rate-gap'),
+          icon: Icons.currency_exchange,
+          text:
+              '${offRate.length == 1 ? '1 facture' : '${offRate.length} factures'}'
+              ' avec un paiement à écart de taux',
+          // La liste des documents ne montre pas cet écart.
+          detail: _numbers(offRate),
+          onTap: offRate.length == 1
+              ? () => widget.onOpenInvoice(offRate.single)
               : widget.onOpenDocuments,
         ),
       if (lateCount > 0 && _can(Permission.collectPayment))
@@ -327,6 +346,18 @@ class _DashboardPanelState extends State<DashboardPanel>
           onTap: widget.onOpenDocuments,
         ),
     ];
+  }
+
+  /// `n° 1/X, n° 2/X et 3 autres`.
+  static String _numbers(List<Document> invoices) {
+    final more = invoices.length - _maxNumbers;
+    final shown = [for (final d in invoices.take(_maxNumbers)) 'n° ${d.number}']
+        .join(', ');
+    return switch (more) {
+      <= 0 => shown,
+      1 => '$shown et 1 autre',
+      _ => '$shown et $more autres',
+    };
   }
 
   static String _reviewText(int overpaid, int mismatched) {
