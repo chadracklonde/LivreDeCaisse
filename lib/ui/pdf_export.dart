@@ -34,7 +34,7 @@ Future<PdfInputs?> pdfInputsForExport(
     final text = [
       if (!inputs.profileComplete) _msgIncomplete,
       if (!inputs.paymentsConfirmed) msgPaymentsUnconfirmedExport,
-      ?consequence,
+      if (!inputs.profileComplete) ?consequence,
     ].join('\n\n');
     if (!context.mounted) return null;
     final choice = await showDialog<_Export>(

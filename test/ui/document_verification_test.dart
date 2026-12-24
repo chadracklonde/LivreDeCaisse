@@ -11,11 +11,13 @@ import 'package:livre_de_caisse/data/directory_repository.dart';
 import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
+import 'package:livre_de_caisse/data/payment_repository.dart';
 import 'package:livre_de_caisse/data/verification_repository.dart';
 import 'package:livre_de_caisse/domain/doc_settings.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
+import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/domain/verification.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
@@ -23,6 +25,7 @@ import 'package:livre_de_caisse/pdf/qr_box.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
 
 import '../domain/doc_fixtures.dart';
+import '../domain/payment_fixtures.dart';
 import '../helpers/receipt_screens.dart';
 
 /// Lectures dictées par le test : chaque abonnement en ouvre une neuve, qui
@@ -86,6 +89,16 @@ class _Verifications implements VerificationRepository {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// Paiements connus de l'appareil seulement.
+class _CachedPayments implements PaymentRepository {
+  @override
+  Stream<Loaded<List<Payment>>> watchForDocs(String ws, List<String> docIds) =>
+      Stream.value(Loaded([pay()], fromCache: true));
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 class _Platform implements PdfPlatform {
   final done = <String>[];
 
@@ -128,6 +141,9 @@ void main() {
   /// Document, code, nom de la radio de chaque PDF fait, aperçu compris.
   late List<(Document, QrState, String)> built;
 
+  /// Le dernier PDF dit que les paiements n'y sont pas joints.
+  bool? omitted;
+
   void start({bool profileFromCache = false}) {
     db = FakeFirebaseFirestore();
     repos = ReceiptRepos(db, profileFromCache: profileFromCache);
@@ -137,6 +153,7 @@ void main() {
     platform = _Platform();
     me = ValueNotifier(member(Role.directeur));
     built = [];
+    omitted = null;
   }
 
   setUp(start);
@@ -165,6 +182,7 @@ void main() {
     WidgetTester tester, {
     Document? route,
     VerificationRepository? verifications,
+    PaymentRepository? payments,
     Size size = tall,
     double scale = 1,
   }) async {
@@ -177,7 +195,7 @@ void main() {
         documents: docs,
         directory: repos.directory,
         organizations: repos.organizations,
-        payments: cash.payments,
+        payments: payments ?? cash.payments,
         books: cash.books,
         rates: cash.rates,
         receipts: cash.receipts,
@@ -195,6 +213,7 @@ void main() {
               required qr,
             }) async {
               built.add((doc, qr, org.legalName));
+              omitted = paymentsOmitted;
               return Uint8List(1);
             },
         now: () => receiptNow,
@@ -340,6 +359,35 @@ void main() {
       );
       await tapKey(tester, 'pdf-anyway');
       expect(built.single.$2, QrState.unconfirmed);
+    });
+
+    testWidgets('paiements non confirmés : le code atteste le document, il '
+        'reste', (tester) async {
+      await profile();
+      confirmed(doc());
+      await pump(tester, payments: _CachedPayments());
+      await tapKey(tester, 'detail-share');
+      await tester.pump(const Duration(seconds: 4));
+      await frames(tester);
+      expect(k('document-unconfirmed-dialog'), findsNothing);
+      final dialog = k('pdf-incomplete-dialog');
+      expect(dialog, findsOneWidget);
+      expect(
+        find.descendant(
+          of: dialog,
+          matching: saying(
+            'le PDF sort sans les paiements ni le reste à payer',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: dialog, matching: saying('sans code QR')),
+        findsNothing,
+      );
+      await tapKey(tester, 'pdf-anyway');
+      expect(built.single.$2, QrState.shown);
+      expect(omitted, isTrue);
     });
 
     testWidgets('annulé pendant la question « incomplet » : c\'est l\'annulé '

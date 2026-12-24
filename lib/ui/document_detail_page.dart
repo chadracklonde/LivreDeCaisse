@@ -241,8 +241,9 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
     super.initState();
     widget.member.addListener(_onMember);
     widget.documents.outbox.addListener(_onInputs);
-    // Le document lui-même est suivi seul, par [_source] : il reste vivant même s'il sort de
-    // la fenêtre de la liste. La liste ne sert qu'à repérer les doublons.
+    // Le document lui-même est suivi seul, par [_source] : il reste vivant même
+    // s'il sort de la fenêtre de la liste. La liste ne sert qu'à repérer les
+    // doublons.
     _sub = widget.documents
         .watch(widget.workspaceId, limit: widget.listLimit)
         .listen(_onDocuments, onError: (Object _) {});
@@ -341,7 +342,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
     settings: inputs.settings,
     payments: _printable(inputs),
     paymentsOmitted: !inputs.paymentsConfirmed,
-    qr: inputs.complete ? inputs.qr : QrState.unconfirmed,
+    qr: inputs.profileComplete ? inputs.qr : QrState.unconfirmed,
   );
 
   /// Aperçu : peut s'appuyer sur des valeurs de remplacement, ce que la page

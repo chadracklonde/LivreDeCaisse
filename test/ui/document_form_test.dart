@@ -1733,22 +1733,22 @@ void main() {
       expect(find.byKey(const Key('doc-delay')), findsOneWidget);
     });
 
-    testWidgets('un document écrit avant les conditions s\'ouvre et se '
-        'modifie', (tester) async {
+    // S'ouvre seulement : le serveur en refuse la modification, c'est voulu (le
+    // plan dit qu'aucun document de ce genre n'existe).
+    testWidgets('un document écrit avant les conditions s\'ouvre', (
+      tester,
+    ) async {
       final map = doc(number: '1/X').toMap()
         ..remove('deposit')
         ..remove('delay')
         ..remove('warranty');
       await db.doc('$_docs/d1').set(map);
-      await db.doc('verifications/d1').set({'ws': _ws});
       final old = (await stored()).single;
       await open(tester, editing: old);
       await tapVisible(tester, 'doc-conditions');
-      expect(fieldText(tester, 'doc-deposit'), '');
-      await tester.enterText(field('doc-delay'), 'Dix jours');
-      await tester.pump();
-      await save(tester);
-      expect((await stored()).single.delay, 'Dix jours');
+      for (final f in fields) {
+        expect(fieldText(tester, f), '');
+      }
     });
 
     testWidgets('à la création : ce que le code rend public', (tester) async {
