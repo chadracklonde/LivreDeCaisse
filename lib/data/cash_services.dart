@@ -114,4 +114,11 @@ class CashServices {
   /// `documents.outbox`) ; `null` si l'appareil ne peut rien
   /// mémoriser (l'application reste utilisable).
   final Outbox? outbox;
+
+  /// Les données locales viennent d'être effacées : ce qui attendait encore ne
+  /// partira plus.
+  void onWiped() {
+    payments.forgetCancellations();
+    outbox?.releaseAll();
+  }
 }

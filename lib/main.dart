@@ -72,10 +72,7 @@ Future<void> main() async {
           auth: FirebaseAuthService(),
           workspaces: WorkspaceRepository(db),
           session: FirestoreMemberSession(db),
-          wipe: FirestoreLocalWipe(
-            db,
-            onWiped: cash.payments.forgetCancellations,
-          ),
+          wipe: FirestoreLocalWipe(db, onWiped: cash.onWiped),
           organizations: OrganizationRepository(db),
           team: TeamRepository(db),
           cash: cash,

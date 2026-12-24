@@ -521,21 +521,33 @@ void main() {
       });
 
       test(
-        'refait sous le même identifiant : le premier refus reste',
+        'refait : chaque envoi a son entrée, le premier refus reste',
         () async {
+          String key(int at) => OutboxEntry.receiptKey('p1-1', 'cai', at);
           final box = Outbox(prefs);
-          await box.add(receiptEntry('p1-1', at: 1));
-          await box.refuse('p1-1');
-          await box.add(receiptEntry('p1-1', at: 2));
-          expect([for (final e in box.refused) e.firedAtMs], [1]);
-          await box.acknowledge('p1-1');
+          await box.add(receiptEntry(key(1), at: 1));
+          await box.refuse(key(1));
+          await box.add(receiptEntry(key(2), at: 2));
+          expect(box.pending.single.receiptId, 'p1-1');
+          await box.acknowledge(key(2));
           final again = await restart();
           expect(again.pending, isEmpty);
           expect([for (final e in again.refused) e.firedAtMs], [1]);
-          await again.dismiss(again.refused.single.opId);
-          expect((await restart()).refused, isEmpty);
         },
       );
+
+      test('en cours d\'envoi : pour son auteur seul, jamais après un '
+          'redémarrage ou un effacement', () async {
+        final box = Outbox(prefs);
+        await box.add(receiptEntry(OutboxEntry.receiptKey('p1-1', 'cai', 1)));
+        expect(box.isSendingReceipt('p1-1', 'cai'), isTrue);
+        expect(box.isSendingReceipt('p1-1', 'fin'), isFalse);
+        expect(box.isSendingReceipt('p1-2', 'cai'), isFalse);
+        expect((await restart()).isSendingReceipt('p1-1', 'cai'), isFalse);
+        box.releaseAll();
+        expect(box.isSendingReceipt('p1-1', 'cai'), isFalse);
+        expect(box.pending, hasLength(1));
+      });
     });
 
     test('release : la saisie peut être jugée sans redémarrer', () async {

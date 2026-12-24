@@ -13,6 +13,7 @@ import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
+import 'package:livre_de_caisse/data/member_session.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/outbox.dart';
@@ -506,7 +507,7 @@ void main() {
         clock.flushMicrotasks();
       }
       expect(order, ['1 en file, 1 lot']);
-      expect(Outbox(prefs).pending.single.opId, 'p1-1');
+      expect(Outbox(prefs).pending.single.receiptId, 'p1-1');
       expect(offline.commits.single, [
         '$_root/receipts/p1-1',
         '$_root/payments/p1',
@@ -531,7 +532,7 @@ void main() {
         expect(kept.pending, isEmpty);
         final e = kept.refused.single;
         expect(
-          (e.opId, e.receipt, e.toVerify, e.docId, e.byUid, e.bookName),
+          (e.receiptId, e.receipt, e.toVerify, e.docId, e.byUid, e.bookName),
           ('p1-1', true, false, 'd1', 'cai', 'Caisse'),
         );
         expect(_plain(e.details!).split('\n'), [
@@ -665,6 +666,141 @@ void main() {
       expect({for (final e in Outbox(prefs).refused) e.receipt}, {true, false});
       expect(await count('receipts'), 0);
     });
+  });
+
+  group('déconnexion pendant un envoi', () {
+    late _Wipeable local;
+    late Future<void> Function() wipe;
+    setUp(() {
+      local = _Wipeable();
+      final cash = CashServices.fromFirestore(gated, outbox: box);
+      wipe = FirestoreLocalWipe(local, onWiped: cash.onWiped).wipe;
+    });
+
+    /// Le Caissier émet hors ligne ; la réponse arrivera par le résultat.
+    Future<Completer<void>> lostIssue() async {
+      final lost = gated.gate = Completer<void>()..future.ignore();
+      issue().ignore();
+      await _settle();
+      expect(box.pending, hasLength(1));
+      gated.gate = null;
+      now = now.add(const Duration(minutes: 1));
+      return lost;
+    }
+
+    Future<int> judge(Outbox queue, String uid) => queue.reconcile(
+      waitForPendingWrites: () async {},
+      existsOnServer: (_, _) => fail('cherché parmi les opérations'),
+      receiptExistsOnServer: (e) => repo.existsOnServer(_ws, e),
+      byUid: uid,
+      stillSignedIn: () => true,
+    );
+    final otherDraft = _draft(number: '0152/DR/RTC-MALI/2026');
+
+    for (final restarted in [false, true]) {
+      test('une autre personne n\'est pas bloquée ; l\'entrée laissée est '
+          'jugée au retour de son auteur'
+          '${restarted ? ', après un redémarrage' : ''}', () async {
+        await lostIssue();
+        await wipe();
+        if (restarted) repo = on(db, box = Outbox(prefs));
+        expect(await judge(box, 'fin'), 0);
+        expect(await issue(by: _fin, draft: otherDraft), 'p1-1');
+        expect(await count('receipts'), 1);
+        expect((await stored('p1-1')).createdByUid, 'fin');
+        for (final kept in [box, Outbox(prefs)]) {
+          expect(kept.pending.single.byUid, 'cai');
+          expect(kept.refused, isEmpty);
+        }
+
+        expect(await judge(box, 'cai'), 1);
+        for (final kept in [box, Outbox(prefs)]) {
+          expect(kept.pending, isEmpty);
+          final e = kept.refused.single;
+          expect((e.byUid, e.toVerify, e.docId), ('cai', false, 'd1'));
+          expect(e.details, contains('Reçu n° $_first'));
+        }
+      });
+    }
+
+    test(
+      'deux auteurs en attente : chaque réponse ne touche que son entrée',
+      () async {
+        final lost = await lostIssue();
+        await wipe();
+        final sending = gated.gate = Completer<void>();
+        final second = issue(by: _fin, draft: otherDraft);
+        await _settle();
+        expect([for (final e in box.pending) e.byUid], ['cai', 'fin']);
+        lost.completeError(_error('permission-denied'));
+        await _settle();
+        for (final kept in [box, Outbox(prefs)]) {
+          expect(kept.pending.single.byUid, 'fin');
+          expect(kept.refused.single.byUid, 'cai');
+        }
+        sending.complete();
+        expect(await second, 'p1-1');
+        expect(box.pending, isEmpty);
+        expect(Outbox(prefs).refused.single.byUid, 'cai');
+        expect(await count('receipts'), 1);
+      },
+    );
+
+    test(
+      'le reçu était parti : pas de second, et le premier est confirmé',
+      () async {
+        await lostIssue();
+        await db.doc('$_root/receipts/p1-1').set({
+          ...receipt().toMap(),
+          'sourceId': 'p1',
+          'createdByUid': 'cai',
+          'createdAt': box.pending.single.firedAtMs,
+        });
+        await wipe();
+        await expectLater(
+          issue(by: _fin, draft: otherDraft),
+          _refused('déjà un reçu actif'),
+        );
+        expect(await judge(box, 'cai'), 0);
+        expect([...box.pending, ...box.refused], isEmpty);
+      },
+    );
+
+    test('même personne, même session : elle peut refaire le reçu', () async {
+      final lost = await lostIssue();
+      // Effacement refusé : l'écriture peut encore partir, elle reste suivie.
+      local.refused = true;
+      await expectLater(wipe(), throwsA(isA<FirebaseException>()));
+      await expectLater(issue(), _refused('en cours d\'envoi'));
+
+      local.refused = false;
+      await wipe();
+      final sending = gated.gate = Completer<void>();
+      final again = issue(draft: otherDraft);
+      await _settle();
+      expect(box.pending, hasLength(2));
+      // La réponse tardive de l'ancien ne libère ni ne refuse le nouveau.
+      lost.completeError(_error('permission-denied'));
+      await _settle();
+      expect(box.refused.single.details, contains(_first));
+      expect(box.pending.single.details, contains(otherDraft.number));
+      await expectLater(issue(), _refused('en cours d\'envoi'));
+      sending.complete();
+      expect(await again, 'p1-1');
+      expect(box.pending, isEmpty);
+      expect(await count('receipts'), 1);
+    });
+
+    test(
+      'même session : l\'entrée laissée est jugée sans redémarrer',
+      () async {
+        await lostIssue();
+        expect(await judge(box, 'cai'), 0);
+        await wipe();
+        expect(await judge(box, 'cai'), 1);
+        expect(box.refused.single.receipt, isTrue);
+      },
+    );
   });
 
   group('annuler et renuméroter', () {
@@ -846,4 +982,17 @@ void main() {
       },
     );
   });
+}
+
+/// Base locale dont l'effacement peut être refusé.
+class _Wipeable extends Fake implements FirebaseFirestore {
+  bool refused = false;
+
+  @override
+  Future<void> terminate() async {}
+
+  @override
+  Future<void> clearPersistence() async {
+    if (refused) throw _error('failed-precondition');
+  }
 }

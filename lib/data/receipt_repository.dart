@@ -401,8 +401,7 @@ class ReceiptRepository {
           status: ReceiptStatus.active,
           rev: 1,
         );
-        // Même identifiant : l'entrée déjà en file serait écrasée.
-        if (_outbox?.pending.any((e) => e.opId == r.id) ?? false) {
+        if (_outbox?.isSendingReceipt(r.id, by.uid) ?? false) {
           throw _alreadySending;
         }
         batch = _issueBatch(ws, r, signer: await signing);
@@ -479,13 +478,14 @@ class ReceiptRepository {
     WriteBatch batch,
     void Function()? onSent,
   ) async {
+    final key = _key(r);
     final source = r.sourceKind == ReceiptSource.payment
         ? 'ce paiement, le paiement a été annulé ou refusé'
         : 'cette entrée, l\'entrée a été modifiée ou supprimée';
     await _explained(
       commitQueued(
         _outbox,
-        r.id,
+        key,
         commit: () {
           final sent = batch.commit();
           onSent?.call();
@@ -502,15 +502,18 @@ class ReceiptRepository {
       'vos droits sur ce livre ont changé. Vérifiez aussi la date et l\'heure '
       'de cet appareil.',
     );
-    await _outbox?.acknowledge(r.id);
+    await _outbox?.acknowledge(key);
   }
+
+  static String _key(Receipt r) =>
+      OutboxEntry.receiptKey(r.id, r.createdByUid, r.createdAt);
 
   /// Le reçu en clair, un champ par ligne : refusé, il n'existe plus nulle part.
   static OutboxEntry _entry(Receipt r, Book book) {
     final amount = formatMoney(r.amountCents, r.currency);
     final date = formatDay(dateFromMs(r.dateMs)!);
     return OutboxEntry(
-      opId: r.id,
+      opId: _key(r),
       bookId: r.bookId,
       bookName: book.name,
       label: 'Reçu n° ${r.number} de $amount',
@@ -535,7 +538,7 @@ class ReceiptRepository {
   /// d'un autre. Lève une erreur si le serveur ne répond pas, refuse la lecture,
   /// ou si le document porte encore une écriture de cet appareil.
   Future<bool> existsOnServer(String ws, OutboxEntry e) =>
-      _isOnServer(ws, e.opId, byUid: e.byUid, createdAt: e.firedAtMs);
+      _isOnServer(ws, e.receiptId, byUid: e.byUid, createdAt: e.firedAtMs);
 
   Future<bool> _isOnServer(
     String ws,

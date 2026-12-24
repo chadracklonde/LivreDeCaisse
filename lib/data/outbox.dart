@@ -75,8 +75,8 @@ class OutboxEntry {
     details: m['details'] as String?,
   );
 
-  /// [opId] : identifiant de l'opération, de la clôture si [closure], ou du
-  /// reçu si [receipt].
+  /// [opId] : identifiant de l'opération, de la clôture si [closure], ou
+  /// [receiptKey] si [receipt].
   final String opId, bookId, bookName;
 
   /// `Entrée « Loyer » de 120,00 $`.
@@ -108,6 +108,15 @@ class OutboxEntry {
   /// émettre le même, que seuls [byUid] et [firedAtMs] distinguent de celui-ci.
   final bool receipt;
 
+  /// Clé en file d'un envoi du reçu [receiptId]. Le même reçu peut être refait,
+  /// par son auteur ou par une autre personne sur cet appareil : chaque envoi a
+  /// son entrée, et sa réponse, même tardive, ne touche que celle-là.
+  static String receiptKey(String receiptId, String byUid, int firedAtMs) =>
+      '$receiptId~$firedAtMs~$byUid';
+
+  /// Identifiant du reçu sur le serveur, si [receipt].
+  String get receiptId => opId.split('~').first;
+
   /// Facture de la saisie, pour un paiement, son annulation ou son reçu.
   final String? docId;
 
@@ -115,14 +124,7 @@ class OutboxEntry {
   /// d'un reçu, une ligne par champ, pour la refaire sans la retrouver de mémoire.
   final String? details;
 
-  OutboxEntry _flagged(String? notice) =>
-      _copy(opId: opId, toVerify: true, notice: notice);
-
-  OutboxEntry _copy({
-    required String opId,
-    required bool toVerify,
-    required String? notice,
-  }) => OutboxEntry(
+  OutboxEntry _flagged(String? notice) => OutboxEntry(
     opId: opId,
     bookId: bookId,
     bookName: bookName,
@@ -130,7 +132,7 @@ class OutboxEntry {
     dateLabel: dateLabel,
     firedAtMs: firedAtMs,
     byUid: byUid,
-    toVerify: toVerify,
+    toVerify: true,
     move: move,
     notice: notice,
     closure: closure,
@@ -209,24 +211,22 @@ class Outbox {
     return null;
   }
 
+  /// Vrai si [byUid] a un envoi du reçu [receiptId] en cours. Une entrée laissée
+  /// par une exécution précédente ou par une autre personne ne compte pas : rien
+  /// n'est en train de partir pour elle.
+  bool isSendingReceipt(String receiptId, String byUid) => _pending.values.any(
+    (e) =>
+        e.receipt &&
+        e.receiptId == receiptId &&
+        e.byUid == byUid &&
+        _live.contains(e.opId),
+  );
+
   /// À appeler avant l'envoi de la saisie.
-  ///
-  /// Un reçu refait après un refus reprend le même identifiant : le refus pas
-  /// encore fermé change alors de clé, pour ne pas être écrasé.
-  Future<void> add(OutboxEntry e) async {
+  Future<void> add(OutboxEntry e) {
     _live.add(e.opId);
     _pending[e.opId] = e;
-    if (_refused.remove(e.opId) case final old?) {
-      final kept = old._copy(
-        opId: '${old.opId}~${old.firedAtMs}',
-        toVerify: old.toVerify,
-        notice: old.notice,
-      );
-      _refused[kept.opId] = kept;
-      _changes.add(refused);
-      await _write(kept, refused: true);
-    }
-    await _write(e, refused: false);
+    return _write(e, refused: false);
   }
 
   /// Le serveur a la saisie : elle sort de la file.
@@ -336,6 +336,10 @@ class Outbox {
   /// L'envoi a échoué sans dire si le serveur a la saisie : elle reste en
   /// attente et le prochain [reconcile] peut la juger.
   void release(String opId) => _live.remove(opId);
+
+  /// Les données locales sont effacées : plus aucun envoi n'aboutira de lui-même.
+  /// Les saisies restent en file, à juger au retour de leur auteur.
+  void releaseAll() => _live.clear();
 
   /// L'utilisateur a lu le refus.
   Future<void> dismiss(String opId) async {
