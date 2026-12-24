@@ -48,8 +48,12 @@ Structure de la radio : **Directeur · Chargé des finances · Caissier · Caiss
 | Annuler un paiement, avec un motif obligatoire (dans un livre auquel on a accès) ; le Directeur et le Chargé des finances en sont avertis | Oui | Oui | Oui | Oui (pendant l'intérim) |
 | Accepter un excédent (facture payée en trop) | Oui | Oui | Non | Non |
 | Voir les paiements d'une facture | Oui | Oui | Oui | Oui (gardé hors période d'intérim) |
-| Émettre un reçu *(plan 5)* | Oui | Oui | Oui | Oui (pendant l'intérim) |
-| Annuler un reçu *(plan 5)* | Oui | Non | Non | Non |
+| Émettre un reçu (dans un livre auquel on a accès) | Oui | Oui | Oui | Oui (pendant l'intérim) |
+| Voir les reçus et sortir leur PDF | Oui | Oui | Oui | Oui (gardé hors période d'intérim) |
+| Annuler un reçu | **Seul** : oui ; avec son paiement : comme le paiement | Avec son paiement seulement | Avec son paiement seulement | Avec son paiement seulement (pendant l'intérim) |
+| Corriger le numéro d'un reçu | Oui | Oui | Non | Non |
+| Retirer un document ou un reçu de la vérification publique, ou l'y rétablir | Oui | Oui | Non | Non |
+| Coordonnées publiques de la radio (page de vérification) | Oui | Non | Non | Non |
 | Budgets, objectifs, opérations récurrentes | Oui | Oui | Non | Non |
 | Créances et dettes (saisie et paiements) | Oui | Oui | Paiements seulement | Paiements seulement (pendant l'intérim) |
 | Exports (PDF, Excel, Google Sheets) | Oui | Oui | Non | Non |
@@ -65,7 +69,12 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - **Encaisser** : n'importe quelle facture non annulée, dans un livre ouvert à la personne. La facture ne désigne pas de livre d'encaissement.
 - **Annuler** : « même le caissier peut annuler un paiement, mais cela doit envoyer une notification au directeur et au chargé de finances ». Un Caissier peut donc annuler aussi un paiement encaissé par un autre. L'avertissement est **dans l'application** (§4.11), pas sur le téléphone.
 - **Voir** : tous les membres non révoqués. Pour un livre qui n'est pas ouvert au lecteur, l'écran écrit « Autre livre » ; l'opération et le solde de ce livre restent illisibles.
-- *À revoir au plan 5* : l'annulation d'un reçu est réservée au Directeur dans ce tableau, alors que celle d'un paiement est ouverte à tous les rôles et doit annuler son reçu (I9).
+
+**Droits sur les reçus — [D7, D8 et D10 du plan 5]**, en place :
+- **Émettre** : quiconque peut encaisser dans ce livre. Un livre archivé n'empêche pas d'émettre un reçu pour de l'argent déjà entré.
+- **Annuler avec le paiement** : annuler un paiement annule son reçu dans le même envoi (I9), par quiconque peut annuler ce paiement. **Annuler un reçu seul**, sans toucher au paiement ni à l'entrée de caisse, est réservé au Directeur, avec un motif et une trace au journal.
+- **Voir — [DÉCIDÉ]** : tous les membres non révoqués voient tous les reçus, car la série est commune. Pour un livre fermé au lecteur, l'écran écrit « Autre livre ».
+- **Corriger** : le numéro seulement, avec trace. Pour toute autre erreur, on annule le reçu et on en émet un autre.
 
 **[PROPOSITION]** : ce tableau est ma lecture de ce que fait chaque fonction. **[À DÉCIDER]** : la validation des clôtures par le Chargé des finances, ~~l'accès du caissier aux factures~~ (réglé par D1 du plan 3 : lecture seule), la durée maximale d'un intérim, et la possibilité d'avoir plusieurs caissiers (chacun avec sa caisse).
 
@@ -101,7 +110,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - Entrée ou sortie, titre, montant dans la devise d'origine, date, note. **Le franc congolais (CDF) est préchoisi à la saisie** ; l'USD se choisit d'un geste ; la modification garde la devise de l'opération.
 - **12 catégories** : Loyer & Locaux, Stock & Achats, Transport & Logistique, Restauration & Mission, Santé & Social, Équipement & Divers, Fournitures, Factures & Taxes, Ventes & Recettes, Prestations, Apport/Financement, Autre. Ces catégories sont à adapter à la radio. **[À DÉCIDER]**
 - **Photo de pièce justificative** jointe, avec visionneuse. **Toujours facultative [DÉCIDÉ]** : aucune opération (entrée, sortie, change, transfert, clôture) n'exige une photo, et une règle ne doit jamais la rendre obligatoire.
-- Modification et suppression, avec contrôle des droits. Une opération liée à un paiement de facture ne se modifie, ne se supprime, ne se déplace ni ne se copie : on annule le paiement depuis la facture (§7, I9), et le livre le dit.
+- Modification et suppression, avec contrôle des droits. Une opération liée à un paiement de facture ne se modifie, ne se supprime, ne se déplace ni ne se copie : on annule le paiement depuis la facture (§7, I9), et le livre le dit. Une entrée de caisse qui a un **reçu actif** ne se modifie, ne se supprime ni ne se déplace : on annule d'abord le reçu, et l'entrée reste bloquée tant que le serveur n'a pas confirmé cette annulation. C'est l'application qui l'empêche, pas le serveur (D12 du plan 5) ; si cela arrive quand même hors ligne, la fiche du reçu affiche « À vérifier ».
 - Liste avec recherche et navigation par mois.
 
 ### 4.6 Transferts et changes
@@ -154,6 +163,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 ### 4.12 Journal d'audit
 - Toute action sensible est tracée : qui, quand, quoi (clôtures, paiements de dettes, récurrences, profil de l'organisation, etc.).
 - **Exception — [PROPOSITION, D12 du plan 4]** : les **paiements de factures** n'écrivent rien dans le journal, quel que soit le rôle, car un Caissier ne peut pas y écrire. Le paiement porte lui-même, sans changement possible, qui l'a encaissé, qui l'a annulé, quand, pourquoi, et si c'était en intérim ; un excédent accepté garde qui l'a accepté et quand. La fiche de la facture montre tout cela.
+- **Même exception pour les reçus — [PROPOSITION, D9 du plan 5]** : émettre un reçu, ou l'annuler avec son paiement, n'écrit rien dans le journal ; le reçu garde lui-même ces traces. Annuler un reçu seul, corriger son numéro, retirer une fiche de la vérification ou l'y rétablir s'écrivent dans le journal (I8).
 
 ### 4.13 Rapports et exports
 - Périodes : jour, mois, année, personnalisée.
@@ -171,9 +181,9 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 
 ## 5. Fonctions reprises de MPS Invoices (toutes conservées)
 
-> **État au 23 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique. Ni l'un ni l'autre n'est **publié** (seul le plan 1 est en ligne). Restent : reçus et QR code (plan 5), assistant de saisie, exports, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles du plan 4, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md` et `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md`.
+> **État au 24 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique ; le plan 5, les reçus, le code QR et la page publique de vérification. Aucun des trois n'est **publié** (seul le plan 1 est en ligne). Restent : assistant de saisie, exports, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles des plans 4 et 5, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`, `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md` et `docs/superpowers/plans/2026-12-24-05b-bilan-decisions.md`.
 
-### 5.1 Documents — **fait (plans 3 et 4)**
+### 5.1 Documents — **fait (plans 3, 4 et 5)**
 - Trois types : **Facture**, **Facture pro forma**, **Devis / État de besoin**.
 - Champs : client, date au choix, numéro proposé automatiquement et modifiable, lignes **Qté / Désignation / Prix unitaire**, P.T de chaque ligne et total calculés en direct.
 - Quantité avec unité (`150 kg`, `2,5 m`) ; devise USD ou CDF par document ; **remise** facultative (Sous-total / Remise / Total) ; **montant en lettres** facultatif ; mention libre sous le tableau.
@@ -183,6 +193,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - **Plafonds** : 100 lignes par document, 26 rubriques par devis (A à Z), désignation 300 caractères, unité 20, nom de client 120, numéro 60, mention libre 500, titre 120, objet 300, introduction 500, nom de rubrique 120. Un montant ne dépasse pas 1 000 000 000 (USD ou CDF).
 - **Remise** : sur la facture et la pro forma seulement, pas sur le devis. Le montant unique d'acompte du plan 3 (D6) a disparu : la **liste des paiements** le remplace (§5.3).
 - **Échéance** : facultative, sur la facture seulement, jamais avant la date de la facture. Sans elle, la facture est due **30 jours** après sa date (D6 du plan 4).
+- **Conditions — [D19 du plan 5]** : trois champs facultatifs, sur les trois types : **acompte demandé**, **délai d'exécution**, **garantie**. Ce sont des textes de 120 caractères au plus. Remplis, ils sont imprimés sur le PDF et montrés par la page de vérification ; vides, rien n'apparaît. L'acompte est une condition écrite, **pas un paiement** : il ne change ni le total ni le reste à payer. Dupliquer ou transformer un document reprend ses conditions.
 - **Après un paiement** (D10 du plan 4) : le total de la facture reste modifiable et le reste à payer se recalcule ; la **devise** ne change plus à l'écran. Une facture dont les paiements n'ont pas pu être chargés ne se modifie pas tant qu'aucun paiement actif n'est connu de l'appareil.
 - **Annuler, jamais supprimer — [PROPOSITION, D2 du plan 3]** : un document annulé garde son numéro, reste lisible et exportable (son PDF porte « ANNULÉE », ou « ANNULÉ » pour un devis), ne compte plus dans les totaux et ne peut plus être modifié, copié ni transformé. L'annulation est définitive. Une facture qui a un paiement actif ne s'annule pas à l'écran : il faut d'abord annuler le paiement. Si les deux se croisent hors ligne, l'alerte « Facture annulée avec un paiement » le montre. Les clients et les articles, eux, se suppriment du répertoire sans toucher aux documents déjà émis.
 - **Ce que le serveur contrôle — [PROPOSITION, D3 du plan 3]** : qui écrit, la forme du document, le nombre de lignes et le plafond du total ; il ne vérifie pas chaque ligne. C'est l'application qui recalcule le total et refuse un document dont le total ne correspond pas.
@@ -224,8 +235,17 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
   - **Tiers (plan 4)** : chaque fiche porte aussi un **téléphone** facultatif et une **sorte** : Client, Fournisseur, ou Client et fournisseur. On cherche par nom, adresse ou téléphone (`0812…` et `+243 812…` se retrouvent). Un fournisseur n'est pas proposé à la saisie d'un document.
 - Les chiffres et la recherche portent sur les documents affichés (les 150 plus récents, puis 150 de plus à chaque « Voir plus ») ; l'écran le dit quand la limite est atteinte. L'accueil et « À encaisser » portent aussi sur les 150 documents les plus récents ; « Voir plus », dans « À encaisser », en lit 150 de plus et élargit les chiffres des deux. Un chiffre incomplet est marqué « total partiel », un zéro incertain s'écrit « Non connu », et un nombre de retards incertain commence par « Au moins ».
 
-### 5.5 Vérification par QR code — *reste à faire (plan 5)*
-- Chaque document peut porter un **QR code** qui mène à une page publique de vérification (type, numéro, date, montant, client ; pas les lignes ni les coordonnées). Le document peut être retiré de la vérification.
+### 5.5 Vérification par QR code — **fait (plan 5)**
+- Chaque facture, pro forma, devis et reçu porte un **code QR** (25,4 mm de côté) qui ouvre une **page publique**, `https://livredecaissertcmali.web.app/v/…`, sans connexion ni installation. **Par défaut, tous les documents l'ont** (D4 du plan 5).
+- **Ce que la page montre — [DÉCIDÉ, D16 du plan 5]**, selon le modèle fourni par le propriétaire (`assets/source/modele_verification_mps.html`) : l'état, le type, le numéro, le client ou le payeur, l'objet ou le motif, la facture liée à un reçu, la date, la validité, le montant, **chaque ligne avec sa quantité et son prix**, la remise, les conditions (§5.1), le signataire à l'émission et les contacts de la radio. Cela **remplace** « pas les lignes ni les coordonnées ».
+- **Jamais sur la page** : introduction et notes, échéance, état du règlement, paiements, livre, encaisseur, auteur. On ne peut ni lister ni chercher : il faut le code.
+- **Les prix sont donc lisibles par toute personne qui tient le papier ou une photo du code**, sans limite de durée. Le formulaire le dit à la saisie.
+- **États** : « Document authentique et valide » (avec une mention si le document a été modifié depuis sa création), « Offre expirée » (devis ou pro forma dont la date est passée), document ou reçu annulé, « Reçu remplacé », « Vérification non disponible », « Document introuvable », et « Vérification impossible pour l'instant » pour toute réponse absente ou illisible. **Dans le doute, la page ne dit jamais « valide ».** L'expiration suit l'horloge du téléphone du visiteur, et la page le dit.
+- **Une copie prouvée** (D2 du plan 5) : le serveur n'accepte la fiche publique que si elle est la copie exacte du document, et n'accepte pas une modification ou une annulation dont la fiche ne suit pas.
+- **Retrait** : le Directeur ou le Chargé des finances peut retirer un document ou un reçu de la vérification, puis l'y rétablir, avec trace au journal. La page dit alors « La radio a retiré ce document de la vérification publique » et le PDF suivant sort sans code.
+- **Coordonnées publiques — [D17 et D18 du plan 5]** : nom, téléphone, WhatsApp, e-mail, adresse, RCCM et Id. Nat. sont saisis et publiés par le Directeur seul, dans un écran à part ; le profil de la radio, lui, reste privé. La page montre les contacts **d'aujourd'hui**, avec un retard possible de 6 heures, et le signataire **du jour de l'émission**.
+- **Pas de code** tant que le serveur n'a pas confirmé le document et sa fiche, ou si une partie du profil de la radio n'a pas pu être lue ; l'application le dit avant l'export. Des paiements non confirmés, eux, n'enlèvent pas le code : il atteste le document, pas son règlement.
+- **Pas de téléchargement du PDF** depuis la page (D21 du plan 5) : l'offre gratuite n'héberge pas de fichiers. Le visiteur compare la page avec son papier.
 
 ### 5.6 Assistant de saisie (IA) — *reste à faire (plan 6)*
 - Un texte, ou une photo, est converti en brouillon de document (client, lignes, rubriques de devis).
@@ -244,7 +264,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 
 ## 6. Fonctions nouvelles
 
-### 6.1 Reçus de la radio
+### 6.1 Reçus de la radio — **fait (plan 5)**, sauf les reçus de créances (plan 6)
 Modèle fourni : `assets/source/modele_recu.pdf` (reçu n° 0150/DR/RTC-MALI/2026). Mise en page à reproduire :
 - En-tête (logo vert, République Démocratique du Congo, Province du Maniema, Kindu/Maniema, nom de la radio, fréquence), trait double.
 - **Montant dans un encadré**, en grand, en haut à droite (ex. « 180 USD »).
@@ -254,12 +274,16 @@ Modèle fourni : `assets/source/modele_recu.pdf` (reçu n° 0150/DR/RTC-MALI/202
 - Pied de page : siège, contact, téléphones, e-mail, site web.
 
 Règles :
-- Un reçu est émis depuis : un paiement sur une facture, une entrée de caisse, un paiement de créance.
+- Un reçu est émis depuis : un paiement sur une facture, une entrée de caisse, un paiement de créance *(plan 6)*. Une entrée qui vient d'un transfert ou d'un change n'en a pas.
+- **En un geste** : après un paiement, l'application propose le reçu déjà rempli (numéro suivant, payeur, motif, somme en lettres) ; on l'émet, on le relit d'abord, ou on le fait plus tard depuis le paiement. Le montant et la devise viennent du paiement et ne se changent pas.
+- **Un seul reçu actif par paiement ou par entrée**, garanti par le serveur (D5 du plan 5). Un nouveau reçu n'est possible qu'après l'annulation du précédent.
 - Le **montant en lettres est généré automatiquement** (« Cent Quatre Vingt Dollars Américains. ») dans la devise du paiement (USD ou CDF), et reste modifiable.
-- Données conservées en plus, **non imprimées** si le modèle ne les montre pas **[PROPOSITION]** : mode de paiement, livre de caisse, personne qui a encaissé (avec la mention « intérim » s'il y a lieu), facture liée.
-- **Sans trou** : un reçu émis ne se supprime jamais, il s'annule (avec motif) et reste visible, marqué « ANNULÉ ».
-- PDF partageable, imprimable, avec **QR de vérification** comme les factures **[PROPOSITION]**.
-- **[À DÉCIDER]** : reçu pour les sorties de caisse (« bon de sortie »).
+- Données conservées en plus, **non imprimées** **[PROPOSITION]** : mode de paiement, livre de caisse, personne qui a encaissé. Le reçu imprime en revanche, en petit, la **facture liée** et la date du paiement (ou « Entrée de caisse du … »), et le nom de la personne en intérim qui a encaissé ou établi le reçu.
+- **Sans trou** : un reçu émis ne se supprime jamais, il s'annule (avec motif) et reste visible, marqué « ANNULÉ ». Les numéros se suivent parce que l'application propose le suivant ; un numéro sauté à la main n'est pas signalé.
+- **Signature — [DÉCIDÉ, D24 du plan 5]** : le reçu porte la signature du **dernier signataire** du profil (le Directeur) et le cachet. Sur le web, il sort sans eux.
+- **Hors ligne — [DÉCIDÉ, D11 du plan 5]** : un reçu que le serveur n'a pas confirmé sort marqué **« PROVISOIRE »**, sans code QR, cachet ni signature, avec la phrase « Reçu non confirmé par le serveur : à remplacer par le reçu définitif. » Un reçu refusé se retrouve dans « Saisies refusées ».
+- PDF partageable, imprimable, avec **QR de vérification** comme les factures (§5.5).
+- **[À DÉCIDER]** : reçu pour les sorties de caisse (« bon de sortie »). Non fait au plan 5, faute de modèle (D15).
 
 ### 6.2 Modèles de documents
 Modèles fournis : **facture** (`assets/source/modele_facture.pdf`, facture n° 145/DR-RTCMALI/2026) et **reçu** (voir 6.1). Éléments de la facture à reproduire :
@@ -287,33 +311,34 @@ Modèles fournis : **facture** (`assets/source/modele_facture.pdf`, facture n° 
 - Un numéro déjà utilisé pour le même type est **refusé**. Un document annulé garde son numéro.
 - **Comment l'unicité est contrôlée — [PROPOSITION, D4 du plan 3]** : par l'application, au moment d'enregistrer, et non par le serveur. Un doublon fait hors ligne (ou une variante d'espaces ou de majuscules inconnue de l'appareil) est donc accepté, puis **signalé « Doublon »** sur les deux documents ; aucun n'est perdu ni écrasé.
 - Le « document précédent » est le dernier **créé**, annulés compris, et non celui dont la date est la plus récente.
-- **Changement d'année — [DÉCIDÉ]** : **le compteur repart à 1 au 1er janvier**. Si l'année du nouveau document n'est plus celle du numéro précédent, l'année du suffixe est mise à jour et le numéro devient 1 (même nombre de chiffres que la série : `0001/DR/RTC-MALI/2027`). Le numéro reste modifiable, et chaque série (factures, pro forma, devis, reçus) repart à 1 séparément. **Année sans zéros — [PROPOSITION, D7 du plan 3]** : si le numéro précédent ne commence pas par un zéro (`145`), le compteur repart à `1` (`1/DR-RTCMALI/2027`) ; avec des zéros (`0150`), le nombre de chiffres est gardé (`0001/DR/RTC-MALI/2027`).
-- **État** : fait au plan 3 pour les factures, pro forma et devis ; la série des reçus vient au plan 5.
+- **Changement d'année — [DÉCIDÉ, D22 du plan 5]** : **le compteur repart à 1 au 1er janvier, toujours sur 4 chiffres et pour toutes les séries** : `0150/DR/RTC-MALI/2026` → `0001/DR/RTC-MALI/2027`, et `145/DR-RTCMALI/2026` → `0001/DR-RTCMALI/2027`. L'année du suffixe est mise à jour. Le numéro reste modifiable, et chaque série (factures, pro forma, devis, reçus) repart séparément. Cela remplace la règle « année sans zéros » (D7 du plan 3), qui donnait `1/DR-RTCMALI/2027`. Une série à 3 chiffres passe donc à 4 au 1er janvier. Le nombre de chiffres est une seule constante de l'application (`yearStartWidth = 4`).
+- **Reçus** : le Directeur (ou le Chargé des finances) saisit une fois le dernier numéro de reçu utilisé ; aucun numéro n'est écrit dans le code (D23 du plan 5). Le numéro proposé reste modifiable avant l'émission ; ensuite, seul un responsable le corrige, avec trace.
+- **État** : fait au plan 3 pour les factures, pro forma et devis, au plan 5 pour les reçus.
 - **Risque à connaître** : deux personnes qui émettent un document au même moment, l'une hors ligne, peuvent obtenir le même numéro. À la synchronisation, l'application **signale le doublon** (comme MPS Invoices) et le Directeur ou le Chargé des finances le corrige ; un reçu n'est jamais supprimé, il est renuméroté ou annulé avec trace.
 
 ## 7. Interconnexion des deux moitiés
 
 Une seule base de données, un seul tableau de bord.
 
-*Le plan 3 a déjà posé la référence d'un document à son origine (I5, de devis à facture), les traces d'audit des documents (I8) et le répertoire de clients (I10). Le plan 4 a construit les liens avec la caisse : I2, I3 (factures), I10 (répertoire), et I1, I6, I9 sauf ce qui est indiqué dans le tableau. Les reçus viennent au plan 5.*
+*Le plan 3 a déjà posé la référence d'un document à son origine (I5, de devis à facture), les traces d'audit des documents (I8) et le répertoire de clients (I10). Le plan 4 a construit les liens avec la caisse : I2, I3 (factures), I10 (répertoire), et I1, I6, I9 sauf ce qui est indiqué dans le tableau. Le plan 5 a ajouté les reçus : I4, I5, I9 et la part des reçus dans I8. Rien de ces trois plans n'est encore publié.*
 
 | # | Règle |
 |---|---|
 | I1 | **Facture payée → écriture de caisse.** Un paiement sur une facture propose le **livre de caisse** destinataire et crée une **entrée liée** à la facture, au bon taux, dans la bonne devise. **Fait (plan 4)** : la personne choisit parmi les livres qui lui sont ouverts ; un livre n'est préchoisi que s'il est seul. |
 | I2 | **Paiements partiels.** Une facture porte une liste de paiements ; le reste à payer se calcule ; l'état passe de « En attente » à « Partiellement payée », puis à « Payée » quand tout est réglé. **Fait (plan 4).** |
 | I3 | **Facture = créance.** Une facture émise et non payée apparaît dans « À encaisser » sans double saisie. **Fait (plan 4).** Les créances libres (sans facture) restent à faire (plan 6). |
-| I4 | **Chaque paiement = un reçu** proposé automatiquement, lié au paiement et à la facture. |
-| I5 | **Chaîne commerciale** : devis → pro forma → facture → paiement(s) → reçu(s), chaque étape gardant sa référence à la précédente. |
+| I4 | **Chaque paiement = un reçu** proposé automatiquement, lié au paiement et à la facture. **Fait (plan 5)** : proposé, jamais imposé ; le serveur refuse un second reçu actif pour le même paiement. |
+| I5 | **Chaîne commerciale** : devis → pro forma → facture → paiement(s) → reçu(s), chaque étape gardant sa référence à la précédente. **Fait (plans 3 à 5).** |
 | I6 | **Tableau de bord unique** : soldes des caisses, encaissé et à encaisser des factures, budgets, alertes (factures impayées, devis expirés). **Fait (plan 4)**, sauf les budgets (plan 6). |
-| I7 | **Rapports et exports** incluant factures et reçus. |
-| I8 | **Journal d'audit unique** : création, modification, annulation de documents et de reçus tracées au même titre que la caisse. |
-| I9 | **Annulation** : annuler un paiement annule le reçu (conservé, marqué annulé) et passe une **contre-écriture** en caisse ; rien ne disparaît. **Contre-écriture faite (plan 4)** ; le reçu vient au plan 5. |
+| I7 | **Rapports et exports** incluant factures et reçus. *Reste à faire (plan 6)* ; la liste des reçus, annulés compris, est en place. |
+| I8 | **Journal d'audit unique** : création, modification, annulation de documents et de reçus tracées au même titre que la caisse. **Fait, avec un écart assumé (D9 du plan 5)** : émettre un reçu et l'annuler avec son paiement ne s'écrivent pas dans le journal, car un Caissier ne peut pas y écrire et un journal partiel tromperait. Le reçu garde, sans changement possible, qui l'a émis ou annulé, quand, en intérim ou non, et le motif ; la liste des reçus en est le registre. S'écrivent dans le journal : l'annulation d'un reçu seul, la correction d'un numéro, le retrait et le rétablissement d'une fiche publique. |
+| I9 | **Annulation** : annuler un paiement annule le reçu (conservé, marqué annulé) et passe une **contre-écriture** en caisse ; rien ne disparaît. **Fait (plans 4 et 5)** : le paiement, la contre-écriture, le solde, le reçu et sa fiche publique changent **ensemble**, ou pas du tout. |
 | I10 | **Clients et tiers unifiés** : les clients mémorisés des factures et les tiers des créances forment un seul répertoire. **Répertoire fait (plan 4)**, avec téléphone et sorte ; les créances et dettes libres et l'historique d'un tiers viennent au plan 6. |
 | I11 | **Assistant IA** : analyse financière et aide à la saisie des documents dans la même interface. |
 
 ## 8. Données (vue d'ensemble)
 
-Espace de travail (radio) · Membres et rôles · Profil utilisateur · Taux de change (historique) · **Livres de caisse** (et accès par livre) · Opérations · Transferts et changes · Clôtures · Créances/dettes et paiements · Récurrences · Budgets · Objectifs · Journal d'audit · **Clients/tiers** · **Articles** · **Documents** (facture, pro forma, devis) et leurs lignes · **Paiements** · **Reçus** · **Modèles** · Réglages d'organisation (signataire, mentions, logo, cachet) · Vérifications publiques.
+Espace de travail (radio) · Membres et rôles · Profil utilisateur · Taux de change (historique) · **Livres de caisse** (et accès par livre) · Opérations · Transferts et changes · Clôtures · Créances/dettes et paiements · Récurrences · Budgets · Objectifs · Journal d'audit · **Clients/tiers** · **Articles** · **Documents** (facture, pro forma, devis) et leurs lignes · **Paiements** · **Reçus** · **Modèles** · Réglages d'organisation (signataire, mentions, logo, cachet) · Vérifications publiques · Coordonnées publiques.
 
 Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque opération ; chaque donnée appartient à **l'espace de travail de la radio**, avec droits par rôle, plus à un utilisateur isolé.
 
@@ -329,6 +354,8 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 - **Modes de connexion, sans aucun frais** : **adresse e-mail + mot de passe**, ou **numéro de téléphone + mot de passe**. Le numéro sert d'identifiant ; **aucun SMS n'est envoyé** (les SMS de Firebase sont payants). Google reste possible là où il fonctionne. **[PROPOSITION]**
 - **Mot de passe oublié** : **une adresse e-mail de secours est obligatoire** pour chaque utilisateur, y compris celui qui se connecte avec son numéro de téléphone. Elle est demandée à la première connexion (et vérifiée) ; le mot de passe se réinitialise ensuite par un lien envoyé à cette adresse, sans frais et sans intervention du Directeur. **[DÉCIDÉ]**
 - **Accès web par lien**, ouvert à **tous les utilisateurs, quel que soit leur rôle** : on ouvre l'adresse dans le navigateur, sans installation ; pas de création de compte depuis la page publique, seul le Directeur invite ; cachet et signature **jamais embarqués** dans la version web, téléchargés après connexion ; **rien ne reste dans le navigateur** après déconnexion, **sauf** (D10 du plan 3) la copie complète des documents non confirmés ou refusés par le serveur, et la liste des opérations de caisse dans le même cas, paiements de factures compris (livre, libellé, montant, date ; pour un paiement, aussi le mode, le payeur, la note et le montant imputé) : elles restent sur l'appareil, non chiffrées, pour ne pas être perdues, et l'application ne les montre qu'au même membre reconnecté ; en-têtes de sécurité ; droits par rôle identiques aux autres plateformes.
+- **Page publique de vérification** (plan 5) : c'est la seule partie lisible **sans connexion**. Elle ne donne accès qu'à une fiche dont on a le code, et aux coordonnées que le Directeur a publiées (§5.5). Elle n'utilise aucun service extérieur ni mesure d'audience, et demande aux moteurs de recherche de ne pas l'indexer. Elle garde dans le navigateur du visiteur, 6 heures au plus, les seules coordonnées publiques de la radio.
+- **Limite de 50 000 lectures par jour** (offre gratuite), **commune** à l'application et à la page publique. Une vérification coûte **deux** lectures (la fiche et les contacts), puis **une** pendant les 6 heures où le navigateur garde les contacts. 500 vérifications par an, soit 1 000 lectures au plus, ne comptent pas. Mais rien ne limite le rythme d'un visiteur : quelqu'un qui recharge la page sans fin peut épuiser le quota, et l'application ne lit alors plus rien sur le serveur jusqu'au lendemain. La parade est décrite dans le bilan du plan 5.
 - **Sécurité** : verrouillage PIN et biométrie ; droits par rôle appliqués aussi **côté serveur** ; cachet et signature jamais exposés sur le web public ; journal d'audit inaltérable pour les utilisateurs ; sauvegarde et restauration.
 - **Performance** : saisie fluide sur téléphone d'entrée de gamme ; PDF généré en moins de quelques secondes.
 - **Conformité** : politique de confidentialité, suppression de compte, notifications avec consentement.
@@ -366,6 +393,6 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 2. **Caisse** : comptes, opérations, taux, transferts et changes, clôtures, audit.
 3. **Documents** : factures, pro forma, devis, PDF aux modèles de la radio, clients et articles. **Construit (plan 3), pas encore publié.**
 4. **Liens** : paiements, créances automatiques, écritures de caisse liées, tableau de bord unique. **Construit (plan 4), pas encore publié.**
-5. **Reçus** : modèles, numérotation, annulation, QR.
+5. **Reçus** : modèles, numérotation, annulation, QR, page publique de vérification. **Construit (plan 5), pas encore publié.**
 6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde.
 7. **Diffusion** : installateurs Android, Windows, Mac, mises à jour, accès web par lien.
