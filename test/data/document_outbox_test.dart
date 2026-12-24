@@ -213,6 +213,27 @@ void main() {
       expect(await judge(box, says(DocServerState.absent)), 1);
     });
 
+    test('données locales effacées : une écriture en cours est jugée au retour '
+        'de son auteur, sans redémarrer', () async {
+      final box = DocumentOutbox(prefs);
+      final cash = CashServices.fromFirestore(
+        FakeFirebaseFirestore(),
+        documentOutbox: box,
+      );
+      await box.add(_entry('a'));
+      expect(await judge(box, says(DocServerState.absent)), 0);
+      var told = 0;
+      box.addListener(() => told++);
+      cash.onWiped();
+      expect(told, 1);
+      expect(ids(pending(box)), ['a']);
+      expect(ids(pending(await restart())), ['a']);
+      expect(await judge(box, says(DocServerState.absent), uid: 'dir'), 0);
+      expect(await judge(box, says(DocServerState.absent)), 1);
+      expect(ids(refused(box)), ['a']);
+      expect(ids(refused(await restart())), ['a']);
+    });
+
     test('plusieurs écritures du même document : une à la fois', () async {
       final box = DocumentOutbox(prefs);
       await box.add(_entry('a'));

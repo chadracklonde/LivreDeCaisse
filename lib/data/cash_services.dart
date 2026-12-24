@@ -126,5 +126,6 @@ class CashServices {
   void onWiped() {
     payments.forgetCancellations();
     outbox?.releaseAll();
+    documents.outbox.releaseAll();
   }
 }

@@ -340,6 +340,14 @@ class DocumentOutbox extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Les données locales sont effacées : plus aucun envoi n'aboutira de lui-même.
+  /// Les écritures restent en file, à juger au retour de leur auteur.
+  void releaseAll() {
+    if (_live.isEmpty) return;
+    _live.clear();
+    notifyListeners();
+  }
+
   /// L'utilisateur ferme un refus, une écriture invérifiable ou une copie
   /// abîmée. Une attente ordinaire n'est jamais retirée : elle peut encore être
   /// refusée.
