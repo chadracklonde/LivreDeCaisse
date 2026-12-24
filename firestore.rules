@@ -28,13 +28,15 @@ rules_version = '2';
 //     réunit deux de ces lots
 //   - fiche publique retirée ou rétablie : lot {verifications/{id}, audit/{id}}
 //   - clients, articles, numbering et docSettings : une écriture seule
+//   - coordonnées publiques : publicProfiles/{ws} seule (Directeur)
 //
 // Données : rôles 'directeur' | 'chargeFinances' | 'caissier' |
 // 'caissierInterim' ; statuts 'active' | 'revoked' ; interimFrom et
 // interimUntil en millisecondes UTC (entiers) ; adresses en minuscules.
 //
 // Tests : test/rules/ (rules, transfers, closures, documents, verifications,
-// payments, receipts, doubles et budget ; émulateur Firestore).
+// payments, receipts, public_profiles, doubles et budget ; émulateur
+// Firestore).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -1912,6 +1914,36 @@ service cloud.firestore {
         && isText(d.signOffLabel, 0, 60);
     }
 
+    // ------------------------------------------- Coordonnées publiques
+    //
+    // `publicProfiles/{ws}`, hors de l'espace : ce que la page de vérification
+    // montre de la radio à quiconque scanne un code QR. Tout champ y est public
+    // dès l'écriture : rien d'autre que ces sept clés, donc ni membre, ni
+    // auteur, ni note interne. Le signataire est dans la fiche du document.
+    // Marge mesurée : 118 conditions simples (voir canRecordIn).
+
+    // Clés de PublicProfile.toMap (test/rules_parity_test.dart).
+    function publicProfileKeys() {
+      return ['name', 'phone', 'whatsapp', 'email', 'address', 'rccm',
+              'idNat'];
+    }
+
+    // Les deux numéros deviennent des liens dans la page : vides, ou en
+    // chiffres seulement.
+    function isPublicProfileShape(d) {
+      return d.keys().hasAll(publicProfileKeys())
+        && d.keys().hasOnly(publicProfileKeys())
+        && isText(d.name, 1, 120)
+        && d.phone is string
+        && d.phone.matches('^([+][0-9]{8,15})?$')
+        && d.whatsapp is string
+        && d.whatsapp.matches('^([0-9]{8,15})?$')
+        && isText(d.email, 0, 120)
+        && isText(d.address, 0, 300)
+        && isText(d.rccm, 0, 60)
+        && isText(d.idNat, 0, 60);
+    }
+
     // -------------------------------------------------------------- Chemins
 
     // Lisible par tout utilisateur connecté (identifiant de l'espace) ;
@@ -2130,6 +2162,16 @@ service cloud.firestore {
         || isVerificationReplace(id)
         || isVerificationToggle(id);
       allow delete: if false;
+    }
+
+    // Coordonnées publiques : lues par quiconque connaît l'identifiant de
+    // l'espace (il est dans chaque fiche), jamais listées. Seul le Directeur de
+    // cet espace les écrit ; pour retirer une information, il vide le champ.
+    match /publicProfiles/{ws} {
+      allow get: if true;
+      allow create, update: if isDirector(ws)
+        && isPublicProfileShape(request.resource.data);
+      allow list, delete: if false;
     }
 
     // ------------------------------------------------------ REFUS PAR DÉFAUT

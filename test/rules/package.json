@@ -4,7 +4,7 @@
   "description": "Tests des règles de sécurité Firestore (émulateur).",
   "type": "commonjs",
   "scripts": {
-    "test": "node --test --test-concurrency=1 rules.test.js transfers.test.js closures.test.js documents.test.js verifications.test.js payments.test.js receipts.test.js doubles.test.js budget.test.js"
+    "test": "node --test --test-concurrency=1 rules.test.js transfers.test.js closures.test.js documents.test.js verifications.test.js payments.test.js receipts.test.js public_profiles.test.js doubles.test.js budget.test.js"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^6.0.0",

@@ -690,6 +690,7 @@ class _HomeShellState extends State<HomeShell> {
         return OrganizationPage(
           me: widget.me,
           repo: widget.organizations,
+          publicProfiles: widget.cash.publicProfiles,
           workspaceId: widget.workspaceId,
           pickImage: widget.pickImage,
         );

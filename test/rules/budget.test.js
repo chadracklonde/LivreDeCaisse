@@ -585,6 +585,14 @@ const acceptExcess = (uid) => (db) =>
     excessAcceptedByName: 'Nom', excessAcceptedAtMs: 1700000000002,
   });
 
+/** Coordonnées publiques déjà en ligne, corrigées. */
+const publicProfile = (over = {}) => ({
+  name: 'Radio', phone: '+243812345678', whatsapp: '243812345678',
+  email: 'contact@radio.cd', address: 'Kindu', rccm: 'R1', idNat: 'N1', ...over,
+});
+const correctPublicProfile = (db) =>
+  db.batch().set(db.doc('publicProfiles/wsA'), publicProfile({ phone: '' }));
+
 /**
  * Mise à jour d'un livre : la règle s'arrête à la première branche vraie, donc
  * seule `evaluated` est comptée. `allow` recopie la ligne réelle : si elle
@@ -1001,6 +1009,13 @@ const BATCHES = [
       writes: receiptStepWrites('isReceiptRenumber(ws, id)'),
       reads: 8,
     })),
+  {
+    name: 'le Directeur corrige les coordonnées publiques',
+    uid: 'dir',
+    batch: correctPublicProfile,
+    writes: [{ match: 'publicProfiles', operation: 'update' }],
+    reads: 2,
+  },
 ];
 
 // --- Tests ------------------------------------------------------------------
@@ -1088,6 +1103,7 @@ for (const [title, rules] of Object.entries(RULESETS)) {
           .set({ ...operation('cai'), hasAttachment: false });
         await db.doc(`${BOOK}/operations/opEx`).set(exchange('cai'));
         await db.doc(`${BOOK}/attachments/op1`).set(photo());
+        await db.doc('publicProfiles/wsA').set(publicProfile());
       });
     });
 
@@ -1113,6 +1129,11 @@ describe('Compte au pire des règles réelles', () => {
       if (expected !== undefined) assert.equal(sum(counts), expected, detail);
     });
   }
+
+  it('première publication des coordonnées publiques', () => {
+    const create = [{ match: 'publicProfiles', operation: 'create' }];
+    assert.deepEqual(countBatch(REAL, create), [2]);
+  });
 });
 
 // Chaque règle modifiée ci-dessous lit davantage : le compte doit monter du

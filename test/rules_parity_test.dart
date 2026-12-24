@@ -13,6 +13,7 @@ import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
+import 'package:livre_de_caisse/domain/public_profile.dart';
 import 'package:livre_de_caisse/domain/receipt.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
 import 'package:livre_de_caisse/domain/verification.dart';
@@ -534,6 +535,33 @@ void main() {
     final renumber = _body('isReceiptRenumber');
     expect(renumber, contains('isText(d.number, 1, $maxNumberLength)'));
     expect(renumber, contains("'${AuditAction.receiptRenumbered.name}'"));
+  });
+
+  test('PublicProfile : clés, plafonds et formats des règles', () {
+    const profile = PublicProfile(
+      name: 'Radio',
+      phone: '',
+      whatsapp: '',
+      email: '',
+      address: '',
+      rccm: '',
+      idNat: '',
+    );
+    final shape = _body('isPublicProfileShape');
+    final keys = profile.toMap().keys.toSet();
+    expect(keys, hasLength(7));
+    expect(keys, _strings(_body('publicProfileKeys')));
+    for (final (field, min, max) in [
+      ('name', 1, maxPublicNameLength),
+      ('email', 0, maxPublicEmailLength),
+      ('address', 0, maxPublicAddressLength),
+      ('rccm', 0, maxPublicIdLength),
+      ('idNat', 0, maxPublicIdLength),
+    ]) {
+      expect(shape, contains('isText(d.$field, $min, $max)'));
+    }
+    expect(shape, contains("d.phone.matches('$publicPhonePattern')"));
+    expect(shape, contains("d.whatsapp.matches('$publicWhatsappPattern')"));
   });
 
   // Les règles acceptent ces lots (test/rules/receipts.test.js) ; ce que

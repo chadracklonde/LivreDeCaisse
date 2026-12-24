@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/data/public_profile_repository.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/domain/role.dart';
@@ -54,6 +55,7 @@ void main() {
           body: OrganizationPage(
             me: _member(role),
             repo: repo,
+            publicProfiles: PublicProfileRepository(db),
             workspaceId: _ws,
             pickImage: () async => next,
           ),
@@ -226,6 +228,7 @@ void main() {
           body: OrganizationPage(
             me: _member(Role.directeur),
             repo: r,
+            publicProfiles: PublicProfileRepository(db),
             workspaceId: _ws,
             pickImage: () async => next,
           ),

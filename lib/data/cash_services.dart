@@ -11,6 +11,7 @@ import 'organization_repository.dart';
 import 'outbox.dart';
 import 'payment_repository.dart';
 import 'pending_writes.dart';
+import 'public_profile_repository.dart';
 import 'rate_repository.dart';
 import 'receipt_repository.dart';
 import 'transfer_repository.dart';
@@ -30,6 +31,7 @@ class CashServices {
     required this.directory,
     required this.documents,
     required this.verifications,
+    required this.publicProfiles,
     required this.audit,
     required this.pendingWrites,
     this.outbox,
@@ -89,6 +91,7 @@ class CashServices {
         organizations: organizations,
       ),
       verifications: verifications,
+      publicProfiles: PublicProfileRepository(db, pending: pending),
       audit: audit,
       pendingWrites: pending,
       outbox: outbox,
@@ -107,6 +110,9 @@ class CashServices {
 
   /// Fiches publiques, ouvertes par le code QR.
   final VerificationRepository verifications;
+
+  /// Contacts de la radio montrés avec ces fiches.
+  final PublicProfileRepository publicProfiles;
   final AuditLog audit;
   final PendingWrites pendingWrites;
 

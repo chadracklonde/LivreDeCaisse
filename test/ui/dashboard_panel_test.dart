@@ -145,6 +145,7 @@ void main() {
       directory: real.directory,
       documents: docs,
       verifications: real.verifications,
+      publicProfiles: real.publicProfiles,
       audit: real.audit,
       pendingWrites: real.pendingWrites,
     );

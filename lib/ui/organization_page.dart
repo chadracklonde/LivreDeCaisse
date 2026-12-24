@@ -6,9 +6,11 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/organization_repository.dart';
+import '../data/public_profile_repository.dart';
 import '../domain/member.dart';
 import '../domain/organization.dart';
 import '../domain/permission.dart';
+import 'public_profile_page.dart';
 
 const _msgTooLarge = 'Image trop lourde (250 Ko maximum).';
 const _msgSaved = 'Profil enregistré.';
@@ -33,6 +35,7 @@ class OrganizationPage extends StatefulWidget {
   const OrganizationPage({
     required this.me,
     required this.repo,
+    required this.publicProfiles,
     required this.workspaceId,
     this.pickImage,
     super.key,
@@ -40,6 +43,7 @@ class OrganizationPage extends StatefulWidget {
 
   final Member me;
   final OrganizationRepository repo;
+  final PublicProfileRepository publicProfiles;
   final String workspaceId;
   final PickImage? pickImage;
 
@@ -496,6 +500,19 @@ class _OrganizationPageState extends State<OrganizationPage> {
     );
   }
 
+  void _openPublicProfile() => unawaited(
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PublicProfilePage(
+          me: widget.me,
+          workspaceId: widget.workspaceId,
+          repo: widget.publicProfiles,
+          organizations: widget.repo,
+        ),
+      ),
+    ),
+  );
+
   Widget _title(String text) => Padding(
     padding: const EdgeInsets.only(top: 8, bottom: 12),
     child: Text(text, style: Theme.of(context).textTheme.titleMedium),
@@ -517,6 +534,19 @@ class _OrganizationPageState extends State<OrganizationPage> {
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               _gap(),
+              // Directeur seul : publier un contact est un geste à part.
+              if (_editable) ...[
+                OutlinedButton.icon(
+                  key: const Key('public-profile-open'),
+                  style: const ButtonStyle(
+                    minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+                  ),
+                  icon: const Icon(Icons.public),
+                  label: const Text('Coordonnées publiques'),
+                  onPressed: _openPublicProfile,
+                ),
+                _gap(),
+              ],
               for (final f in _textFields)
                 _field(f.$2, _ctrl[f.$1]!, key: Key(f.$1)),
               _title('Téléphones'),

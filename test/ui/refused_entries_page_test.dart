@@ -499,6 +499,7 @@ void main() {
         directory: real.directory,
         documents: real.documents,
         verifications: real.verifications,
+        publicProfiles: real.publicProfiles,
         audit: real.audit,
         pendingWrites: real.pendingWrites,
         outbox: box,
