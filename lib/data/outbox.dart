@@ -104,8 +104,8 @@ class OutboxEntry {
   /// Facture de la saisie, pour un paiement ou son annulation.
   final String? docId;
 
-  /// Reste de la saisie d'un paiement, une ligne par champ, pour la refaire
-  /// sans la retrouver de mémoire.
+  /// Reste de la saisie d'un paiement ou de son annulation, une ligne par champ,
+  /// pour la refaire sans la retrouver de mémoire.
   final String? details;
 
   OutboxEntry _flagged(String? notice) => OutboxEntry(

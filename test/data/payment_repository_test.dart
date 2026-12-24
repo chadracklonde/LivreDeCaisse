@@ -16,16 +16,20 @@ import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/data/payment_repository.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/data/seen_cancellations.dart';
+import 'package:livre_de_caisse/data/verification_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
+import 'package:livre_de_caisse/domain/receipt.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/domain/settlement.dart';
+import 'package:livre_de_caisse/domain/verification.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
+import '../domain/receipt_fixtures.dart';
 import '../helpers/checked_operations.dart';
 import '../helpers/gated_firestore.dart';
 import '../helpers/recording_firestore.dart';
@@ -134,8 +138,15 @@ void main() {
     await db.doc('$_root/documents/d1').set(_invoice().toMap());
     box = Outbox(prefs);
     pending = PendingWrites();
-    ops = CheckedOperations(db, AuditLog(db), pending: pending, outbox: box);
-    repo = PaymentRepository(db, pending, operations: ops, now: () => now);
+    final audit = AuditLog(db);
+    ops = CheckedOperations(db, audit, pending: pending, outbox: box);
+    repo = PaymentRepository(
+      db,
+      pending,
+      operations: ops,
+      verifications: VerificationRepository(db, audit, pending),
+      now: () => now,
+    );
   }
 
   setUp(() async {
@@ -150,6 +161,21 @@ void main() {
 
   Future<Payment> stored(String id) async =>
       Payment.fromMap(id, await raw('payments/$id'));
+
+  /// Reçu émis pour le paiement [id], avec sa fiche et son lien ; annulé seul
+  /// par le Directeur si [cancelled].
+  Future<Payment> withReceipt(String id, {bool cancelled = false}) async {
+    final r = receipt(id: '$id-1', sourceId: id, cancelled: cancelled);
+    await db.doc('$_root/receipts/${r.id}').set(r.toMap());
+    await db.doc('verifications/${r.id}').set({
+      ...receiptVerification(_ws, r.toMap(), signer: ''),
+      'replacedBy': null,
+      'withdrawn': false,
+      'withdrawAuditId': null,
+    });
+    await db.doc('$_payments/$id').update({'receiptId': r.id});
+    return stored(id);
+  }
 
   /// Soldes [USD, CDF] de b1.
   Future<List<int>> balances() async {
@@ -256,6 +282,7 @@ void main() {
           'excessAcceptedByUid',
           'excessAcceptedByName',
           'excessAcceptedAtMs',
+          'receiptId',
         ])
           k: null,
       });
@@ -553,6 +580,105 @@ void main() {
       expect(await count('books/b1/operations'), 2);
       expect(box.pending, isEmpty);
       expect(box.refused, isEmpty);
+    });
+  });
+
+  group('annuler un paiement qui a un reçu', () {
+    test('cinq écritures : le reçu et sa fiche, avec la même trace', () async {
+      final recording = RecordingFirestore();
+      await build(recording);
+      final p = await withReceipt(await record());
+      await cancel(p, by: _int, reason: ' Double saisie ');
+      final lot = recording.batches.last;
+      expect(lot, hasLength(5));
+      Map<String, Object?> data(String path) =>
+          lot.singleWhere((w) => w['path'] == path)['data']!
+              as Map<String, Object?>;
+      final trace = data('$_payments/${p.id}');
+      // `increment(1)` des deux révisions : comparé par les lots JSON, plus bas.
+      expect({...data('$_root/receipts/${p.id}-1')}..remove('rev'), {
+        for (final k in [
+          'status',
+          'cancelReason',
+          'cancelledByUid',
+          'cancelledByName',
+          'cancelledAtMs',
+          'cancelledAsInterim',
+          'cancelStampedAt',
+        ])
+          k: trace[k],
+      });
+      final fiche = data('verifications/${p.id}-1');
+      expect(fiche.keys, unorderedEquals(['status', 'rev']));
+      expect(fiche['status'], 'cancelled');
+
+      final r = Receipt.fromMap('${p.id}-1', await raw('receipts/${p.id}-1'));
+      expect((r.isActive, r.rev, r.lastAuditId), (false, 2, null));
+      expect((r.cancelReason, r.cancelledAsInterim), ('Double saisie', true));
+      expect((await stored(p.id)).receiptId, r.id);
+      expect(await balances(), [10000, 20000]);
+    });
+
+    test('reçu déjà annulé seul : il n\'est pas annulé deux fois', () async {
+      final recording = RecordingFirestore();
+      await build(recording);
+      final p = await withReceipt(await record(), cancelled: true);
+      final before = await raw('receipts/${p.id}-1');
+      await cancel(p);
+      expect(recording.batches.last, hasLength(3));
+      expect(await raw('receipts/${p.id}-1'), before);
+      expect((await stored(p.id)).isActive, isFalse);
+    });
+
+    test(
+      'reçu introuvable, ou serveur muet : il part avec le paiement',
+      () async {
+        for (final hangs in [false, true]) {
+          final scripted = ScriptedFirestore()..getHangs = hangs;
+          unawaited(
+            CashServices.fromFirestore(scripted).payments.cancel(
+              _ws,
+              _dir,
+              pay(receiptId: 'p1-1'),
+              book: _b1,
+              reason: 'Erreur',
+            ),
+          );
+          // Serveur muet : cache, serveur, puis contrôle local, trois secondes.
+          await Future<void>.delayed(Duration(milliseconds: hangs ? 3500 : 50));
+          expect(
+            scripted.commits.single,
+            containsAll([
+              '$_payments/p1',
+              '$_root/receipts/p1-1',
+              'verifications/p1-1',
+            ]),
+          );
+        }
+      },
+    );
+
+    test('un second appel pendant la lecture du reçu est refusé', () async {
+      final p = await withReceipt(await record());
+      final first = cancel(p);
+      await expectLater(cancel(p), _refused('déjà en cours'));
+      await first;
+      expect(await count('books/b1/operations'), 2);
+    });
+
+    test('refus : le message et la file parlent du reçu', () async {
+      final gated = GatedFirestore();
+      await build(gated);
+      final p = await stored(await record());
+      const hint =
+          'Un reçu a peut-être été émis entre-temps : rouvrez la facture et '
+          'annulez de nouveau.';
+      gated.gate = Completer<void>();
+      final check = expectLater(cancel(p), _refused(hint));
+      await pumpEventQueue();
+      gated.gate!.completeError(_error('permission-denied'));
+      await check;
+      expect(box.refused.single.details, 'Motif : Erreur de saisie\n$hint');
     });
   });
 
@@ -1138,7 +1264,9 @@ void main() {
     now = now.add(const Duration(minutes: 1));
     await repo.acceptExcess(_ws, _fin, await stored(second), excessCents: 2000);
     now = now.add(const Duration(minutes: 1));
-    await record(by: _int, amountCents: 5000, note: '');
+    final third = await record(by: _int, amountCents: 5000, note: '');
+    now = now.add(const Duration(minutes: 1));
+    await cancel(await withReceipt(third));
 
     // Identifiants tirés au hasard : renommés dans l'ordre d'apparition.
     var text = recording.batchesJson().replaceAll('$_root/', 'workspaces/wsA/');

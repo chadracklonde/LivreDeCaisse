@@ -17,6 +17,7 @@ const {
 } = require('@firebase/rules-unit-testing');
 const firebase = require('firebase/compat/app').default;
 require('firebase/compat/firestore');
+const { fichePath, receiptOf, receiptFicheOf } = require('./fiches.js');
 const { INTERIM_CASES, interimCase } = require('./interim_cases.js');
 
 const { FieldValue, Timestamp } = firebase.firestore;
@@ -92,7 +93,7 @@ const invoice = (over = {}) => ({
   updatedAt: null, lastAuditId: 'aOld', rev: 1, ...over,
 });
 
-/** Payment.toMap() : les 30 clés, paiement actif de 5,00 $ en espèces. */
+/** Payment.toMap() : les 31 clés, paiement actif de 5,00 $ en espèces. */
 const payment = (uid, over = {}) => ({
   docId: 'dInv', docNumber: '145/2026', clientId: 'c1', payer: 'Jean',
   bookId: 'b1', method: 'cash', currency: 'USD', amountCents: 500,
@@ -104,7 +105,7 @@ const payment = (uid, over = {}) => ({
   cancelledByName: null, cancelledAtMs: null, cancelledAsInterim: null,
   cancelStampedAt: null,
   excessAcceptedCents: null, excessAcceptedByUid: null,
-  excessAcceptedByName: null, excessAcceptedAtMs: null, ...over,
+  excessAcceptedByName: null, excessAcceptedAtMs: null, receiptId: null, ...over,
 });
 
 const operation = (uid, over = {}) => ({
@@ -289,7 +290,7 @@ describe('Paiements : encaisser', () => {
     await assertSucceeds(collect('cai'));
     assert.deepEqual(await balances(), [10500, 20000]);
     assert.deepEqual(await read(docPath('dInv')), before);
-    assert.equal(Object.keys(await read(payPath('pNew'))).length, 30);
+    assert.equal(Object.keys(await read(payPath('pNew'))).length, 31);
   });
 
   it('Directeur, Chargé, Caissier et intérimaire en période : oui', async () => {
@@ -441,7 +442,8 @@ describe('Paiements : encaisser', () => {
       excessAcceptedCents: 500, excessAcceptedByUid: 'cai',
       excessAcceptedByName: 'Nom', excessAcceptedAtMs: 1700000000001,
     },
-    'clé en plus': { receiptId: 'r1' },
+    'reçu déjà nommé': { receiptId: 'pNew-1' },
+    'clé en plus': { extra: 1 },
   };
   for (const [name, p] of Object.entries(REFUSED)) {
     it(`refusé : ${name}`, async () => {
@@ -737,6 +739,7 @@ describe('Paiements : annuler', () => {
     'mode changé': { method: 'other' },
     'opération changée': { opId: 'opX' },
     'accord ajouté': { excessAcceptedCents: 500 },
+    'reçu nommé': { receiptId: 'pAct-1' },
     'clé en plus': { extra: 1 },
     'contre-écriture = opération du paiement': { cancelOpId: 'opAct' },
     'contre-écriture déjà là': { cancelOpId: 'opPlain' },
@@ -914,6 +917,7 @@ describe('Paiements : accepter un excédent', () => {
     'auteur changé': { createdByUid: 'dir' },
     'motif ajouté': { cancelReason: 'Erreur' },
     'annulé en même temps': { status: 'cancelled' },
+    'reçu nommé': { receiptId: 'pAct-1' },
     'clé en plus': { extra: 1 },
   })) {
     it(`refusé : ${name}`, () => assertFails(accept('dir', 500, over)));
@@ -1041,7 +1045,8 @@ describe('Paiements : lecture et suppression', () => {
 
 // Lots exacts de PaymentRepository, dans l'ordre : un Caissier encaisse en
 // dollars, puis en francs, et annule le premier paiement ; le Chargé accepte un
-// excédent ; un intérimaire encaisse. Le même fichier est comparé à ce que le
+// excédent ; un intérimaire encaisse, et ce paiement, qui a reçu un reçu depuis,
+// est annulé avec lui. Le même fichier est comparé à ce que le
 // code Dart écrit (test/data/payment_repository_test.dart).
 describe('Paiements : les lots du dépôt Dart', () => {
   const DAY = 24 * HOUR;
@@ -1075,6 +1080,15 @@ describe('Paiements : les lots du dépôt Dart', () => {
   const endInterim = (ago) => admin((db) => db.doc(memberPath('int')).update({
     interimFrom: written - 10 * DAY, interimUntil: Date.now() - ago,
   }));
+  /** Reçu émis entre-temps pour le paiement `id`. */
+  const issueReceipt = async (id) => {
+    const receipt = receiptOf(await read(payPath(id)), id, 'cai');
+    await admin((db) => db.batch()
+      .update(db.doc(payPath(id)), { receiptId: `${id}-1` })
+      .set(db.doc(`${WS}/receipts/${id}-1`), receipt)
+      .set(db.doc(fichePath(`${id}-1`)), receiptFicheOf(receipt))
+      .commit());
+  };
   /** Rien du lot n'existe et le livre n'a pas bougé. */
   const expectNothing = async (writes) => {
     for (const { op, path: target } of writes) {
@@ -1089,14 +1103,17 @@ describe('Paiements : les lots du dépôt Dart', () => {
   }))));
 
   it('dans l\'ordre, tous passent, chacun en entier', async () => {
-    assert.deepEqual(batches.map((b) => b.length), [3, 3, 3, 1, 3]);
-    assert.deepEqual(batches.map(authorOf), ['cai', 'cai', 'cai', 'fin', 'int']);
+    assert.deepEqual(batches.map((b) => b.length), [3, 3, 3, 1, 3, 5]);
+    assert.deepEqual(batches.map(authorOf), [
+      'cai', 'cai', 'cai', 'fin', 'int', 'cai',
+    ]);
     await endInterim(DAY);
     const after = [
       [28000, 20000], [28000, 10020000], [10000, 10020000],
-      [10000, 10020000], [15000, 10020000],
+      [10000, 10020000], [15000, 10020000], [10000, 10020000],
     ];
     for (const [i, writes] of batches.entries()) {
+      if (i === 5) await issueReceipt('payment3');
       // Il manque une écriture : le lot est refusé.
       const author = authorOf(writes);
       for (let skip = 0; writes.length > 1 && skip < writes.length; skip++) {
@@ -1109,7 +1126,12 @@ describe('Paiements : les lots du dépôt Dart', () => {
     assert.equal(first.status, 'cancelled');
     assert.ok(first.cancelStampedAt instanceof Timestamp);
     assert.equal((await read(payPath('payment2'))).excessAcceptedCents, 2000);
-    assert.equal((await read(payPath('payment3'))).createdAsInterim, true);
+    const last = await read(payPath('payment3'));
+    assert.deepEqual([last.createdAsInterim, last.status], [true, 'cancelled']);
+    for (const name of [`${WS}/receipts/payment3-1`, fichePath('payment3-1')]) {
+      const { status, rev } = await read(name);
+      assert.deepEqual([status, rev], ['cancelled', 2]);
+    }
   });
 
   it('Caissier révoqué : le premier lot ne laisse rien', async () => {

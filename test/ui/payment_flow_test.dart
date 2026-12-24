@@ -54,7 +54,13 @@ class _NoWipe implements LocalWipe {
 
 /// Paiements lus comme hors ligne tant que [cached] est vrai.
 class _Payments extends PaymentRepository {
-  _Payments(super.db, super.pending, {required super.operations, super.now});
+  _Payments(
+    super.db,
+    super.pending, {
+    required super.operations,
+    required super.verifications,
+    super.now,
+  });
 
   bool cached = false;
 
@@ -101,6 +107,7 @@ void main() {
       db,
       real.pendingWrites,
       operations: real.operations,
+      verifications: real.verifications,
       now: now ?? DateTime.now,
     );
     return _Device(

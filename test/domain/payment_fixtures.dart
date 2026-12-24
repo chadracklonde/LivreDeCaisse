@@ -32,6 +32,7 @@ Payment pay({
   bool cancelledAsInterim = false,
   DateTime? cancelStampedAt,
   int? excessAcceptedCents,
+  String? receiptId,
 }) {
   final accepted = excessAcceptedCents != null;
   return Payment(
@@ -75,5 +76,6 @@ Payment pay({
     excessAcceptedByUid: accepted ? 'u3' : null,
     excessAcceptedByName: accepted ? 'Directeur' : null,
     excessAcceptedAtMs: accepted ? day(2026, 12, 17) : null,
+    receiptId: receiptId,
   );
 }

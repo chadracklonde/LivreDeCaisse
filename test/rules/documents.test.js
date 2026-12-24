@@ -813,13 +813,13 @@ for (const [name, place] of Object.entries(PLACES)) {
   });
 }
 
-it('numérotation : les trois types, et aucun autre', async () => {
-  for (const type of TYPES) {
+it('numérotation : les trois types et les reçus, et aucun autre', async () => {
+  for (const type of [...TYPES, 'receipt']) {
     await assertSucceeds(
       as('fin').doc(`${WS}/numbering/${type}`).set(numbering('fin')),
     );
   }
-  for (const type of ['receipt', 'main', 'Invoice']) {
+  for (const type of ['receipts', 'main', 'Invoice']) {
     await assertFails(
       as('dir').doc(`${WS}/numbering/${type}`).set(numbering('dir')),
     );

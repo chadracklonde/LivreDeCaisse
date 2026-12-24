@@ -55,6 +55,8 @@ void main() {
       'documentCancelled',
       'verificationWithdrawn',
       'verificationRestored',
+      'receiptCancelled',
+      'receiptRenumbered',
     ]);
   });
 

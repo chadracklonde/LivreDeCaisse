@@ -31,6 +31,8 @@ String auditActionSentence(AuditAction action) => switch (action) {
   AuditAction.documentCancelled => 'Document annulé',
   AuditAction.verificationWithdrawn => 'QR retiré',
   AuditAction.verificationRestored => 'QR rétabli',
+  AuditAction.receiptCancelled => 'Reçu annulé',
+  AuditAction.receiptRenumbered => 'Numéro de reçu corrigé',
 };
 
 /// Journal d'audit : du plus récent au plus ancien, 100 entrées à la fois.

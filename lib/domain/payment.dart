@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'audit_entry.dart';
 import 'money.dart';
+import 'strict_reader.dart';
 
 /// Longueurs maximales du payeur, de la note et du motif d'annulation.
 const int maxPayerLength = 120;
@@ -59,6 +60,7 @@ class Payment {
     this.excessAcceptedByUid,
     this.excessAcceptedByName,
     this.excessAcceptedAtMs,
+    this.receiptId,
   });
 
   final String id, docId, docNumber, payer, bookId, note;
@@ -110,6 +112,9 @@ class Payment {
   final int? excessAcceptedCents, excessAcceptedAtMs;
   final String? excessAcceptedByUid, excessAcceptedByName;
 
+  /// Dernier reçu émis pour ce paiement, même annulé depuis ; `null` sans reçu.
+  final String? receiptId;
+
   bool get isActive => status == PaymentStatus.active;
 
   /// Titres de l'opération de caisse et de sa contre-écriture.
@@ -152,61 +157,48 @@ class Payment {
     'excessAcceptedByUid': excessAcceptedByUid,
     'excessAcceptedByName': excessAcceptedByName,
     'excessAcceptedAtMs': excessAcceptedAtMs,
+    'receiptId': receiptId,
   };
 
   /// Lecture stricte : clé inconnue ou manquante, type ou valeur inattendus
   /// lèvent un [ArgumentError].
   factory Payment.fromMap(String id, Map<String, Object?> map) {
-    final seen = <String>{};
-    T read<T>(String key) {
-      seen.add(key);
-      final v = map[key];
-      if (!map.containsKey(key)) {
-        throw ArgumentError.value(v, key, 'paiement : clé manquante');
-      }
-      return v is T
-          ? v
-          : throw ArgumentError.value(v, key, 'paiement : $T attendu');
-    }
-
+    final r = StrictReader(map, 'paiement');
     final payment = Payment(
       id: id,
-      docId: read('docId'),
-      docNumber: read('docNumber'),
-      clientId: read('clientId'),
-      payer: read('payer'),
-      bookId: read('bookId'),
-      method: PaymentMethod.values.byName(read('method')),
-      currency: Currency.fromCode(read('currency')),
-      amountCents: read('amountCents'),
-      creditCurrency: Currency.fromCode(read('creditCurrency')),
-      creditCents: read('creditCents'),
-      rateX100: read('rateX100'),
-      dateMs: read('dateMs'),
-      note: read('note'),
-      opId: read('opId'),
-      createdByUid: read('createdByUid'),
-      createdByName: read('createdByName'),
-      createdAsInterim: read('createdAsInterim'),
-      createdAt: read('createdAt'),
-      status: PaymentStatus.values.byName(read('status')),
-      cancelOpId: read('cancelOpId'),
-      cancelReason: read('cancelReason'),
-      cancelledByUid: read('cancelledByUid'),
-      cancelledByName: read('cancelledByName'),
-      cancelledAtMs: read('cancelledAtMs'),
-      cancelledAsInterim: read('cancelledAsInterim'),
-      cancelStampedAt: serverTimeFrom(read<Timestamp?>('cancelStampedAt')),
-      excessAcceptedCents: read('excessAcceptedCents'),
-      excessAcceptedByUid: read('excessAcceptedByUid'),
-      excessAcceptedByName: read('excessAcceptedByName'),
-      excessAcceptedAtMs: read('excessAcceptedAtMs'),
+      docId: r.read('docId'),
+      docNumber: r.read('docNumber'),
+      clientId: r.read('clientId'),
+      payer: r.read('payer'),
+      bookId: r.read('bookId'),
+      method: PaymentMethod.values.byName(r.read('method')),
+      currency: Currency.fromCode(r.read('currency')),
+      amountCents: r.read('amountCents'),
+      creditCurrency: Currency.fromCode(r.read('creditCurrency')),
+      creditCents: r.read('creditCents'),
+      rateX100: r.read('rateX100'),
+      dateMs: r.read('dateMs'),
+      note: r.read('note'),
+      opId: r.read('opId'),
+      createdByUid: r.read('createdByUid'),
+      createdByName: r.read('createdByName'),
+      createdAsInterim: r.read('createdAsInterim'),
+      createdAt: r.read('createdAt'),
+      status: PaymentStatus.values.byName(r.read('status')),
+      cancelOpId: r.read('cancelOpId'),
+      cancelReason: r.read('cancelReason'),
+      cancelledByUid: r.read('cancelledByUid'),
+      cancelledByName: r.read('cancelledByName'),
+      cancelledAtMs: r.read('cancelledAtMs'),
+      cancelledAsInterim: r.read('cancelledAsInterim'),
+      cancelStampedAt: serverTimeFrom(r.read<Timestamp?>('cancelStampedAt')),
+      excessAcceptedCents: r.read('excessAcceptedCents'),
+      excessAcceptedByUid: r.read('excessAcceptedByUid'),
+      excessAcceptedByName: r.read('excessAcceptedByName'),
+      excessAcceptedAtMs: r.read('excessAcceptedAtMs'),
+      receiptId: r.read('receiptId'),
     );
-    for (final key in map.keys) {
-      if (!seen.contains(key)) {
-        throw ArgumentError.value(map[key], key, 'paiement : clé inconnue');
-      }
-    }
+    r.done();
     return payment;
   }
 }

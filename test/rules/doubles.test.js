@@ -18,7 +18,9 @@ const { describe, it, before, after, beforeEach } = require('node:test');
 const {
   initializeTestEnvironment,
 } = require('@firebase/rules-unit-testing');
-const { ficheOf, fichePath } = require('./fiches');
+const {
+  ficheOf, fichePath, receiptOf, receiptFicheOf,
+} = require('./fiches');
 
 const PROJECT_ID = 'demo-livre-de-caisse';
 const DAY = 86400000;
@@ -114,11 +116,22 @@ const payDoc = (over = {}) => ({
   cancelledByName: null, cancelledAtMs: null, cancelledAsInterim: null,
   cancelStampedAt: null,
   excessAcceptedCents: null, excessAcceptedByUid: null,
-  excessAcceptedByName: null, excessAcceptedAtMs: null, ...over,
+  excessAcceptedByName: null, excessAcceptedAtMs: null, receiptId: null, ...over,
 });
 const payOp = (paymentId, over = {}) => opDoc('cai', {
   title: 'Paiement facture 1/2026', paymentId, ...over,
 });
+const receiptPath = (id) => `${WS}/receipts/${id}`;
+/** Un reçu et sa fiche publique. */
+const withReceiptFiche = (id, data) => ({
+  [receiptPath(id)]: data, [fichePath(id)]: receiptFicheOf(data),
+});
+const receiptDoc = (sourceId, over) => receiptOf(payDoc(), sourceId, 'cai', over);
+const CANCELLED_BY_CAI = {
+  status: 'cancelled', cancelReason: 'Erreur', cancelledByUid: 'cai',
+  cancelledByName: 'Nom', cancelledAtMs: 1700000000001,
+  cancelledAsInterim: false,
+};
 const documentPath = (id) => `${WS}/documents/${id}`;
 /** Un document et sa fiche publique. */
 const withFiche = (id, data) => ({
@@ -161,6 +174,13 @@ const SEED = {
   [payment('p1')]: payDoc(ACCEPTED),
   [payment('p2')]: payDoc(),
   [op('b1', 'opPaid')]: payOp('p1'),
+  // `p3` a un reçu actif ; celui de `p4` a été annulé seul.
+  [payment('p3')]: payDoc({ receiptId: 'p3-1' }),
+  ...withReceiptFiche('p3-1', receiptDoc('p3')),
+  [payment('p4')]: payDoc({ receiptId: 'p4-1' }),
+  ...withReceiptFiche('p4-1', receiptDoc('p4', {
+    ...CANCELLED_BY_CAI, lastAuditId: 'aOld', rev: 2,
+  })),
 };
 
 // --- Étapes : une par façon d'écrire un document qui porte des nombres ------
@@ -263,6 +283,47 @@ const STEPS = [
   ['paiement : relever un excédent accepté', 'fin', {
     [payment('p1')]: payDoc({ ...ACCEPTED, excessAcceptedCents: 700 }),
   }],
+  ['paiement et reçu : annuler', 'cai', {
+    [payment('p3')]: payDoc({
+      ...CANCELLED_BY_CAI, cancelOpId: 'opNew', receiptId: 'p3-1',
+    }),
+    [op('b1', 'opNew')]: payOp('p3', {
+      kind: 'out', title: 'Annulation du paiement facture 1/2026',
+    }),
+    [book('b1')]: moved('opNew', -1000),
+    ...withReceiptFiche('p3-1', receiptDoc('p3', { ...CANCELLED_BY_CAI, rev: 2 })),
+  }],
+  ['reçu : émettre pour un paiement', 'cai', {
+    ...withReceiptFiche('p2-1', receiptDoc('p2')),
+    [payment('p2')]: payDoc({ receiptId: 'p2-1' }),
+  }],
+  ['reçu : relier un paiement à l\'excédent accepté', 'cai', {
+    ...withReceiptFiche('p1-1', receiptDoc('p1')),
+    [payment('p1')]: payDoc({ ...ACCEPTED, receiptId: 'p1-1' }),
+  }],
+  ['reçu : émettre après une annulation', 'cai', {
+    ...withReceiptFiche('p4-2', receiptDoc('p4', { issue: 2 })),
+    [payment('p4')]: payDoc({ receiptId: 'p4-2' }),
+    [fichePath('p4-1')]: {
+      ...SEED[fichePath('p4-1')], status: 'replaced', replacedBy: 'p4-2',
+    },
+  }],
+  ['reçu : émettre pour une entrée', 'cai', withReceiptFiche(
+    'opIn-1', receiptOf(opDoc('cai'), 'opIn', 'cai', { entry: true }),
+  )],
+  ['reçu : annuler seul', 'dir', {
+    ...withReceiptFiche('p3-1', receiptDoc('p3', {
+      ...CANCELLED_BY_CAI, cancelledByUid: 'dir', lastAuditId: 'aNew', rev: 2,
+    })),
+    [audit]: entry('dir', 'receiptCancelled', 'p3-1'),
+  }],
+  ['reçu : corriger le numéro', 'fin', {
+    ...withReceiptFiche('p3-1', receiptDoc('p3', {
+      number: '0152', lastAuditId: 'aNew', rev: 2,
+    })),
+    [audit]: entry('fin', 'receiptRenumbered', 'p3-1'),
+  }],
+  ['fiche de reçu : retrait', 'fin', toggleOf('p3-1', true)],
   ['taux : ajout', 'fin', {
     [`${WS}/rates/r1`]: {
       rateX100: 284550, setByUid: 'fin', setByName: 'Nom', note: '',
@@ -361,7 +422,7 @@ async function commit(uid, docs) {
     ...(/\/(audit|rates)\//.test(name) && {
       updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }],
     }),
-    ...(/\/payments\//.test(name) && data.status === 'cancelled' && {
+    ...(/\/(payments|receipts)\//.test(name) && data.status === 'cancelled' && {
       updateTransforms: [{
         fieldPath: 'cancelStampedAt', setToServerValue: 'REQUEST_TIME',
       }],

@@ -10,11 +10,14 @@ import '../domain/money.dart';
 import '../domain/operation.dart';
 import '../domain/payment.dart';
 import '../domain/permission.dart';
+import '../domain/receipt.dart';
 import '../domain/role.dart';
+import '../domain/verification.dart';
 import 'loaded.dart';
 import 'operation_repository.dart';
 import 'pending_writes.dart';
 import 'seen_cancellations.dart' show cancelledLimit;
+import 'verification_repository.dart';
 
 /// Paiements de factures (`workspaces/{ws}/payments`).
 ///
@@ -22,18 +25,21 @@ import 'seen_cancellations.dart' show cancelledLimit;
 /// opération de caisse et le solde du livre. Les règles refusent l'un sans les
 /// autres, et ces lots passent par la file durable des opérations. La facture
 /// n'est jamais réécrite, et rien n'est ajouté au journal d'audit : le paiement
-/// dit lui-même qui, quand et pourquoi.
+/// dit lui-même qui, quand et pourquoi. Un paiement qui a un reçu actif ne
+/// s'annule qu'avec lui, dans le même lot.
 class PaymentRepository {
   PaymentRepository(
     this._db,
     this._pending, {
     required this._operations,
+    required this._verifications,
     this._now = DateTime.now,
   });
 
   final FirebaseFirestore _db;
   final PendingWrites _pending;
   final OperationRepository _operations;
+  final VerificationRepository _verifications;
   final DateTime Function() _now;
 
   /// Paiements dont l'annulation est en cours d'envoi, hors ligne compris.
@@ -51,11 +57,17 @@ class PaymentRepository {
   /// Au-delà, on se passe de la vérification locale : les règles tranchent.
   static const _localCheckLimit = Duration(milliseconds: 500);
 
+  /// Attente du serveur pour savoir si un reçu a déjà été annulé.
+  static const _receiptCheckLimit = Duration(seconds: 2);
+
   DocumentReference<Map<String, dynamic>> _workspace(String ws) =>
       _db.collection('workspaces').doc(ws);
 
   CollectionReference<Map<String, dynamic>> _payments(String ws) =>
       _workspace(ws).collection('payments');
+
+  CollectionReference<Map<String, dynamic>> _receipts(String ws) =>
+      _workspace(ws).collection('receipts');
 
   DocumentReference<Map<String, dynamic>> _book(String ws, String bookId) =>
       _workspace(ws).collection('books').doc(bookId);
@@ -323,7 +335,8 @@ class PaymentRepository {
   }
 
   /// Annule [p], encaissé dans [book] : une sortie du même montant, datée du
-  /// jour, rend l'argent, et les deux lignes restent. [reason] est obligatoire.
+  /// jour, rend l'argent, et les deux lignes restent. Son reçu et la fiche
+  /// publique de celui-ci sont annulés avec lui. [reason] est obligatoire.
   /// [onSent] et erreurs comme pour [record]. Un second appel pendant l'envoi
   /// est refusé : le serveur le refuserait, et l'écran montrerait un refus pour
   /// un paiement bien annulé.
@@ -372,18 +385,19 @@ class PaymentRepository {
       date: dayStart(now.toLocal()),
       now: now,
     );
+    // La même sur le paiement et sur son reçu : les règles les comparent.
+    final trace = <String, Object?>{
+      'status': PaymentStatus.cancelled.name,
+      'cancelReason': why,
+      'cancelledByUid': by.uid,
+      'cancelledByName': by.displayName,
+      'cancelledAtMs': now.millisecondsSinceEpoch,
+      'cancelledAsInterim': by.role == Role.caissierInterim,
+      // Exigée par les règles ; voir [watchCancelled].
+      'cancelStampedAt': FieldValue.serverTimestamp(),
+    };
     final batch = _db.batch()
-      ..update(_payments(ws).doc(p.id), {
-        'status': PaymentStatus.cancelled.name,
-        'cancelOpId': op.id,
-        'cancelReason': why,
-        'cancelledByUid': by.uid,
-        'cancelledByName': by.displayName,
-        'cancelledAtMs': now.millisecondsSinceEpoch,
-        'cancelledAsInterim': by.role == Role.caissierInterim,
-        // Exigée par les règles ; voir [watchCancelled].
-        'cancelStampedAt': FieldValue.serverTimestamp(),
-      });
+      ..update(_payments(ws).doc(p.id), {...trace, 'cancelOpId': op.id});
     final key = '$ws/${p.id}';
     final cancelling = _cancelling;
     if (!cancelling.add(key)) {
@@ -392,14 +406,18 @@ class PaymentRepository {
       );
     }
     try {
-      await _pending.track(
-        _commitLeg(
+      // Suivi dès la lecture du reçu : une déconnexion attend l'envoi.
+      await _pending.track(() async {
+        await _addReceiptCancel(batch, ws, p.receiptId, trace);
+        await _commitLeg(
           batch,
           ws,
           op,
           book,
           p,
           label: 'Annulation du paiement de ${_what(p)}',
+          details: 'Motif : $why\n$_receiptHint',
+          hint: _receiptHint,
           localCheck: () async {
             _checkStillActive(await _cached(_payments(ws).doc(p.id)));
             return null;
@@ -408,11 +426,54 @@ class PaymentRepository {
             _handedOver.add(null);
             onSent?.call();
           },
-        ),
-      );
+        );
+      }());
     } finally {
       cancelling.remove(key);
     }
+  }
+
+  /// Ajoute au lot l'annulation du reçu [receiptId] et de sa fiche. Les
+  /// révisions avancent d'un sans être lues : un numéro corrigé entre-temps ne
+  /// fait pas refuser l'annulation.
+  ///
+  /// Un reçu que le Directeur a déjà annulé seul reste tel quel : les règles
+  /// refuseraient de l'annuler deux fois, et le paiement avec.
+  Future<void> _addReceiptCancel(
+    WriteBatch batch,
+    String ws,
+    String? receiptId,
+    Map<String, Object?> trace,
+  ) async {
+    if (receiptId == null) return;
+    final ref = _receipts(ws).doc(receiptId);
+    if (await _isReceiptCancelled(ref)) return;
+    final rev = FieldValue.increment(1);
+    batch.update(ref, {...trace, 'rev': rev});
+    _verifications.addSync(batch, receiptId, {
+      'status': VerificationStatus.cancelled.name,
+      'rev': rev,
+    });
+  }
+
+  /// D'après cet appareil, sinon d'après le serveur. Sans réponse, le reçu
+  /// compte comme actif : les règles tranchent.
+  static Future<bool> _isReceiptCancelled(
+    DocumentReference<Map<String, dynamic>> ref,
+  ) async {
+    for (final (source, limit) in [
+      (Source.cache, _localCheckLimit),
+      (Source.server, _receiptCheckLimit),
+    ]) {
+      try {
+        final snap = await ref.get(GetOptions(source: source)).timeout(limit);
+        // Un reçu annulé ne redevient jamais actif.
+        if (snap.data()?['status'] == ReceiptStatus.cancelled.name) return true;
+      } on Exception catch (_) {
+        // Absent, illisible ou trop lent.
+      }
+    }
+    return false;
   }
 
   /// À appeler quand la base locale est effacée : les annulations en attente
@@ -528,7 +589,7 @@ class PaymentRepository {
   }
 
   /// Ajoute au lot l'opération et le mouvement de son livre, puis l'envoie comme
-  /// toute saisie, par la file durable.
+  /// toute saisie, par la file durable. [hint] complète le message d'un refus.
   Future<void> _commitLeg(
     WriteBatch batch,
     String ws,
@@ -537,6 +598,7 @@ class PaymentRepository {
     Payment p, {
     required String label,
     String? details,
+    String? hint,
     required Future<String?> Function() localCheck,
     void Function()? onSent,
   }) {
@@ -561,7 +623,8 @@ class PaymentRepository {
         onSent: onSent,
       ),
       'Action refusée : la facture a peut-être été annulée, le paiement déjà '
-      'annulé, ou vos droits sur ce livre ont changé. $_checkClock',
+      'annulé, ou vos droits sur ce livre ont changé. '
+      '${hint == null ? '' : '$hint '}$_checkClock',
     );
   }
 
@@ -584,6 +647,12 @@ class PaymentRepository {
   /// refus permette de le distinguer d'un autre.
   static const _checkClock =
       'Vérifiez aussi la date et l\'heure de cet appareil.';
+
+  /// Les règles refusent d'annuler un paiement en laissant son reçu actif, et
+  /// cet appareil peut ignorer ce reçu.
+  static const _receiptHint =
+      'Un reçu a peut-être été émis entre-temps : rouvrez la facture et '
+      'annulez de nouveau.';
 
   static const _invoiceCancelled = OperationException(
     'Cette facture est annulée : elle ne reçoit plus de paiement.',

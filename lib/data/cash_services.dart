@@ -58,7 +58,12 @@ class CashServices {
         outbox,
         operations: operations,
       ),
-      payments: PaymentRepository(db, pending, operations: operations),
+      payments: PaymentRepository(
+        db,
+        pending,
+        operations: operations,
+        verifications: verifications,
+      ),
       closures: ClosureRepository(db, audit, pending, outbox),
       rates: RateRepository(db, audit, pending: pending),
       directory: directory,

@@ -33,7 +33,8 @@
         "excessAcceptedCents": null,
         "excessAcceptedByUid": null,
         "excessAcceptedByName": null,
-        "excessAcceptedAtMs": null
+        "excessAcceptedAtMs": null,
+        "receiptId": null
       }
     },
     {
@@ -108,7 +109,8 @@
         "excessAcceptedCents": null,
         "excessAcceptedByUid": null,
         "excessAcceptedByName": null,
-        "excessAcceptedAtMs": null
+        "excessAcceptedAtMs": null,
+        "receiptId": null
       }
     },
     {
@@ -248,7 +250,8 @@
         "excessAcceptedCents": null,
         "excessAcceptedByUid": null,
         "excessAcceptedByName": null,
-        "excessAcceptedAtMs": null
+        "excessAcceptedAtMs": null,
+        "receiptId": null
       }
     },
     {
@@ -286,6 +289,85 @@
           "@increment": 5000
         },
         "lastOpId": "operation4"
+      }
+    }
+  ],
+  [
+    {
+      "op": "update",
+      "path": "workspaces/wsA/payments/payment3",
+      "data": {
+        "status": "cancelled",
+        "cancelOpId": "operation5",
+        "cancelReason": "Erreur de saisie",
+        "cancelledByUid": "cai",
+        "cancelledByName": "Nom",
+        "cancelledAtMs": 1796126700000,
+        "cancelledAsInterim": false,
+        "cancelStampedAt": "@serverTimestamp"
+      }
+    },
+    {
+      "op": "update",
+      "path": "workspaces/wsA/receipts/payment3-1",
+      "data": {
+        "status": "cancelled",
+        "cancelReason": "Erreur de saisie",
+        "cancelledByUid": "cai",
+        "cancelledByName": "Nom",
+        "cancelledAtMs": 1796126700000,
+        "cancelledAsInterim": false,
+        "cancelStampedAt": "@serverTimestamp",
+        "rev": {
+          "@increment": 1
+        }
+      }
+    },
+    {
+      "op": "update",
+      "path": "verifications/payment3-1",
+      "data": {
+        "status": "cancelled",
+        "rev": {
+          "@increment": 1
+        }
+      }
+    },
+    {
+      "op": "set",
+      "path": "workspaces/wsA/books/b1/operations/operation5",
+      "data": {
+        "kind": "out",
+        "title": "Annulation du paiement facture 145/DR/2026",
+        "currency": "USD",
+        "amountCents": 5000,
+        "rateX100": 284550,
+        "date": 1796083200000,
+        "categoryId": "ventesRecettes",
+        "note": "",
+        "status": "active",
+        "createdByUid": "cai",
+        "createdByName": "Nom",
+        "createdAt": 1796126700000,
+        "createdAsInterim": false,
+        "updatedAt": null,
+        "lastAuditId": null,
+        "hasAttachment": false,
+        "rev": 1,
+        "transferId": null,
+        "paymentId": "payment3",
+        "toCurrency": null,
+        "toAmountCents": null
+      }
+    },
+    {
+      "op": "update",
+      "path": "workspaces/wsA/books/b1",
+      "data": {
+        "balanceUsdCents": {
+          "@increment": -5000
+        },
+        "lastOpId": "operation5"
       }
     }
   ]

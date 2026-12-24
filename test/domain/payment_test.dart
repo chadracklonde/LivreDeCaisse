@@ -37,6 +37,7 @@ Map<String, Object?> paymentMap() => {
   'excessAcceptedByUid': 'u3',
   'excessAcceptedByName': 'Directeur',
   'excessAcceptedAtMs': 1797897600003,
+  'receiptId': 'p1-2',
 };
 
 const nullableKeys = {
@@ -52,6 +53,7 @@ const nullableKeys = {
   'excessAcceptedByUid',
   'excessAcceptedByName',
   'excessAcceptedAtMs',
+  'receiptId',
 };
 
 void main() {
@@ -68,7 +70,9 @@ void main() {
       p.cancelStampedAt,
       DateTime.fromMillisecondsSinceEpoch(1797897600004, isUtc: true),
     );
+    expect(p.receiptId, 'p1-2');
     expect(p.toMap(), paymentMap());
+    expect(p.toMap(), hasLength(31));
   });
 
   test('un paiement actif écrit aussi ses clés vides', () {

@@ -104,7 +104,12 @@ class _Rates extends RateRepository {
 
 /// Compte les requêtes d'annulations, et peut y répondre une erreur.
 class _Payments extends PaymentRepository {
-  _Payments(super.db, super.pending, {required super.operations});
+  _Payments(
+    super.db,
+    super.pending, {
+    required super.operations,
+    required super.verifications,
+  });
   int cancelledWatches = 0, open = 0;
   bool failing = false;
 
@@ -208,7 +213,12 @@ void main() {
     final real = CashServices.fromFirestore(db);
     books = _Books(db, real.audit, pending: real.pendingWrites);
     rates = _Rates(db, real.audit, pending: real.pendingWrites);
-    payments = _Payments(db, real.pendingWrites, operations: real.operations);
+    payments = _Payments(
+      db,
+      real.pendingWrites,
+      operations: real.operations,
+      verifications: real.verifications,
+    );
     documents = _CountedDocs(db);
     cash = CashServices(
       books: books,

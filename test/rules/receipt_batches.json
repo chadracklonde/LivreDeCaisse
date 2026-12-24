@@ -1,0 +1,296 @@
+[
+  [
+    {
+      "op": "set",
+      "path": "workspaces/wsA/receipts/payment1-1",
+      "data": {
+        "number": "0151/DR/RTC-MALI/2026",
+        "dateMs": 1796083200000,
+        "sourceKind": "payment",
+        "sourceId": "payment1",
+        "issue": 1,
+        "bookId": "b1",
+        "docId": "d1",
+        "docNumber": "145/DR/2026",
+        "sourceDateMs": 1796083200000,
+        "method": "cash",
+        "payer": "Fondation X",
+        "purpose": "Diffusion de spots",
+        "currency": "USD",
+        "amountCents": 18000,
+        "amountWords": "Cent quatre-vingts dollars américains.",
+        "collectedByName": "Nom",
+        "collectedAsInterim": false,
+        "createdByUid": "cai",
+        "createdByName": "Nom",
+        "createdAsInterim": false,
+        "createdAt": 1796126400000,
+        "status": "active",
+        "cancelReason": null,
+        "cancelledByUid": null,
+        "cancelledByName": null,
+        "cancelledAtMs": null,
+        "cancelledAsInterim": null,
+        "cancelStampedAt": null,
+        "lastAuditId": null,
+        "rev": 1
+      }
+    },
+    {
+      "op": "update",
+      "path": "workspaces/wsA/payments/payment1",
+      "data": {
+        "receiptId": "payment1-1"
+      }
+    },
+    {
+      "op": "set",
+      "path": "verifications/payment1-1",
+      "data": {
+        "ws": "wsA",
+        "kind": "receipt",
+        "number": "0151/DR/RTC-MALI/2026",
+        "dateMs": 1796083200000,
+        "currency": "USD",
+        "amountCents": 18000,
+        "client": "Fondation X",
+        "subject": "Diffusion de spots",
+        "validUntilMs": null,
+        "lines": [],
+        "sections": [],
+        "discountCents": 0,
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
+        "docNumber": "145/DR/2026",
+        "signer": "Awa, Directeur",
+        "status": "valid",
+        "rev": 1,
+        "replacedBy": null,
+        "withdrawn": false,
+        "withdrawAuditId": null
+      }
+    }
+  ],
+  [
+    {
+      "op": "update",
+      "path": "workspaces/wsA/receipts/payment1-1",
+      "data": {
+        "number": "0152/DR/RTC-MALI/2026",
+        "lastAuditId": "audit1",
+        "rev": 2
+      }
+    },
+    {
+      "op": "update",
+      "path": "verifications/payment1-1",
+      "data": {
+        "number": "0152/DR/RTC-MALI/2026",
+        "rev": 2
+      }
+    },
+    {
+      "op": "set",
+      "path": "workspaces/wsA/audit/audit1",
+      "data": {
+        "at": "@serverTimestamp",
+        "uid": "fin",
+        "name": "Nom",
+        "role": "chargeFinances",
+        "asInterim": false,
+        "action": "receiptRenumbered",
+        "bookId": "b1",
+        "targetId": "payment1-1",
+        "detail": "Reçu n° 0151/DR/RTC-MALI/2026 → 0152/DR/RTC-MALI/2026"
+      }
+    }
+  ],
+  [
+    {
+      "op": "update",
+      "path": "workspaces/wsA/receipts/payment1-1",
+      "data": {
+        "status": "cancelled",
+        "cancelReason": "Erreur de payeur",
+        "cancelledByUid": "dir",
+        "cancelledByName": "Nom",
+        "cancelledAtMs": 1796126520000,
+        "cancelledAsInterim": false,
+        "cancelStampedAt": "@serverTimestamp",
+        "lastAuditId": "audit2",
+        "rev": 3
+      }
+    },
+    {
+      "op": "update",
+      "path": "verifications/payment1-1",
+      "data": {
+        "status": "cancelled",
+        "rev": 3
+      }
+    },
+    {
+      "op": "set",
+      "path": "workspaces/wsA/audit/audit2",
+      "data": {
+        "at": "@serverTimestamp",
+        "uid": "dir",
+        "name": "Nom",
+        "role": "directeur",
+        "asInterim": false,
+        "action": "receiptCancelled",
+        "bookId": "b1",
+        "targetId": "payment1-1",
+        "detail": "Reçu n° 0152/DR/RTC-MALI/2026 : Erreur de payeur"
+      }
+    }
+  ],
+  [
+    {
+      "op": "set",
+      "path": "workspaces/wsA/receipts/payment1-2",
+      "data": {
+        "number": "0153/DR/RTC-MALI/2026",
+        "dateMs": 1796083200000,
+        "sourceKind": "payment",
+        "sourceId": "payment1",
+        "issue": 2,
+        "bookId": "b1",
+        "docId": "d1",
+        "docNumber": "145/DR/2026",
+        "sourceDateMs": 1796083200000,
+        "method": "cash",
+        "payer": "Fondation X",
+        "purpose": "Diffusion de spots",
+        "currency": "USD",
+        "amountCents": 18000,
+        "amountWords": "Cent quatre-vingts dollars américains.",
+        "collectedByName": "Nom",
+        "collectedAsInterim": false,
+        "createdByUid": "cai",
+        "createdByName": "Nom",
+        "createdAsInterim": false,
+        "createdAt": 1796126580000,
+        "status": "active",
+        "cancelReason": null,
+        "cancelledByUid": null,
+        "cancelledByName": null,
+        "cancelledAtMs": null,
+        "cancelledAsInterim": null,
+        "cancelStampedAt": null,
+        "lastAuditId": null,
+        "rev": 1
+      }
+    },
+    {
+      "op": "update",
+      "path": "workspaces/wsA/payments/payment1",
+      "data": {
+        "receiptId": "payment1-2"
+      }
+    },
+    {
+      "op": "set",
+      "path": "verifications/payment1-2",
+      "data": {
+        "ws": "wsA",
+        "kind": "receipt",
+        "number": "0153/DR/RTC-MALI/2026",
+        "dateMs": 1796083200000,
+        "currency": "USD",
+        "amountCents": 18000,
+        "client": "Fondation X",
+        "subject": "Diffusion de spots",
+        "validUntilMs": null,
+        "lines": [],
+        "sections": [],
+        "discountCents": 0,
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
+        "docNumber": "145/DR/2026",
+        "signer": "Awa, Directeur",
+        "status": "valid",
+        "rev": 1,
+        "replacedBy": null,
+        "withdrawn": false,
+        "withdrawAuditId": null
+      }
+    },
+    {
+      "op": "update",
+      "path": "verifications/payment1-1",
+      "data": {
+        "status": "replaced",
+        "replacedBy": "payment1-2"
+      }
+    }
+  ],
+  [
+    {
+      "op": "set",
+      "path": "workspaces/wsA/receipts/operation1-1",
+      "data": {
+        "number": "0154/DR/RTC-MALI/2026",
+        "dateMs": 1796083200000,
+        "sourceKind": "entry",
+        "sourceId": "operation1",
+        "issue": 1,
+        "bookId": "b1",
+        "docId": null,
+        "docNumber": null,
+        "sourceDateMs": 1796083200000,
+        "method": null,
+        "payer": "Fondation X",
+        "purpose": "Diffusion de spots",
+        "currency": "USD",
+        "amountCents": 5000,
+        "amountWords": "Cinquante dollars américains.",
+        "collectedByName": "Nom",
+        "collectedAsInterim": false,
+        "createdByUid": "cai",
+        "createdByName": "Nom",
+        "createdAsInterim": false,
+        "createdAt": 1796126640000,
+        "status": "active",
+        "cancelReason": null,
+        "cancelledByUid": null,
+        "cancelledByName": null,
+        "cancelledAtMs": null,
+        "cancelledAsInterim": null,
+        "cancelStampedAt": null,
+        "lastAuditId": null,
+        "rev": 1
+      }
+    },
+    {
+      "op": "set",
+      "path": "verifications/operation1-1",
+      "data": {
+        "ws": "wsA",
+        "kind": "receipt",
+        "number": "0154/DR/RTC-MALI/2026",
+        "dateMs": 1796083200000,
+        "currency": "USD",
+        "amountCents": 5000,
+        "client": "Fondation X",
+        "subject": "Diffusion de spots",
+        "validUntilMs": null,
+        "lines": [],
+        "sections": [],
+        "discountCents": 0,
+        "deposit": "",
+        "delay": "",
+        "warranty": "",
+        "docNumber": null,
+        "signer": "Awa, Directeur",
+        "status": "valid",
+        "rev": 1,
+        "replacedBy": null,
+        "withdrawn": false,
+        "withdrawAuditId": null
+      }
+    }
+  ]
+]

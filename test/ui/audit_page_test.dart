@@ -142,6 +142,8 @@ void main() {
       AuditAction.documentCancelled: 'Document annulé',
       AuditAction.verificationWithdrawn: 'QR retiré',
       AuditAction.verificationRestored: 'QR rétabli',
+      AuditAction.receiptCancelled: 'Reçu annulé',
+      AuditAction.receiptRenumbered: 'Numéro de reçu corrigé',
     };
     expect(expected.values.toSet().length, AuditAction.values.length);
     await _pump(

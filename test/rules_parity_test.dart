@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -12,8 +13,11 @@ import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
+import 'package:livre_de_caisse/domain/receipt.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
 import 'package:livre_de_caisse/domain/verification.dart';
+
+import 'domain/receipt_fixtures.dart';
 
 /// Les règles Firestore recopient des listes du domaine Dart : ce test échoue
 /// dès que l'une change sans l'autre. Les commentaires des règles sont ôtés
@@ -61,8 +65,8 @@ void main() {
     });
   });
 
-  test('les 14 actions d\'audit sont celles des règles', () {
-    expect(AuditAction.values, hasLength(14));
+  test('les 16 actions d\'audit sont celles des règles', () {
+    expect(AuditAction.values, hasLength(16));
     expect(_allowed('isAuditCreate', 'd.action'), {
       for (final a in AuditAction.values) a.name,
     });
@@ -205,7 +209,7 @@ void main() {
       createdAt: 1,
       status: PaymentStatus.active,
     );
-    expect(payment.toMap().keys, hasLength(30));
+    expect(payment.toMap().keys, hasLength(31));
     expect(payment.toMap().keys.toSet(), _strings(_body('paymentKeys')));
 
     final create = _body('isPaymentCreate'), cancel = _body('isPaymentCancel');
@@ -226,6 +230,7 @@ void main() {
     expect(_body('isPaidCents'), contains('isCents(v) && v >= 1'));
     expect(create, contains('isText(d.payer, 0, $maxPayerLength)'));
     expect(create, contains('d.cancelStampedAt == null'));
+    expect(create, contains('d.receiptId == null'));
     expect(cancel, contains('d.cancelStampedAt == request.time'));
     expect(
       cancel,
@@ -346,6 +351,7 @@ void main() {
     );
     expect(_allowed('isNumberingShape', 'type'), {
       for (final t in DocType.values) t.code,
+      VerificationKind.receipt.name,
     });
     for (final function in ['isDocumentShape', 'isArticleShape']) {
       expect(_allowed(function, 'd.currency'), {
@@ -446,17 +452,39 @@ void main() {
         'withdrawAuditId',
       }),
     );
-    // Chaque champ copié est comparé.
-    final mirror = _body('mirrorsSource');
-    for (final key in keys.difference({
+    // Chaque champ copié est comparé, pour un document comme pour un reçu, dont
+    // mirrorsSource a déjà lu le type.
+    final copied = keys.difference({
       'ws',
       'replacedBy',
       'withdrawn',
       'withdrawAuditId',
-    })) {
-      expect(mirror, contains('d.$key'), reason: key);
+    });
+    for (final (function, compared) in [
+      ('mirrorsDocument', copied),
+      ('mirrorsReceipt', copied.difference({'kind'})),
+    ]) {
+      final mirror = _body(function);
+      for (final key in compared) {
+        expect(
+          mirror,
+          matches(RegExp('d\\.$key\\b')),
+          reason: '$function : $key',
+        );
+      }
+      expect(mirror, contains('isText(d.signer, 0, $maxSignerLength)'));
     }
-    expect(mirror, contains('isText(d.signer, 0, $maxSignerLength)'));
+    expect(
+      _body('mirrorsSource'),
+      contains("d.kind == '${VerificationKind.receipt.name}'"),
+    );
+    expect(_strings(_body('isVerificationReplace')), {
+      'status',
+      'replacedBy',
+      VerificationKind.receipt.name,
+      VerificationStatus.cancelled.name,
+      VerificationStatus.replaced.name,
+    });
     expect(_strings(_body('publicStatus')), {
       DocStatus.cancelled.code,
       VerificationStatus.cancelled.name,
@@ -466,6 +494,80 @@ void main() {
       AuditAction.verificationWithdrawn.name,
       AuditAction.verificationRestored.name,
     });
+  });
+
+  test('Receipt : clés, sources, états, plafonds et actions des règles', () {
+    final keys = receipt().toMap().keys.toSet();
+    expect(keys, hasLength(30));
+    expect(keys, _strings(_body('receiptKeys')));
+
+    expect(ReceiptSource.values, hasLength(2));
+    expect(_strings(_body('matchesSource')), {
+      for (final s in ReceiptSource.values) s.name,
+    });
+    expect(ReceiptStatus.values, hasLength(2));
+    final create = _body('isReceiptCreate');
+    expect(create, contains("d.status == '${ReceiptStatus.active.name}'"));
+    for (final (field, max) in [
+      ('number', maxNumberLength),
+      ('payer', maxPayerLength),
+      ('purpose', maxPurposeLength),
+      ('amountWords', maxAmountWordsLength),
+    ]) {
+      expect(create, contains('isText(d.$field, 1, $max)'));
+    }
+    expect(receiptId('source', 2), 'source-2');
+    expect(create, contains("id == d.sourceId + '-' + string(d.issue)"));
+
+    for (final function in ['isReceiptCascade', 'isReceiptCancel']) {
+      expect(
+        _body(function),
+        contains("d.status == '${ReceiptStatus.cancelled.name}'"),
+      );
+    }
+    final cancel = _body('isReceiptCancel');
+    expect(
+      cancel,
+      contains('isText(d.cancelReason, 1, $maxCancelReasonLength)'),
+    );
+    expect(cancel, contains("'${AuditAction.receiptCancelled.name}'"));
+    final renumber = _body('isReceiptRenumber');
+    expect(renumber, contains('isText(d.number, 1, $maxNumberLength)'));
+    expect(renumber, contains("'${AuditAction.receiptRenumbered.name}'"));
+  });
+
+  // Les règles acceptent ces lots (test/rules/receipts.test.js) ; ce que
+  // l'application y lira doit donc lui être lisible.
+  test('les reçus de receipt_batches.json se relisent à l\'identique', () {
+    final batches = jsonDecode(
+      File('test/rules/receipt_batches.json').readAsStringSync(),
+    ) as List<Object?>;
+    final receipts = <Receipt>[], records = <Verification>[];
+    for (final write in batches.expand((b) => b! as List<Object?>)) {
+      final w = write! as Map<String, Object?>;
+      if (w['op'] != 'set') continue;
+      final path = w['path']! as String;
+      final data = w['data']! as Map<String, Object?>;
+      final id = path.split('/').last;
+      if (path.contains('/receipts/')) {
+        final r = Receipt.fromMap(id, data);
+        expect(r.toMap(), data);
+        expect(id, receiptId(r.sourceId, r.issue));
+        receipts.add(r);
+      } else if (path.startsWith('verifications/')) {
+        records.add(Verification.fromMap(data));
+        expect(records.last.toMap(), data);
+      }
+    }
+    expect([for (final r in receipts) r.issue], [1, 2, 1]);
+    for (final (i, r) in receipts.indexed) {
+      final f = records[i];
+      expect(f.kind, VerificationKind.receipt);
+      expect(
+        (f.number, f.client, f.subject, f.docNumber, f.amountCents),
+        (r.number, r.payer, r.purpose, r.docNumber, r.amountCents),
+      );
+    }
   });
 
   test('Book.toCreateMap a exactement les clés des règles', () {

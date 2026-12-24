@@ -14,6 +14,7 @@ import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/data/payment_repository.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
+import 'package:livre_de_caisse/data/verification_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/exchange_rate.dart';
@@ -139,6 +140,7 @@ void main() {
       db,
       pending,
       operations: OperationRepository(db, audit, pending: pending, outbox: box),
+      verifications: VerificationRepository(db, audit, pending),
       now: () => _now,
     );
     // Facture de 180,00 $.

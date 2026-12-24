@@ -17,6 +17,10 @@ rules_version = '2';
 //   - paiement d'une facture : lot {payments/{id}, opération et solde du
 //     livre} à l'encaissement et à l'annulation, sans audit ; payments/{id}
 //     seul quand un responsable accepte un excédent
+//   - reçu : lot {receipts/{id}, verifications/{id}, payments/{id} relié} à
+//     l'émission (sans paiement pour une entrée de caisse), plus la fiche du
+//     reçu annulé qu'il remplace ; annulé dans le lot de son paiement, ou seul
+//     par le Directeur avec audit/{id} ; numéro corrigé avec audit/{id}
 //   - clôture : books/{b}/closures/{id} seule à la soumission, avec audit/{id}
 //     à la validation et à la suppression ; jamais de mouvement de solde
 //   - document (facture, pro forma, devis) : lot {documents/{id},
@@ -30,7 +34,7 @@ rules_version = '2';
 // interimUntil en millisecondes UTC (entiers) ; adresses en minuscules.
 //
 // Tests : test/rules/ (rules, transfers, closures, documents, verifications,
-// payments, doubles et budget ; émulateur Firestore).
+// payments, receipts, doubles et budget ; émulateur Firestore).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -478,7 +482,7 @@ service cloud.firestore {
     }
 
     // Toute action tracée revient au Directeur ou au Chargé des finances ;
-    // celles des livres au Directeur seul.
+    // celles des livres et l'annulation d'un reçu seul, au Directeur seul.
     function isAuditCreate(ws) {
       let d = request.resource.data;
       return isFinanceManager(ws)
@@ -493,8 +497,10 @@ service cloud.firestore {
                          'transferCancelled', 'closureValidated',
                          'closureDeleted', 'documentCreated',
                          'documentEdited', 'documentCancelled',
-                         'verificationWithdrawn', 'verificationRestored']
-            || (d.action in ['bookCreated', 'bookUpdated', 'bookAccessChanged']
+                         'verificationWithdrawn', 'verificationRestored',
+                         'receiptRenumbered']
+            || (d.action in ['bookCreated', 'bookUpdated', 'bookAccessChanged',
+                             'receiptCancelled']
                 && isDirector(ws)))
         && (d.bookId == null || d.bookId is string)
         && (d.targetId == null || d.targetId is string)
@@ -516,9 +522,14 @@ service cloud.firestore {
     // au pire, un même chemin étant relu à chaque écriture du lot et exists,
     // get et getAfter comptant chacun : annulation d'un transfert = opération
     // 6, livre 4, transfert 6, audit 2, soit 18. Un lot doit rester à 18 au
-    // plus (marge de deux) : celui-là ne peut plus rien lire de plus.
+    // plus (marge de deux) : celui-là ne peut plus rien lire de plus, ni
+    // l'annulation d'un paiement avec son reçu : paiement 5, opération 6,
+    // livre 4, reçu 2, fiche 1, soit 18 aussi.
     // Encaisser : paiement 5, opération 6, livre 4, soit 15 ; annuler un
-    // paiement : 4 + 6 + 4 = 14 ; accepter un excédent : 2.
+    // paiement sans reçu : 15 au compte, 14 en fait ; accepter un excédent : 2.
+    // Émettre un reçu : reçu 5, paiement 2, fiche 1, soit 8 ; 9 s'il en
+    // remplace un ; 6 pour une entrée de caisse. Annuler un reçu seul ou
+    // corriger son numéro : reçu 5, fiche 1, audit 2, soit 8.
     // L'émulateur, plus indulgent, ne le prouve pas : test/rules/budget.test.js
     // refait ce compte, mais seulement pour les lots de sa liste BATCHES. Tout
     // nouveau genre de lot s'y ajoute.
@@ -543,14 +554,18 @@ service cloud.firestore {
     //   opération d'un paiement ................................. 14
     //   opération d'une annulation de paiement .................. 13
     //   opération d'un envoi, d'une réception ............... 17, 16
-    //   paiement : encaisser, annuler ....................... 38, 78
+    //   paiement : encaisser, annuler (avec son reçu) ....... 37, 72
+    //   reçu : d'un paiement, d'une entrée .................. 25, 23
+    //   reçu qui en remplace un : paiement, entrée .......... 20, 19
+    //   lien d'un paiement, reçu annulé avec lui ............ 129, 129
     // Le délai lu dans la fiche (interimGraceDays), présent ou absent, coûte une
     // condition à un paiement ou à un envoi ; à la clôture, rien en période (le
     // pire cas), mais une en délai de grâce.
     // Une nouvelle mesure donne une condition de plus que cette échelle (12 pour
     // la clôture) : l'écart, inexpliqué, est du côté prudent.
     // Sans intérimaire : modification d'une opération 13, annulation d'un
-    // transfert 28, validation d'une clôture 54, suppression 70.
+    // transfert 28, validation d'une clôture 54, suppression 70, reçu annulé seul
+    // ou renuméroté 94.
     // Sous 10, ne plus rien ajouter sans alléger d'abord.
     function canRecordIn(ws, b, at) {
       return isNotRevokedMember(ws)
@@ -1249,12 +1264,13 @@ service cloud.firestore {
 
     // ------------------------------------------- Fiches publiques (code QR)
     //
-    // `verifications/{id}`, hors de l'espace, porte l'identifiant de son
-    // document. Quiconque a cet identifiant (20 caractères au hasard) la lit
-    // sans compte : elle ne contient que les clés ci-dessous. Elle est la copie
-    // prouvée de sa source : chaque écriture du document exige une fiche à la
-    // même révision, et la fiche exige d'être égale au document d'après le lot.
-    // Qui ne peut pas écrire le document ne peut donc rien écrire ici.
+    // `verifications/{id}`, hors de l'espace, porte l'identifiant de sa source,
+    // document ou reçu. Quiconque a cet identifiant (20 caractères au hasard)
+    // la lit sans compte : elle ne contient que les clés ci-dessous. Elle est
+    // la copie prouvée de sa source : chaque écriture de la source exige une
+    // fiche à la même révision, et la fiche exige d'être égale à la source
+    // d'après le lot. Qui ne peut pas écrire la source ne peut donc rien
+    // écrire ici.
     //
     // Limites connues : `signer` est déclaré par l'application, comme à
     // l'écran ; et 500.0 == 500, donc un nombre à virgule caché DANS une ligne
@@ -1264,7 +1280,7 @@ service cloud.firestore {
       return /databases/$(database)/documents/verifications/$(id);
     }
 
-    // Fiche de ce document à la révision `rev`, une fois le lot appliqué.
+    // Fiche de cette source à la révision `rev`, une fois le lot appliqué.
     function verifiedAt(id, rev) {
       return getAfter(verificationPath(id)).data.rev == rev;
     }
@@ -1278,14 +1294,50 @@ service cloud.firestore {
               'rev'];
     }
 
-    // État public du document `s`.
+    // État public de la source `s`. Seul isVerificationReplace écrit 'replaced'.
     function publicStatus(s) {
       return s.status == 'cancelled' ? 'cancelled' : 'valid';
     }
 
-    // Fiche `d` égale au document `s`, listes comparées en entier. Pour les
-    // règles, 500.0 == 500 : les entiers sont vérifiés à part.
-    function mirrorsSource(d, s) {
+    // Fiche `d` égale à sa source d'après le lot. Une seule des deux branches
+    // est évaluée : une lecture. L'appelant vérifie d'abord les clés et `ws` :
+    // une clé absente sous un `? :` ferait échouer l'évaluation au lieu de
+    // refuser (à l'émulateur, une erreur interne que l'appareil réessaie sans
+    // fin).
+    function mirrorsSource(id, d) {
+      return d.kind == 'receipt'
+        ? mirrorsReceipt(d, getAfter(receiptPath(d.ws, id)).data)
+        : mirrorsDocument(d, getAfter(documentPath(d.ws, id)).data);
+    }
+
+    // Reçu : le payeur et le motif ; ni lignes, ni remise, ni conditions.
+    function mirrorsReceipt(d, s) {
+      return d.number == s.number
+        && d.dateMs is int
+        && d.dateMs == s.dateMs
+        && d.currency == s.currency
+        && d.amountCents is int
+        && d.amountCents == s.amountCents
+        && d.client == s.payer
+        && d.subject == s.purpose
+        && d.validUntilMs == null
+        && d.lines == []
+        && d.sections == []
+        && d.discountCents is int
+        && d.discountCents == 0
+        && d.deposit == ''
+        && d.delay == ''
+        && d.warranty == ''
+        && d.docNumber == s.docNumber
+        && isText(d.signer, 0, 250)
+        && d.status == publicStatus(s)
+        && d.rev is int
+        && d.rev == s.rev;
+    }
+
+    // Document, listes comparées en entier. Pour les règles, 500.0 == 500 : les
+    // entiers sont vérifiés à part.
+    function mirrorsDocument(d, s) {
       return d.kind == s.type
         && d.number == s.number
         && d.dateMs is int
@@ -1321,20 +1373,42 @@ service cloud.firestore {
         && d.withdrawn == false
         && d.withdrawAuditId == null
         && d.replacedBy == null
-        && mirrorsSource(d, getAfter(documentPath(d.ws, id)).data);
+        && mirrorsSource(id, d);
     }
 
-    // Copie suivante : le document a avancé d'une révision dans le même lot. Le
+    // Copie suivante : la source a avancé d'une révision dans le même lot. Le
     // retrait, l'espace et le type n'y changent jamais.
     function isVerificationSync(id) {
       let d = request.resource.data;
       return signedIn()
+        && d.keys().hasAll(verificationKeys())
+        && isDocId(d.ws)
         && d.diff(resource.data).affectedKeys().hasOnly(
              ['number', 'dateMs', 'currency', 'amountCents', 'client',
               'subject', 'validUntilMs', 'lines', 'sections', 'discountCents',
               'deposit', 'delay', 'warranty', 'signer', 'status', 'rev'])
         && d.rev == resource.data.rev + 1
-        && mirrorsSource(d, getAfter(documentPath(d.ws, id)).data);
+        && mirrorsSource(id, d);
+    }
+
+    // Fiche d'un reçu annulé qu'un nouveau reçu remplace : celui du rang suivant
+    // de la même source, émis par l'appelant. C'est un fait déjà prouvé par les
+    // règles du reçu ; sa révision ne change donc pas.
+    function isVerificationReplace(id) {
+      let d = request.resource.data;
+      return d.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'replacedBy'])
+        && d.kind == 'receipt'
+        && resource.data.status == 'cancelled'
+        && d.status == 'replaced'
+        && (d.dateMs + d.amountCents + d.discountCents + d.rev) is int
+        && isDocId(d.replacedBy)
+        && isNextReceipt(id, getAfter(receiptPath(d.ws, d.replacedBy)).data);
+    }
+
+    function isNextReceipt(id, next) {
+      return id == next.sourceId + '-' + string(next.issue - 1)
+        && next.createdByUid == request.auth.uid;
     }
 
     function withdrawAction(withdrawn) {
@@ -1364,12 +1438,14 @@ service cloud.firestore {
     // ----------------------------------------------- Paiements de factures
     //
     // Un paiement ne réécrit jamais la facture : son règlement se calcule à
-    // l'écran (settlement.dart). Trois écritures, et aucune autre :
+    // l'écran (settlement.dart). Quatre écritures, et aucune autre :
     //   - encaisser : paiement créé 'active' + entrée dans le livre ;
     //   - annuler : 'active' -> 'cancelled' + sortie du même livre, avec motif,
     //     par quiconque peut saisir dans ce livre, Caissier compris ;
     //   - accepter un excédent : quatre champs du paiement actif, par le
-    //     Directeur ou le Chargé des finances, sans toucher à la caisse.
+    //     Directeur ou le Chargé des finances, sans toucher à la caisse ;
+    //   - relier un reçu : `receiptId` seul, dans le lot qui crée ce reçu.
+    // Un paiement qui a un reçu actif ne s'annule qu'avec lui.
     // Le paiement et son opération se tiennent l'un l'autre, comme un transfert
     // et sa jambe : le paiement exige une opération créée par ce lot et qui le
     // nomme (paymentId) ; l'opération exige que ce lot crée ou annule le
@@ -1396,7 +1472,8 @@ service cloud.firestore {
               'cancelOpId', 'cancelReason', 'cancelledByUid',
               'cancelledByName', 'cancelledAtMs', 'cancelledAsInterim',
               'cancelStampedAt', 'excessAcceptedCents',
-              'excessAcceptedByUid', 'excessAcceptedByName', 'excessAcceptedAtMs'];
+              'excessAcceptedByUid', 'excessAcceptedByName', 'excessAcceptedAtMs',
+              'receiptId'];
     }
 
     // --- Côté opération (à n'appeler qu'avec un paymentId vérifié).
@@ -1499,6 +1576,7 @@ service cloud.firestore {
         && d.excessAcceptedByUid == null
         && d.excessAcceptedByName == null
         && d.excessAcceptedAtMs == null
+        && d.receiptId == null
         && canRecordIn(ws, d.bookId, d.createdAt)
         && isMyName(ws, d.createdByName)
         && d.createdAsInterim == (memberRole(ws) == 'caissierInterim')
@@ -1540,7 +1618,16 @@ service cloud.firestore {
         && canRecordIn(ws, old.bookId, d.cancelledAtMs)
         && isMyName(ws, d.cancelledByName)
         && d.cancelledAsInterim == (memberRole(ws) == 'caissierInterim')
-        && paymentLegWrittenWith(ws, old.bookId, d.cancelOpId, id);
+        && paymentLegWrittenWith(ws, old.bookId, d.cancelOpId, id)
+        && receiptCancelledWith(ws, old.get('receiptId', null));
+    }
+
+    // Pas de reçu, ou un reçu annulé une fois le lot appliqué : par ce lot, ou
+    // plus tôt par le Directeur.
+    function receiptCancelledWith(ws, receiptId) {
+      return receiptId == null
+        ? true
+        : getAfter(receiptPath(ws, receiptId)).data.status == 'cancelled';
     }
 
     // Accord sur l'excédent total de la facture ; il ne peut qu'augmenter. La
@@ -1567,6 +1654,219 @@ service cloud.firestore {
         && isMyName(ws, d.excessAcceptedByName);
     }
 
+    // Lien vers un reçu créé par ce lot, qui a donc passé isReceiptCreate : elle
+    // vérifie l'appelant, le livre et l'identifiant. Un reçu déjà là ne peut pas
+    // resservir.
+    function isReceiptLink(ws, id) {
+      let d = request.resource.data;
+      let old = resource.data;
+      return old.status == 'active'
+        && d.status == 'active'
+        && d.diff(old).affectedKeys().hasOnly(['receiptId'])
+        && isPaymentInt(d)
+        && isDocId(d.receiptId)
+        && !exists(receiptPath(ws, d.receiptId))
+        && namesPayment(getAfter(receiptPath(ws, d.receiptId)).data, id);
+    }
+
+    function namesPayment(r, id) {
+      return r.sourceKind == 'payment' && r.sourceId == id;
+    }
+
+    // ---------------------------------------------------------------- Reçus
+    //
+    // `receipts/{source}-{rang}` : preuve remise au payeur, d'un paiement de
+    // facture ou d'une entrée de caisse. Elle copie sa source, ne touche ni la
+    // caisse ni le solde, et ne se supprime jamais. L'identifiant garantit un
+    // seul reçu actif par source : le rang 1 n'existe qu'une fois, et le rang
+    // suivant exige que le précédent soit déjà annulé.
+    //   - émettre : quiconque peut saisir dans ce livre ;
+    //   - annuler avec le paiement : l'auteur de l'annulation, sans audit ;
+    //   - annuler seul, avec motif et audit : le Directeur ;
+    //   - corriger le numéro, avec audit : Directeur ou Chargé des finances.
+    // Un reçu annulé ne change plus.
+    //
+    // Limites connues : la somme en lettres, le payeur et le motif sont déclarés
+    // par l'application ; modifier ou supprimer ensuite l'entrée de caisse
+    // n'annule pas son reçu ; l'unicité du numéro est vérifiée par
+    // l'application seule.
+
+    function receiptPath(ws, id) {
+      return /databases/$(database)/documents/workspaces/$(ws)/receipts/$(id);
+    }
+
+    // Clés de Receipt.toMap (test/rules_parity_test.dart).
+    function receiptKeys() {
+      return ['number', 'dateMs', 'sourceKind', 'sourceId', 'issue', 'bookId',
+              'docId', 'docNumber', 'sourceDateMs', 'method', 'payer',
+              'purpose', 'currency', 'amountCents', 'amountWords',
+              'collectedByName', 'collectedAsInterim', 'createdByUid',
+              'createdByName', 'createdAsInterim', 'createdAt', 'status',
+              'cancelReason', 'cancelledByUid', 'cancelledByName',
+              'cancelledAtMs', 'cancelledAsInterim', 'cancelStampedAt',
+              'lastAuditId', 'rev'];
+    }
+
+    // Reçu `id` conforme à sa source. Une seule des deux branches est évaluée :
+    // une lecture. Clés vérifiées d'abord par l'appelant (voir mirrorsSource).
+    function matchesSource(ws, id, d) {
+      return d.sourceKind == 'payment'
+        ? matchesPayment(id, d, getAfter(paymentPath(ws, d.sourceId)).data)
+        : (d.sourceKind == 'entry'
+           && matchesEntry(d, get(opPath(ws, d.bookId, d.sourceId)).data));
+    }
+
+    // Paiement actif, relié à ce reçu par le même lot (isReceiptLink).
+    function matchesPayment(id, d, p) {
+      return p.status == 'active'
+        && p.receiptId == id
+        && p.bookId == d.bookId
+        && p.docId == d.docId
+        && p.docNumber == d.docNumber
+        && p.method == d.method
+        && p.dateMs == d.sourceDateMs
+        && p.currency == d.currency
+        && p.amountCents == d.amountCents
+        && p.createdByName == d.collectedByName
+        && p.createdAsInterim == d.collectedAsInterim;
+    }
+
+    // Entrée simple, déjà enregistrée : ni transfert, ni paiement de facture,
+    // qui a son propre reçu.
+    function matchesEntry(d, o) {
+      return o.kind == 'in'
+        && o.status == 'active'
+        && o.transferId == null
+        && o.paymentId == null
+        && o.date == d.sourceDateMs
+        && o.currency == d.currency
+        && o.amountCents == d.amountCents
+        && o.createdByName == d.collectedByName
+        && o.createdAsInterim == d.collectedAsInterim
+        && d.docId == null
+        && d.docNumber == null
+        && d.method == null;
+    }
+
+    // Premier rang, ou reçu précédent annulé avant ce lot.
+    function isNextIssue(ws, d) {
+      return d.issue == 1
+        || get(receiptPath(ws, d.sourceId + '-' + string(d.issue - 1)))
+             .data.status == 'cancelled';
+    }
+
+    // La source borne la devise, la date de l'encaissement et le montant (jamais
+    // zéro) ; l'égalité laissant passer 500.0, les entiers sont vérifiés ici.
+    function isReceiptCreate(ws, id) {
+      let d = request.resource.data;
+      return d.keys().hasAll(receiptKeys())
+        && d.keys().hasOnly(receiptKeys())
+        && isDocId(d.sourceId)
+        && isDocId(d.bookId)
+        && d.issue is int
+        && d.issue >= 1
+        && d.issue <= 99
+        && id == d.sourceId + '-' + string(d.issue)
+        && isPaidCents(d.amountCents)
+        && d.sourceDateMs is int
+        && isDateMs(d.dateMs)
+        && d.dateMs % 86400000 == 0
+        && d.dateMs >= d.sourceDateMs
+        && isText(d.number, 1, 60)
+        && isText(d.payer, 1, 120)
+        && isText(d.purpose, 1, 200)
+        && isText(d.amountWords, 1, 300)
+        && d.status == 'active'
+        && d.cancelReason == null
+        && d.cancelledByUid == null
+        && d.cancelledByName == null
+        && d.cancelledAtMs == null
+        && d.cancelledAsInterim == null
+        && d.cancelStampedAt == null
+        && d.lastAuditId == null
+        && d.rev is int
+        && d.rev == 1
+        && d.createdByUid == request.auth.uid
+        && isPastMs(d.createdAt)
+        && canRecordIn(ws, d.bookId, d.createdAt)
+        && isMyName(ws, d.createdByName)
+        && d.createdAsInterim == (memberRole(ws) == 'caissierInterim')
+        && matchesSource(ws, id, d)
+        && isNextIssue(ws, d)
+        // Le type aussi : la fiche d'un document ne tient pas lieu de fiche.
+        && getAfter(verificationPath(id)).data.kind == 'receipt'
+        && verifiedAt(id, 1);
+    }
+
+    // Étape d'un reçu actif : seules `keys` changent, la révision avance d'un,
+    // la fiche suit. Les entiers inchangés sont vérifiés aussi (isInterimInt).
+    function isReceiptStep(id, keys) {
+      let d = request.resource.data;
+      return resource.data.status == 'active'
+        && d.diff(resource.data).affectedKeys().hasOnly(keys)
+        && (d.dateMs + d.sourceDateMs + d.issue + d.amountCents + d.createdAt
+            + d.rev) is int
+        && d.rev == resource.data.rev + 1
+        && verifiedAt(id, d.rev);
+    }
+
+    function receiptCancelKeys() {
+      return ['status', 'cancelReason', 'cancelledByUid', 'cancelledByName',
+              'cancelledAtMs', 'cancelledAsInterim', 'cancelStampedAt', 'rev'];
+    }
+
+    // Annulé dans le lot qui annule son paiement, dont les règles vérifient
+    // l'appelant, le motif et l'heure. lastAuditId d'abord : les deux autres
+    // étapes le changent, et sortent donc d'ici sans rien lire.
+    function isReceiptCascade(ws, id) {
+      let d = request.resource.data;
+      return d.lastAuditId == resource.data.lastAuditId
+        && d.status == 'cancelled'
+        && d.sourceKind == 'payment'
+        && d.cancelledAtMs is int
+        && d.cancelStampedAt == request.time
+        && cancelledLike(id, d, getAfter(paymentPath(ws, d.sourceId)).data)
+        && isReceiptStep(id, receiptCancelKeys());
+    }
+
+    function cancelledLike(id, d, p) {
+      return p.status == 'cancelled'
+        && p.receiptId == id
+        && p.cancelStampedAt == d.cancelStampedAt
+        && p.cancelReason == d.cancelReason
+        && p.cancelledByUid == d.cancelledByUid
+        && p.cancelledByName == d.cancelledByName
+        && p.cancelledAtMs == d.cancelledAtMs
+        && p.cancelledAsInterim == d.cancelledAsInterim;
+    }
+
+    // Annulé seul : la source ne change pas.
+    function isReceiptCancel(ws, id) {
+      let d = request.resource.data;
+      return d.status == 'cancelled'
+        && isText(d.cancelReason, 1, 200)
+        && d.cancelReason.trim().size() > 0
+        && d.cancelledByUid == request.auth.uid
+        && isPastMs(d.cancelledAtMs)
+        && d.cancelledAsInterim == false
+        && d.cancelStampedAt == request.time
+        && isDirector(ws)
+        && isMyName(ws, d.cancelledByName)
+        && auditCreatedWith(ws, d.lastAuditId, id)
+        && auditActionIs(ws, d.lastAuditId, 'receiptCancelled')
+        && isReceiptStep(id, receiptCancelKeys().concat(['lastAuditId']));
+    }
+
+    function isReceiptRenumber(ws, id) {
+      let d = request.resource.data;
+      return d.status == 'active'
+        && isText(d.number, 1, 60)
+        && isFinanceManager(ws)
+        && auditCreatedWith(ws, d.lastAuditId, id)
+        && auditActionIs(ws, d.lastAuditId, 'receiptRenumbered')
+        && isReceiptStep(id, ['number', 'lastAuditId', 'rev']);
+    }
+
     // ---------------------- Clients, articles, numérotation et réglages
 
     function isClientShape(d) {
@@ -1589,9 +1889,9 @@ service cloud.firestore {
         && d.currency in ['USD', 'CDF'];
     }
 
-    // Numéro de départ d'un type de document.
+    // Numéro de départ d'un type de document, ou des reçus.
     function isNumberingShape(type, d) {
-      return type in ['invoice', 'proforma', 'quote']
+      return type in ['invoice', 'proforma', 'quote', 'receipt']
         && d.keys().hasAll(['lastNumber', 'setByUid', 'setAt'])
         && d.keys().hasOnly(['lastNumber', 'setByUid', 'setAt'])
         && isText(d.lastNumber, 1, 60)
@@ -1737,16 +2037,31 @@ service cloud.firestore {
       match /payments/{id} {
         allow read: if isNotRevokedMember(ws);
         allow create: if isPaymentCreate(ws, id);
-        // Chaque branche compare d'abord les statuts : la mauvaise sort sans
-        // rien lire.
-        allow update: if isPaymentCancel(ws, id) || isExcessAccept(ws);
+        // Chaque branche compare d'abord les statuts et les clés changées : la
+        // mauvaise sort sans rien lire.
+        allow update: if isPaymentCancel(ws, id)
+          || isExcessAccept(ws)
+          || isReceiptLink(ws, id);
+        allow delete: if false;
+      }
+
+      // Lisible par tout membre non révoqué, comme un paiement. Jamais de
+      // suppression : status passe à 'cancelled'.
+      match /receipts/{id} {
+        allow read: if isNotRevokedMember(ws);
+        allow create: if isReceiptCreate(ws, id);
+        // La cascade d'abord : les deux autres étapes en sortent sans rien lire.
+        allow update: if isReceiptCascade(ws, id)
+          || isReceiptCancel(ws, id)
+          || isReceiptRenumber(ws, id);
         allow delete: if false;
       }
 
       // Répertoire et numérotation des documents : Directeur et Chargé des
       // finances seulement, en lecture comme en écriture. Un document
       // copie le nom du client et ses articles : les supprimer ici n'y change
-      // rien.
+      // rien. Seul le dernier numéro de reçu se lit par tout membre non
+      // révoqué : un Caissier émet des reçus.
       match /clients/{id} {
         allow read, delete: if isFinanceManager(ws);
         allow create, update: if isFinanceManager(ws)
@@ -1760,7 +2075,8 @@ service cloud.firestore {
       }
 
       match /numbering/{type} {
-        allow read: if isFinanceManager(ws);
+        allow read: if (type == 'receipt' && isNotRevokedMember(ws))
+          || isFinanceManager(ws);
         allow create, update: if isFinanceManager(ws)
           && isNumberingShape(type, request.resource.data);
         allow delete: if false;
@@ -1805,8 +2121,11 @@ service cloud.firestore {
         || isNotRevokedMember(resource.data.ws);
       allow list: if false;
       allow create: if isVerificationCreate(id);
-      // La copie d'abord : un retrait en sort sur les clés changées.
-      allow update: if isVerificationSync(id) || isVerificationToggle(id);
+      // La copie d'abord : un remplacement ou un retrait en sort sur les clés
+      // changées.
+      allow update: if isVerificationSync(id)
+        || isVerificationReplace(id)
+        || isVerificationToggle(id);
       allow delete: if false;
     }
 

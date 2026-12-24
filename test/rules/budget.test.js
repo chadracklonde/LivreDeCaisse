@@ -28,7 +28,9 @@ const {
 } = require('@firebase/rules-unit-testing');
 const firebase = require('firebase/compat/app').default;
 require('firebase/compat/firestore');
-const { ficheOf, ficheChanges, fichePath } = require('./fiches');
+const {
+  ficheOf, ficheChanges, fichePath, receiptOf, receiptFicheOf,
+} = require('./fiches');
 
 const PER_WRITE = 10;
 const PER_BATCH = 20;
@@ -483,7 +485,10 @@ const restoreFiche = (uid, role) => traced(
   documentAudit(uid, role, 'verificationRestored', 'dQuo'),
 );
 
-/** Paiement de `dInv` ; `pOld` est actif, encaissé dans b1. */
+/**
+ * Paiement de `dInv`, encaissé dans b1. Actifs tous les trois : `pOld` sans reçu,
+ * `pRec` avec son reçu, `pRe` dont le reçu a été annulé seul.
+ */
 const payment = (uid, over = {}) => ({
   docId: 'dInv', docNumber: '145/2026', clientId: 'c1', payer: '',
   bookId: 'b1', method: 'cash', currency: 'USD', amountCents: 500,
@@ -494,7 +499,7 @@ const payment = (uid, over = {}) => ({
   cancelledByName: null, cancelledAtMs: null, cancelledAsInterim: null,
   cancelStampedAt: null,
   excessAcceptedCents: null, excessAcceptedByUid: null,
-  excessAcceptedByName: null, excessAcceptedAtMs: null, ...over,
+  excessAcceptedByName: null, excessAcceptedAtMs: null, receiptId: null, ...over,
 });
 const paymentOp = (uid, over) => ({
   ...operation(uid), hasAttachment: false, ...over,
@@ -511,22 +516,68 @@ const collectPayment = (uid) => (db) =>
       balanceUsdCents: FieldValue.increment(500), lastOpId: 'opNew',
     });
 
-const cancelPayment = (uid) => (db) =>
+const cancelStamp = (uid) => ({
+  status: 'cancelled', cancelReason: 'Erreur', cancelledByUid: uid,
+  cancelledByName: 'Nom', cancelledAtMs: 1700000000002,
+  cancelledAsInterim: false, cancelStampedAt: FieldValue.serverTimestamp(),
+});
+const cancelPayment = (uid, pid = 'pOld') => (db) =>
   db
     .batch()
-    .update(db.doc(`${WS}/payments/pOld`), {
-      status: 'cancelled', cancelOpId: 'opNew', cancelReason: 'Erreur',
-      cancelledByUid: uid, cancelledByName: 'Nom',
-      cancelledAtMs: 1700000000002, cancelledAsInterim: false,
-      cancelStampedAt: FieldValue.serverTimestamp(),
+    .update(db.doc(`${WS}/payments/${pid}`), {
+      ...cancelStamp(uid), cancelOpId: 'opNew',
     })
     .set(db.doc(`${BOOK}/operations/opNew`), paymentOp(uid, {
       kind: 'out', title: 'Annulation du paiement facture 145/2026',
-      paymentId: 'pOld',
+      paymentId: pid,
     }))
     .update(db.doc(BOOK), {
       balanceUsdCents: FieldValue.increment(-500), lastOpId: 'opNew',
     });
+const cancelWithReceipt = (uid) => (db) =>
+  cancelPayment(uid, 'pRec')(db)
+    .update(db.doc(`${WS}/receipts/pRec-1`), {
+      ...cancelStamp(uid), rev: FieldValue.increment(1),
+    })
+    .update(db.doc(fichePath('pRec-1')), {
+      status: 'cancelled', rev: FieldValue.increment(1),
+    });
+
+/** Émet le reçu de rang `issue` du paiement `pid`. */
+const issueReceipt = (uid, pid = 'pOld', issue = 1) => (db) => {
+  const id = `${pid}-${issue}`;
+  const receipt = receiptOf(payment('fin'), pid, uid, { issue });
+  return db
+    .batch()
+    .set(db.doc(`${WS}/receipts/${id}`), receipt)
+    .set(db.doc(fichePath(id)), receiptFicheOf(receipt))
+    .update(db.doc(`${WS}/payments/${pid}`), { receiptId: id });
+};
+const replaceReceipt = (uid) => (db) =>
+  issueReceipt(uid, 'pRe', 2)(db).update(db.doc(fichePath('pRe-1')), {
+    status: 'replaced', replacedBy: 'pRe-2',
+  });
+const issueEntryReceipt = (uid) => (db) => {
+  const receipt = receiptOf(operation('cai'), 'op1', uid, { entry: true });
+  return db
+    .batch()
+    .set(db.doc(`${WS}/receipts/op1-1`), receipt)
+    .set(db.doc(fichePath('op1-1')), receiptFicheOf(receipt));
+};
+const receiptStep = (action, change, fiche) => (uid, role) => traced(
+  (batch, db) => batch
+    .update(db.doc(`${WS}/receipts/pRec-1`), {
+      ...change(uid), lastAuditId: 'aNew', rev: 2,
+    })
+    .update(db.doc(fichePath('pRec-1')), { ...fiche, rev: 2 }),
+  { ...directorAudit(action, 'pRec-1'), uid, role },
+);
+const cancelReceipt = receiptStep(
+  'receiptCancelled', cancelStamp, { status: 'cancelled' },
+);
+const renumberReceipt = receiptStep(
+  'receiptRenumbered', () => ({ number: '0152' }), { number: '0152' },
+);
 
 const acceptExcess = (uid) => (db) =>
   db.batch().update(db.doc(`${WS}/payments/pOld`), {
@@ -583,11 +634,13 @@ const CANCEL_WRITES = [
   { match: 'audit', operation: 'create' },
 ];
 
-// Chaque branche compare d'abord les statuts : l'autre sort sans rien lire.
+// Chaque branche compare d'abord les statuts et les clés changées : les autres
+// sortent sans rien lire.
 const paymentUpdate = (evaluated) => ({
   match: 'payments',
   operation: 'update',
-  allow: 'isPaymentCancel(ws, id) || isExcessAccept(ws)',
+  allow:
+    'isPaymentCancel(ws, id) || isExcessAccept(ws) || isReceiptLink(ws, id)',
   evaluated,
 });
 const COLLECT_WRITES = [
@@ -608,17 +661,47 @@ const CLOSURE_STEP_WRITES = [
   { match: 'audit', operation: 'create' },
 ];
 
-// La copie s'arrête à la première branche ; un retrait en sort sur les clés
-// changées, sans rien lire.
+// La copie s'arrête à la première branche ; un remplacement ou un retrait en
+// sort sur les clés changées, sans rien lire.
 const ficheUpdate = (evaluated) => ({
   match: 'verifications',
   operation: 'update',
-  allow: 'isVerificationSync(id) || isVerificationToggle(id)',
+  allow:
+    'isVerificationSync(id) || isVerificationReplace(id) || isVerificationToggle(id)',
   evaluated,
 });
 const FICHE_TOGGLE_WRITES = [
   ficheUpdate('isVerificationToggle(id)'),
   { match: 'audit', operation: 'create' },
+];
+
+// Une annulation avec le paiement s'arrête à la première branche ; les deux
+// autres étapes en sortent sur lastAuditId, puis sur le statut, sans rien lire.
+const receiptUpdate = (evaluated) => ({
+  match: 'receipts',
+  operation: 'update',
+  allow:
+    'isReceiptCascade(ws, id) || isReceiptCancel(ws, id) || isReceiptRenumber(ws, id)',
+  evaluated,
+});
+const FICHE_SYNC = ficheUpdate('isVerificationSync(id)');
+const CANCEL_WITH_RECEIPT_WRITES = [
+  ...CANCEL_PAYMENT_WRITES,
+  receiptUpdate('isReceiptCascade(ws, id)'),
+  FICHE_SYNC,
+];
+const ENTRY_RECEIPT_WRITES = [
+  { match: 'receipts', operation: 'create' },
+  { match: 'verifications', operation: 'create' },
+];
+const RECEIPT_WRITES = [
+  ...ENTRY_RECEIPT_WRITES, paymentUpdate('isReceiptLink(ws, id)'),
+];
+const REPLACE_RECEIPT_WRITES = [
+  ...RECEIPT_WRITES, ficheUpdate('isVerificationReplace(id)'),
+];
+const receiptStepWrites = (evaluated) => [
+  receiptUpdate(evaluated), FICHE_SYNC, { match: 'audit', operation: 'create' },
 ];
 
 const DOCUMENT_CREATE_WRITES = [
@@ -629,7 +712,7 @@ const DOCUMENT_CREATE_WRITES = [
 // Modification et annulation : les deux branches sont comptées ensemble.
 const DOCUMENT_UPDATE_WRITES = [
   { match: 'documents', operation: 'update' },
-  ficheUpdate('isVerificationSync(id)'),
+  FICHE_SYNC,
   { match: 'audit', operation: 'create' },
 ];
 const DOCUMENT_BATCHES = [
@@ -876,7 +959,24 @@ const BATCHES = [
     },
     {
       name: `${who} annule un paiement`, uid, batch: cancelPayment(uid),
-      writes: CANCEL_PAYMENT_WRITES, reads: 14,
+      writes: CANCEL_PAYMENT_WRITES, reads: 15,
+    },
+    {
+      name: `${who} annule un paiement et son reçu`, uid,
+      batch: cancelWithReceipt(uid), writes: CANCEL_WITH_RECEIPT_WRITES,
+      reads: 18,
+    },
+    {
+      name: `${who} émet le reçu d'un paiement`, uid, batch: issueReceipt(uid),
+      writes: RECEIPT_WRITES, reads: 8,
+    },
+    {
+      name: `${who} émet un reçu qui en remplace un`, uid,
+      batch: replaceReceipt(uid), writes: REPLACE_RECEIPT_WRITES, reads: 9,
+    },
+    {
+      name: `${who} émet le reçu d'une entrée`, uid,
+      batch: issueEntryReceipt(uid), writes: ENTRY_RECEIPT_WRITES, reads: 6,
     },
   ]),
   {
@@ -886,6 +986,21 @@ const BATCHES = [
     writes: [paymentUpdate('isExcessAccept(ws)')],
     reads: 2,
   },
+  {
+    name: 'le Directeur annule un reçu seul, avec audit',
+    uid: 'dir',
+    batch: cancelReceipt('dir', 'directeur'),
+    writes: receiptStepWrites('isReceiptCancel(ws, id)'),
+    reads: 8,
+  },
+  ...[['dir', 'directeur', 'le Directeur'], ['fin', 'chargeFinances', 'le Chargé']]
+    .map(([uid, role, who]) => ({
+      name: `${who} corrige le numéro d'un reçu, avec audit`,
+      uid,
+      batch: renumberReceipt(uid, role),
+      writes: receiptStepWrites('isReceiptRenumber(ws, id)'),
+      reads: 8,
+    })),
 ];
 
 // --- Tests ------------------------------------------------------------------
@@ -958,6 +1073,16 @@ for (const [title, rules] of Object.entries(RULESETS)) {
         );
         await db.doc(`${WS}/payments/pOld`)
           .set(payment('fin', { opId: 'opPaid' }));
+        for (const [pid, over] of [
+          ['pRec', {}],
+          ['pRe', { ...cancelStamp('dir'), lastAuditId: 'aOld', rev: 2 }],
+        ]) {
+          const paid = payment('fin', { opId: 'opPaid', receiptId: `${pid}-1` });
+          const receipt = receiptOf(paid, pid, 'cai', over);
+          await db.doc(`${WS}/payments/${pid}`).set(paid);
+          await db.doc(`${WS}/receipts/${pid}-1`).set(receipt);
+          await db.doc(fichePath(`${pid}-1`)).set(receiptFicheOf(receipt));
+        }
         await db.doc(`${BOOK}/operations/op1`).set(operation('cai'));
         await db.doc(`${BOOK}/operations/opBare`)
           .set({ ...operation('cai'), hasAttachment: false });
