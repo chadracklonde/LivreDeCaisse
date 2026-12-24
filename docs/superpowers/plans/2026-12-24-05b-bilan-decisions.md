@@ -174,15 +174,17 @@ Les étapes marquées **« à faire par la personne qui déploie »** demandent 
 
 **Avant**
 1. [ ] **Vérifier que rien des plans 2 à 5 n'est en ligne**, et que la vraie base ne contient que des données du plan 1. Les factures ont changé de format sans migration : une facture à l'ancien format serait illisible.
-2. [ ] **Purger les données d'essai avant la vraie saisie**, dans la console Firebase : paiements, reçus, opérations, transferts, clôtures, **livres d'essai**, documents, tiers, articles et fiches publiques. La console affiche les noms anglais :
+2. [ ] **Purger les données d'essai avant la vraie saisie**, dans la console Firebase : paiements, reçus, opérations, transferts, clôtures, **livres d'essai**, documents, tiers, articles, photos de pièces, taux d'essai et fiches publiques. Il n'y a peut-être rien à effacer avant le déploiement ; la même liste sert à l'étape 16. La console affiche les noms anglais :
 
    | Où | Collections |
    |---|---|
-   | Dans `workspaces`, puis l'espace de la radio | `payments` (paiements), `receipts` (reçus), `transfers` (transferts et changes), `documents` (factures, pro forma, devis), `clients` (tiers), `articles`, `books` (livres) |
-   | Dans chaque livre de `books` | `operations` (opérations), `closures` (clôtures) |
+   | Dans `workspaces`, puis l'espace de la radio | `payments` (paiements), `receipts` (reçus), `transfers` (transferts et changes), `documents` (factures, pro forma, devis), `clients` (tiers), `articles`, `books` (livres), `rates` (taux de change : seulement ceux saisis pour les essais) |
+   | Dans chaque livre de `books` | `operations` (opérations), `attachments` (photos des pièces), `closures` (clôtures) |
    | À la racine | `verifications` (fiches publiques) |
 
-   - **Le solde est gardé dans le livre : effacer une opération dans la console ne le corrige pas.** Supprimer le livre d'essai lui-même, avec ses `operations` et ses `closures`. Ne pas faire d'essai dans un vrai livre : son solde resterait faux.
+   **À ne pas effacer** : à la racine, `config` et `publicProfiles` (coordonnées publiques) ; dans l'espace de la radio, `members` (membres), `invites` (invitations), `organization` (profil), `branding` (logo, cachet, signatures), `numbering` (numéros de départ), `docSettings` (réglages des documents) et `audit` (journal). Les traces des essais restent dans le journal : l'application ne permet à personne de les effacer.
+
+   - **Le solde est gardé dans le livre : effacer une opération dans la console ne le corrige pas.** Supprimer le livre d'essai lui-même, avec ses `operations`, ses `attachments` et ses `closures`. Ne pas faire d'essai dans un vrai livre : son solde resterait faux.
    - Les nouvelles règles refusent une date qui n'est pas à minuit (UTC). Un document créé avant le plan 5 n'a ni fiche ni les trois conditions : le serveur refuse de le modifier **et de l'annuler**.
 3. [ ] **À faire par le propriétaire dans GitHub** : dans la page « Settings » du dépôt, section « General » :
    - passer le dépôt en privé (il contient les modèles avec cachet et signature) : tout en bas, « Danger Zone », « Change repository visibility », puis « Change visibility » ;
@@ -190,15 +192,18 @@ Les étapes marquées **« à faire par la personne qui déploie »** demandent 
 
 **Publier, le même jour, dans cet ordre** *(à faire par la personne qui déploie)*
 4. [ ] **La version complète, jamais le commit `02269d5` seul** : il refuse la plus grande clôture d'un intérimaire en période (corrigé au commit suivant, `3ffb0f0`).
-5. [ ] **Règles et index d'abord** : `firebase deploy --only firestore:rules,firestore:indexes --project livredecaissertcmali`. Attendre que les **deux index** de `documents` soient « Activé » (type + date de création ; date du document + date de création) ; le plan 5 n'en ajoute pas. L'ancienne application ne sait pas écrire les fiches : entre les deux étapes, elle ne peut pas enregistrer de document.
+5. [ ] **Règles et index d'abord** : `firebase deploy --only firestore:rules,firestore:indexes --project livredecaissertcmali`. Attendre que les **deux index** de `documents` soient « Activé » (type + date de création ; date du document + date de création) ; le plan 5 n'en ajoute pas. L'ancienne application ne sait pas écrire les fiches : entre les deux étapes, elle ne peut pas enregistrer de document. De nouvelles règles peuvent mettre jusqu'à 10 minutes à s'appliquer partout : attendre ce temps avant l'étape 7.
 6. [ ] **Puis l'hébergement** : `flutter build web --release`, puis `firebase deploy --only hosting --project livredecaissertcmali`.
 
-**Tout de suite après, avec un livre d'essai**
-7. [ ] **Le Directeur prépare l'application, avant le premier reçu** :
+**Ensuite, avec un livre d'essai, avant d'ouvrir l'application à tous**
+
+Les essais durent plusieurs jours, à cause de l'étape 13. Jusqu'à la fin de l'étape 16, seules les personnes qui font les essais se servent de l'application, sans aucune vraie saisie. Après l'étape 7, ne plus toucher à « Coordonnées publiques » ni à « Numérotation » : ce sont les vraies valeurs.
+
+7. [ ] **Le Directeur prépare l'application, avec les vraies valeurs, avant le premier reçu** :
    - dans « Documents », « Reçus », il saisit le **dernier numéro de reçu utilisé**. Sans lui, aucun numéro n'est proposé ; et dès qu'un reçu existe, ce numéro de départ ne sert plus ;
    - dans « Profil de la radio », il enregistre le cachet et les signatures, puis ouvre « Coordonnées publiques » et publie téléphone, WhatsApp, e-mail, adresse, RCCM et Id. Nat. ;
    - il fait aussi le reste de `docs/premiere-installation.md`, partie 2, étape 3.
-8. [ ] **Essayer d'abord UNE vraie vérification.** Émettre un reçu et ouvrir son PDF. Son adresse n'est écrite nulle part en clair, elle est seulement dans le code QR : **scanner le code avec un téléphone**, copier le lien, puis l'ouvrir dans une fenêtre de navigation privée. La page doit dire « Document authentique et valide ». La lecture publique sans clé n'est prouvée que sur le serveur d'essai, et les réponses 403 et 404 n'ont pas pu être relevées sur le vrai serveur.
+8. [ ] **Essayer d'abord UNE vraie vérification.** Créer le livre d'essai, y émettre un reçu et ouvrir son PDF. Son adresse n'est écrite nulle part en clair, elle est seulement dans le code QR : **scanner le code avec un téléphone**, copier le lien, puis l'ouvrir dans une fenêtre de navigation privée. La page doit dire « Document authentique et valide ». La lecture publique sans clé n'est prouvée que sur le serveur d'essai, et les réponses 403 et 404 n'ont pas pu être relevées sur le vrai serveur.
    - *À faire par la personne qui déploie, si la page dit « Vérification impossible » parce que Google refuse la demande sans clé* : ajouter à l'adresse appelée par la page la clé web publique déjà présente dans `lib/firebase_options.dart`, et publier de nouveau l'hébergement.
 9. [ ] **Vérifier les autres réponses**, toujours en navigation privée :
     - un identifiant inventé, par exemple `https://livredecaissertcmali.web.app/v/inconnu` : « Document introuvable » ;
@@ -208,25 +213,31 @@ Les étapes marquées **« à faire par la personne qui déploie »** demandent 
 10. [ ] Ouvrir `https://livredecaissertcmali.web.app/` : c'est toujours l'application. *À faire par la personne qui déploie* : vérifier les en-têtes d'une adresse `/v/…` : `Content-Security-Policy`, `Cache-Control: no-cache`, `X-Robots-Tag: noindex`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
 11. [ ] **Imprimer une facture et un reçu, et les scanner avec un vrai téléphone.** Imprimer aussi un reçu annulé en noir et blanc : le cachet et la signature y restent sous une marque « ANNULÉ » pâle (16 %) ; vérifier qu'on ne peut pas le prendre pour un reçu valable.
 12. [ ] **Essayer les paiements** : encaisser ; annuler (le reçu est annulé aussi, et l'alerte arrive chez le Directeur et le Chargé) ; payer en trop puis accepter ; encaisser à un taux très différent (l'alerte arrive aussi) ; encaisser hors ligne (la facture dit « (non confirmé) » et le reçu sort « PROVISOIRE » jusqu'à l'envoi).
-13. [ ] **Essayer l'intérim**, avec un délai de **0 jour** puis de **3 jours** : une saisie envoyée après la fin est refusée à 0 jour ; à 3 jours, elle est acceptée avant la limite et refusée après.
+13. [ ] **Essayer l'intérim**, avec un délai de **0 jour** puis de **3 jours** : une saisie envoyée après la fin est refusée à 0 jour ; à 3 jours, elle est acceptée avant la limite et refusée après. Il faut donc attendre plus de 3 jours après la fin de l'intérim pour voir ce dernier refus.
 14. [ ] **Remesurer la marge des plus grosses écritures**, avant la purge et avant d'ouvrir l'application à tous *(à faire par la personne qui déploie)*.
-    - **Ce qu'il faut** : le livre d'essai, le numéro de départ déjà saisi (étape 7), les plus grands documents permis (100 lignes, textes à leur longueur maximale), des paiements et des reçus, et un intérimaire **en période** pour ses saisies et sa clôture. Les plus grands cas sont décrits dans `test/rules` ; aucun outil n'est prêt pour les envoyer au vrai projet.
-    - **Comment** : la mesure demande de publier pour un moment des règles **modifiées**. Dans une copie du projet, ajouter à la fonction mesurée 13 conditions toujours vraies, 11 pour la clôture (`&& d.status != 'zz'`, ou un autre champ de la même donnée, mais toujours le texte `zz`), publier, puis envoyer la plus grosse écriture. Acceptée, elle a au moins cette marge. Recommencer pour chaque ligne du tableau des marges, ci-dessous. Personne d'autre ne se sert de l'application pendant ce temps.
-    - **Ne pas ouvrir** si une marge est sous 13, sauf la clôture d'un intérimaire, connue à 11.
+    - **Ce qu'il faut** : le livre d'essai, le numéro de départ déjà saisi (étape 7), les plus grands documents permis (100 lignes, textes à leur longueur maximale), des paiements et des reçus, et un intérimaire **en période** (lui redonner une période après l'étape 13) pour ses saisies et sa clôture. Les plus grands cas sont décrits dans `test/rules` ; aucun outil n'est prêt pour les envoyer au vrai projet.
+    - **Comment** : la mesure demande de publier pour un moment des règles **modifiées**. Dans une copie du projet, ajouter à la fonction mesurée 13 conditions toujours vraies, 11 pour la clôture (`&& d.status != 'zz'`, ou un autre champ de la même donnée, mais toujours le texte `zz`), publier, **attendre 10 minutes après chaque publication**, puis envoyer la plus grosse écriture. Acceptée, elle a au moins cette marge. Sans cette attente, l'écriture peut être jugée par les anciennes règles et acceptée, sans que rien n'ait été mesuré : Google annonce jusqu'à une minute pour les nouvelles demandes et jusqu'à 10 minutes pour une application complète. Recommencer pour chaque ligne du tableau des marges, ci-dessous, **sauf « Coordonnées publiques »**. Personne d'autre ne se sert de l'application pendant ce temps.
+    - **Pourquoi ne pas mesurer « Coordonnées publiques »** : la radio n'en a qu'une fiche, et l'écriture d'essai remplacerait les vrais contacts. Seul l'écran du Directeur l'écrit, et sa marge est large (118 sur le serveur d'essai).
+    - **Ne pas ouvrir** si une marge est sous 13, sauf la clôture d'un intérimaire, connue à 11. Faire quand même l'étape 15.
 15. [ ] **Remettre ensuite les règles exactes**, même si la mesure a échoué ou s'est arrêtée en route.
-    - *À faire par la personne qui déploie*, dans le dossier d'origine du projet : `git diff --exit-code HEAD -- firestore.rules` ne doit rien afficher ; puis `firebase deploy --only firestore:rules --project livredecaissertcmali`.
+    - *À faire par la personne qui déploie*, dans le dossier d'origine du projet : `git diff --exit-code HEAD -- firestore.rules` ne doit rien afficher ; puis `firebase deploy --only firestore:rules --project livredecaissertcmali`. **Attendre 10 minutes après cette publication** avant toute autre écriture : jusque-là, les règles de mesure peuvent encore s'appliquer.
     - **Vérifier** : lancer la même commande une seconde fois. Elle compare le fichier aux règles publiées et doit répondre « latest version of firestore.rules already up to date, skipping upload ».
     - *Sans ces outils* : dans la console Firebase, « Firestore Database », onglet des règles, chercher `zz` dans le texte publié. Il ne doit pas s'y trouver : le vrai fichier ne le contient nulle part. Cela montre que les conditions de mesure sont parties, pas que tout le texte est identique ; seule la commande le prouve.
-16. [ ] **Purger ces essais comme à l'étape 2, livre d'essai compris.** Un reçu ou un document effacé dans la console laisse sa fiche publique : effacer aussi celle de même identifiant dans `verifications`. Une fois les reçus d'essai effacés, le numéro de départ de l'étape 7 sert de nouveau.
+16. [ ] **Purger ces essais comme à l'étape 2, livre d'essai compris**, puis contrôler les vraies valeurs.
+    - **Avant d'effacer** : sur chaque appareil d'essai, se connecter au réseau et attendre qu'aucune saisie ne reste à envoyer. Sinon, une saisie d'essai pourrait encore partir après la purge. Ensuite, dans « Équipe », « Révoquer » les membres d'essai, intérimaire compris.
+    - Un reçu ou un document effacé dans la console laisse sa fiche publique : effacer aussi celle de même identifiant dans `verifications`.
+    - Le taux de change en vigueur est le plus récent : si un taux d'essai a été saisi, l'effacer dans `rates`, puis vérifier dans l'application que le vrai taux s'affiche.
+    - **Détruire les papiers d'essai** : leurs numéros vont resservir pour de vrais reçus et de vraies factures, et leur code mène désormais à « Document introuvable ».
+    - **Contrôler** : dans « Coordonnées publiques », les vrais contacts ; dans « Numérotation », les vrais numéros de départ, qui servent de nouveau une fois les essais effacés. Corriger avant d'ouvrir l'application à tous.
 
-**Ensuite, pour toujours**
+**Pour toujours**
 17. [ ] **Ne changer ni le nom du site ni le chemin `/v/`** : ils sont imprimés sur les papiers.
 
 ### Documents créés avant le déploiement
 Ils n'ont pas de fiche, donc pas de code, et rien ne la crée après coup. La vraie base n'en contient aucun à ce jour. S'il en existait un à garder, « Dupliquer » crée un nouveau document complet, avec un **nouveau numéro** ; l'ancien reste lisible, mais ne se modifie plus et ne s'annule plus.
 
 ### Couper la page en cas d'abus
-*À faire par la personne qui déploie.* Fermer **deux** lectures publiques dans `firestore.rules`, puis publier les règles :
+*À faire par la personne qui déploie.* Fermer **deux** lectures publiques dans `firestore.rules`, puis publier les règles (jusqu'à 10 minutes pour un effet complet) :
 1. `allow get` de `verifications` (les fiches) ;
 2. `allow get` de `publicProfiles` (les coordonnées), ouverte à tous. L'identifiant qui y mène est dans chaque fiche : la première règle fermée seule, un programme qui a déjà lu une fiche pourrait continuer à épuiser le quota.
 
