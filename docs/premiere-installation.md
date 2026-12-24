@@ -34,9 +34,11 @@ Ces étapes se font une seule fois, avec le compte Google de la radio, avant de 
 2. Dans la console Firebase (*Firestore Database*), vérifier :
    - que `config/app` désigne bien l'espace créé ;
    - que, dans cet espace, `members` contient **une seule fiche** : celle du Directeur, dont l'identifiant est celui de son compte (*Authentication*, colonne « UID de l'utilisateur »), avec le rôle `directeur`.
-3. Dans l'application, avant le premier document :
+3. Dans l'application, avant le premier document et le premier reçu :
    - compléter le profil de la radio (coordonnées, signataires, logo, cachet, signatures) : c'est lui qui remplit les PDF ;
-   - dans « Documents », menu « Clients, numérotation et réglages », choisir « Numérotation » et saisir le dernier numéro déjà émis pour les factures, les pro forma et les devis (par exemple `145/DR-RTCMALI/2026`) : le premier document prendra le suivant.
+   - dans « Documents », menu « Clients, numérotation et réglages », choisir « Numérotation » et saisir le dernier numéro déjà émis pour les factures, les pro forma et les devis (par exemple `145/DR-RTCMALI/2026`) : le premier document prendra le suivant ;
+   - **avant le premier reçu**, dans la même fenêtre « Numérotation », saisir aussi le dernier numéro de reçu utilisé (par exemple `0150/DR/RTC-MALI/2026`). Dès qu'un reçu existe, ce numéro de départ ne sert plus ;
+   - **avant le premier reçu**, dans « Profil de la radio », ouvrir « Coordonnées publiques » et publier les contacts de la radio (téléphone, WhatsApp, e-mail, adresse, RCCM, Id. Nat.) : c'est ce que voit toute personne qui scanne le code QR d'un document ou d'un reçu. Seul le Directeur peut les publier.
 
 ## 3. Risques connus et acceptés
 

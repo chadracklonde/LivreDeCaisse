@@ -2,7 +2,7 @@
 
 > Bilan du plan 5 « Reçus et vérification par code QR » (`2026-12-24-05-recus.md`), écrit le 24 décembre 2026. Il garde les décisions du propriétaire, celles du plan et de la construction, les limites connues, les défauts corrigés, ce qu'il faut faire avant la mise en service et les questions au propriétaire. **Rien du plan 5 n'est publié**, ni des plans 2, 2b, 3, 4 et 4c ; seul le plan 1 est en ligne (https://livredecaissertcmali.web.app).
 
-**Vérifications** (commit 1d7affb ; seuls des documents ont changé depuis) :
+**Vérifications** (commit 1d7affb ; seuls des documents et deux contrôles de plus dans le test du parcours ont changé depuis) :
 
 | Contrôle | Avant le plan 5 | Maintenant |
 |---|---|---|
@@ -88,6 +88,7 @@ Aucune n'affiche « valide » pour un document que la radio n'a pas enregistré.
 ### Hors ligne et file d'envoi
 - **Courte fenêtre de perte** : une annulation de paiement attend jusqu'à 2,5 secondes, et un reçu environ 1,5 seconde, avant d'être gardés sur l'appareil. Si l'application se ferme à cet instant, la saisie est perdue sans message. L'écran n'annonce le succès qu'après.
 - **Trois actions ne sont pas gardées dans la file des refus** : annuler un reçu seul, corriger un numéro, retirer ou rétablir une fiche. Si le serveur refuse après la fermeture de l'application, personne n'est prévenu ; une fiche qu'on croyait retirée peut rester publique. L'écran montre l'état du serveur : y retourner une fois connecté.
+- **Un reçu non confirmé ou refusé reste sur l'appareil après la déconnexion**, non chiffré : numéro, payeur, montant, motif et date. L'application ne le montre qu'à son auteur reconnecté (cahier, §9).
 - Une saisie dont l'auteur ne se reconnecte jamais reste dans la file, visible par personne d'autre.
 - Documents en attente lors d'une déconnexion : ils ne sont sans doute jugés qu'au redémarrage de l'application (constaté à la lecture du code, pas reproduit).
 - Un paiement annulé hors ligne est refusé si son reçu a été annulé seul entre-temps sur un autre appareil : le refaire une fois connecté.
@@ -150,9 +151,7 @@ Aucune n'affiche « valide » pour un document que la radio n'a pas enregistré.
 - Une partie du code a été écrite avant ses tests.
 - La base simulée des tests de l'application n'applique pas les règles ; celles-ci sont testées à part. Le comportement hors ligne du vrai Firestore n'a pas été essayé.
 
-## 3. Relectures et défauts corrigés
-
-Chaque étape a été relue avant la suivante, et les défauts importants ont été corrigés puis relus. La relecture de la branche entière n'était pas faite quand ce bilan a été écrit.
+## 3. Défauts corrigés
 
 | Défaut trouvé pendant la construction | Corrigé dans |
 |---|---|
@@ -171,36 +170,54 @@ Chaque étape a été relue avant la suivante, et les défauts importants ont é
 
 Rien ne se publie sans l'accord explicite du propriétaire. Un seul déploiement apporte les plans 2, 2b, 3, 4, 4c et 5.
 
+Les étapes marquées **« à faire par la personne qui déploie »** demandent les outils du projet ; les autres se font dans l'application, dans un navigateur, dans la console Firebase ou sur GitHub.
+
 **Avant**
-1. [ ] **Vérifier que rien des plans 2 à 5 n'est en ligne**, et que la vraie base ne contient que des données du plan 1.
-2. [ ] **Purger les données d'essai avant la vraie saisie.** Les nouvelles règles refusent une date qui n'est pas à minuit (UTC). Un document créé avant le plan 5 n'a ni fiche ni les trois conditions : le serveur refuse de le modifier **et de l'annuler**.
-3. [ ] **Remesurer la marge des plus grosses écritures** (tableau ci-dessous) sur un vrai projet, avant d'ouvrir l'application à tous.
+1. [ ] **Vérifier que rien des plans 2 à 5 n'est en ligne**, et que la vraie base ne contient que des données du plan 1. Les factures ont changé de format sans migration : une facture à l'ancien format serait illisible.
+2. [ ] **Purger les données d'essai avant la vraie saisie**, dans la console Firebase : paiements, reçus, opérations, transferts, clôtures, **livres d'essai**, documents, tiers, articles, et les fiches de `verifications`.
+   - **Le solde est gardé dans le livre : effacer une opération dans la console ne le corrige pas.** Supprimer le livre d'essai lui-même. Ne pas faire d'essai dans un vrai livre : son solde resterait faux.
+   - Les nouvelles règles refusent une date qui n'est pas à minuit (UTC). Un document créé avant le plan 5 n'a ni fiche ni les trois conditions : le serveur refuse de le modifier **et de l'annuler**.
+3. [ ] **À faire par le propriétaire dans GitHub** : passer le dépôt en privé (il contient les modèles avec cachet et signature), et mettre `main` comme branche par défaut (Settings → Branches), une fois `main` à jour.
 
-**Publier, le même jour, dans cet ordre**
-4. [ ] **Règles et index d'abord** : `firebase deploy --only firestore:rules,firestore:indexes --project livredecaissertcmali`. Attendre que les deux index de `documents` soient « Activé » ; le plan 5 n'en ajoute pas. L'ancienne application ne sait pas écrire les fiches : entre les deux étapes, elle ne peut pas enregistrer de document.
-5. [ ] **Puis l'hébergement** : `flutter build web --release`, puis `firebase deploy --only hosting --project livredecaissertcmali`.
-6. [ ] **Ne jamais publier le commit `02269d5` seul** : il refuse la plus grande clôture d'un intérimaire en période.
+**Publier, le même jour, dans cet ordre** *(à faire par la personne qui déploie)*
+4. [ ] **La version complète, jamais le commit `02269d5` seul** : il refuse la plus grande clôture d'un intérimaire en période (corrigé au commit suivant, `3ffb0f0`).
+5. [ ] **Règles et index d'abord** : `firebase deploy --only firestore:rules,firestore:indexes --project livredecaissertcmali`. Attendre que les **deux index** de `documents` soient « Activé » (type + date de création ; date du document + date de création) ; le plan 5 n'en ajoute pas. L'ancienne application ne sait pas écrire les fiches : entre les deux étapes, elle ne peut pas enregistrer de document.
+6. [ ] **Puis l'hébergement** : `flutter build web --release`, puis `firebase deploy --only hosting --project livredecaissertcmali`.
+7. [ ] **Remesurer la marge des plus grosses écritures** (tableau ci-dessous) sur le vrai projet, avant d'ouvrir l'application à tous. **Ne pas ouvrir** si une marge est sous 13, sauf la clôture d'un intérimaire, connue à 11.
 
-**Tout de suite après**
-7. [ ] **Essayer d'abord UNE vraie vérification** : émettre un reçu, puis ouvrir son adresse `/v/…` en navigation privée. La lecture publique sans clé n'est prouvée que sur le serveur d'essai, et les réponses 403 et 404 du vrai serveur ont été écrites de mémoire. Si Google refuse la demande sans clé, ajouter à l'adresse appelée par la page la clé web publique déjà présente dans `lib/firebase_options.dart`.
-8. [ ] En navigation privée, vérifier aussi : un identifiant inconnu (« introuvable »), un reçu annulé, un document retiré (« La radio a retiré ce document… »). Si l'un d'eux affiche « Vérification impossible », la réponse du vrai serveur diffère : adapter la page.
-9. [ ] Vérifier que `/` ouvre toujours l'application, et que `/v/…` a bien ses en-têtes : `Content-Security-Policy`, `Cache-Control: no-cache`, `X-Robots-Tag: noindex`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
-10. [ ] **Le Directeur** saisit le dernier numéro de reçu utilisé, remplit « Coordonnées publiques » (téléphone, WhatsApp, e-mail, adresse, RCCM, Id. Nat.) et, dans « Profil de la radio », le cachet et les signatures.
-11. [ ] **Imprimer une facture et un reçu, et les scanner avec un vrai téléphone.** Imprimer aussi un reçu annulé en noir et blanc : le cachet et la signature y restent sous une marque « ANNULÉ » pâle (16 %) ; vérifier qu'on ne peut pas le prendre pour un reçu valable.
-12. [ ] **Essayer l'intérim** avec un délai de 0 jour, puis de 3 jours : une saisie envoyée après la fin est refusée à 0 jour ; à 3 jours, acceptée avant, refusée après.
-13. [ ] Purger ces nouveaux essais. Un reçu ou un document effacé dans la console laisse sa fiche : effacer aussi celle de même identifiant dans `verifications`.
+**Tout de suite après, avec un livre d'essai**
+8. [ ] **Le Directeur prépare l'application, avant le premier reçu** :
+   - dans « Documents », « Reçus », il saisit le **dernier numéro de reçu utilisé**. Sans lui, aucun numéro n'est proposé ; et dès qu'un reçu existe, ce numéro de départ ne sert plus ;
+   - dans « Profil de la radio », il enregistre le cachet et les signatures, puis ouvre « Coordonnées publiques » et publie téléphone, WhatsApp, e-mail, adresse, RCCM et Id. Nat. ;
+   - il fait aussi le reste de `docs/premiere-installation.md`, partie 2, étape 3.
+9. [ ] **Essayer d'abord UNE vraie vérification.** Émettre un reçu et ouvrir son PDF. Son adresse n'est écrite nulle part en clair, elle est seulement dans le code QR : **scanner le code avec un téléphone**, copier le lien, puis l'ouvrir dans une fenêtre de navigation privée. La page doit dire « Document authentique et valide ». La lecture publique sans clé n'est prouvée que sur le serveur d'essai, et les réponses 403 et 404 n'ont pas pu être relevées sur le vrai serveur.
+   - *À faire par la personne qui déploie, si la page dit « Vérification impossible » parce que Google refuse la demande sans clé* : ajouter à l'adresse appelée par la page la clé web publique déjà présente dans `lib/firebase_options.dart`, et publier de nouveau l'hébergement.
+10. [ ] **Vérifier les autres réponses**, toujours en navigation privée :
+    - un identifiant inventé, par exemple `https://livredecaissertcmali.web.app/v/inconnu` : « Document introuvable » ;
+    - un reçu annulé : la page le dit annulé ;
+    - un document retiré par « Retirer de la vérification » : « La radio a retiré ce document… ».
+    - *À faire par la personne qui déploie, si l'une de ces pages dit « Vérification impossible »* : la réponse du vrai serveur diffère de celle attendue ; adapter la page.
+11. [ ] Ouvrir `https://livredecaissertcmali.web.app/` : c'est toujours l'application. *À faire par la personne qui déploie* : vérifier les en-têtes d'une adresse `/v/…` : `Content-Security-Policy`, `Cache-Control: no-cache`, `X-Robots-Tag: noindex`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
+12. [ ] **Imprimer une facture et un reçu, et les scanner avec un vrai téléphone.** Imprimer aussi un reçu annulé en noir et blanc : le cachet et la signature y restent sous une marque « ANNULÉ » pâle (16 %) ; vérifier qu'on ne peut pas le prendre pour un reçu valable.
+13. [ ] **Essayer les paiements** : encaisser ; annuler (le reçu est annulé aussi, et l'alerte arrive chez le Directeur et le Chargé) ; payer en trop puis accepter ; encaisser à un taux très différent (l'alerte arrive aussi) ; encaisser hors ligne (la facture dit « (non confirmé) » et le reçu sort « PROVISOIRE » jusqu'à l'envoi).
+14. [ ] **Essayer l'intérim**, avec un délai de **0 jour** puis de **3 jours** : une saisie envoyée après la fin est refusée à 0 jour ; à 3 jours, elle est acceptée avant la limite et refusée après.
+15. [ ] **Purger ces essais comme à l'étape 2, livre d'essai compris.** Un reçu ou un document effacé dans la console laisse sa fiche publique : effacer aussi celle de même identifiant dans `verifications`. Une fois les reçus d'essai effacés, le numéro de départ de l'étape 8 sert de nouveau.
 
 **Ensuite, pour toujours**
-14. [ ] **Ne changer ni le nom du site ni le chemin `/v/`** : ils sont imprimés sur les papiers.
+16. [ ] **Ne changer ni le nom du site ni le chemin `/v/`** : ils sont imprimés sur les papiers.
 
 ### Documents créés avant le déploiement
 Ils n'ont pas de fiche, donc pas de code, et rien ne la crée après coup. La vraie base n'en contient aucun à ce jour. S'il en existait un à garder, « Dupliquer » crée un nouveau document complet, avec un **nouveau numéro** ; l'ancien reste lisible, mais ne se modifie plus et ne s'annule plus.
 
 ### Couper la page en cas d'abus
-Fermer la lecture publique (`allow get` de `verifications`, dans `firestore.rules`) et publier les règles.
+*À faire par la personne qui déploie.* Fermer **deux** lectures publiques dans `firestore.rules`, puis publier les règles :
+1. `allow get` de `verifications` (les fiches) ;
+2. `allow get` de `publicProfiles` (les coordonnées), ouverte à tous. L'identifiant qui y mène est dans chaque fiche : la première règle fermée seule, un programme qui a déjà lu une fiche pourrait continuer à épuiser le quota.
+
 - **Conséquence** : tous les codes déjà imprimés affichent « La radio a retiré ce document », même pour des papiers valables. Prévenir les clients, et ne le faire que si le quota est menacé.
-- Garder l'accès des membres (`isNotRevokedMember(resource.data.ws)`) : sans lui, l'application ne peut plus lire les fiches et ses nouveaux PDF sortent sans code.
-- Rouvrir la règle rétablit tout. Il n'a pas été vérifié si une demande refusée compte dans le quota.
+- **Coordonnées** : sans fiche à montrer, la page n'affiche plus les contacts de la radio non plus. Les clients doivent donc la joindre par un autre moyen. Si l'on ne fermait que `publicProfiles`, les fiches resteraient visibles, avec « Contacts indisponibles pour l'instant » (sauf dans les navigateurs qui gardent les contacts, 6 heures au plus).
+- Garder l'accès des membres, avec `isNotRevokedMember(resource.data.ws)` pour les fiches et `isNotRevokedMember(ws)` pour les coordonnées. Sans lui, l'application ne lit plus les fiches et ses nouveaux PDF sortent sans code, et le Directeur ne relit plus ses coordonnées.
+- Rouvrir les deux règles rétablit tout. Il n'a pas été vérifié si une demande refusée compte dans le quota.
 
 ### Place qui reste dans les règles
 
@@ -232,7 +249,7 @@ Fermer la lecture publique (`allow get` de `verifications`, dans `firestore.rule
 | Reçu : d'un paiement, d'une entrée | 25, 23 |
 | Reçu qui en remplace un : paiement, entrée | 20, 19 |
 | Lien du paiement ; reçu annulé avec son paiement | 129 ; 129 |
-| Reçu annulé seul ; numéro corrigé | 94 ; 94 (92 à 94 selon la mesure) |
+| Reçu annulé seul ; numéro corrigé | 86 à 94 ; 92 à 94 (selon la mesure) |
 | Fiche d'un reçu : création, copie, remplacement | 113, 116, 131 |
 | Coordonnées publiques | 118 |
 | Clôture soumise par un intérimaire en période | **11** : sous le minimum, inchangée depuis le plan 4 (12 remesurées au plan 4c) |
@@ -242,7 +259,7 @@ Avant d'ajouter une condition aux clôtures, aux opérations ou à `canRecordIn`
 ## 5. Questions pour le propriétaire
 
 1. **Réimpression après un changement de Directeur** : un ancien reçu réimprimé porte la signature du **nouveau** Directeur, alors que la page publique montre le signataire du jour de l'émission. Le garder ainsi, ou réimprimer les anciens reçus sans signature ?
-2. **Cachet et signatures** : les vraies images ne sont pas dans le projet, et leur place n'a été vue qu'avec des images d'essai. Le Directeur les enregistre dans « Profil de la radio » ; Android et les ordinateurs les reçoivent alors et les impriment. Sur le web, elles ne sont ni lues ni imprimées. Est-ce bien ainsi que vous voulez les fournir ? Leur position est à vérifier sur le premier PDF réel.
+2. **Cachet et signatures** : les modèles `assets/source/modele_facture.pdf` et `modele_recu.pdf` les montrent, d'où le dépôt à passer en privé (partie 4, étape 3). Mais le projet n'a pas d'images séparées, à fond transparent, que l'application puisse imprimer ; leur place n'a été vue qu'avec des images d'essai. Le moyen prévu : le Directeur enregistre ces images dans « Profil de la radio », puis Android et les ordinateurs les reçoivent et les impriment ; sur le web, elles ne sont pas imprimées. Est-ce bien ainsi que vous voulez les fournir, et qui prépare les images ? Leur position est à vérifier sur le premier PDF réel.
 3. **Numéros au 1er janvier** : une série écrite `145/DR-RTCMALI/2026` devient `0001/DR-RTCMALI/2027`. Le changement de présentation, de 3 à 4 chiffres, vous convient-il pour les factures, pro forma et devis ?
 
-**À fournir dans l'application** : le dernier numéro de reçu utilisé, et les coordonnées publiques (point 10 de la partie 4).
+**À fournir dans l'application** : le dernier numéro de reçu utilisé, et les coordonnées publiques (partie 4, étape 8), avant le premier reçu.
