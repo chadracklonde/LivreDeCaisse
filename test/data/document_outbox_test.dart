@@ -197,6 +197,15 @@ void main() {
       expect(pending(box), isEmpty);
     });
 
+    test('invérifiable : relue dans la même session après recheck', () async {
+      await DocumentOutbox(prefs).add(_entry('a', action: 'update'));
+      final box = await restart();
+      await judge(box, says(DocServerState.unprovable));
+      box.recheck();
+      expect(await judge(box, says(DocServerState.absent)), 1);
+      expect(refused(box).single.toVerify, isFalse);
+    });
+
     test('dismiss ne retire jamais une attente ordinaire', () async {
       final box = DocumentOutbox(prefs);
       await box.add(_entry('a'));

@@ -414,6 +414,10 @@ class DocumentOutbox extends ChangeNotifier {
     return moved;
   }
 
+  /// Un livre est revenu à ce membre : le serveur peut lui répondre de nouveau.
+  /// Le prochain [reconcile] relit ce qui était invérifiable.
+  void recheck() => _checked.clear();
+
   DocumentOutboxEntry? _find(
     String docId,
     String? auditId,

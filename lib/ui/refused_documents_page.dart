@@ -49,6 +49,10 @@ const _msgToVerify =
     'Le document a changé depuis sur le serveur, ou il ne vous est plus '
     'accessible : rien ne dit si cette écriture y est passée. Comparez avec le '
     'document de la liste, si vous la voyez, puis fermez cette copie.';
+const _msgToVerifyNoBook =
+    'Aucun livre ne vous est attribué : vous ne pouvez plus consulter le '
+    'document sur le serveur, et rien ne dit si cette écriture y est passée. '
+    'Exportez le PDF ou demandez au Directeur avant de fermer cette copie.';
 const _msgUnreadable =
     'La copie gardée sur cet appareil est illisible : son contenu ne peut pas '
     'être affiché.';
@@ -88,6 +92,10 @@ String _sentLabel(DocumentOutboxEntry e) {
       '${two(at.hour)}:${two(at.minute)}'
       '${e.byName.isEmpty ? '' : ' par ${e.byName}'}';
 }
+
+/// Sans livre, la liste des documents est fermée : rien à comparer.
+String _toVerifyLabel(Member me) =>
+    me.hasAnyBook ? _msgToVerify : _msgToVerifyNoBook;
 
 String _title(DocumentOutboxEntry e) {
   final d = e.document;
@@ -384,7 +392,7 @@ class RefusedDocumentsPage extends StatelessWidget {
                             (e.unreadable
                                 ? _msgDamaged
                                 : e.toVerify
-                                ? _msgToVerify
+                                ? _toVerifyLabel(member.value)
                                 : _msgWaiting),
                         style: TextStyle(
                           color: e.refusedReason == null && !e.unreadable
@@ -788,7 +796,7 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
       ] else
         note(
           'refused-waiting',
-          '${e.toVerify ? _msgToVerify : _msgWaiting} $stays',
+          '${e.toVerify ? _toVerifyLabel(me) : _msgWaiting} $stays',
         ),
       if (_copyNote case final text?) note('refused-copied', text),
       if (d == null && !e.unreadable)

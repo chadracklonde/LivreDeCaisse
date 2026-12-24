@@ -2157,16 +2157,17 @@ service cloud.firestore {
 
     // Fiche publique : lue une par une, jamais listée ni cherchée, donc
     // impossible à parcourir sans l'identifiant imprimé dans le code QR.
-    // Retirée, seuls les membres non révoqués la lisent encore. Une fiche
+    // Retirée, seuls la lisent encore les membres non révoqués qui ont un livre,
+    // et le Directeur : elle porte le client et les montants. Une fiche
     // absente se lit comme telle. Pour fermer d'urgence la page publique, remplacer
     // `allow get` par `(resource == null && signedIn()) || (resource != null &&
-    // isNotRevokedMember(resource.data.ws))`, et celui de `publicProfiles` par
+    // hasAnyBook(resource.data.ws))`, et celui de `publicProfiles` par
     // `isNotRevokedMember(ws)`. Garder l'accès des membres : sans lui,
     // l'application ne distingue plus « pas de fiche » d'une lecture refusée.
     match /verifications/{id} {
       allow get: if resource == null
         || resource.data.withdrawn == false
-        || isNotRevokedMember(resource.data.ws);
+        || hasAnyBook(resource.data.ws);
       allow list: if false;
       allow create: if isVerificationCreate(id);
       // La copie d'abord : un remplacement ou un retrait en sort sur les clés

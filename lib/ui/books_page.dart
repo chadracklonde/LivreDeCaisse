@@ -23,6 +23,7 @@ const String displayCurrencyKey = 'displayCurrency';
 const _msgNoBook =
     'Aucun livre ne vous est attribué. Demandez au Directeur de vous en '
     'attribuer un.';
+const _msgNoActiveBook = 'Aucun livre actif ne vous est attribué.';
 const _msgNoBookDirector =
     'Aucun livre pour le moment. Créez le premier avec « Nouveau livre ».';
 const _msgNoRate = 'Taux du jour non fixé';
@@ -206,7 +207,14 @@ class _BooksPageState extends State<BooksPage> {
         if (unknown)
           const _Message(msgNotReceived)
         else if (shown.isEmpty)
-          _Message(_isDirector ? _msgNoBookDirector : _msgNoBook)
+          _Message(
+            _isDirector
+                ? _msgNoBookDirector
+                // Des livres reçus mais aucun montré : ils sont tous archivés.
+                : loaded.value.isNotEmpty
+                ? _msgNoActiveBook
+                : _msgNoBook,
+          )
         else
           for (final b in shown)
             _BookTile(

@@ -156,6 +156,13 @@ class _CountedDocs extends DocumentRepository {
     : super(db, AuditLog(db), DirectoryRepository(db));
   int asked = 0, open = 0, oneAsked = 0;
 
+  /// Réponse du serveur aux écritures à juger, si elle est imposée.
+  Future<DocServerState> Function()? server;
+
+  @override
+  Future<DocServerState> serverState(String ws, DocumentOutboxEntry e) =>
+      server?.call() ?? super.serverState(ws, e);
+
   @override
   Stream<Loaded<Document?>> watchOne(String ws, String id) {
     oneAsked++;
@@ -2483,6 +2490,57 @@ void main() {
       expect(payments.open, 1);
       expect(find.byKey(const Key('nav-home-badge')), findsWidgets);
     });
+
+    for (final (moment, late) in [
+      ('après la lecture', false),
+      ('pendant la lecture', true),
+    ]) {
+      testWidgets('un document « à vérifier » est rejugé quand un livre '
+          'revient $moment', (tester) async {
+        final prefs = await SharedPreferences.getInstance();
+        await DocumentOutbox(prefs).add(
+          DocumentOutboxEntry(
+            workspaceId: ws,
+            docId: 'd9',
+            byUid: 'cai',
+            byName: 'Bob',
+            action: DocumentOutboxEntry.create,
+            snapshot: doc(
+              id: 'd9',
+              number: '9/X',
+            ).copyWith(lastAuditId: 'a9').toMap(),
+            label: 'Facture 9/X',
+            firedAtMs: 1,
+          ),
+        );
+        // Relue après un redémarrage : son issue est inconnue.
+        final box = DocumentOutbox(prefs);
+        final docs = _CountedDocs(db, outbox: box);
+        final denied = Completer<DocServerState>();
+        docs.server = () => denied.future;
+        withDocuments(docs, cash.directory);
+        await putMember(Role.chargeFinances);
+        await pumpApp(tester, user: _cai);
+        if (!late) {
+          denied.complete(DocServerState.unprovable);
+          await tester.pumpAndSettle();
+          expect(
+            box.pendingFor('cai', workspaceId: ws).single.toVerify,
+            isTrue,
+          );
+        }
+
+        docs.server = () async => DocServerState.absent;
+        await putMember(Role.chargeFinances, bookIds: ['b1']);
+        await tester.pumpAndSettle();
+        if (late) {
+          denied.complete(DocServerState.unprovable);
+          await tester.pumpAndSettle();
+        }
+        expect(box.pendingFor('cai', workspaceId: ws), isEmpty);
+        expect(box.refusedFor('cai', workspaceId: ws), hasLength(1));
+      });
+    }
 
     testWidgets('Directeur sans livre : accueil habituel', (tester) async {
       await pumpApp(tester);

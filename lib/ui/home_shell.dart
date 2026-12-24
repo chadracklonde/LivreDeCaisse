@@ -301,7 +301,16 @@ class _HomeShellState extends State<HomeShell> {
     if (mounted && widget.me.role == Role.caissierInterim) setState(() {});
   }
 
+  /// Un livre vient de revenir : les documents « à vérifier » se relisent. Lu au
+  /// début d'un passage, pour qu'un passage en cours, refusé sans livre, ne les
+  /// remette pas de côté.
+  bool _recheckDocuments = false;
+
   Future<void> _reconcileDocuments() async {
+    if (_recheckDocuments) {
+      _recheckDocuments = false;
+      _docOutbox.recheck();
+    }
     final uid = widget.me.uid;
     await _docOutbox.reconcile(
       uid: uid,
@@ -367,6 +376,13 @@ class _HomeShellState extends State<HomeShell> {
     if (old.me.hasAnyBook && !widget.me.hasAnyBook) {
       _selected = _Dest.home;
       WidgetsBinding.instance.addPostFrameCallback((_) => _closeAbove());
+    }
+    if (!old.me.hasAnyBook && widget.me.hasAnyBook) {
+      _recheckDocuments = true;
+      // Après l'image en cours : la file prévient ce qui l'affiche.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_reconcileOutbox());
+      });
     }
     if (old.me.uid != widget.me.uid ||
         old.me.role != widget.me.role ||

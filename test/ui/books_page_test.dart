@@ -302,6 +302,19 @@ void main() {
     );
   });
 
+  testWidgets(
+    'seul livre archivé : « aucun livre actif », pas « aucun livre »',
+    (tester) async {
+      await pumpPage(tester, _m('cai', Role.caissier, bookIds: ['b3']));
+      expect(
+        find.text('Aucun livre actif ne vous est attribué.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Aucun livre ne vous'), findsNothing);
+      expect(find.text('Ancien livre'), findsNothing);
+    },
+  );
+
   testWidgets('le Directeur voit tout (sauf archivés) et « Nouveau livre »', (
     tester,
   ) async {

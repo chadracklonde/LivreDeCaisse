@@ -216,6 +216,26 @@ describe('Fiches : lecture', () => {
       assertSucceeds(as(uid).doc(fichePath('hidden')).get()));
   }
 
+  it('sans livre : la fiche retirée est refusée, la fiche publique se lit', async () => {
+    const member = (uid) => `${WS}/members/${uid}`;
+    await admin(async (db) => {
+      for (const uid of ['fin', 'cai', 'int', 'dir']) {
+        await db.doc(member(uid)).update({ bookIds: [] });
+      }
+    });
+    for (const uid of ['fin', 'cai', 'int']) {
+      await assertFails(as(uid).doc(fichePath('hidden')).get());
+      await assertSucceeds(as(uid).doc(fichePath('inv')).get());
+      const none = await assertSucceeds(as(uid).doc(fichePath('absente')).get());
+      assert.equal(none.exists, false);
+    }
+    // Le Directeur n'a pas besoin de liste de livres.
+    await assertSucceeds(as('dir').doc(fichePath('hidden')).get());
+    // Un livre rendu, la fiche se relit.
+    await admin((db) => db.doc(member('cai')).update({ bookIds: ['b1'] }));
+    await assertSucceeds(as('cai').doc(fichePath('hidden')).get());
+  });
+
   it('ni liste ni recherche, même pour le Directeur', async () => {
     for (const db of [anon(), as('dir'), as('fin')]) {
       const all = db.collection('verifications');

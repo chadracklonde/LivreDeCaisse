@@ -469,6 +469,37 @@ void main() {
       expect(DocumentOutbox(prefs).pendingFor('dir', workspaceId: ws), isEmpty);
     });
 
+    testWidgets('invérifiable, sans livre : exporter ou demander, pas comparer '
+        'avec une liste fermée', (tester) async {
+      await restarted(
+        pending: [entry(lost, by: 'fin', action: 'update', toVerify: true)],
+      );
+      Member fin(List<String> bookIds) => Member(
+        uid: 'fin',
+        displayName: 'Bob',
+        email: 'bob@radio.cd',
+        role: Role.chargeFinances,
+        bookIds: bookIds,
+      );
+      final compare = find.textContaining('Comparez avec le document');
+      final ask = find.textContaining(
+        'Exportez le PDF ou demandez au Directeur avant de fermer cette copie.',
+      );
+      await pump(tester, me: fin([]));
+      expect(ask, findsOneWidget);
+      expect(compare, findsNothing);
+      await open(tester, 'Facture n° 146/DR/2026');
+      expect(ask, findsOneWidget);
+      expect(compare, findsNothing);
+      expect(key('refused-share'), findsOneWidget);
+
+      // Un livre est rendu, page ouverte : la liste redevient consultable.
+      member.value = fin(['b1']);
+      await tester.pumpAndSettle();
+      expect(ask, findsNothing);
+      expect(compare, findsOneWidget);
+    });
+
     testWidgets('la note du PDF dit ce que l\'on sait', (tester) async {
       await restarted(
         refused: [entry(lost)],
