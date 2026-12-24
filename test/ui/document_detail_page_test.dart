@@ -29,6 +29,7 @@ import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/domain/verification.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
+import 'package:livre_de_caisse/pdf/qr_box.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
 import 'package:livre_de_caisse/ui/receipt_detail_page.dart';
 import 'package:livre_de_caisse/ui/document_form.dart';
@@ -1536,7 +1537,7 @@ void main() {
           expect(
             find.descendant(
               of: key('pdf-incomplete-dialog'),
-              matching: find.text(missing),
+              matching: find.textContaining(missing),
             ),
             findsOneWidget,
           );
@@ -2079,6 +2080,8 @@ void main() {
             org: org,
             branding: const Branding(),
             settings: DocSettings.defaults,
+            // Le document et sa fiche sont confirmés, le profil aussi.
+            qr: QrState.shown,
           ),
         );
         final fallback = await tester.runAsync(

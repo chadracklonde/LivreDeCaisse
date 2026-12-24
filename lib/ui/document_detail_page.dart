@@ -16,6 +16,7 @@ import '../data/receipt_repository.dart';
 import '../data/seen_rate_gaps.dart';
 import '../data/verification_repository.dart';
 import '../domain/book.dart';
+import '../domain/doc_settings.dart';
 import '../domain/document.dart';
 import '../domain/document_math.dart';
 import '../domain/document_ops.dart';
@@ -23,11 +24,14 @@ import '../domain/link_state.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart' show dayStart, formatDay;
+import '../domain/organization.dart';
 import '../domain/payment.dart';
 import '../domain/permission.dart';
 import '../domain/settlement.dart';
+import '../domain/verification.dart';
 import '../pdf/pdf_actions.dart';
 import '../pdf/pdf_inputs.dart';
+import '../pdf/qr_box.dart';
 import 'connection_banner.dart';
 import 'documents_page.dart';
 import 'document_form.dart';
@@ -37,6 +41,7 @@ import 'payments_section.dart';
 import 'pdf_export.dart';
 import 'pdf_preview_pane.dart';
 import 'receipt_detail_page.dart';
+import 'server_request.dart';
 import 'settlement_badge.dart';
 import 'team_page.dart' show PickDate;
 import 'text_dialog.dart';
@@ -65,6 +70,24 @@ const _msgRefusedHere =
 const _msgCancelledNote =
     'Ce document est annulé. Il garde son numéro et reste consultable et '
     'exportable en PDF, mais ne peut plus être modifié, transformé ni copié.';
+
+const _msgUnconfirmed =
+    "Ce document n'a pas pu être confirmé par le serveur. Tant qu'il ne l'est "
+    'pas, son PDF sort sans code QR.';
+const _msgCancelUnconfirmed =
+    "L'annulation de ce document n'a pas pu être confirmée par le serveur. "
+    "Tant qu'elle ne l'est pas, son PDF sort sans code QR.";
+const _msgProfileNoQr = 'Exporté tel quel, le document sortira sans code QR.';
+const _msgWithdrawn =
+    'Retiré de la vérification publique : son PDF sort sans code QR.';
+const _msgWithdrawalPending =
+    'Retrait de la vérification publique non confirmé par le serveur : le code '
+    'QR déjà imprimé peut encore montrer ce document.';
+const _msgFicheUnconfirmed =
+    'État de la vérification publique non confirmé par le serveur.';
+const _msgNoFiche =
+    "Ce document n'a pas de fiche publique sur le serveur : son PDF sort sans "
+    'code QR.';
 
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
@@ -98,6 +121,17 @@ Future<Future<T>> _handOff<T>(
   return written;
 }
 
+/// Produit le PDF d'un document ; [buildDocumentPdf] par défaut.
+typedef BuildDocumentPdf = Future<Uint8List> Function({
+  required Document doc,
+  required Organization org,
+  required Branding branding,
+  required DocSettings settings,
+  required List<Payment> payments,
+  required bool paymentsOmitted,
+  required QrState qr,
+});
+
 /// Détail d'un document : aperçu du PDF, puis les actions permises. Tout
 /// membre non révoqué le lit et exporte le PDF ; seuls ceux qui gèrent les
 /// documents voient les actions d'écriture, qui disparaissent (et ne sont pas
@@ -123,6 +157,7 @@ class DocumentDetailPage extends StatefulWidget {
     this.link,
     this.pendingWrites,
     this.platform,
+    this.buildPdf = buildDocumentPdf,
     this.now = DateTime.now,
     super.key,
   });
@@ -157,25 +192,30 @@ class DocumentDetailPage extends StatefulWidget {
 
   /// Partage, impression et enregistrement ; [pdfPlatform] par défaut.
   final PdfPlatform? platform;
+  final BuildDocumentPdf buildPdf;
   final DateTime Function() now;
 
   @override
   State<DocumentDetailPage> createState() => _DocumentDetailPageState();
 }
 
-class _DocumentDetailPageState extends State<DocumentDetailPage> {
+class _DocumentDetailPageState extends State<DocumentDetailPage>
+    with ServerRequests<DocumentDetailPage> {
+  /// Dernier état connu du document ; [_source] le suit.
   late Document _doc = widget.document;
   List<Document> _all = const [];
   bool _fromCache = false;
   late Member _me = widget.member.value;
   StreamSubscription<Loaded<List<Document>>>? _sub;
-  StreamSubscription<Loaded<Document?>>? _oneSub;
   late final PdfInputsSource _source = PdfInputsSource(
     organizations: widget.organizations,
     directory: widget.directory,
     workspaceId: widget.workspaceId,
     payments: widget.payments,
     invoiceId: _isInvoice ? _doc.id : null,
+    documents: widget.documents,
+    verifications: widget.verifications,
+    documentId: widget.document.id,
   );
 
   /// Garde l'état de la section (question ouverte, annulation en cours d'envoi)
@@ -201,16 +241,13 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     super.initState();
     widget.member.addListener(_onMember);
     widget.documents.outbox.addListener(_onInputs);
-    // Le document lui-même est suivi seul : il reste vivant même s'il sort de
+    // Le document lui-même est suivi seul, par [_source] : il reste vivant même s'il sort de
     // la fenêtre de la liste. La liste ne sert qu'à repérer les doublons.
-    _oneSub = widget.documents
-        .watchOne(widget.workspaceId, _doc.id)
-        .listen(_onOne, onError: (Object _) {});
     _sub = widget.documents
         .watch(widget.workspaceId, limit: widget.listLimit)
         .listen(_onDocuments, onError: (Object _) {});
     _source
-      ..addListener(_onInputs)
+      ..addListener(_onSource)
       ..start();
   }
 
@@ -223,11 +260,12 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       .refusedFor(_me.uid, workspaceId: widget.workspaceId)
       .any((e) => e.docId == _doc.id);
 
-  void _onOne(Loaded<Document?> l) {
+  void _onSource() {
     if (!mounted) return;
-    final d = l.value;
     setState(() {
-      if (d != null) {
+      final l = _source.document;
+      if (l == null) return;
+      if (l.value case final d?) {
         _doc = d;
         _gone = false;
       } else {
@@ -243,9 +281,8 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     widget.member.removeListener(_onMember);
     widget.documents.outbox.removeListener(_onInputs);
     unawaited(_sub?.cancel());
-    unawaited(_oneSub?.cancel());
     _source
-      ..removeListener(_onInputs)
+      ..removeListener(_onSource)
       ..dispose();
     for (final w in _waiters.values) {
       if (!w.isCompleted) w.complete(null);
@@ -294,18 +331,47 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
   static List<Payment> _printable(PdfInputs inputs) =>
       inputs.paymentsConfirmed ? inputs.payments : const [];
 
+  /// Fabrique le PDF : le document et son code viennent de la même lecture,
+  /// [inputs]. Sans lecture, le dernier état connu sort, donc sans code. Un
+  /// en-tête de remplacement n'en porte jamais : il passerait pour un original.
+  Future<Uint8List> _make(Document d, PdfInputs inputs) => widget.buildPdf(
+    doc: d,
+    org: inputs.org,
+    branding: inputs.branding,
+    settings: inputs.settings,
+    payments: _printable(inputs),
+    paymentsOmitted: !inputs.paymentsConfirmed,
+    qr: inputs.complete ? inputs.qr : QrState.unconfirmed,
+  );
+
   /// Aperçu : peut s'appuyer sur des valeurs de remplacement, ce que la page
-  /// dit (voir [_previewNote]).
+  /// dit (note `detail-preview-note`).
   Future<Uint8List> _buildPdf(Document d) async {
     final inputs = await _source.current();
-    return buildDocumentPdf(
-      doc: d,
-      org: inputs.org,
-      branding: inputs.branding,
-      settings: inputs.settings,
-      payments: _printable(inputs),
-      paymentsOmitted: !inputs.paymentsConfirmed,
-    );
+    return _make(inputs.document ?? d, inputs);
+  }
+
+  Future<DocumentExport> _read({bool retry = false}) async {
+    final inputs = await _source.current(retry: retry);
+    return (document: inputs.document ?? _doc, qr: inputs.qr);
+  }
+
+  /// Ce qu'il faut imprimer, ou `null` si l'utilisateur renonce. Une question a
+  /// pu rester ouverte longtemps : si le document n'est plus confirmé à la fin,
+  /// on le redemande au lieu de retirer le code sans le dire.
+  Future<PdfInputs?> _inputsForExport() async {
+    while (true) {
+      final export = await documentForExport(context, _read);
+      if (export == null || !mounted) return null;
+      final asked = export.qr == QrState.unconfirmed;
+      final inputs = await pdfInputsForExport(
+        context,
+        _source,
+        consequence: asked ? null : _msgProfileNoQr,
+      );
+      if (inputs == null || !mounted) return null;
+      if (asked || inputs.qr != QrState.unconfirmed) return inputs;
+    }
   }
 
   Future<void> _pdf(
@@ -315,17 +381,10 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _pdfBusy = true);
     try {
-      final inputs = await pdfInputsForExport(context, _source);
+      final inputs = await _inputsForExport();
       if (inputs == null) return;
-      final d = _doc;
-      final bytes = await buildDocumentPdf(
-        doc: d,
-        org: inputs.org,
-        branding: inputs.branding,
-        settings: inputs.settings,
-        payments: _printable(inputs),
-        paymentsOmitted: !inputs.paymentsConfirmed,
-      );
+      final d = inputs.document ?? _doc;
+      final bytes = await _make(d, inputs);
       await act(bytes, pdfFileName(d));
     } on OperationException catch (e) {
       _fail(messenger, e.messageFr);
@@ -654,6 +713,97 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     ),
   );
 
+  // --------------------------------------------------- Vérification publique
+
+  @override
+  String get requestKeyPrefix => 'detail';
+
+  @override
+  String get requestTarget => 'ce document';
+
+  Future<void> _withdraw({required bool withdrawn}) async {
+    final yes = await askRequest<bool>(
+      WithdrawDialog(
+        keyPrefix: 'detail-withdraw',
+        withdrawn: withdrawn,
+        text: withdrawn
+            ? 'Le code QR déjà imprimé ne confirmera plus ce document. Il '
+                  'mènera à une page qui dit : « La radio a retiré ce document '
+                  'de la vérification publique. » Le document reste enregistré '
+                  'et vous pourrez rétablir la vérification.'
+            : 'Le code QR déjà imprimé montrera de nouveau ce document, ses '
+                  'lignes et ses prix, à toute personne qui le scanne.',
+      ),
+    );
+    if (yes != true) return;
+    sendRequest(
+      widget.verifications.setWithdrawn(
+        widget.workspaceId,
+        _me,
+        _doc.id,
+        withdrawn: withdrawn,
+        label: documentTitle(_doc),
+      ),
+      what: withdrawn
+          ? 'Demande de retrait envoyée'
+          : 'Demande de rétablissement envoyée',
+      doneText: withdrawn
+          ? 'Document retiré de la vérification : son code QR mène à une page '
+                "qui dit que la radio l'a retiré."
+          : 'Vérification rétablie : le code QR montre de nouveau ce document.',
+      done: 'enregistrée',
+      subject: 'La demande',
+    );
+  }
+
+  /// État de la fiche publique, tel que le serveur le confirme, et l'action de
+  /// ceux qui gèrent les documents. La suite d'une demande reste visible même si
+  /// le rôle change entre-temps.
+  List<Widget> _verification() {
+    final card = requestCard();
+    final read = _canManage && !_gone ? _source.verification : null;
+    if (read == null && card == null) return const [];
+    final fiche = read?.value;
+    final note = switch (read) {
+      null => null,
+      Loaded(fromCache: true, value: Verification(withdrawn: true)) =>
+        _msgWithdrawalPending,
+      Loaded(value: null, fromCache: false, incomplete: false) => _msgNoFiche,
+      Loaded(fromCache: true) || Loaded(value: null) => _msgFicheUnconfirmed,
+      Loaded() => null,
+    };
+    return [
+      Semantics(
+        header: true,
+        child: Text(
+          'Vérification publique',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+      ),
+      const SizedBox(height: 8),
+      ?card,
+      if (note != null)
+        NoteBox('detail-verification-unconfirmed', note)
+      else if (fiche?.withdrawn ?? false)
+        const NoteBox('detail-withdrawn', _msgWithdrawn),
+      if (fiche != null)
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: _button(
+            'detail-withdraw',
+            fiche.withdrawn ? Icons.visibility : Icons.visibility_off,
+            fiche.withdrawn
+                ? 'Rétablir la vérification'
+                : 'Retirer de la vérification',
+            requestPending
+                ? null
+                : () => unawaited(_withdraw(withdrawn: !fiche.withdrawn)),
+          ),
+        ),
+      const SizedBox(height: 16),
+    ];
+  }
+
   void _openReceipt(String id) {
     if (!_routeFree) return;
     unawaited(
@@ -804,30 +954,6 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       ),
     );
 
-    Widget note(Key key, String text, {bool warning = false}) => Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: warning
-              ? theme.colorScheme.errorContainer
-              : theme.colorScheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Text(
-            text,
-            key: key,
-            style: TextStyle(
-              color: warning
-                  ? theme.colorScheme.onErrorContainer
-                  : theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
-    );
-
     return [
       Text(documentTitle(d), style: theme.textTheme.headlineSmall),
       const SizedBox(height: 8),
@@ -868,22 +994,23 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
       const SizedBox(height: 12),
       if (_fromCache) const OfflineNotice(),
       if (_gone)
-        note(
-          const Key('detail-gone-note'),
+        NoteBox(
+          'detail-gone-note',
           _refusedHere ? _msgRefusedHere : _msgGone,
           warning: true,
         ),
-      if (_cancelled)
-        note(const Key('detail-cancelled-note'), _msgCancelledNote),
+      if (_cancelled) NoteBox('detail-cancelled-note', _msgCancelledNote),
       if (paymentWarning != null)
-        note(
-          const Key('detail-payment-warning'),
-          paymentWarning,
-          warning: true,
+        NoteBox('detail-payment-warning', paymentWarning, warning: true),
+      if (_source.document case Loaded(:final fromCache, :final incomplete)
+          when !_gone && (fromCache || incomplete))
+        NoteBox(
+          'detail-unconfirmed-note',
+          _cancelled ? _msgCancelUnconfirmed : _msgUnconfirmed,
         ),
       if (!inputs.complete)
-        note(
-          const Key('detail-preview-note'),
+        NoteBox(
+          'detail-preview-note',
           [
             inputs.profileComplete
                 ? 'Aperçu provisoire.'
@@ -891,11 +1018,10 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
             if (!inputs.paymentsConfirmed) msgPaymentsUnconfirmedExport,
           ].join(' '),
         ),
-      if (inputs.brandingDenied)
-        note(const Key('detail-no-seals-note'), _msgNoSeals),
+      if (inputs.brandingDenied) NoteBox('detail-no-seals-note', _msgNoSeals),
       if (duplicate)
-        note(
-          const Key('detail-duplicate-note'),
+        NoteBox(
+          'detail-duplicate-note',
           !_canManage
               ? 'Un autre document du même type porte ce numéro. Signalez-le '
                     'au Directeur ou au Chargé des finances.'
@@ -1061,6 +1187,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         Wrap(spacing: 8, runSpacing: 8, children: writes),
         const SizedBox(height: 16),
       ],
+      ..._verification(),
       Semantics(
         header: true,
         child: Text('PDF', style: theme.textTheme.titleMedium),

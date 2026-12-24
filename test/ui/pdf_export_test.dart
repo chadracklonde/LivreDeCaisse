@@ -4,6 +4,7 @@ import 'package:livre_de_caisse/pdf/qr_box.dart';
 import 'package:livre_de_caisse/ui/pdf_export.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../domain/doc_fixtures.dart';
 import '../domain/receipt_fixtures.dart';
 
 const _message =
@@ -153,5 +154,38 @@ void main() {
       final size = tester.getSize(key('receipt-provisional-$k'));
       expect(size.height, greaterThanOrEqualTo(48));
     }
+  });
+
+  testWidgets('document : tant que non confirmé, « Réessayer » redemande', (
+    tester,
+  ) async {
+    final results = <DocumentExport?>[];
+    final retries = <bool>[];
+    final states = [QrState.unconfirmed, QrState.unconfirmed, QrState.shown];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => results.add(
+              await documentForExport(context, ({bool retry = false}) async {
+                retries.add(retry);
+                return (document: doc(), qr: states[retries.length - 1]);
+              }),
+            ),
+            child: const Text('Exporter'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Exporter'));
+    await tester.pumpAndSettle();
+    expect(find.text('Document non confirmé'), findsOneWidget);
+    for (var i = 0; i < 2; i++) {
+      expect(results, isEmpty);
+      await tester.tap(key('document-unconfirmed-retry'));
+      await tester.pumpAndSettle();
+    }
+    expect(retries, [false, true, true]);
+    expect(results.single!.qr, QrState.shown);
   });
 }

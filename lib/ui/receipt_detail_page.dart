@@ -27,9 +27,10 @@ import '../pdf/qr_box.dart';
 import '../pdf/receipt_pdf.dart';
 import 'connection_banner.dart';
 import 'documents_page.dart' show DocBadge;
-import 'operation_form.dart' show operationErrorMessage, reportOperationFailure;
+import 'operation_form.dart' show reportOperationFailure;
 import 'pdf_export.dart';
 import 'receipt_form.dart' show numberYearHint;
+import 'server_request.dart';
 import 'text_dialog.dart';
 
 const _msgNotReceived =
@@ -55,9 +56,6 @@ const _msgPdfFailed = "Le PDF n'a pas pu être préparé. Réessayez.";
 const _msgProfileMissing =
     'Exporté tel quel, le reçu sortira sans code QR, cachet ni signature, et '
     '« PROVISOIRE » s\'il n\'est pas annulé.';
-const _msgKeepOpen =
-    'Hors ligne, la demande attend le réseau. Si vous fermez l\'application, '
-    'un refus ne vous sera pas signalé : rouvrez alors ce reçu pour vérifier.';
 
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
@@ -73,10 +71,6 @@ typedef BuildReceiptPdf = Future<Uint8List> Function({
   required Branding branding,
   required QrState qr,
 });
-
-/// Suite d'une annulation, d'une correction ou d'un retrait : elle reste
-/// affichée jusqu'à ce que l'utilisateur la ferme.
-typedef _Outcome = ({String text, bool pending, bool failed});
 
 /// Fiche d'un reçu, suivie en direct : tous les membres la lisent et exportent
 /// le PDF. Annuler, corriger le numéro et retirer de la vérification dépendent
@@ -131,7 +125,8 @@ class ReceiptDetailPage extends StatefulWidget {
   State<ReceiptDetailPage> createState() => _ReceiptDetailPageState();
 }
 
-class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
+class _ReceiptDetailPageState extends State<ReceiptDetailPage>
+    with ServerRequests<ReceiptDetailPage> {
   StreamSubscription<Object?>? _receiptSub, _ficheSub, _booksSub, _entrySub;
 
   /// Dernières lectures du reçu et de sa fiche, demandées ensemble.
@@ -149,7 +144,6 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
   late final Stream<LinkState>? _link = widget.link?.call();
   late final Stream<int>? _pending = widget.pendingWrites?.call();
 
-  _Outcome? _outcome;
   bool _pdfBusy = false;
 
   /// Un PDF est sorti d'ici sans code, faute de confirmation.
@@ -343,65 +337,15 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
 
   // ------------------------------------------------------------- Écritures
 
-  bool get _sending => _outcome?.pending ?? false;
+  @override
+  String get requestKeyPrefix => 'receipt';
 
-  Future<T?> _ask<T>(Widget dialog) async {
-    if (_sending || !(ModalRoute.of(context)?.isCurrent ?? true)) return null;
-    final answer = await showDialog<T>(
-      context: context,
-      builder: (_) => dialog,
-    );
-    return mounted ? answer : null;
-  }
-
-  /// Envoie [write] et suit sa réponse à l'écran. La demande n'est pas dans la
-  /// file durable : la page quittée, la réponse passe par les barres communes.
-  void _send(
-    Future<void> write, {
-    required String what,
-    required String doneText,
-    required String done,
-    required String subject,
-  }) {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    setState(
-      () => _outcome = (
-        text: '$what, pas encore confirmée par le serveur. $_msgKeepOpen',
-        pending: true,
-        failed: false,
-      ),
-    );
-    void close(String text, {required bool failed}) {
-      if (mounted) {
-        setState(() => _outcome = (text: text, pending: false, failed: failed));
-      }
-    }
-
-    unawaited(
-      write.then<void>(
-        (_) => close(doneText, failed: false),
-        onError: (Object e) {
-          if (mounted) {
-            return close(
-              operationErrorMessage(e, done: done, subject: subject),
-              failed: true,
-            );
-          }
-          reportOperationFailure(
-            Future<void>.error(e),
-            messenger,
-            label: subject,
-            done: done,
-            subject: subject,
-          );
-        },
-      ),
-    );
-  }
+  @override
+  String get requestTarget => 'ce reçu';
 
   Future<void> _cancel(Receipt r) async {
     final payment = r.sourceKind == ReceiptSource.payment;
-    final reason = await _ask<String>(
+    final reason = await askRequest<String>(
       CancelReasonDialog(
         title: 'Annuler ce reçu ?',
         text:
@@ -416,7 +360,7 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
       ),
     );
     if (reason == null) return;
-    _send(
+    sendRequest(
       widget.receipts.cancel(
         widget.workspaceId,
         _me,
@@ -431,7 +375,7 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
   }
 
   Future<void> _renumber(Receipt r) async {
-    final number = await _ask<String>(
+    final number = await askRequest<String>(
       TextDialog(
         dialogKey: const Key('receipt-renumber-dialog'),
         fieldKey: const Key('receipt-renumber-field'),
@@ -448,7 +392,7 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
       ),
     );
     if (number == null) return;
-    _send(
+    sendRequest(
       widget.receipts.renumber(
         widget.workspaceId,
         _me,
@@ -465,11 +409,20 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
   }
 
   Future<void> _withdraw(Receipt r, {required bool withdrawn}) async {
-    final yes = await _ask<bool>(
-      _WithdrawDialog(number: r.number, withdrawn: withdrawn),
+    final yes = await askRequest<bool>(
+      WithdrawDialog(
+        keyPrefix: 'receipt-withdraw',
+        withdrawn: withdrawn,
+        text: withdrawn
+            ? 'Le code QR du reçu n° ${r.number} ne montrera plus rien au '
+                  'public. Le reçu reste valable et enregistré. Vous pourrez '
+                  'rétablir la vérification.'
+            : 'Le code QR du reçu n° ${r.number} montrera de nouveau le reçu à '
+                  'toute personne qui le scanne.',
+      ),
     );
     if (yes != true) return;
-    _send(
+    sendRequest(
       widget.verifications.setWithdrawn(
         widget.workspaceId,
         _me,
@@ -518,7 +471,7 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (_outcome case final o?) _outcomeCard(o),
+                            ?requestCard(),
                             if (receipt == null)
                               Text(
                                 loaded.incomplete
@@ -540,54 +493,6 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
       ),
     );
   }
-
-  Widget _note(String key, String text, {bool warning = false}) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: warning
-              ? scheme.errorContainer
-              : scheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Text(
-            text,
-            key: Key(key),
-            style: TextStyle(
-              color: warning
-                  ? scheme.onErrorContainer
-                  : scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _outcomeCard(_Outcome o) => Semantics(
-    liveRegion: true,
-    child: Column(
-      key: const Key('receipt-outcome'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _note('receipt-outcome-text', o.text, warning: o.failed),
-        if (!o.pending)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: TextButton(
-              key: const Key('receipt-outcome-close'),
-              style: _minButton,
-              onPressed: () => setState(() => _outcome = null),
-              child: const Text('Fermer ce message'),
-            ),
-          ),
-      ],
-    ),
-  );
 
   static String _by(String? name, bool? interim) =>
       '$name${interim ?? false ? ' (intérim)' : ''}';
@@ -640,15 +545,16 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
       ),
       const SizedBox(height: 12),
       if (loaded.fromCache)
-        _note(
+        NoteBox(
           'receipt-unconfirmed',
           r.isActive ? _msgUnconfirmed : _msgCancelUnconfirmed,
         ),
       if (_redoPdf &&
           _state != QrState.unconfirmed &&
           _source.snapshot.profileComplete)
-        _note('receipt-redo-pdf', _msgRedo),
-      if (_mismatch(r)) _note('receipt-mismatch', _msgMismatch, warning: true),
+        NoteBox('receipt-redo-pdf', _msgRedo),
+      if (_mismatch(r))
+        NoteBox('receipt-mismatch', _msgMismatch, warning: true),
       fact('Somme reçue', formatMoney(r.amountCents, r.currency)),
       fact('Somme en toutes lettres', r.amountWords),
       fact('Reçu de', r.payer),
@@ -668,7 +574,7 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
         fact(cancelled ? 'Annulé' : 'Annulation demandée', _cancelledLine(r)),
         fact('Motif', r.cancelReason ?? ''),
         if (cancelled)
-          _note(
+          NoteBox(
             'receipt-reissue',
             payment
                 ? 'Un nouveau reçu peut être émis depuis le paiement, sur la '
@@ -720,7 +626,7 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
     final manage = _can(Permission.manageDocuments);
     final fiche = _fiche?.value;
     VoidCallback? guard(Future<void> Function() f) =>
-        _sending ? null : () => unawaited(f());
+        requestPending ? null : () => unawaited(f());
     VoidCallback? pdf(
       Future<Object?> Function(Uint8List, String, {PdfPlatform? platform}) act,
     ) => _pdfBusy
@@ -761,7 +667,7 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
     return [
       title('PDF'),
       if (fiche?.withdrawn ?? false)
-        _note(
+        NoteBox(
           'receipt-withdrawn',
           'Reçu retiré de la vérification : son PDF sort sans code QR.',
         ),
@@ -866,41 +772,4 @@ class ReceiptBadges extends StatelessWidget {
       ],
     );
   }
-}
-
-class _WithdrawDialog extends StatelessWidget {
-  const _WithdrawDialog({required this.number, required this.withdrawn});
-
-  final String number;
-  final bool withdrawn;
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: Text(
-      withdrawn ? 'Retirer de la vérification ?' : 'Rétablir la vérification ?',
-    ),
-    content: Text(
-      withdrawn
-          ? 'Le code QR du reçu n° $number ne montrera plus rien au public. '
-                'Le reçu reste valable et enregistré. Vous pourrez rétablir '
-                'la vérification.'
-          : 'Le code QR du reçu n° $number montrera de nouveau le reçu à toute '
-                'personne qui le scanne.',
-    ),
-    actions: [
-      TextButton(
-        key: const Key('receipt-withdraw-no'),
-        style: _minButton,
-        onPressed: () => answerDialog(context, false),
-        child: const Text('Ne rien changer'),
-      ),
-      FilledButton(
-        key: const Key('receipt-withdraw-yes'),
-        style: _minButton,
-        onPressed: () => answerDialog(context, true),
-        child: Text(withdrawn ? 'Retirer' : 'Rétablir'),
-      ),
-    ],
-  );
 }
