@@ -4,7 +4,7 @@ name: Mac
 on:
   workflow_dispatch:
   push:
-    paths: ['.github/workflows/mac.yml', 'pubspec.yaml', 'integration_test/**', 'firebase.json']
+    paths: ['.github/workflows/mac.yml', 'pubspec.yaml', 'tool/**', 'firebase.json']
 
 jobs:
   dmg:
@@ -29,14 +29,18 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --prefix test/rules
-      # Témoin : sans correction, la connexion doit échouer. Les comptes sont
-      # ceux d'un serveur d'essai local, jamais ceux de la radio.
+      # Témoin : montre l'échec avant la correction.
       - name: Connexion sans la correction
         continue-on-error: true
-        run: >-
-          npx --prefix test/rules firebase emulators:exec --only auth
-          --project demo-livre-de-caisse
-          "flutter test integration_test/connexion_test.dart -d macos -r expanded"
+        timeout-minutes: 15
+        run: |
+          flutter build macos --debug -t tool/connexion_main.dart
+          rm -f connexion.log
+          npx --prefix test/rules firebase emulators:exec --only auth \
+            --project demo-livre-de-caisse \
+            "build/macos/Build/Products/Debug/livre_de_caisse.app/Contents/MacOS/livre_de_caisse" || true
+          cat connexion.log || echo "CONNEXION : aucune ligne écrite"
+          head -c 6000 "$HOME"/Library/Logs/DiagnosticReports/livre_de_caisse*.ips 2>/dev/null || true
       # Firebase Auth demande le trousseau « protégé », que macOS refuse à une
       # application sans compte Apple. On revient au trousseau de session.
       - name: Utiliser le trousseau de session du Mac
@@ -50,10 +54,15 @@ jobs:
             echo "corrigé : $f"
           done
       - name: Connexion avec la correction
+        timeout-minutes: 15
         run: |
+          flutter build macos --debug -t tool/connexion_main.dart
+          rm -f connexion.log
           npx --prefix test/rules firebase emulators:exec --only auth \
-          --project demo-livre-de-caisse \
-          "flutter test integration_test/connexion_test.dart -d macos -r expanded" 2>&1 | tee connexion.log || true
+            --project demo-livre-de-caisse \
+            "build/macos/Build/Products/Debug/livre_de_caisse.app/Contents/MacOS/livre_de_caisse" || true
+          cat connexion.log || echo "CONNEXION : aucune ligne écrite"
+          head -c 6000 "$HOME"/Library/Logs/DiagnosticReports/livre_de_caisse*.ips 2>/dev/null || true
           grep -q "CONNEXION REUSSIE" connexion.log
       - run: flutter build macos --release
       - name: Vérifier que l'application démarre
