@@ -295,7 +295,8 @@ void main() {
     await pumpPage(tester, _m('cai', Role.caissier));
     expect(
       find.text(
-        'Aucun livre ne vous est ouvert. Demandez au Directeur de vous en ouvrir un.',
+        'Aucun livre ne vous est attribué. Demandez au Directeur de vous en '
+        'attribuer un.',
       ),
       findsOneWidget,
     );
@@ -440,7 +441,8 @@ void main() {
 
   group('hors ligne', () {
     const noBook = [
-      'Aucun livre ne vous est ouvert. Demandez au Directeur de vous en ouvrir un.',
+      'Aucun livre ne vous est attribué. Demandez au Directeur de vous en '
+          'attribuer un.',
       'Aucun livre pour le moment. Créez le premier avec « Nouveau livre ».',
     ];
 

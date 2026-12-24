@@ -34,16 +34,25 @@ const auditPath = (id) => `${WS}/audit/${id}`;
 
 const MEMBERS = {
   dir: { role: 'directeur' },
-  fin: { role: 'chargeFinances' },
-  revFin: { role: 'chargeFinances', status: 'revoked' },
+  fin: { role: 'chargeFinances', bookIds: ['b1'] },
+  revFin: { role: 'chargeFinances', status: 'revoked', bookIds: ['b1'] },
   cai: { role: 'caissier', bookIds: ['b1'] },
-  rev: { role: 'caissier', status: 'revoked' },
+  rev: { role: 'caissier', status: 'revoked', bookIds: ['b1'] },
   intIn: { role: 'caissierInterim', bookIds: ['b1'], from: -HOUR, until: HOUR },
-  intPast: { role: 'caissierInterim', from: -2 * HOUR, until: -1000 },
-  intFuture: { role: 'caissierInterim', from: HOUR, until: 2 * HOUR },
+  intPast: {
+    role: 'caissierInterim', bookIds: ['b1'], from: -2 * HOUR, until: -1000,
+  },
+  intFuture: {
+    role: 'caissierInterim', bookIds: ['b1'], from: HOUR, until: 2 * HOUR,
+  },
+  finNo: { role: 'chargeFinances' },
+  caiNo: { role: 'caissier' },
+  intNo: { role: 'caissierInterim', from: -HOUR, until: HOUR },
 };
 const WRITERS = ['dir', 'fin'];
-/** Membres non révoqués qui n'écrivent rien ici. */
+/** Membres sans aucun livre : aucun montant ne leur est ouvert. */
+const BOOKLESS = ['finNo', 'caiNo', 'intNo'];
+/** Membres non révoqués, ayant un livre, qui n'écrivent rien ici. */
 const READERS = ['cai', 'intIn', 'intPast', 'intFuture'];
 /** Ni lecture ni écriture ; `inconnu` a un compte mais pas de fiche. */
 const OUTSIDERS = ['rev', 'revFin', 'inconnu'];
@@ -246,6 +255,41 @@ describe('Documents : lecture', () => {
     });
   }
 
+  for (const uid of BOOKLESS) {
+    it(`refusée sans livre (${uid}), pour toute sorte et tout état`, async () => {
+      for (const type of TYPES) {
+        await assertFails(as(uid).doc(docPath(type)).get());
+        await assertFails(as(uid).doc(docPath(`${type}Off`)).get());
+      }
+      await assertFails(as(uid).doc(docPath('absent')).get());
+      await assertFails(list(as(uid)));
+      await assertFails(lastOf(as(uid)));
+    });
+  }
+
+  it('le livre attribué ouvre la lecture, le livre retiré la ferme', async () => {
+    const give = (bookIds) =>
+      admin((db) => db.doc(`${WS}/members/caiNo`).update({ bookIds }));
+    await give(['b1']);
+    await assertSucceeds(as('caiNo').doc(docPath('invoice')).get());
+    await assertSucceeds(list(as('caiNo')));
+    await give([]);
+    await assertFails(as('caiNo').doc(docPath('invoice')).get());
+    await assertFails(list(as('caiNo')));
+  });
+
+  it('fiche sans champ bookIds : refusée, sauf au Directeur', async () => {
+    for (const uid of ['fin', 'cai', 'intIn', 'dir']) {
+      await admin((db) => db.doc(`${WS}/members/${uid}`)
+        .update({ bookIds: FieldValue.delete() }));
+      const check = uid === 'dir' ? assertSucceeds : assertFails;
+      const refused = await check(as(uid).doc(docPath('invoice')).get());
+      await check(list(as(uid)));
+      // Un refus net : la règle rend faux, elle ne bute pas sur le champ.
+      if (uid !== 'dir') assert.doesNotMatch(refused.message, /is undefined/);
+    }
+  });
+
   it('refusée sans compte', async () => {
     await assertFails(anon().doc(docPath('invoice')).get());
     await assertFails(list(anon()));
@@ -266,6 +310,11 @@ describe('Documents : création', () => {
   for (const uid of NON_WRITERS) {
     it(`refusée pour ${uid}`, () => assertFails(create(uid)));
   }
+
+  it('Chargé sans livre : acceptée comme avant, sans pouvoir la relire', async () => {
+    await assertSucceeds(create('finNo'));
+    await assertFails(as('finNo').doc(docPath('dNew')).get());
+  });
 
   it('refusée au Caissier avec une entrée d\'audit déjà écrite', async () => {
     await assertFails(
@@ -797,6 +846,22 @@ for (const [name, place] of Object.entries(PLACES)) {
         await both(assertFails, uid, data(uid));
       });
     }
+
+    it('sans livre : lecture, écriture et suppression', async () => {
+      // Clients et articles portent des montants ; les deux autres, aucun.
+      const closed = name === 'clients' || name === 'articles';
+      for (const uid of BOOKLESS) {
+        const manages = uid === 'finNo';
+        const reads = !closed && (manages || everyoneReads);
+        const read = reads ? assertSucceeds : assertFails;
+        await read(ref(uid, old).get());
+        await read(as(uid).collection(`${WS}/${name}`).get());
+        await both(manages ? assertSucceeds : assertFails, uid, data(uid));
+        await (manages && removable ? assertSucceeds : assertFails)(
+          ref(uid, old).delete(),
+        );
+      }
+    });
 
     it('rien sans compte', async () => {
       const mine = anon().doc(`${WS}/${name}/${old}`);

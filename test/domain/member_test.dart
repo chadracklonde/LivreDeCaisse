@@ -127,6 +127,25 @@ void main() {
     expect(m.can(Permission.cancelPayment, from), isTrue);
   });
 
+  test('hasAnyBook : Directeur toujours, les autres avec un livre', () {
+    Member member(Role role, {required List<String> bookIds}) => Member(
+      uid: 'u1',
+      displayName: 'Awa',
+      email: 'awa@example.com',
+      role: role,
+      bookIds: bookIds,
+    );
+    expect(member(Role.directeur, bookIds: []).hasAnyBook, isTrue);
+    for (final r in [
+      Role.chargeFinances,
+      Role.caissier,
+      Role.caissierInterim,
+    ]) {
+      expect(member(r, bookIds: []).hasAnyBook, isFalse, reason: r.name);
+      expect(member(r, bookIds: ['b1']).hasAnyBook, isTrue, reason: r.name);
+    }
+  });
+
   test('aller-retour Member', () {
     final m = Member(
       uid: 'u1',

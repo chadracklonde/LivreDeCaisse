@@ -46,9 +46,9 @@ const _msgWaiting =
     "Le serveur n'a pas encore répondu : le document n'est ni confirmé ni "
     'refusé. Ne le refaites pas.';
 const _msgToVerify =
-    "Le document a changé depuis sur le serveur, et rien ne dit si cette "
-    'modification y est passée. Comparez avec le document de la liste, puis '
-    'fermez cette copie.';
+    'Le document a changé depuis sur le serveur, ou il ne vous est plus '
+    'accessible : rien ne dit si cette écriture y est passée. Comparez avec le '
+    'document de la liste, si vous la voyez, puis fermez cette copie.';
 const _msgUnreadable =
     'La copie gardée sur cet appareil est illisible : son contenu ne peut pas '
     'être affiché.';
@@ -66,6 +66,9 @@ const _msgCopied =
 const _msgNoRight =
     'Vos droits actuels ne permettent pas de créer un document. Exportez le '
     'PDF pour le transmettre au Directeur ou au Chargé des finances.';
+const _msgNoBook =
+    'Aucun livre ne vous est attribué : vous ne pouvez pas recopier ce '
+    'document. Exportez le PDF pour le transmettre au Directeur.';
 
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
@@ -696,10 +699,11 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
         e.action == DocumentOutboxEntry.create ||
         e.action == DocumentOutboxEntry.update;
     final copyable = closable && d != null && hasContent;
-    final allowed = _page.member.value.can(
-      Permission.manageDocuments,
-      _page.now(),
-    );
+    final me = _page.member.value;
+    final hasRight = me.can(Permission.manageDocuments, _page.now());
+    // Le formulaire propose un numéro et des clients, et contrôle les doublons :
+    // sans livre, le serveur refuse ces lectures.
+    final allowed = hasRight && me.hasAnyBook;
 
     Widget fact(String label, String value) => Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -812,7 +816,8 @@ class _RefusedDocumentPageState extends State<RefusedDocumentPage> {
           for (final l in allLines(d)) lineRow(l),
       ],
       const SizedBox(height: 8),
-      if (copyable && !allowed) note('refused-no-right', _msgNoRight),
+      if (copyable && !allowed)
+        note('refused-no-right', hasRight ? _msgNoBook : _msgNoRight),
       Wrap(
         spacing: 8,
         runSpacing: 8,

@@ -377,6 +377,13 @@ service cloud.firestore {
       return isNotRevokedMember(ws) && hasBook(ws, b);
     }
 
+    // Un livre au moins : sans lui, aucun montant de la radio ne se lit. Sert aux
+    // lectures seulement ; les écritures n'ont pas la marge d'une condition de plus.
+    function hasAnyBook(ws) {
+      return isNotRevokedMember(ws)
+        && (myMember(ws).get('bookIds', []).size() > 0 || isDirector(ws));
+    }
+
     // L'entrée d'audit `id` est créée par ce lot même (absente avant,
     // présente après), par l'appelant et pour cette cible : une ancienne
     // entrée ne peut pas resservir.
@@ -2056,21 +2063,21 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Lisible par tout membre non révoqué, y compris un intérimaire hors
-      // période : le Caissier retrouve une facture pour l'encaisser. Jamais de
-      // suppression : status passe à 'cancelled'.
+      // Lisible dès un livre attribué, quel qu'il soit, y compris par un
+      // intérimaire hors période : le Caissier retrouve une facture pour
+      // l'encaisser. Jamais de suppression : status passe à 'cancelled'.
       match /documents/{id} {
-        allow read: if isNotRevokedMember(ws);
+        allow read: if hasAnyBook(ws);
         allow create: if isDocumentCreate(ws, id);
         allow update: if isDocumentEdit(ws, id) || isDocumentCancel(ws, id);
         allow delete: if false;
       }
 
-      // Lisible par tout membre non révoqué, même si le livre lui est fermé : il
+      // Lisible dès un livre attribué, même si celui du paiement est fermé : on
       // voit que la facture est payée, jamais le livre ni son solde. Jamais de
       // suppression : status passe à 'cancelled'.
       match /payments/{id} {
-        allow read: if isNotRevokedMember(ws);
+        allow read: if hasAnyBook(ws);
         allow create: if isPaymentCreate(ws, id);
         // Chaque branche compare d'abord les statuts et les clés changées : la
         // mauvaise sort sans rien lire.
@@ -2080,10 +2087,10 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Lisible par tout membre non révoqué, comme un paiement. Jamais de
+      // Lisible dès un livre attribué, comme un paiement. Jamais de
       // suppression : status passe à 'cancelled'.
       match /receipts/{id} {
-        allow read: if isNotRevokedMember(ws);
+        allow read: if hasAnyBook(ws);
         allow create: if isReceiptCreate(ws, id);
         // La cascade d'abord : les deux autres étapes en sortent sans rien lire.
         allow update: if isReceiptCascade(ws, id)
@@ -2093,18 +2100,21 @@ service cloud.firestore {
       }
 
       // Répertoire et numérotation des documents : Directeur et Chargé des
-      // finances seulement, en lecture comme en écriture. Un document
+      // finances seulement, en lecture comme en écriture. Clients et articles
+      // (prix unitaires) demandent en plus un livre pour être lus. Un document
       // copie le nom du client et ses articles : les supprimer ici n'y change
       // rien. Seul le dernier numéro de reçu se lit par tout membre non
       // révoqué : un Caissier émet des reçus.
       match /clients/{id} {
-        allow read, delete: if isFinanceManager(ws);
+        allow read: if isFinanceManager(ws) && hasAnyBook(ws);
+        allow delete: if isFinanceManager(ws);
         allow create, update: if isFinanceManager(ws)
           && isClientShape(request.resource.data);
       }
 
       match /articles/{id} {
-        allow read, delete: if isFinanceManager(ws);
+        allow read: if isFinanceManager(ws) && hasAnyBook(ws);
+        allow delete: if isFinanceManager(ws);
         allow create, update: if isFinanceManager(ws)
           && isArticleShape(request.resource.data);
       }

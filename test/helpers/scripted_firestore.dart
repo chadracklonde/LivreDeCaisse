@@ -18,6 +18,9 @@ class ScriptedFirestore implements FirebaseFirestore {
   JsonMap? getData;
   bool getPending = false;
 
+  /// Erreur levée par la lecture simple d'un document, au lieu de [getData].
+  Object? getError;
+
   /// Les lectures simples ne répondent jamais (réseau qui traîne).
   bool getHangs = false;
 
@@ -156,6 +159,7 @@ class _Doc implements DocumentReference<JsonMap> {
   Future<DocumentSnapshot<JsonMap>> get([GetOptions? options]) async {
     _db.gets.add((_path, options?.source));
     if (_db.getHangs) await Completer<void>().future;
+    if (_db.getError case final error?) throw error;
     return _DocSnap(
       _path.split('/').last,
       _db.getData,

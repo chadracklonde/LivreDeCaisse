@@ -37,6 +37,8 @@ const MEMBERS = {
   dst: { role: 'caissier', bookIds: ['b2'] },
   other: { role: 'caissier', bookIds: ['b3'] },
   none: { role: 'caissier' },
+  finNone: { role: 'chargeFinances' },
+  intNone: { role: 'caissierInterim', from: -HOUR, until: HOUR },
   rev: { role: 'caissier', status: 'revoked', bookIds: ['b1', 'b2'] },
   revFin: { role: 'chargeFinances', status: 'revoked', bookIds: ['b1', 'b2'] },
   intIn: { role: 'caissierInterim', bookIds: ['b1', 'b2'], from: -HOUR, until: HOUR },
@@ -922,7 +924,7 @@ describe('Transferts : lecture', () => {
 
   it('accès à aucun des deux, révoqué, inconnu : refusé', async () => {
     for (const db of [
-      as('other'), as('none'), as('rev'), as('revFin'), as('stranger'), anon(),
+      as('other'), as('none'), as('finNone'), as('intNone'), as('rev'), as('revFin'), as('stranger'), anon(),
     ]) {
       await assertFails(db.doc(transferPath('tSent')).get());
       for (const field of ['fromBookId', 'toBookId']) {
@@ -958,7 +960,7 @@ describe('Transferts : lecture', () => {
       await assertFails(list(as(uid), 'fromBookId', b).get());
       await assertFails(list(as(uid), 'toBookId', b).get());
     }
-    for (const uid of ['fin', 'both', 'src', 'none']) {
+    for (const uid of ['fin', 'both', 'src', 'none', 'finNone', 'intNone']) {
       const all = as(uid).collection(`${WS}/transfers`);
       await assertFails(all.get());
       await assertFails(all.where('status', '==', 'sent').get());

@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
+import 'package:livre_de_caisse/data/document_outbox.dart';
 import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
@@ -1389,5 +1390,47 @@ void main() {
       jsonDecode(File('test/rules/document_batches.json').readAsStringSync()),
       reason: text,
     );
+  });
+
+  group('ce que le serveur sait d\'une écriture', () {
+    final sent = doc(id: 'd', number: '1/DR/2026').copyWith(lastAuditId: 'a1');
+    for (final (code, state) in [
+      ('permission-denied', DocServerState.unprovable),
+      ('unavailable', DocServerState.unreadable),
+    ]) {
+      test(
+        switch (state) {
+          DocServerState.unprovable =>
+            'lecture refusée par le serveur : l\'écriture est invérifiable',
+          _ => 'serveur injoignable : pas de réponse',
+        },
+        () async {
+          final db = ScriptedFirestore()
+            ..getError = FirebaseException(plugin: 'firestore', code: code);
+          for (final action in [
+            DocumentOutboxEntry.create,
+            DocumentOutboxEntry.update,
+          ]) {
+            final entry = DocumentOutboxEntry(
+              workspaceId: _ws,
+              docId: 'd',
+              byUid: 'fin',
+              byName: 'Awa',
+              action: action,
+              snapshot: sent.toMap(),
+              label: 'Facture 1/DR/2026',
+              firedAtMs: _noon.millisecondsSinceEpoch,
+            );
+            final repo = DocumentRepository(
+              db,
+              AuditLog(db),
+              DirectoryRepository(db),
+            );
+            expect(await repo.serverState(_ws, entry), state, reason: action);
+          }
+          expect(db.gets, everyElement(('$_docs/d', Source.server)));
+        },
+      );
+    }
   });
 }

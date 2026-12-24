@@ -680,6 +680,27 @@ void main() {
       }
     });
 
+    test('dernier livre retiré, relecture refusée : à vérifier, pas en attente '
+        'sans fin', () async {
+      db.gate = Completer<void>();
+      final check = expectLater(
+        repo.create(_ws, _fin, draft),
+        throwsA(isA<OperationUnconfirmedException>()),
+      );
+      await pumpEventQueue();
+      final denied = ScriptedFirestore()
+        ..getError = _error('permission-denied');
+      final e = pending(box).single;
+      db.gate!.completeError(_error('unavailable'));
+      await check;
+      await judge(box, (e) => build(denied, box).serverState(_ws, e));
+      expect(refused(box), isEmpty);
+      expect(pending(box).single.toVerify, isTrue);
+      final kept = pending(await restart()).single;
+      expect(kept.toVerify, isTrue);
+      expect(kept.snapshot, e.snapshot);
+    });
+
     group('après un redémarrage', () {
       Future<DocumentOutboxEntry> lost(
         Future<Object?> Function() send, {

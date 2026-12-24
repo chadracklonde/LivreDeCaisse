@@ -42,14 +42,14 @@ Structure de la radio : **Directeur · Chargé des finances · Caissier · Caiss
 | Clôture de caisse : soumettre | Oui | Oui | Oui | Oui (pendant l'intérim) |
 | Clôture de caisse : valider | Oui | Oui | Non | Non |
 | Créer, modifier et annuler factures, pro forma, devis | Oui | Oui | Non | Non |
-| Lire les factures, pro forma et devis, et sortir leur PDF | Oui | Oui | Oui | Oui (gardé hors période d'intérim) |
-| Répertoire des clients et des articles, numéros de départ, réglages des documents | Oui | Oui | Non | Non |
+| Lire les factures, pro forma et devis, et sortir leur PDF (dès qu'un livre au moins est attribué) | Oui, même sans livre | Oui | Oui | Oui (gardé hors période d'intérim) |
+| Répertoire des clients et des articles (dès qu'un livre au moins est attribué), numéros de départ, réglages des documents | Oui, même sans livre | Oui | Non | Non |
 | Encaisser une facture non annulée (dans un livre auquel on a accès) | Oui | Oui | Oui | Oui (pendant l'intérim) |
 | Annuler un paiement, avec un motif obligatoire (dans un livre auquel on a accès) ; le Directeur et le Chargé des finances en sont avertis | Oui | Oui | Oui | Oui (pendant l'intérim) |
 | Accepter un excédent (facture payée en trop) | Oui | Oui | Non | Non |
-| Voir les paiements d'une facture | Oui | Oui | Oui | Oui (gardé hors période d'intérim) |
+| Voir les paiements d'une facture (dès qu'un livre au moins est attribué) | Oui, même sans livre | Oui | Oui | Oui (gardé hors période d'intérim) |
 | Émettre un reçu (dans un livre auquel on a accès) | Oui | Oui | Oui | Oui (pendant l'intérim) |
-| Voir les reçus et sortir leur PDF | Oui | Oui | Oui | Oui (gardé hors période d'intérim) |
+| Voir les reçus et sortir leur PDF (dès qu'un livre au moins est attribué) | Oui, même sans livre | Oui | Oui | Oui (gardé hors période d'intérim) |
 | Annuler un reçu | **Seul** : oui ; avec son paiement : comme le paiement | Avec son paiement seulement | Avec son paiement seulement | Avec son paiement seulement (pendant l'intérim) |
 | Corriger le numéro d'un reçu | Oui | Oui | Non | Non |
 | Retirer un document ou un reçu de la vérification publique, ou l'y rétablir | Oui | Oui | Non | Non |
@@ -63,17 +63,17 @@ Structure de la radio : **Directeur · Chargé des finances · Caissier · Caiss
 
 Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : il contient les titres, montants et noms de tous les livres, ce que le Chargé des finances ne doit pas voir sans accès (§4.4).
 
-**Droits sur les documents — [PROPOSITION, D1 du plan 3], en place** : tous les membres non révoqués **lisent** les documents et sortent leur PDF (le caissier doit retrouver une facture pour l'encaisser) ; seuls le Directeur et le Chargé des finances les créent, les modifient et les annulent. Personne ne les supprime. Un intérimaire hors période ne peut pas lire le cachet ni les signatures : son PDF sort sans eux, et l'écran le dit avant l'export. La ligne « Exports » du tableau concerne les rapports, pas le PDF d'un document.
+**Droits sur les documents — [PROPOSITION, D1 du plan 3], en place** : tout membre non révoqué **à qui un livre au moins est attribué** **lit** les documents, anciens compris, et sort leur PDF (le caissier doit retrouver une facture pour l'encaisser) ; seuls le Directeur et le Chargé des finances les créent, les modifient et les annulent. Personne ne les supprime. Un intérimaire hors période ne peut pas lire le cachet ni les signatures : son PDF sort sans eux, et l'écran le dit avant l'export. La ligne « Exports » du tableau concerne les rapports, pas le PDF d'un document.
 
 **Droits sur les paiements — [DÉCIDÉ, D1 à D3 du plan 4]** :
 - **Encaisser** : n'importe quelle facture non annulée, dans un livre ouvert à la personne. La facture ne désigne pas de livre d'encaissement.
 - **Annuler** : « même le caissier peut annuler un paiement, mais cela doit envoyer une notification au directeur et au chargé de finances ». Un Caissier peut donc annuler aussi un paiement encaissé par un autre. L'avertissement est **dans l'application** (§4.11), pas sur le téléphone.
-- **Voir** : tous les membres non révoqués. Pour un livre qui n'est pas ouvert au lecteur, l'écran écrit « Autre livre » ; l'opération et le solde de ce livre restent illisibles.
+- **Voir** : tout membre non révoqué **à qui un livre au moins est attribué**. Pour un livre qui n'est pas ouvert au lecteur, l'écran écrit « Autre livre » ; l'opération et le solde de ce livre restent illisibles.
 
 **Droits sur les reçus — [D7, D8 et D10 du plan 5]**, en place :
 - **Émettre** : quiconque peut encaisser dans ce livre. Un livre archivé n'empêche pas d'émettre un reçu pour de l'argent déjà entré.
 - **Annuler avec le paiement** : annuler un paiement annule son reçu dans le même envoi (I9), par quiconque peut annuler ce paiement. **Annuler un reçu seul**, sans toucher au paiement ni à l'entrée de caisse, est réservé au Directeur, avec un motif et une trace au journal.
-- **Voir — [DÉCIDÉ]** : tous les membres non révoqués voient tous les reçus, car la série est commune. Pour un livre fermé au lecteur, l'écran écrit « Autre livre ».
+- **Voir — [DÉCIDÉ]** : tout membre non révoqué **à qui un livre au moins est attribué** voit tous les reçus, car la série est commune. Pour un livre fermé au lecteur, l'écran écrit « Autre livre ».
 - **Corriger** : le numéro seulement, avec trace. Pour toute autre erreur, on annule le reçu et on en émet un autre.
 
 **[PROPOSITION]** : ce tableau est ma lecture de ce que fait chaque fonction. **[À DÉCIDER]** : la validation des clôtures par le Chargé des finances, ~~l'accès du caissier aux factures~~ (réglé par D1 du plan 3 : lecture seule), la durée maximale d'un intérim, et la possibilité d'avoir plusieurs caissiers (chacun avec sa caisse).
@@ -100,7 +100,10 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 ### 4.4 Livres de caisse (plusieurs)
 - **Plusieurs livres de caisse** dans la même radio, comme Cashbook : par exemple « Caisse principale », « Studio », « Publicité », « Projet X ». Chaque livre a **ses propres opérations**, son solde en USD et en CDF, sa couleur ; création, modification, archivage.
 - Les **quatre types** de LivrePME (Caisse/Banque, Réserve/Épargne, Caisse espèces, Capital/Projets) restent disponibles comme **type de livre**. **[PROPOSITION]** : le « compte » de LivrePME **devient** un livre de caisse ; les deux notions n'en font qu'une.
-- **Accès par livre — [DÉCIDÉ]** : **le Directeur choisit qui peut accéder à quel livre**, pour chaque membre, y compris le Chargé des finances. Le Directeur a toujours accès à tous les livres. Un membre ne voit **que** les livres qu'on lui a ouverts : les autres n'apparaissent pas, ni leurs soldes, ni leurs opérations. Exception : les factures et leurs paiements sont lisibles par tous les membres non révoqués (D1 du plan 3, D3 du plan 4), sans le nom du livre fermé. Les **droits d'un rôle restent les mêmes dans chaque livre** (section 3) ; l'accès décide *où* ils s'appliquent. **[PROPOSITION]** Le **caissier par intérim** reçoit l'accès au livre du caissier absent pendant la période d'intérim fixée, et le perd ensuite. La règle est appliquée **côté serveur** (règles Firestore), pas seulement masquée dans l'écran.
+- **Accès par livre — [DÉCIDÉ]** : **le Directeur choisit qui peut accéder à quel livre**, pour chaque membre, y compris le Chargé des finances. Le Directeur a toujours accès à tous les livres. Un membre ne voit **que** les livres qu'on lui a ouverts : les autres n'apparaissent pas, ni leurs soldes, ni leurs opérations. Exception : les factures, leurs paiements et les reçus sont lisibles par tout membre non révoqué **à qui un livre au moins est attribué**, quel que soit ce livre (D1 du plan 3, D3 du plan 4, D1 à D3 du plan 5d), sans le nom du livre fermé. Les **droits d'un rôle restent les mêmes dans chaque livre** (section 3) ; l'accès décide *où* ils s'appliquent. **[PROPOSITION]** Le **caissier par intérim** reçoit l'accès au livre du caissier absent pendant la période d'intérim fixée, et le perd ensuite. La règle est appliquée **côté serveur** (règles Firestore), pas seulement masquée dans l'écran.
+- **Aucun livre attribué — [DÉCIDÉ, plan 5d]**, en place : rejoindre avec un code d'invitation n'ouvre aucune information d'argent. Sauf pour le Directeur, qui voit toujours tout, une personne sans livre ne lit ni livre, ni facture, ni pro forma, ni devis, ni paiement, ni reçu, ni client, ni article : l'accueil lui dit de demander un livre au Directeur. Un livre archivé compte comme un livre attribué. Le taux du jour, le profil de la radio, les réglages et la numérotation restent lisibles : ils ne portent aucun montant de la radio. Une saisie ou un document refusé reste ouvert à son auteur ; recopier le document demande d'avoir de nouveau un livre. La règle est appliquée **côté serveur**. Deux limites :
+  - ce que l'appareil avait déjà reçu reste dans son cache jusqu'à la déconnexion ; l'application ne le montre plus ;
+  - un livre effacé à la main dans la console laisse son identifiant dans les fiches : la personne compte encore comme ayant un livre. Retirer l'accès dans « Équipe » suffit.
 - **Tableau de bord** : solde de chaque livre et **solde consolidé** de tous les livres auxquels l'utilisateur a accès.
 - **Opérations entre livres** : déplacer ou copier une opération d'un livre à un autre ; transfert d'argent d'un livre à l'autre (voir 4.6).
   - **Déplacer ou copier — [PROPOSITION, D4]** : réservé aux rôles qui modifient les opérations (Directeur, Chargé des finances) ; jamais proposé au caissier ni à l'intérimaire. La **copie** crée une nouvelle opération dans le livre cible (note « Copie de … »), la pièce jointe suit. Le **déplacement** est une copie puis la suppression de l'originale, tracée dans l'audit (« Déplacée vers … »). Les deux lots ne sont pas atomiques : si le second échoue, l'écran le dit et l'originale reste visible.

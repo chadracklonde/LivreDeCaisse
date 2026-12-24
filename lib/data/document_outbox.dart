@@ -17,11 +17,11 @@ enum DocServerState {
   /// Le document existe, mais sans cette écriture : elle a été refusée.
   behind,
 
-  /// Pas de réponse (hors ligne, lecture refusée, envoi encore en cours).
+  /// Pas de réponse (hors ligne, envoi encore en cours).
   unreadable,
 
-  /// Le document a changé depuis, et rien ne permet à cette personne de savoir
-  /// si son écriture est passée avant.
+  /// Le document a changé depuis, ou sa lecture est fermée à cette personne :
+  /// rien ne lui permet de savoir si son écriture est passée.
   unprovable,
 }
 

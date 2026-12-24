@@ -170,6 +170,7 @@ void main() {
 
   group('page', () {
     late _Platform platform;
+    late ValueNotifier<Member> member;
 
     Future<void> pump(
       WidgetTester tester, {
@@ -185,7 +186,7 @@ void main() {
         LivreDeCaisseApp(
           home: RefusedDocumentsPage(
             outbox: box,
-            member: ValueNotifier(me),
+            member: member = ValueNotifier(me),
             workspaceId: ws,
             documents: DocumentRepository(
               db,
@@ -367,6 +368,31 @@ void main() {
       expect(key('refused-no-right'), findsOneWidget);
       expect(key('refused-save'), findsOneWidget);
       expect(key('refused-close'), findsOneWidget);
+    });
+
+    testWidgets('Chargé : copier demande un livre', (tester) async {
+      Member fin(List<String> bookIds) => Member(
+        uid: 'dir',
+        displayName: 'Awa',
+        email: 'a@radio.cd',
+        role: Role.chargeFinances,
+        bookIds: bookIds,
+      );
+      await restarted(refused: [entry(lost)]);
+      await pump(tester, me: fin(const []));
+      await open(tester, 'Facture n° 146/DR/2026');
+      expect(key('refused-copy'), findsNothing);
+      expect(
+        find.textContaining('Aucun livre ne vous est attribué'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Spot radio'), findsOneWidget);
+      expect(key('refused-save'), findsOneWidget);
+      expect(key('refused-close'), findsOneWidget);
+      member.value = fin(const ['b1']);
+      await tester.pumpAndSettle();
+      expect(key('refused-copy'), findsOneWidget);
+      expect(key('refused-no-right'), findsNothing);
     });
 
     testWidgets('changement de statut refusé : pas de copie', (tester) async {
@@ -804,6 +830,7 @@ void main() {
               displayName: 'Bob',
               email: 'caissier@radio.cd',
               role: Role.caissier,
+              bookIds: ['b1'],
             ).toMap(),
           );
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1077,6 +1104,7 @@ void main() {
               displayName: 'Bob',
               email: 'caissier@radio.cd',
               role: Role.caissier,
+              bookIds: ['b1'],
             ).toMap(),
           );
       await restarted(refused: [entry(lost)]);

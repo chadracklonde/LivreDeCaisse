@@ -13,6 +13,7 @@ import 'package:livre_de_caisse/data/auth_service.dart';
 import 'package:livre_de_caisse/data/book_repository.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
+import 'package:livre_de_caisse/data/document_outbox.dart';
 import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/member_session.dart';
@@ -20,10 +21,13 @@ import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/data/payment_repository.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
+import 'package:livre_de_caisse/data/receipt_repository.dart';
 import 'package:livre_de_caisse/data/seen_cancellations.dart';
 import 'package:livre_de_caisse/data/team_repository.dart';
 import 'package:livre_de_caisse/data/workspace_repository.dart';
+import 'package:livre_de_caisse/domain/article.dart';
 import 'package:livre_de_caisse/domain/book.dart';
+import 'package:livre_de_caisse/domain/client.dart';
 import 'package:livre_de_caisse/domain/closure.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/exchange_rate.dart';
@@ -32,6 +36,7 @@ import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
+import 'package:livre_de_caisse/domain/receipt.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
@@ -46,7 +51,9 @@ import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/invoice_review_tile.dart';
 import 'package:livre_de_caisse/ui/invoices_to_review_page.dart';
 import 'package:livre_de_caisse/ui/organization_page.dart';
+import 'package:livre_de_caisse/ui/rate_sheet.dart';
 import 'package:livre_de_caisse/ui/receivables_page.dart';
+import 'package:livre_de_caisse/ui/refused_documents_page.dart';
 import 'package:livre_de_caisse/ui/refused_entries_page.dart';
 
 import '../domain/doc_fixtures.dart';
@@ -110,8 +117,14 @@ class _Payments extends PaymentRepository {
     required super.operations,
     required super.verifications,
   });
-  int cancelledWatches = 0, open = 0;
+  int cancelledWatches = 0, open = 0, docWatches = 0;
   bool failing = false;
+
+  @override
+  Stream<Loaded<List<Payment>>> watchForDocs(String ws, List<String> docIds) {
+    docWatches++;
+    return super.watchForDocs(ws, docIds);
+  }
 
   @override
   Stream<Loaded<List<Payment>>> watchCancelled(
@@ -139,9 +152,15 @@ class _Payments extends PaymentRepository {
 
 /// Compte les abonnements ouverts à la liste des documents.
 class _CountedDocs extends DocumentRepository {
-  _CountedDocs(FirebaseFirestore db)
+  _CountedDocs(FirebaseFirestore db, {super.outbox})
     : super(db, AuditLog(db), DirectoryRepository(db));
-  int asked = 0, open = 0;
+  int asked = 0, open = 0, oneAsked = 0;
+
+  @override
+  Stream<Loaded<Document?>> watchOne(String ws, String id) {
+    oneAsked++;
+    return super.watchOne(ws, id);
+  }
 
   @override
   Stream<Loaded<List<Document>>> watch(String ws, {int limit = 150}) {
@@ -160,6 +179,54 @@ class _CountedDocs extends DocumentRepository {
       },
     )).stream;
   }
+}
+
+/// Compte les abonnements demandés aux reçus.
+class _Receipts extends ReceiptRepository {
+  _Receipts(FirebaseFirestore db, CashServices real)
+    : super(
+        db,
+        real.audit,
+        real.pendingWrites,
+        null,
+        directory: real.directory,
+        verifications: real.verifications,
+        organizations: OrganizationRepository(db),
+      );
+  int asked = 0;
+
+  @override
+  Stream<Loaded<List<Receipt>>> watch(String ws, {int limit = 150}) {
+    asked++;
+    return super.watch(ws, limit: limit);
+  }
+
+  @override
+  Stream<Loaded<Receipt?>> watchOne(String ws, String id) {
+    asked++;
+    return super.watchOne(ws, id);
+  }
+
+  @override
+  Stream<Loaded<List<Receipt>>> watchForSources(String ws, List<String> ids) {
+    asked++;
+    return super.watchForSources(ws, ids);
+  }
+}
+
+/// Répertoire fermé par le serveur : ni clients ni articles.
+class _DeniedDirectory extends DirectoryRepository {
+  _DeniedDirectory(super.db);
+
+  static Stream<T> _denied<T>() => Stream.error(
+    FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied'),
+  );
+
+  @override
+  Stream<Loaded<List<Client>>> watchClients(String ws) => _denied();
+
+  @override
+  Stream<Loaded<List<Article>>> watchArticles(String ws) => _denied();
 }
 
 /// Un document dont le test dicte l'arrivée.
@@ -202,6 +269,7 @@ void main() {
   late _Rates rates;
   late _Payments payments;
   late _CountedDocs documents;
+  late _Receipts receipts;
   late _FakeWipe wipe;
   late String ws;
 
@@ -220,12 +288,13 @@ void main() {
       verifications: real.verifications,
     );
     documents = _CountedDocs(db);
+    receipts = _Receipts(db, real);
     cash = CashServices(
       books: books,
       operations: real.operations,
       transfers: real.transfers,
       payments: payments,
-      receipts: real.receipts,
+      receipts: receipts,
       closures: real.closures,
       rates: rates,
       directory: real.directory,
@@ -416,7 +485,7 @@ void main() {
       });
 
       testWidgets('Chargé des finances, $name', (tester) async {
-        await putMember(Role.chargeFinances);
+        await putMember(Role.chargeFinances, bookIds: ['b1']);
         await pumpApp(tester, user: _cai, size: size);
         expect(find.byType(nav), findsOneWidget);
         expect(destinations(tester), [
@@ -436,7 +505,7 @@ void main() {
         testWidgets('$label, $name : Accueil et Documents seulement', (
           tester,
         ) async {
-          await putMember(role, from: from, until: until);
+          await putMember(role, bookIds: ['b1'], from: from, until: until);
           await pumpApp(tester, user: _cai, size: size);
           expect(destinations(tester), ['Accueil', 'Documents']);
           expect(find.byType(nav), findsOneWidget);
@@ -470,11 +539,11 @@ void main() {
     });
 
     testWidgets('droit à une page perdu : retour à l\'accueil', (tester) async {
-      await putMember(Role.chargeFinances);
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
       await pumpApp(tester, user: _cai);
       await go(tester, 'Profil de la radio');
       expect(find.byType(OrganizationPage), findsOneWidget);
-      await putMember(Role.caissier);
+      await putMember(Role.caissier, bookIds: ['b1']);
       await tester.pumpAndSettle();
       expect(find.byType(OrganizationPage), findsNothing);
       expect(find.byType(BooksPage), findsOneWidget);
@@ -1827,14 +1896,6 @@ void main() {
       expect(payments.cancelledWatches, 0);
     });
 
-    testWidgets('membre sans livre : les factures s\'affichent', (
-      tester,
-    ) async {
-      await putMember(Role.caissier);
-      await pumpApp(tester, user: _cai);
-      expect(find.byKey(const Key('dash-tocollect-USD')), findsOneWidget);
-    });
-
     testWidgets('rôle retiré, page ouverte : elle se ferme et la requête '
         's\'arrête', (tester) async {
       await putMember(Role.chargeFinances, bookIds: ['b1']);
@@ -2216,6 +2277,285 @@ void main() {
       await openAlert(tester);
       expect(tester.takeException(), isNull);
     });
+  });
+
+  group('aucun livre attribué (cahier §4.4)', () {
+    final notice = find.byKey(const Key('no-book-notice'));
+
+    /// Tout ce qui, à l'accueil, montre ou annonce de l'argent.
+    final money = find.byWidgetPredicate((w) {
+      final key = w.key;
+      return key is ValueKey<String> &&
+          (key.value.startsWith('alert-') ||
+              key.value.startsWith('dash-') ||
+              key.value.startsWith('book-') ||
+              key.value == 'open-cancelled-payments' ||
+              key.value == 'nav-home-badge');
+    });
+
+    // L'aperçu réel du PDF s'anime sans fin : on laisse couler le temps.
+    Future<void> flow(WidgetTester tester) async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    void noPrinting(WidgetTester tester) {
+      const channel = MethodChannel('net.nfet.printing');
+      final messenger = tester.binding.defaultBinaryMessenger
+        ..setMockMethodCallHandler(
+          channel,
+          (call) async => throw PlatformException(code: 'absent'),
+        );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    }
+
+    void expectNothingAsked() {
+      expect(documents.asked, 0);
+      expect(documents.oneAsked, 0);
+      expect(payments.docWatches, 0);
+      expect(payments.cancelledWatches, 0);
+      expect(receipts.asked, 0);
+      expect(books.watches, 0);
+    }
+
+    /// Remplace la file des documents et le répertoire de l'application.
+    void withDocuments(_CountedDocs docs, DirectoryRepository directory) {
+      documents = docs;
+      cash = CashServices(
+        books: books,
+        operations: cash.operations,
+        transfers: cash.transfers,
+        payments: payments,
+        receipts: receipts,
+        closures: cash.closures,
+        rates: rates,
+        directory: directory,
+        documents: docs,
+        verifications: cash.verifications,
+        publicProfiles: cash.publicProfiles,
+        audit: cash.audit,
+        pendingWrites: cash.pendingWrites,
+      );
+    }
+
+    setUp(() async {
+      await putBook('b1', 'Caisse principale', usd: 100000);
+      await putRate();
+      await db.doc('workspaces/$ws/documents/d1').set(doc().toMap());
+      await db
+          .doc('workspaces/$ws/payments/tard')
+          .set(
+            pay(
+              id: 'tard',
+              cancelled: true,
+              cancelledByUid: 'autre',
+              cancelledAtMs: 0,
+              cancelStampedAt: DateTime.now().toUtc(),
+            ).toMap(),
+          );
+    });
+
+    for (final (name, role, tabs) in [
+      ('Caissier', Role.caissier, <String>[]),
+      ('Intérimaire', Role.caissierInterim, <String>[]),
+      ('Chargé', Role.chargeFinances, ['Accueil', 'Profil de la radio']),
+    ]) {
+      testWidgets(
+        '$name sans livre : l\'avis, et rien d\'autre n\'est demandé',
+        (tester) async {
+          await putMember(role, from: yesterday, until: tomorrow);
+          await pumpApp(tester, user: _cai);
+          expect(notice, findsOneWidget);
+          expect(
+            find.textContaining('Aucun livre ne vous est attribué'),
+            findsOneWidget,
+          );
+          expect(destinations(tester), tabs);
+          expect(money, findsNothing);
+          // Le taux du jour ne dit rien de l'argent de la radio.
+          expect(find.byType(RateBadge), findsOneWidget);
+          expectNothingAsked();
+        },
+      );
+    }
+
+    testWidgets('Chargé sans livre, un document refusé dans la file : il se '
+        'relit, sans copie', (tester) async {
+      noPrinting(tester);
+      final box = DocumentOutbox(await SharedPreferences.getInstance());
+      await box.add(
+        DocumentOutboxEntry(
+          workspaceId: ws,
+          docId: 'd9',
+          byUid: 'cai',
+          byName: 'Bob',
+          action: DocumentOutboxEntry.create,
+          snapshot: doc(
+            id: 'd9',
+            number: '9/X',
+            clientName: 'Étoile ONG',
+          ).copyWith(lastAuditId: 'a9').toMap(),
+          label: 'Facture 9/X',
+          firedAtMs: 1,
+        ),
+      );
+      await box.refuse('d9', 'Refusé.', auditId: 'a9');
+      withDocuments(_CountedDocs(db, outbox: box), _DeniedDirectory(db));
+      await putMember(Role.chargeFinances);
+      await pumpApp(tester, user: _cai, size: const Size(700, 2400));
+      expect(notice, findsOneWidget);
+      await tester.tap(find.byKey(const Key('refused-documents-banner')));
+      await tester.pumpAndSettle();
+      expect(find.byType(RefusedDocumentsPage), findsOneWidget);
+      await tester.tap(find.text('Facture n° 9/X'));
+      await flow(tester);
+      expect(find.byType(RefusedDocumentPage), findsOneWidget);
+      expect(find.text('Étoile ONG'), findsWidgets);
+      expect(find.byKey(const Key('refused-share')), findsOneWidget);
+      expect(find.byKey(const Key('refused-copy')), findsNothing);
+      expect(tester.takeException(), isNull);
+      expectNothingAsked();
+    });
+
+    testWidgets('le dernier livre est retiré, une facture ouverte : tout se '
+        'ferme', (tester) async {
+      noPrinting(tester);
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await pumpApp(tester, user: _cai);
+      expect(documents.open, 1);
+      expect(payments.open, 1);
+      await go(tester, 'Documents');
+      await tester.tap(find.textContaining('Facture n°').first);
+      await flow(tester);
+      expect(find.byType(DocumentDetailPage), findsOneWidget);
+
+      await putMember(Role.chargeFinances);
+      await flow(tester);
+      expect(
+        find.byType(DocumentDetailPage, skipOffstage: false),
+        findsNothing,
+      );
+      expect(find.byType(DocumentsPage, skipOffstage: false), findsNothing);
+      expect(notice, findsOneWidget);
+      expect(destinations(tester), ['Accueil', 'Profil de la radio']);
+      expect(money, findsNothing);
+      expect(documents.open, 0);
+      expect(payments.open, 0);
+      expect(tester.takeException(), isNull);
+
+      // Rendu, le livre ramène à l'accueil, pas à l'onglet quitté de force.
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await flow(tester);
+      expect(find.byType(BooksPage), findsOneWidget);
+    });
+
+    testWidgets('le dernier livre est retiré, « À encaisser » ouvert : la page '
+        'se ferme', (tester) async {
+      await putMember(Role.caissier, bookIds: ['b1']);
+      await pumpApp(tester, user: _cai);
+      final toCollect = find.byKey(const Key('open-receivables'));
+      await tester.ensureVisible(toCollect);
+      await tester.pumpAndSettle();
+      await tester.tap(toCollect);
+      await tester.pumpAndSettle();
+      expect(find.byType(ReceivablesPage), findsOneWidget);
+      await putMember(Role.caissier);
+      await tester.pumpAndSettle();
+      expect(find.byType(ReceivablesPage, skipOffstage: false), findsNothing);
+      expect(notice, findsOneWidget);
+      expect(documents.open, 0);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('un livre est attribué, sans se reconnecter : tout apparaît', (
+      tester,
+    ) async {
+      await putMember(Role.chargeFinances);
+      await pumpApp(tester, user: _cai);
+      expect(notice, findsOneWidget);
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await tester.pumpAndSettle();
+      expect(notice, findsNothing);
+      expect(find.byKey(const Key('book-b1')), findsOneWidget);
+      expect(find.byKey(const Key('dash-tocollect-USD')), findsOneWidget);
+      expect(destinations(tester), contains('Documents'));
+      expect(payments.open, 1);
+      expect(find.byKey(const Key('nav-home-badge')), findsWidgets);
+    });
+
+    testWidgets('Directeur sans livre : accueil habituel', (tester) async {
+      await pumpApp(tester);
+      expect(notice, findsNothing);
+      expect(find.byKey(const Key('book-b1')), findsOneWidget);
+      expect(find.byKey(const Key('dash-tocollect-USD')), findsOneWidget);
+      expect(destinations(tester), contains('Documents'));
+    });
+
+    testWidgets('paiement refusé, sans livre : sa facture ne s\'ouvre pas', (
+      tester,
+    ) async {
+      final box = Outbox(await SharedPreferences.getInstance());
+      await box.add(
+        const OutboxEntry(
+          opId: 'o1',
+          bookId: 'b1',
+          bookName: 'Caisse',
+          label: 'Paiement de 100,00 \$ sur la facture 1/X/2026',
+          dateLabel: '21/12/2026',
+          firedAtMs: 1,
+          byUid: 'cai',
+          docId: 'd1',
+        ),
+      );
+      await box.refuse('o1');
+      cash = CashServices(
+        books: books,
+        operations: cash.operations,
+        transfers: cash.transfers,
+        payments: payments,
+        receipts: receipts,
+        closures: cash.closures,
+        rates: rates,
+        directory: cash.directory,
+        documents: documents,
+        verifications: cash.verifications,
+        publicProfiles: cash.publicProfiles,
+        audit: cash.audit,
+        pendingWrites: cash.pendingWrites,
+        outbox: box,
+      );
+      await putMember(Role.caissier);
+      await pumpApp(tester, user: _cai);
+      await tester.tap(find.text("1 saisie n'a pas été acceptée"));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('refused-open-invoice-o1')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Aucun livre ne vous est attribué : cette facture n\'est pas '
+          'consultable.',
+        ),
+        findsOneWidget,
+      );
+      expectNothingAsked();
+    });
+
+    for (final role in [Role.caissier, Role.chargeFinances]) {
+      testWidgets('${role.name}, 400 px et texte à 1,6 : aucun débordement', (
+        tester,
+      ) async {
+        await putMember(role);
+        await pumpApp(
+          tester,
+          user: _cai,
+          size: const Size(400, 500),
+          textScale: 1.6,
+        );
+        expect(notice, findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 
   testWidgets('documents : créer une facture, la retrouver dans la liste, l\'ouvrir '

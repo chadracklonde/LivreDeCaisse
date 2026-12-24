@@ -40,6 +40,8 @@ const MEMBERS = {
   finNo: { role: 'chargeFinances' },
   cai: { role: 'caissier', bookIds: ['b1'] },
   caiNo: { role: 'caissier', bookIds: ['b2'] },
+  caiNone: { role: 'caissier' },
+  intNone: { role: 'caissierInterim', from: -HOUR, until: HOUR },
   rev: { role: 'caissier', status: 'revoked', bookIds: ['b1'] },
   revFin: { role: 'chargeFinances', status: 'revoked', bookIds: ['b1'] },
   int: { role: 'caissierInterim', bookIds: ['b1'], from: -HOUR, until: HOUR },
@@ -917,12 +919,28 @@ describe('Reçus : corriger le numéro', () => {
 // --- Lecture, suppression, numérotation ---------------------------------------
 
 describe('Reçus : lecture et suppression', () => {
-  it('tout membre non révoqué lit tous les reçus', async () => {
-    for (const uid of ['dir', 'fin', 'finNo', 'cai', 'caiNo', 'int', 'intPast']) {
+  it('dès un livre, même un autre : tous les reçus', async () => {
+    for (const uid of ['dir', 'fin', 'cai', 'caiNo', 'int', 'intPast']) {
       await assertSucceeds(as(uid).doc(receiptPath('pRec-1')).get());
       await assertSucceeds(as(uid).collection(`${WS}/receipts`)
         .orderBy('createdAt', 'desc').limit(150).get());
     }
+  });
+  it('sans livre : refusée, sauf au Directeur', async () => {
+    for (const uid of ['finNo', 'caiNone', 'intNone']) {
+      for (const id of ['pRec-1', 'pOld-1', 'absent-1']) {
+        await assertFails(as(uid).doc(receiptPath(id)).get());
+      }
+      const all = as(uid).collection(`${WS}/receipts`);
+      await assertFails(all.orderBy('createdAt', 'desc').limit(150).get());
+      await assertFails(all.where('sourceId', 'in', ['pRec']).get());
+    }
+  });
+  it('fiche sans champ bookIds : refusée', async () => {
+    await admin((db) => db.doc(memberPath('cai'))
+      .update({ bookIds: FieldValue.delete() }));
+    await assertFails(as('cai').doc(receiptPath('pRec-1')).get());
+    await assertFails(as('cai').collection(`${WS}/receipts`).get());
   });
   it('refusée au révoqué, à l\'inconnu et sans connexion', async () => {
     for (const db of [as('rev'), as('revFin'), as('inconnu'), anon()]) {
@@ -945,7 +963,9 @@ describe('Reçus : lecture et suppression', () => {
     for (const uid of ['dir', 'fin']) {
       await assertSucceeds(doc(as(uid)).set(seed(uid)));
     }
-    for (const uid of ['cai', 'caiNo', 'int', 'intPast', 'finNo']) {
+    for (const uid of [
+      'cai', 'caiNo', 'int', 'intPast', 'finNo', 'caiNone', 'intNone',
+    ]) {
       await assertSucceeds(doc(as(uid)).get());
     }
     for (const uid of ['cai', 'int', 'rev', 'revFin']) {

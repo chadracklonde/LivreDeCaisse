@@ -96,6 +96,11 @@ class Member {
   /// Délai d'envoi en jours après la fin de l'intérim, 7 par défaut.
   int get graceDays => interimGraceDays ?? interimSyncGrace.inDays;
 
+  /// Vrai si au moins un livre est ouvert à ce membre, archivé compris ;
+  /// toujours vrai pour le Directeur. Sans livre, aucun montant ne se lit
+  /// (`hasAnyBook` des règles). N'ouvre aucun droit : voir [can].
+  bool get hasAnyBook => role == Role.directeur || bookIds.isNotEmpty;
+
   bool can(Permission p, DateTime now) {
     if (status == MemberStatus.revoked) return false;
     return roleCan(role, p, interimActive: interimActiveAt(now));

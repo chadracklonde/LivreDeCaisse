@@ -37,6 +37,8 @@ const MEMBERS = {
   finNo: { role: 'chargeFinances' },
   cai: { role: 'caissier', bookIds: ['b1', 'bArch'] },
   caiNo: { role: 'caissier', bookIds: ['b2'] },
+  caiNone: { role: 'caissier' },
+  intNone: { role: 'caissierInterim', from: -HOUR, until: HOUR },
   rev: { role: 'caissier', status: 'revoked', bookIds: ['b1'] },
   revFin: { role: 'chargeFinances', status: 'revoked', bookIds: ['b1'] },
   int: { role: 'caissierInterim', bookIds: ['b1'], from: -HOUR, until: HOUR },
@@ -996,13 +998,27 @@ describe('Paiements : lecture et suppression', () => {
     ];
   };
 
-  it('tout membre non révoqué, livre fermé ou intérim fini compris', async () => {
-    for (const uid of [
-      'dir', 'fin', 'finNo', 'cai', 'caiNo', 'int', 'intPast',
-    ]) {
+  it('dès un livre, même un autre, intérim fini compris', async () => {
+    for (const uid of ['dir', 'fin', 'cai', 'caiNo', 'int', 'intPast']) {
       await assertSucceeds(as(uid).doc(payPath('pAct')).get());
       for (const query of lists(as(uid))) await assertSucceeds(query.get());
     }
+  });
+
+  it('sans livre : refusée, sauf au Directeur', async () => {
+    for (const uid of ['finNo', 'caiNone', 'intNone']) {
+      for (const id of ['pAct', 'pGone', 'absent']) {
+        await assertFails(as(uid).doc(payPath(id)).get());
+      }
+      for (const query of lists(as(uid))) await assertFails(query.get());
+    }
+  });
+
+  it('fiche sans champ bookIds : refusée', async () => {
+    await admin((db) => db.doc(memberPath('cai'))
+      .update({ bookIds: FieldValue.delete() }));
+    await assertFails(as('cai').doc(payPath('pAct')).get());
+    for (const query of lists(as('cai'))) await assertFails(query.get());
   });
 
   it('un livre fermé le reste : ni livre, ni opération du paiement', async () => {

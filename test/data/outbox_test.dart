@@ -520,6 +520,27 @@ void main() {
         expect(_ids(box.refused), ['p1-1']);
       });
 
+      test('reçu, relecture refusée : à vérifier', () async {
+        await Outbox(prefs).add(receiptEntry('p1-1'));
+        final box = await restart();
+        expect(
+          await box.reconcile(
+            waitForPendingWrites: sent,
+            existsOnServer: (_, _) => fail('cherché parmi les opérations'),
+            receiptExistsOnServer: (_) async => throw FirebaseException(
+              plugin: 'firestore',
+              code: 'permission-denied',
+            ),
+            byUid: 'cai',
+            stillSignedIn: () => true,
+          ),
+          1,
+        );
+        expect(box.pending, isEmpty);
+        expect(box.refused.single.toVerify, isTrue);
+        expect((await restart()).refused.single.toVerify, isTrue);
+      });
+
       test(
         'refait : chaque envoi a son entrée, le premier refus reste',
         () async {

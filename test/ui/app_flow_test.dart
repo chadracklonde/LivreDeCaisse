@@ -156,6 +156,7 @@ void main() {
     Role role, {
     DateTime? from,
     DateTime? until,
+    List<String> bookIds = const ['b1'],
   }) => db
       .doc('workspaces/$ws/members/${user.uid}')
       .set(
@@ -166,6 +167,7 @@ void main() {
           role: role,
           interimFrom: from,
           interimUntil: until,
+          bookIds: bookIds,
         ).toMap(),
       );
 

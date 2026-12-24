@@ -21,7 +21,8 @@ import 'transfers_sheet.dart' show partialTransfersNotice;
 const String displayCurrencyKey = 'displayCurrency';
 
 const _msgNoBook =
-    'Aucun livre ne vous est ouvert. Demandez au Directeur de vous en ouvrir un.';
+    'Aucun livre ne vous est attribué. Demandez au Directeur de vous en '
+    'attribuer un.';
 const _msgNoBookDirector =
     'Aucun livre pour le moment. Créez le premier avec « Nouveau livre ».';
 const _msgNoRate = 'Taux du jour non fixé';

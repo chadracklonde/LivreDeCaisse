@@ -3479,6 +3479,27 @@ describe('13. Opérations', () => {
       }
     });
 
+    it('sans livre, tous rôles : ni livre ni opération ; le profil et le taux '
+        + 'du jour restent lisibles', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await db.doc(ratePath('r1')).set({ at: new Date(), rateX100: 280000 });
+        for (const uid of ['fin', 'cai', 'intIn', 'dir']) {
+          await db.doc(memberPath(uid)).update({ bookIds: [] });
+        }
+      });
+      for (const uid of ['fin', 'cai', 'intIn', 'dir']) {
+        const db = as(uid);
+        const check = uid === 'dir' ? assertSucceeds : assertFails;
+        await check(db.doc(bookPath('b1')).get());
+        await check(db.doc(opPath('op1')).get());
+        await check(month(db, 'b1').get());
+        await check(db.doc(photoPath('opPhoto')).get());
+        await assertSucceeds(db.doc(orgPath()).get());
+        await assertSucceeds(db.collection(`${ws()}/rates`).get());
+      }
+    });
+
     it('pas de requête sur les opérations de tous les livres', async () => {
       for (const uid of ['dir', 'cai']) {
         await assertFails(as(uid).collectionGroup('operations').get());

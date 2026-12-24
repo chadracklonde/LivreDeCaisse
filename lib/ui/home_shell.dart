@@ -35,6 +35,7 @@ import 'dashboard_panel.dart';
 import 'document_detail_page.dart';
 import 'documents_page.dart';
 import 'invoices_to_review_page.dart';
+import 'no_book_notice.dart';
 import 'operation_form.dart' show discardOperationBars;
 import 'organization_page.dart';
 import 'rate_sheet.dart';
@@ -62,6 +63,8 @@ const _wideLayout = 720.0;
 
 const _msgBookGone = 'Ce livre ne vous est plus accessible.';
 const _msgInvoiceNotOpened = "Cette facture n'a pas pu être ouverte.";
+const _msgInvoiceNoBook =
+    "Aucun livre ne vous est attribué : cette facture n'est pas consultable.";
 
 /// Coquille de l'application pour un membre actif : navigation selon ses
 /// droits, bandeau de connexion et déconnexion.
@@ -170,9 +173,10 @@ class _HomeShellState extends State<HomeShell> {
   SeenCancellations? _seen;
   Route<void>? _cancelledRoute;
 
-  /// Directeur et Chargé des finances seulement (décision D1) : pour les autres,
-  /// rien n'est demandé.
+  /// Directeur et Chargé des finances ayant un livre seulement : pour les
+  /// autres, rien n'est demandé.
   void _followCancellations() {
+    if (!widget.me.hasAnyBook) return;
     if (!widget.me.can(Permission.editOrDeleteCash, widget.now())) return;
     final seen = _seen = SeenCancellations(
       uid: widget.me.uid,
@@ -360,8 +364,13 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void didUpdateWidget(HomeShell old) {
     super.didUpdateWidget(old);
+    if (old.me.hasAnyBook && !widget.me.hasAnyBook) {
+      _selected = _Dest.home;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _closeAbove());
+    }
     if (old.me.uid != widget.me.uid ||
         old.me.role != widget.me.role ||
+        old.me.hasAnyBook != widget.me.hasAnyBook ||
         old.workspaceId != widget.workspaceId ||
         old.cash != widget.cash) {
       _stopCancellations();
@@ -382,6 +391,14 @@ class _HomeShellState extends State<HomeShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _me.value = widget.me;
     });
+  }
+
+  /// Plus aucun livre : ferme tout ce qui est ouvert par-dessus la coquille,
+  /// montants compris.
+  void _closeAbove() {
+    final route = _route;
+    if (!mounted || route == null || !route.isActive) return;
+    _navigator.popUntil((r) => r == route);
   }
 
   @override
@@ -482,6 +499,12 @@ class _HomeShellState extends State<HomeShell> {
   /// ne s'ouvre.
   Future<void> _openInvoice(String docId) async {
     if (_findingInvoice) return;
+    if (!widget.me.hasAnyBook) {
+      _messenger?.showSnackBar(
+        const SnackBar(content: Text(_msgInvoiceNoBook)),
+      );
+      return;
+    }
     final from = _topRoute();
     _findingInvoice = true;
     final Document? invoice;
@@ -491,6 +514,7 @@ class _HomeShellState extends State<HomeShell> {
       _findingInvoice = false;
     }
     if (!mounted || !(from?.isCurrent ?? true)) return;
+    if (!widget.me.hasAnyBook) return;
     if (invoice == null) {
       _messenger?.showSnackBar(
         const SnackBar(content: Text(_msgInvoiceNotOpened)),
@@ -665,7 +689,8 @@ class _HomeShellState extends State<HomeShell> {
     final now = widget.now();
     return [
       _Dest.home,
-      if (widget.me.can(Permission.viewBooks, now)) _Dest.documents,
+      if (widget.me.can(Permission.viewBooks, now) && widget.me.hasAnyBook)
+        _Dest.documents,
       if (widget.me.can(Permission.manageTeam, now)) _Dest.team,
       if (widget.me.can(Permission.viewOrganization, now)) _Dest.organization,
       if (widget.me.can(Permission.viewAudit, now)) _Dest.audit,
@@ -931,10 +956,9 @@ class _SignOutDialog extends StatelessWidget {
   }
 }
 
-/// Accueil : taux du jour, soldes, factures et alertes, puis les livres du
-/// membre. Il possède les factures et leurs paiements, que « À encaisser »
-/// partage : la page se pose dessus, et il reste monté.
-class _Home extends StatefulWidget {
+/// Accueil : taux du jour et avis d'intérim, puis ce que les livres du membre
+/// lui ouvrent, ou la raison pour laquelle il ne voit rien.
+class _Home extends StatelessWidget {
   const _Home({
     required this.me,
     required this.member,
@@ -968,11 +992,126 @@ class _Home extends StatefulWidget {
   final void Function(Document) onOpenInvoice, onPushInvoice;
   final DateTime Function() now;
 
+  /// Saisies de l'intérim que le serveur peut encore accepter, et jusqu'à
+  /// quand ; `null` s'il n'y en a pas ou si le délai est passé. Dit après la
+  /// fin de la période, ou dès son début si le délai est de 0 jour : ce qui
+  /// attend encore à la fin serait perdu.
+  String? _unsentNotice() {
+    if (me.role != Role.caissierInterim) return null;
+    final since = me.graceDays == 0 ? me.interimFrom : me.interimUntil;
+    final deadline = me.interimSyncDeadline;
+    if (since == null || deadline == null) return null;
+    final today = now();
+    if (today.isBefore(since) || !today.isBefore(deadline)) return null;
+    final n = [
+      for (final e in cash.outbox?.pending ?? const <OutboxEntry>[])
+        if (e.byUid == me.uid &&
+            me.interimActiveAt(
+              DateTime.fromMillisecondsSinceEpoch(e.firedAtMs, isUtc: true),
+            ))
+          e,
+    ].length;
+    if (n == 0) return null;
+    // Un instant, pas un jour stocké : il se lit à l'heure de l'appareil, comme
+    // la période dans « Équipe ».
+    final day = formatDay(deadline.toLocal());
+    final what = n == 1
+        ? "1 saisie de votre intérim attend l'envoi."
+        : "$n saisies de votre intérim attendent l'envoi.";
+    return '$what Connectez-vous avant le $day.';
+  }
+
   @override
-  State<_Home> createState() => _HomeState();
+  Widget build(BuildContext context) {
+    final readOnly =
+        me.role == Role.caissierInterim && !me.interimActiveAt(now());
+    final unsent = _unsentNotice();
+    return Column(
+      children: [
+        _RateHeader(
+          me: me,
+          workspaceId: workspaceId,
+          rates: cash.rates,
+          now: now,
+        ),
+        if (readOnly || unsent != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              unsent ??
+                  "Votre période d'intérim n'est pas en cours : "
+                      'vous êtes en lecture seule.',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        Expanded(
+          child: me.hasAnyBook
+              ? _HomeBooks(
+                  me: me,
+                  member: member,
+                  workspaceId: workspaceId,
+                  cash: cash,
+                  onOpenBook: onOpenBook,
+                  unseenCancellations: unseenCancellations,
+                  cancellationsUnavailable: cancellationsUnavailable,
+                  cancellationsCapped: cancellationsCapped,
+                  seenRateGaps: seenRateGaps,
+                  onOpenCancellations: onOpenCancellations,
+                  onOpenDocuments: onOpenDocuments,
+                  onOpenInvoice: onOpenInvoice,
+                  onPushInvoice: onPushInvoice,
+                  now: now,
+                )
+              : const NoBookNotice(),
+        ),
+      ],
+    );
+  }
 }
 
-class _HomeState extends State<_Home> {
+/// Soldes, factures et alertes, puis les livres du membre. Monté seulement s'il
+/// a un livre : sans lui, rien de tout cela n'est demandé au serveur. Il possède
+/// les factures et leurs paiements, que « À encaisser » partage : la page se
+/// pose dessus, et il reste monté.
+class _HomeBooks extends StatefulWidget {
+  const _HomeBooks({
+    required this.me,
+    required this.member,
+    required this.workspaceId,
+    required this.cash,
+    required this.onOpenBook,
+    required this.unseenCancellations,
+    required this.cancellationsUnavailable,
+    required this.cancellationsCapped,
+    required this.seenRateGaps,
+    required this.onOpenCancellations,
+    required this.onOpenDocuments,
+    required this.onOpenInvoice,
+    required this.onPushInvoice,
+    required this.now,
+  });
+
+  final Member me;
+
+  /// La même fiche, à jour, pour une page posée sur l'accueil.
+  final ValueListenable<Member> member;
+  final String workspaceId;
+  final CashServices cash;
+  final void Function(Book) onOpenBook;
+  final int unseenCancellations;
+  final bool cancellationsUnavailable, cancellationsCapped;
+  final SeenRateGaps seenRateGaps;
+  final VoidCallback onOpenCancellations, onOpenDocuments;
+
+  /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
+  final void Function(Document) onOpenInvoice, onPushInvoice;
+  final DateTime Function() now;
+
+  @override
+  State<_HomeBooks> createState() => _HomeBooksState();
+}
+
+class _HomeBooksState extends State<_HomeBooks> {
   late InvoicesSource _invoices;
 
   @override
@@ -982,7 +1121,7 @@ class _HomeState extends State<_Home> {
   }
 
   @override
-  void didUpdateWidget(_Home old) {
+  void didUpdateWidget(_HomeBooks old) {
     super.didUpdateWidget(old);
     if (old.cash.documents != widget.cash.documents ||
         old.cash.payments != widget.cash.payments ||
@@ -1059,89 +1198,34 @@ class _HomeState extends State<_Home> {
     );
   }
 
-  /// Saisies de l'intérim que le serveur peut encore accepter, et jusqu'à
-  /// quand ; `null` s'il n'y en a pas ou si le délai est passé. Dit après la
-  /// fin de la période, ou dès son début si le délai est de 0 jour : ce qui
-  /// attend encore à la fin serait perdu.
-  String? _unsentNotice() {
-    final me = widget.me;
-    if (me.role != Role.caissierInterim) return null;
-    final since = me.graceDays == 0 ? me.interimFrom : me.interimUntil;
-    final deadline = me.interimSyncDeadline;
-    if (since == null || deadline == null) return null;
-    final today = widget.now();
-    if (today.isBefore(since) || !today.isBefore(deadline)) return null;
-    final n = [
-      for (final e in widget.cash.outbox?.pending ?? const <OutboxEntry>[])
-        if (e.byUid == me.uid &&
-            me.interimActiveAt(
-              DateTime.fromMillisecondsSinceEpoch(e.firedAtMs, isUtc: true),
-            ))
-          e,
-    ].length;
-    if (n == 0) return null;
-    // Un instant, pas un jour stocké : il se lit à l'heure de l'appareil, comme
-    // la période dans « Équipe ».
-    final day = formatDay(deadline.toLocal());
-    final what = n == 1
-        ? "1 saisie de votre intérim attend l'envoi."
-        : "$n saisies de votre intérim attendent l'envoi.";
-    return '$what Connectez-vous avant le $day.';
-  }
-
   @override
   Widget build(BuildContext context) {
-    final _Home(:me, :workspaceId, :cash, :now) = widget;
-    final readOnly =
-        me.role == Role.caissierInterim && !me.interimActiveAt(now());
-    final unsent = _unsentNotice();
-    return Column(
-      children: [
-        _RateHeader(
-          me: me,
-          workspaceId: workspaceId,
-          rates: cash.rates,
-          now: now,
-        ),
-        if (readOnly || unsent != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text(
-              unsent ??
-                  "Votre période d'intérim n'est pas en cours : "
-                      'vous êtes en lecture seule.',
-              textAlign: TextAlign.center,
-            ),
-          ),
-        Expanded(
-          child: BooksPage(
-            me: me,
-            workspaceId: workspaceId,
-            books: cash.books,
-            transfers: cash.transfers,
-            rates: cash.rates,
-            onOpenBook: widget.onOpenBook,
-            now: now,
-            summary: DashboardPanel(
-              invoices: _invoices,
-              me: me,
-              workspaceId: workspaceId,
-              cash: cash,
-              unseenCancellations: widget.unseenCancellations,
-              cancellationsUnavailable: widget.cancellationsUnavailable,
-              cancellationsCapped: widget.cancellationsCapped,
-              seenRateGaps: widget.seenRateGaps,
-              onOpenCancellations: widget.onOpenCancellations,
-              onOpenReceivables: _openReceivables,
-              onOpenDocuments: widget.onOpenDocuments,
-              onOpenReview: _openReview,
-              onOpenInvoice: widget.onOpenInvoice,
-              onOpenBook: widget.onOpenBook,
-              now: now,
-            ),
-          ),
-        ),
-      ],
+    final _HomeBooks(:me, :workspaceId, :cash, :now) = widget;
+    return BooksPage(
+      me: me,
+      workspaceId: workspaceId,
+      books: cash.books,
+      transfers: cash.transfers,
+      rates: cash.rates,
+      onOpenBook: widget.onOpenBook,
+      now: now,
+      summary: DashboardPanel(
+        invoices: _invoices,
+        me: me,
+        workspaceId: workspaceId,
+        cash: cash,
+        unseenCancellations: widget.unseenCancellations,
+        cancellationsUnavailable: widget.cancellationsUnavailable,
+        cancellationsCapped: widget.cancellationsCapped,
+        seenRateGaps: widget.seenRateGaps,
+        onOpenCancellations: widget.onOpenCancellations,
+        onOpenReceivables: _openReceivables,
+        onOpenDocuments: widget.onOpenDocuments,
+        onOpenReview: _openReview,
+        onOpenInvoice: widget.onOpenInvoice,
+        onOpenBook: widget.onOpenBook,
+        now: now,
+      ),
     );
   }
 }

@@ -667,6 +667,12 @@ class DocumentRepository {
       // Il porte encore une écriture de cet appareil : il ne prouve rien.
       if (snap.metadata.hasPendingWrites) return DocServerState.unreadable;
       data = snap.data();
+    } on FirebaseException catch (error) {
+      // Plus aucun livre : les documents lui sont fermés, et attendre une
+      // réponse ne servirait à rien.
+      return error.code == 'permission-denied'
+          ? DocServerState.unprovable
+          : DocServerState.unreadable;
     } catch (_) {
       return DocServerState.unreadable;
     }
