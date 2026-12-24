@@ -21,12 +21,16 @@ import 'package:livre_de_caisse/domain/exchange_rate.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
+import 'package:livre_de_caisse/domain/receipt.dart';
 import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/domain/verification.dart';
 import 'package:livre_de_caisse/ui/payments_section.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
+import '../domain/receipt_fixtures.dart';
 import '../helpers/gated_firestore.dart';
+import '../helpers/receipt_screens.dart' show ReceiptRepos, typed;
 
 const _ws = 'w1';
 const _root = 'workspaces/$_ws';
@@ -127,6 +131,8 @@ void main() {
   late ValueNotifier<Member> me;
   late ValueNotifier<bool> confirmed;
   late int unreadable;
+  late ReceiptRepos repos;
+  late List<String> opened;
 
   setUp(() async {
     db = GatedFirestore();
@@ -148,6 +154,8 @@ void main() {
     me = ValueNotifier(_dir);
     confirmed = ValueNotifier(true);
     unreadable = 0;
+    repos = ReceiptRepos(db, outbox: box);
+    opened = [];
     for (final b in [_book('b1', 'Caisse principale'), _book('b2', 'Studio')]) {
       await db
           .doc('$_root/books/${b.id}')
@@ -196,6 +204,8 @@ void main() {
                     repository: payments,
                     books: books,
                     rates: rates,
+                    receipts: repos.receipts,
+                    onOpenReceipt: opened.add,
                     now: () => _now,
                   ),
                   // De quoi faire sortir la section de l'écran.
@@ -269,6 +279,7 @@ void main() {
         'Mobile money · Caisse principale',
         'Payeur : ONG Lumière',
         'Encaissé par Marie (intérim)',
+        'Émettre un reçu',
         'Annuler le paiement',
       ]);
       expect(texts(tester, 'payments-remaining'), [
@@ -1072,6 +1083,170 @@ void main() {
     });
   });
 
+  group('reçus', () {
+    Future<void> collect(WidgetTester tester) async {
+      await tapKey(tester, 'payment-add');
+      await settle(tester);
+      if (k('pay-save').evaluate().isEmpty) fail('feuille fermée');
+      await tapKey(tester, 'pay-save');
+      await settle(tester);
+    }
+
+    Future<Receipt?> storedReceipt(String id) async {
+      final data = (await db.doc('$_root/receipts/$id').get()).data();
+      return data == null ? null : Receipt.fromMap(id, data);
+    }
+
+    /// Paiement p1 et son reçu.
+    Future<void> withReceipt({bool cancelled = false}) async {
+      await put(pay(receiptId: 'p1-1'));
+      await db
+          .doc('$_root/receipts/p1-1')
+          .set(receipt(cancelled: cancelled).toMap());
+    }
+
+    testWidgets('proposé dès l\'encaissement, puis émis en un geste', (
+      tester,
+    ) async {
+      me.value = _cai;
+      await db
+          .doc('$_root/receipts/x-1')
+          .set(receipt(id: 'x-1', sourceId: 'x').toMap());
+      await pump(tester, size: const Size(400, 900));
+      await collect(tester);
+      expect(k('receipt-offer-issue'), findsOneWidget);
+      expect(typed(tester, 'receipt-offer-number'), '0152/DR/RTC-MALI/2026');
+      await tapKey(tester, 'receipt-offer-issue');
+      await settle(tester);
+      expect(k('receipt-offer-issue'), findsNothing);
+      final p = (await db.collection('$_root/payments').get()).docs.single;
+      expect(p.data()['receiptId'], '${p.id}-1');
+      expect(find.text('Reçu n° 0152/DR/RTC-MALI/2026'), findsOneWidget);
+      expect(k('payment-issue-receipt-${p.id}'), findsNothing);
+      await tapKey(tester, 'payment-receipt-${p.id}');
+      expect(opened, ['${p.id}-1']);
+    });
+
+    testWidgets('« Plus tard » : la ligne garde « Émettre un reçu »', (
+      tester,
+    ) async {
+      me.value = _cai;
+      await pump(tester, size: const Size(400, 900));
+      await collect(tester);
+      await tapKey(tester, 'receipt-offer-later');
+      await settle(tester);
+      final p = (await db.collection('$_root/payments').get()).docs.single;
+      expect(p.data()['receiptId'], isNull);
+      expect((await db.collection('$_root/receipts').get()).docs, isEmpty);
+      expect(k('payment-issue-receipt-${p.id}'), findsOneWidget);
+    });
+
+    testWidgets('depuis la ligne : le formulaire, sans série', (tester) async {
+      me.value = _interim;
+      await put(pay());
+      await pump(tester, size: const Size(400, 900));
+      await tapKey(tester, 'payment-issue-receipt-p1');
+      await settle(tester);
+      expect(typed(tester, 'receipt-payer'), 'Client');
+      await tester.enterText(k('receipt-number'), '1/2026');
+      await tapKey(tester, 'receipt-submit');
+      await settle(tester);
+      expect((await storedReceipt('p1-1'))!.number, '1/2026');
+      expect(find.text('Reçu n° 1/2026'), findsOneWidget);
+    });
+
+    for (final (name, member, visible) in [
+      ('Directeur', _dir, true),
+      ('Chargé', _fin, true),
+      ('Caissier', _cai, true),
+      ('intérim en période', _interim, true),
+      ('intérim fini', _interimOver, false),
+      ('livre fermé', _m(Role.caissier, books: const ['b2']), false),
+    ]) {
+      testWidgets('$name : émettre ${visible ? 'visible' : 'absent'}', (
+        tester,
+      ) async {
+        me.value = member;
+        await put(pay());
+        await put(pay(id: 'p2', cancelled: true));
+        await pump(tester);
+        expect(
+          k('payment-issue-receipt-p1'),
+          visible ? findsOneWidget : findsNothing,
+        );
+        expect(k('payment-issue-receipt-p2'), findsNothing);
+      });
+    }
+
+    testWidgets('annuler le paiement : son reçu suit, et c\'est dit avant', (
+      tester,
+    ) async {
+      await withReceipt();
+      await pump(tester);
+      await tapKey(tester, 'payment-cancel-p1');
+      expect(
+        saying(
+          'Son reçu n° 0151/DR/RTC-MALI/2026 sera aussi annulé et restera '
+          'visible, marqué « ANNULÉ ».',
+        ),
+        findsOneWidget,
+      );
+      await tapKey(tester, 'payment-cancel-no');
+    });
+
+    testWidgets('annuler : numéro absent du cache, ou pas de reçu', (
+      tester,
+    ) async {
+      await put(pay(receiptId: 'p1-1'));
+      await put(pay(id: 'p2'));
+      await pump(tester);
+      expect(find.text('Voir le reçu'), findsOneWidget);
+      expect(k('payment-issue-receipt-p1'), findsNothing);
+      await tapKey(tester, 'payment-cancel-p1');
+      expect(saying('Son reçu sera aussi annulé'), findsOneWidget);
+      await tapKey(tester, 'payment-cancel-no');
+      await tapKey(tester, 'payment-cancel-p2');
+      // « Voir le reçu » et « Émettre un reçu », rien dans la question.
+      expect(saying('reçu'), findsNWidgets(2));
+    });
+
+    testWidgets('reçu annulé seul : un nouveau peut être émis, au rang 2', (
+      tester,
+    ) async {
+      await withReceipt(cancelled: true);
+      await pump(tester, size: const Size(400, 900));
+      expect(
+        find.text('Reçu n° 0151/DR/RTC-MALI/2026 (annulé)'),
+        findsOneWidget,
+      );
+      expect(saying('un nouveau reçu peut être émis'), findsOneWidget);
+      await tapKey(tester, 'payment-cancel-p1');
+      expect(saying('sera aussi annulé'), findsNothing);
+      await tapKey(tester, 'payment-cancel-no');
+      // La fiche publique que le nouveau reçu remplace.
+      await db
+          .doc('verifications/p1-1')
+          .set(
+            receiptVerification(
+              _ws,
+              receipt(cancelled: true).toMap(),
+              signer: '',
+            )..addAll({
+              'replacedBy': null,
+              'withdrawn': false,
+              'withdrawAuditId': null,
+            }),
+          );
+      await tapKey(tester, 'payment-issue-receipt-p1');
+      await settle(tester);
+      expect(typed(tester, 'receipt-number'), '0152/DR/RTC-MALI/2026');
+      await tapKey(tester, 'receipt-submit');
+      await settle(tester);
+      expect((await storedReceipt('p1-2'))!.issue, 2);
+      expect(find.text('Reçu n° 0152/DR/RTC-MALI/2026'), findsOneWidget);
+    });
+  });
+
   for (final scale in [1.0, 1.6]) {
     testWidgets('petit écran, échelle $scale : rien ne déborde', (
       tester,
@@ -1088,6 +1263,7 @@ void main() {
         ),
       );
       await put(pay(id: 'p2', cancelled: true, cancelReason: 'x' * 200));
+      await put(pay(id: 'p3', receiptId: 'p1-1'));
       await pump(tester, size: const Size(320, 640), scale: scale);
       expect(tester.takeException(), isNull);
       await tapKey(tester, 'payment-cancel-p1');

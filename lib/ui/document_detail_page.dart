@@ -12,7 +12,10 @@ import '../data/operation_repository.dart' show OperationException;
 import '../data/organization_repository.dart';
 import '../data/payment_repository.dart';
 import '../data/rate_repository.dart';
+import '../data/receipt_repository.dart';
 import '../data/seen_rate_gaps.dart';
+import '../data/verification_repository.dart';
+import '../domain/book.dart';
 import '../domain/document.dart';
 import '../domain/document_math.dart';
 import '../domain/document_ops.dart';
@@ -33,6 +36,7 @@ import 'operation_form.dart' show reportOperationFailure;
 import 'payments_section.dart';
 import 'pdf_export.dart';
 import 'pdf_preview_pane.dart';
+import 'receipt_detail_page.dart';
 import 'settlement_badge.dart';
 import 'team_page.dart' show PickDate;
 import 'text_dialog.dart';
@@ -109,6 +113,9 @@ class DocumentDetailPage extends StatefulWidget {
     required this.payments,
     required this.books,
     required this.rates,
+    required this.receipts,
+    required this.verifications,
+    this.onOpenBook,
     this.seenRateGaps,
     this.listLimit = documentsPageSize,
     this.pickDate,
@@ -132,6 +139,11 @@ class DocumentDetailPage extends StatefulWidget {
   final PaymentRepository payments;
   final BookRepository books;
   final RateRepository rates;
+  final ReceiptRepository receipts;
+  final VerificationRepository verifications;
+
+  /// Ouvre le livre d'un reçu ; `null` : pas de lien.
+  final void Function(Book book)? onOpenBook;
 
   /// Écarts de taux déjà vus sur cet appareil.
   final SeenRateGaps? seenRateGaps;
@@ -642,6 +654,33 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     ),
   );
 
+  void _openReceipt(String id) {
+    if (!_routeFree) return;
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => ReceiptDetailPage(
+            receiptId: id,
+            member: widget.member,
+            workspaceId: widget.workspaceId,
+            receipts: widget.receipts,
+            verifications: widget.verifications,
+            organizations: widget.organizations,
+            directory: widget.directory,
+            books: widget.books,
+            // La facture est juste en dessous.
+            onOpenInvoice: (_) => Navigator.of(context).pop(),
+            onOpenBook: widget.onOpenBook,
+            link: widget.link,
+            pendingWrites: widget.pendingWrites,
+            platform: widget.platform,
+            now: widget.now,
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _copy({required bool nextMonth}) async {
     if (!_routeFree || _frozen()) return;
     final d = _doc;
@@ -893,6 +932,8 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
           repository: widget.payments,
           books: widget.books,
           rates: widget.rates,
+          receipts: widget.receipts,
+          onOpenReceipt: _openReceipt,
           seenRateGaps: widget.seenRateGaps,
           pickDate: widget.pickDate,
           now: widget.now,

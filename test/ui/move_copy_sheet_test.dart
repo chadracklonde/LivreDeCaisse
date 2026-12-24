@@ -142,6 +142,8 @@ void main() {
             transfers: cash.transfers,
             closures: cash.closures,
             rates: cash.rates,
+            receipts: cash.receipts,
+            onOpenReceipt: (_) {},
             now: () => DateTime(2026, 12, 21, 10),
           ),
         ),

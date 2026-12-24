@@ -73,7 +73,8 @@ class _Draft {
 ///
 /// Le taux du jour est figé dans le paiement : sans lui, rien ne s'enregistre.
 /// La feuille se ferme dès la validation, sans attendre le serveur ; le futur
-/// renvoyé se termine à la fermeture.
+/// renvoyé se termine à la fermeture. [onRecorded] reçoit le paiement dès qu'il
+/// est en file et remis à Firestore, même hors ligne.
 Future<void> showPaymentForm(
   BuildContext context, {
   required Document invoice,
@@ -84,6 +85,7 @@ Future<void> showPaymentForm(
   required PaymentRepository payments,
   required BookRepository books,
   required RateRepository rates,
+  void Function(Payment payment, Book book)? onRecorded,
   PickDate? pickDate,
   DateTime Function() now = DateTime.now,
 }) async {
@@ -125,6 +127,7 @@ Future<void> showPaymentForm(
       messenger,
       'Paiement de $amount enregistré dans « ${draft.book.name} ».',
     ),
+    onRecorded: (p) => onRecorded?.call(p, draft.book),
   );
   reportOperationFailure(
     pending,

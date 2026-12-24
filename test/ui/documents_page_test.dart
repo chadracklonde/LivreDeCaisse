@@ -23,6 +23,7 @@ import 'package:livre_de_caisse/ui/directory_pages.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
 import 'package:livre_de_caisse/ui/document_form.dart';
 import 'package:livre_de_caisse/ui/documents_page.dart';
+import 'package:livre_de_caisse/ui/receipt_detail_page.dart';
 import 'package:livre_de_caisse/ui/doc_settings_sheet.dart';
 import 'package:livre_de_caisse/ui/numbering_sheet.dart';
 import 'package:livre_de_caisse/ui/offline_notice.dart';
@@ -30,6 +31,7 @@ import 'package:livre_de_caisse/ui/offline_notice.dart';
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
 import '../helpers/scripted_firestore.dart';
+import '../domain/receipt_fixtures.dart';
 
 const _ws = 'w1';
 
@@ -122,6 +124,8 @@ void main() {
         );
   }
 
+  final opened = <String>[];
+
   Widget fakeView(
     BuildContext context,
     Future<Uint8List> Function(PdfPageFormat) build,
@@ -156,6 +160,11 @@ void main() {
                 payments: from ?? payments,
                 books: cash.books,
                 rates: cash.rates,
+                receipts: cash.receipts,
+                verifications: cash.verifications,
+                operations: cash.operations,
+                onOpenInvoice: opened.add,
+                onOpenBook: (b) => opened.add('livre ${b.id}'),
                 previewBuilder: fakeView,
                 now: () => _noon,
               ),
@@ -1161,6 +1170,30 @@ void main() {
         await pump(tester, me: _cai);
         expect(find.byKey(const Key('new-document')), findsNothing);
         expect(find.byKey(const Key('documents-more')), findsNothing);
+        // Les reçus, eux, sont ouverts à tous.
+        expect(find.byKey(const Key('menu-receipts')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    for (final me in [_dir, _fin, _cai]) {
+      testWidgets('« Reçus » ouvre la liste, puis une fiche : ${me.uid}', (
+        tester,
+      ) async {
+        await db.doc('workspaces/$_ws/receipts/p1-1').set(receipt().toMap());
+        await pump(tester, me: me);
+        await tester.tap(find.byKey(const Key('menu-receipts')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('receipts-list')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('receipt-p1-1')));
+        await tester.pumpAndSettle();
+        expect(find.byType(ReceiptDetailPage), findsOneWidget);
+        await tester.ensureVisible(
+          find.byKey(const Key('receipt-open-invoice')),
+        );
+        await tester.tap(find.byKey(const Key('receipt-open-invoice')));
+        expect(opened, ['d1']);
+        opened.clear();
       });
     }
 

@@ -38,6 +38,7 @@ import 'invoices_to_review_page.dart';
 import 'operation_form.dart' show discardOperationBars;
 import 'organization_page.dart';
 import 'rate_sheet.dart';
+import 'receipt_detail_page.dart';
 import 'receivables_page.dart';
 import 'refused_documents_page.dart';
 import 'refused_entries_page.dart';
@@ -403,9 +404,36 @@ class _HomeShellState extends State<HomeShell> {
     super.dispose();
   }
 
+  /// Depuis l'accueil : un double appui n'ouvre pas deux fois le livre.
   void _openBook(Book book) {
-    // Un double appui n'ouvre pas deux fois le livre.
-    if (!(_route?.isCurrent ?? true)) return;
+    if (_route?.isCurrent ?? true) _pushBook(book);
+  }
+
+  /// Ouvre la fiche du reçu [id] par-dessus la page affichée.
+  void _pushReceipt(String id) => unawaited(
+    _navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => ReceiptDetailPage(
+          receiptId: id,
+          member: _me,
+          workspaceId: widget.workspaceId,
+          receipts: widget.cash.receipts,
+          verifications: widget.cash.verifications,
+          organizations: widget.organizations,
+          directory: widget.cash.directory,
+          books: widget.cash.books,
+          operations: widget.cash.operations,
+          onOpenInvoice: (id) => unawaited(_openInvoice(id)),
+          onOpenBook: _pushBook,
+          link: widget.link,
+          pendingWrites: widget.pendingWrites,
+          now: widget.now,
+        ),
+      ),
+    ),
+  );
+
+  void _pushBook(Book book) {
     unawaited(
       _navigator.push(
         MaterialPageRoute<void>(
@@ -414,6 +442,7 @@ class _HomeShellState extends State<HomeShell> {
             member: _me,
             workspaceId: widget.workspaceId,
             cash: widget.cash,
+            onOpenReceipt: _pushReceipt,
             link: widget.link,
             pendingWrites: widget.pendingWrites,
             pickImage: widget.pickImage,
@@ -489,6 +518,9 @@ class _HomeShellState extends State<HomeShell> {
           payments: widget.cash.payments,
           books: widget.cash.books,
           rates: widget.cash.rates,
+          receipts: widget.cash.receipts,
+          verifications: widget.cash.verifications,
+          onOpenBook: _pushBook,
           seenRateGaps: _seenRateGaps,
           pickDate: widget.pickDate,
           link: widget.link,
@@ -671,6 +703,11 @@ class _HomeShellState extends State<HomeShell> {
           payments: widget.cash.payments,
           books: widget.cash.books,
           rates: widget.cash.rates,
+          receipts: widget.cash.receipts,
+          verifications: widget.cash.verifications,
+          operations: widget.cash.operations,
+          onOpenInvoice: (id) => unawaited(_openInvoice(id)),
+          onOpenBook: _pushBook,
           seenRateGaps: _seenRateGaps,
           pickDate: widget.pickDate,
           link: widget.link,
@@ -1179,6 +1216,7 @@ class _BookScreen extends StatefulWidget {
     required this.member,
     required this.workspaceId,
     required this.cash,
+    required this.onOpenReceipt,
     required this.link,
     required this.pendingWrites,
     required this.pickImage,
@@ -1190,6 +1228,7 @@ class _BookScreen extends StatefulWidget {
   final ValueListenable<Member> member;
   final String workspaceId;
   final CashServices cash;
+  final void Function(String receiptId) onOpenReceipt;
   final Stream<LinkState> Function() link;
   final Stream<int> Function() pendingWrites;
   final PickImage? pickImage;
@@ -1289,6 +1328,8 @@ class _BookScreenState extends State<_BookScreen> {
               transfers: widget.cash.transfers,
               closures: widget.cash.closures,
               rates: widget.cash.rates,
+              receipts: widget.cash.receipts,
+              onOpenReceipt: widget.onOpenReceipt,
               pickImage: widget.pickImage,
               pickDate: widget.pickDate,
               now: widget.now,

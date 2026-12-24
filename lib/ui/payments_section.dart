@@ -8,18 +8,22 @@ import '../data/loaded.dart';
 import '../data/operation_repository.dart' show OperationException;
 import '../data/payment_repository.dart';
 import '../data/rate_repository.dart';
+import '../data/receipt_repository.dart';
 import '../data/seen_rate_gaps.dart';
 import '../domain/book.dart';
 import '../domain/document.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
-import '../domain/operation.dart' show formatDay;
+import '../domain/operation.dart' show dayStart, formatDay;
 import '../domain/payment.dart';
 import '../domain/permission.dart';
+import '../domain/receipt.dart';
 import '../domain/role.dart';
 import '../domain/settlement.dart';
 import 'operation_form.dart';
 import 'payment_form.dart';
+import 'receipt_form.dart';
+import 'receipt_offer.dart';
 import 'team_page.dart' show PickDate;
 import 'text_dialog.dart';
 
@@ -54,6 +58,8 @@ class PaymentsSection extends StatefulWidget {
     required this.repository,
     required this.books,
     required this.rates,
+    required this.receipts,
+    required this.onOpenReceipt,
     this.seenRateGaps,
     this.pickDate,
     required this.now,
@@ -77,6 +83,10 @@ class PaymentsSection extends StatefulWidget {
   final PaymentRepository repository;
   final BookRepository books;
   final RateRepository rates;
+  final ReceiptRepository receipts;
+
+  /// Ouvre la fiche d'un reçu, par son id.
+  final void Function(String receiptId) onOpenReceipt;
 
   /// Écarts de taux déjà vus ; `null` : ils ne peuvent pas être marqués.
   final SeenRateGaps? seenRateGaps;
@@ -91,6 +101,11 @@ class _PaymentsSectionState extends State<PaymentsSection>
     with AutomaticKeepAliveClientMixin {
   StreamSubscription<Loaded<List<Book>>>? _booksSub;
   Map<String, Book> _books = const {};
+
+  /// Reçus des paiements qui en ont un, par id ; absent : pas encore lu.
+  StreamSubscription<Loaded<List<Receipt>>>? _receiptsSub;
+  Map<String, Receipt> _receipts = const {};
+  List<String> _withReceipt = const [];
   bool _booksFailed = false;
 
   /// Paiements dont l'annulation est partie d'ici et attend le serveur.
@@ -113,11 +128,13 @@ class _PaymentsSectionState extends State<PaymentsSection>
   void initState() {
     super.initState();
     _watchBooks();
+    _watchReceipts();
   }
 
   @override
   void didUpdateWidget(PaymentsSection old) {
     super.didUpdateWidget(old);
+    _watchReceipts();
     final a = old.me, b = widget.me;
     if (a.uid != b.uid ||
         a.role != b.role ||
@@ -134,6 +151,23 @@ class _PaymentsSectionState extends State<PaymentsSection>
       _confirmation = null;
       waiting.complete(settlement);
     }
+  }
+
+  /// Une lecture par reçu, et seulement pour les paiements qui en ont un.
+  void _watchReceipts() {
+    final ids = [
+      for (final p in widget.payments)
+        if (p.receiptId != null) p.id,
+    ];
+    if (listEquals(ids, _withReceipt)) return;
+    _withReceipt = ids;
+    unawaited(_receiptsSub?.cancel());
+    _receiptsSub = widget.receipts
+        .watchForSources(widget.workspaceId, ids)
+        .listen((l) {
+          if (!mounted) return;
+          setState(() => _receipts = {for (final r in l.value) r.id: r});
+        }, onError: (Object _) {});
   }
 
   void _watchBooks() {
@@ -154,6 +188,7 @@ class _PaymentsSectionState extends State<PaymentsSection>
   @override
   void dispose() {
     unawaited(_booksSub?.cancel());
+    unawaited(_receiptsSub?.cancel());
     super.dispose();
   }
 
@@ -208,11 +243,80 @@ class _PaymentsSectionState extends State<PaymentsSection>
         payments: widget.repository,
         books: widget.books,
         rates: widget.rates,
+        onRecorded: (p, book) => unawaited(_offerReceipt(p, book)),
         pickDate: widget.pickDate,
         now: widget.now,
       );
       _confirmation = null;
     });
+  }
+
+  /// Propose le reçu d'un paiement tout juste mis en file. Si la page n'est plus
+  /// devant, rien ne s'ouvre : la ligne du paiement garde « Émettre un reçu ».
+  Future<void> _offerReceipt(Payment p, Book book) async {
+    if (!mounted) return;
+    await _ask<void>(
+      () => showReceiptOffer(
+        context,
+        payment: p,
+        invoice: widget.invoice,
+        book: book,
+        me: widget.me,
+        workspaceId: widget.workspaceId,
+        receipts: widget.receipts,
+        pickDate: widget.pickDate,
+        now: widget.now,
+      ),
+    );
+  }
+
+  Future<void> _issueReceipt(Payment p, Book book) async {
+    if (!mayIssueReceipt(widget.me, p.bookId, widget.now())) {
+      setState(() {});
+      return;
+    }
+    final receipts = widget.receipts, ws = widget.workspaceId, me = widget.me;
+    final draft = draftForPayment(
+      p,
+      invoice: widget.invoice,
+      number: '',
+      todayMs: dayStart(widget.now().toLocal()).millisecondsSinceEpoch,
+    );
+    await _ask<String>(
+      () => showReceiptForm(
+        context,
+        draft: draft,
+        currency: p.currency,
+        amountCents: p.amountCents,
+        sourceDateMs: p.dateMs,
+        suggestNumber: () => receipts.suggestNumber(ws, draft.dateMs),
+        issue: (d, {required onIssued}) => receipts.issueForPayment(
+          ws,
+          me,
+          p,
+          book: book,
+          draft: d,
+          onIssued: onIssued,
+        ),
+        pickDate: widget.pickDate,
+        now: widget.now,
+      ),
+    );
+  }
+
+  /// Ce que devient le reçu de [p] si le paiement est annulé, ou `null` s'il
+  /// n'en a pas ou s'il est déjà annulé.
+  String? _receiptFate(Payment p) {
+    if (p.receiptId == null) return null;
+    final r = _receipts[p.receiptId];
+    if (r == null) {
+      return 'Son reçu sera aussi annulé et restera visible, marqué '
+          '« ANNULÉ ».';
+    }
+    return r.isActive
+        ? 'Son reçu n° ${r.number} sera aussi annulé et restera visible, '
+              'marqué « ANNULÉ ».'
+        : null;
   }
 
   Future<void> _cancel(Payment p, Book book) async {
@@ -232,6 +336,7 @@ class _PaymentsSectionState extends State<PaymentsSection>
             '${formatMoney(p.amountCents, p.currency)} sortiront du livre '
                 "« ${book.name} » aujourd'hui. Le paiement reste visible, "
                 'marqué annulé.',
+            ?_receiptFate(p),
             if (role == Role.caissier || role == Role.caissierInterim)
               'Le Directeur et le Chargé des finances en seront avertis.',
           ].join(' '),
@@ -523,6 +628,55 @@ class _PaymentsSectionState extends State<PaymentsSection>
     );
   }
 
+  /// Le reçu de [p], ou de quoi en émettre un.
+  List<Widget> _receiptLines(ThemeData theme, Payment p, Book? book) {
+    final id = p.receiptId, r = _receipts[id];
+    // Une annulation que le serveur n'a pas datée n'est qu'une demande.
+    final asked = r != null && !r.isActive && r.cancelStampedAt == null;
+    final cancelled = r != null && !r.isActive && !asked;
+    final label = r == null
+        ? 'Voir le reçu'
+        : 'Reçu n° ${r.number}'
+              '${cancelled
+                  ? ' (annulé)'
+                  : asked
+                  ? ' (annulation en attente)'
+                  : ''}';
+    final reissue = p.isActive && cancelled;
+    return [
+      if (id != null)
+        TextButton.icon(
+          key: Key('payment-receipt-${p.id}'),
+          style: _minButton,
+          onPressed: () => widget.onOpenReceipt(id),
+          icon: const Icon(Icons.receipt_long),
+          label: Text(label, semanticsLabel: '$label, ${_spoken(p)}'),
+        ),
+      if (reissue)
+        Text(
+          'Son reçu est annulé : un nouveau reçu peut être émis.',
+          style: theme.textTheme.bodySmall,
+        ),
+      if (p.isActive &&
+          (id == null || reissue) &&
+          mayIssueReceipt(widget.me, p.bookId, widget.now()))
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: OutlinedButton(
+            key: Key('payment-issue-receipt-${p.id}'),
+            style: _minButton,
+            onPressed: book == null || _cancelling.contains(p.id)
+                ? null
+                : () => unawaited(_issueReceipt(p, book)),
+            child: Text(
+              'Émettre un reçu',
+              semanticsLabel: 'Émettre un reçu, ${_spoken(p)}',
+            ),
+          ),
+        ),
+    ];
+  }
+
   Widget _row(ThemeData theme, Payment p) {
     final open = _isOpen(p.bookId);
     final book = open ? _books[p.bookId] : null;
@@ -582,6 +736,7 @@ class _PaymentsSectionState extends State<PaymentsSection>
               liveRegion: true,
               child: Text(_msgSending, style: theme.textTheme.bodySmall),
             ),
+          ..._receiptLines(theme, p, book),
           if (p.isActive && open && _can(Permission.cancelPayment))
             Padding(
               padding: const EdgeInsets.only(top: 4),

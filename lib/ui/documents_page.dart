@@ -7,10 +7,14 @@ import '../data/directory_repository.dart';
 import '../data/document_repository.dart';
 import '../data/invoices_source.dart';
 import '../data/loaded.dart';
+import '../data/operation_repository.dart';
 import '../data/organization_repository.dart';
 import '../data/payment_repository.dart';
 import '../data/rate_repository.dart';
+import '../data/receipt_repository.dart';
 import '../data/seen_rate_gaps.dart';
+import '../data/verification_repository.dart';
+import '../domain/book.dart';
 import '../domain/document.dart';
 import '../domain/document_math.dart';
 import '../domain/document_ops.dart';
@@ -29,6 +33,8 @@ import 'document_form.dart';
 import 'numbering_sheet.dart';
 import 'offline_notice.dart';
 import 'pdf_preview_pane.dart';
+import 'receipt_detail_page.dart';
+import 'receipts_page.dart';
 import 'settlement_badge.dart';
 import 'team_page.dart' show PickDate;
 
@@ -166,6 +172,11 @@ class DocumentsPage extends StatefulWidget {
     required this.payments,
     required this.books,
     required this.rates,
+    required this.receipts,
+    required this.verifications,
+    required this.operations,
+    this.onOpenInvoice,
+    this.onOpenBook,
     this.seenRateGaps,
     this.pickDate,
     this.previewBuilder,
@@ -183,6 +194,14 @@ class DocumentsPage extends StatefulWidget {
   final PaymentRepository payments;
   final BookRepository books;
   final RateRepository rates;
+  final ReceiptRepository receipts;
+  final VerificationRepository verifications;
+  final OperationRepository operations;
+
+  /// Ouvrent la facture (par son id) ou le livre d'un reçu ; `null` : pas de
+  /// lien.
+  final void Function(String docId)? onOpenInvoice;
+  final void Function(Book book)? onOpenBook;
 
   /// Écarts de taux déjà vus, pour la fiche d'une facture.
   final SeenRateGaps? seenRateGaps;
@@ -292,6 +311,9 @@ class _DocumentsPageState extends State<DocumentsPage> {
             payments: widget.payments,
             books: widget.books,
             rates: widget.rates,
+            receipts: widget.receipts,
+            verifications: widget.verifications,
+            onOpenBook: widget.onOpenBook,
             seenRateGaps: widget.seenRateGaps,
             listLimit: _source.snapshot.limit,
             pickDate: widget.pickDate,
@@ -304,6 +326,50 @@ class _DocumentsPageState extends State<DocumentsPage> {
       ),
     );
   }
+
+  void _openReceipts() {
+    if (!_routeFree) return;
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ReceiptsPage(
+            member: _member,
+            workspaceId: widget.workspaceId,
+            receipts: widget.receipts,
+            directory: widget.directory,
+            onOpen: _openReceipt,
+            onOpenInvoice: widget.onOpenInvoice,
+            link: widget.link,
+            pendingWrites: widget.pendingWrites,
+            now: widget.now,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openReceipt(String id) => unawaited(
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ReceiptDetailPage(
+          receiptId: id,
+          member: _member,
+          workspaceId: widget.workspaceId,
+          receipts: widget.receipts,
+          verifications: widget.verifications,
+          organizations: widget.organizations,
+          directory: widget.directory,
+          books: widget.books,
+          operations: widget.operations,
+          onOpenInvoice: widget.onOpenInvoice,
+          onOpenBook: widget.onOpenBook,
+          link: widget.link,
+          pendingWrites: widget.pendingWrites,
+          now: widget.now,
+        ),
+      ),
+    ),
+  );
 
   void _more(String choice) {
     if (!_routeFree) return;
@@ -353,14 +419,10 @@ class _DocumentsPageState extends State<DocumentsPage> {
 
   @override
   Widget build(BuildContext context) {
-    // Le menu « Nouveau document » reste là dans tous les états : créer ne
-    // dépend pas de la lecture de la liste.
+    // « Nouveau document » et « Reçus » restent là dans tous les états : ils ne
+    // dépendent pas de la lecture de la liste.
     Widget state(Widget message) => ListView(
-      children: [
-        if (_canManage) _toolbar(context),
-        message,
-        InvoicesRetry(_source),
-      ],
+      children: [_toolbar(context), message, InvoicesRetry(_source)],
     );
     final snapshot = _source.snapshot;
     if (snapshot.failed) {
@@ -405,73 +467,84 @@ class _DocumentsPageState extends State<DocumentsPage> {
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          PopupMenuButton<DocType>(
-            key: const Key('new-document'),
-            tooltip: 'Nouveau document',
-            onSelected: (t) => unawaited(_create(t)),
-            itemBuilder: (_) => [
-              for (final t in DocType.values)
-                PopupMenuItem(
-                  key: Key('new-${t.code}'),
-                  value: t,
-                  child: Text(switch (t) {
-                    DocType.invoice => 'Nouvelle facture',
-                    DocType.proforma => 'Nouvelle facture pro forma',
-                    DocType.quote => 'Nouveau devis',
-                  }),
-                ),
-            ],
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: scheme.primary,
-                  shape: const StadiumBorder(),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
+          if (_canManage)
+            PopupMenuButton<DocType>(
+              key: const Key('new-document'),
+              tooltip: 'Nouveau document',
+              onSelected: (t) => unawaited(_create(t)),
+              itemBuilder: (_) => [
+                for (final t in DocType.values)
+                  PopupMenuItem(
+                    key: Key('new-${t.code}'),
+                    value: t,
+                    child: Text(switch (t) {
+                      DocType.invoice => 'Nouvelle facture',
+                      DocType.proforma => 'Nouvelle facture pro forma',
+                      DocType.quote => 'Nouveau devis',
+                    }),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.add, color: scheme.onPrimary),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          'Nouveau document',
-                          style: TextStyle(color: scheme.onPrimary),
+              ],
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: scheme.primary,
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.add, color: scheme.onPrimary),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Nouveau document',
+                            style: TextStyle(color: scheme.onPrimary),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
+          OutlinedButton.icon(
+            key: const Key('menu-receipts'),
+            style: const ButtonStyle(
+              minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+            ),
+            onPressed: _openReceipts,
+            icon: const Icon(Icons.receipt_long),
+            label: const Text('Reçus'),
           ),
-          PopupMenuButton<String>(
-            key: const Key('documents-more'),
-            tooltip: 'Clients, numérotation et réglages',
-            onSelected: _more,
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                key: Key('menu-directory'),
-                value: 'directory',
-                child: Text('Clients, tiers et articles'),
-              ),
-              PopupMenuItem(
-                key: Key('menu-numbering'),
-                value: 'numbering',
-                child: Text('Numérotation'),
-              ),
-              PopupMenuItem(
-                key: Key('menu-settings'),
-                value: 'settings',
-                child: Text('Réglages des documents'),
-              ),
-            ],
-          ),
+          if (_canManage)
+            PopupMenuButton<String>(
+              key: const Key('documents-more'),
+              tooltip: 'Clients, numérotation et réglages',
+              onSelected: _more,
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  key: Key('menu-directory'),
+                  value: 'directory',
+                  child: Text('Clients, tiers et articles'),
+                ),
+                PopupMenuItem(
+                  key: Key('menu-numbering'),
+                  value: 'numbering',
+                  child: Text('Numérotation'),
+                ),
+                PopupMenuItem(
+                  key: Key('menu-settings'),
+                  value: 'settings',
+                  child: Text('Réglages des documents'),
+                ),
+              ],
+            ),
         ],
       ),
     );
@@ -532,7 +605,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
     }
 
     final header = <Widget>[
-      if (_canManage) _toolbar(context),
+      _toolbar(context),
       if (loaded.fromCache)
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 16),

@@ -91,7 +91,7 @@ class ReceiptDetailPage extends StatefulWidget {
     required this.organizations,
     required this.directory,
     required this.books,
-    required this.operations,
+    this.operations,
     this.onOpenInvoice,
     this.onOpenBook,
     this.link,
@@ -112,7 +112,9 @@ class ReceiptDetailPage extends StatefulWidget {
   final OrganizationRepository organizations;
   final DirectoryRepository directory;
   final BookRepository books;
-  final OperationRepository operations;
+
+  /// Pour comparer un reçu à son entrée de caisse ; inutile pour un paiement.
+  final OperationRepository? operations;
 
   /// Ouvrent la facture (par son id) et le livre ; `null` : pas de lien.
   final void Function(String docId)? onOpenInvoice;
@@ -215,14 +217,15 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
 
   /// L'entrée de caisse d'un reçu actif, si son livre est ouvert au membre.
   void _watchEntry() {
-    final r = _loaded?.value;
+    final r = _loaded?.value, operations = widget.operations;
     if (_entrySub != null ||
+        operations == null ||
         r == null ||
         r.sourceKind != ReceiptSource.entry ||
         !_isOpen(r.bookId)) {
       return;
     }
-    _entrySub = widget.operations
+    _entrySub = operations
         .watchOne(widget.workspaceId, r.bookId, r.sourceId)
         .listen((l) {
           if (mounted) setState(() => _entry = l);
@@ -479,11 +482,8 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
     final loaded = _loaded, receipt = loaded?.value;
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          receipt == null ? 'Reçu' : 'Reçu n° ${receipt.number}',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
+        // Le numéro, long, est écrit en entier juste en dessous.
+        title: const Text('Reçu'),
       ),
       body: Column(
         children: [

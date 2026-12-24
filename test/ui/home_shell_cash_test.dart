@@ -925,7 +925,15 @@ void main() {
       expect(find.text('Don'), findsOneWidget);
       final menu = find.byKey(Key('menu-$opId'));
       if (!manage) {
-        expect(menu, findsNothing);
+        // Qui saisit peut aussi émettre un reçu, et rien d'autre.
+        expect(menu, write ? findsOneWidget : findsNothing);
+        if (write) {
+          await tester.tap(menu);
+          await tester.pumpAndSettle();
+          expect(find.byKey(Key('op-receipt-$opId')), findsOneWidget);
+          expect(find.text('Modifier'), findsNothing);
+          expect(find.text('Supprimer'), findsNothing);
+        }
         expect(find.textContaining('Déplacer'), findsNothing);
         expect(find.textContaining('Copier'), findsNothing);
         return;

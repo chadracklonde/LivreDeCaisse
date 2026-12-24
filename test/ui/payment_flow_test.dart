@@ -376,6 +376,8 @@ void main() {
       await tap(tester, k('payment-add'));
       await tap(tester, k('pay-save'));
       expect(await stored('payments'), isEmpty);
+      // Le reçu se propose sans attendre le serveur.
+      await tap(tester, k('receipt-offer-later'));
     }
     db.gate = null;
     for (final g in gates) {
@@ -421,6 +423,7 @@ void main() {
       await tap(tester, k('pay-currency-cdf'));
       expect(amountShown(tester), '512190');
       await tap(tester, k('pay-save'));
+      await tap(tester, k('receipt-offer-later'));
 
       final p = (await stored('payments')).single;
       expect(p['docId'], id);
@@ -477,6 +480,13 @@ void main() {
     expect(await balance(), (28000, 1000000));
     final id = (await stored('payments')).single['id'] as String;
 
+    // Le reçu, d'abord : aucune série connue, le formulaire demande le numéro.
+    await tap(tester, k('receipt-offer-issue'));
+    await tester.enterText(k('receipt-number'), '1/2026');
+    await tap(tester, k('receipt-submit'));
+    expect((await one('receipts/$id-1'))['status'], 'active');
+    expect((await one('payments/$id'))['receiptId'], '$id-1');
+    expect(find.text('Reçu n° 1/2026'), findsOneWidget);
     // Sans motif, rien ne part.
     await cancelPayment(tester, id, '  ');
     expect(find.text('Indiquez le motif.'), findsOneWidget);
@@ -488,6 +498,9 @@ void main() {
     expect((p['status'], p['cancelReason']), ('cancelled', 'Billet refusé'));
     expect(p['cancelledByUid'], 'cai');
     expect(p['cancelStampedAt'], isNotNull);
+    // Le reçu est annulé avec lui, et le dit.
+    expect((await one('receipts/$id-1'))['status'], 'cancelled');
+    expect(find.text('Reçu n° 1/2026 (annulé)'), findsOneWidget);
     expect(await balance(), (10000, 1000000));
     final ops = await stored('books/b1/operations');
     expect(

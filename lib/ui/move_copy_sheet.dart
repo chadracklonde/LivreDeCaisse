@@ -31,6 +31,9 @@ typedef _Run = Future<void> Function(
 /// se ferme dès que la copie est remise à Firestore, sans attendre le serveur.
 /// Un déplacement hors ligne se termine donc plus tard, et son issue est
 /// annoncée à ce moment-là.
+///
+/// [moveRefusal] dit pourquoi l'opération ne peut pas être déplacée : il ne
+/// reste alors que la copie.
 Future<void> showMoveCopySheet(
   BuildContext context, {
   required Operation op,
@@ -39,6 +42,7 @@ Future<void> showMoveCopySheet(
   required String workspaceId,
   required BookRepository books,
   required OperationRepository operations,
+  String? moveRefusal,
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final label = operationLabel(
@@ -116,6 +120,7 @@ Future<void> showMoveCopySheet(
       from: from,
       books: () => books.watchBooksLoaded(workspaceId, me),
       run: run,
+      moveRefusal: moveRefusal,
     ),
   );
 }
@@ -126,12 +131,14 @@ class _MoveCopySheet extends StatefulWidget {
     required this.from,
     required this.books,
     required this.run,
+    required this.moveRefusal,
   });
 
   final String label;
   final Book from;
   final Stream<Loaded<List<Book>>> Function() books;
   final _Run run;
+  final String? moveRefusal;
 
   @override
   State<_MoveCopySheet> createState() => _MoveCopySheetState();
@@ -237,14 +244,15 @@ class _MoveCopySheetState extends State<_MoveCopySheet> {
                               : null,
                           child: const Text('Copier'),
                         ),
-                        FilledButton(
-                          key: const Key('mc-move'),
-                          style: minButton,
-                          onPressed: ready
-                              ? () => _submit(choices, move: true)
-                              : null,
-                          child: const Text('Déplacer'),
-                        ),
+                        if (widget.moveRefusal == null)
+                          FilledButton(
+                            key: const Key('mc-move'),
+                            style: minButton,
+                            onPressed: ready
+                                ? () => _submit(choices, move: true)
+                                : null,
+                            child: const Text('Déplacer'),
+                          ),
                       ],
                     ),
                   ),
@@ -274,6 +282,14 @@ class _MoveCopySheetState extends State<_MoveCopySheet> {
         const SizedBox(height: 4),
         Text(widget.label, style: theme.textTheme.bodyLarge),
         Text('Depuis : ${widget.from.name}', style: theme.textTheme.bodyMedium),
+        if (widget.moveRefusal case final refusal?) ...[
+          const SizedBox(height: 12),
+          Text(
+            '$refusal Vous pouvez seulement la copier.',
+            key: const Key('mc-move-refused'),
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
+        ],
         const SizedBox(height: 16),
         if (choices.isNotEmpty)
           Form(

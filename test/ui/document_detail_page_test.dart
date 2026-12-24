@@ -30,10 +30,12 @@ import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/domain/verification.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
+import 'package:livre_de_caisse/ui/receipt_detail_page.dart';
 import 'package:livre_de_caisse/ui/document_form.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
+import '../domain/receipt_fixtures.dart';
 import '../helpers/flaky_prefs.dart';
 import '../helpers/scripted_firestore.dart';
 
@@ -305,6 +307,8 @@ void main() {
                         payments: payments ?? cash.payments,
                         books: cash.books,
                         rates: cash.rates,
+                        receipts: cash.receipts,
+                        verifications: cash.verifications,
                         seenRateGaps: seenRateGaps,
                         listLimit: listLimit,
                         previewBuilder: fakeView,
@@ -1772,6 +1776,21 @@ void main() {
             createdAt: DateTime.utc(2026),
           ).toCreateMap(lastAuditId: 'a0'),
         );
+
+    testWidgets('le reçu d\'un paiement s\'ouvre, et ramène à la facture', (
+      tester,
+    ) async {
+      await putBook();
+      final d = await put(doc());
+      await db.doc('workspaces/$_ws/receipts/p1-1').set(receipt().toMap());
+      await putPayment(pay(amountCents: 10000, receiptId: 'p1-1'));
+      await pump(tester, d);
+      await tapAction(tester, 'payment-receipt-p1');
+      expect(find.byType(ReceiptDetailPage), findsOneWidget);
+      await tapAction(tester, 'receipt-open-invoice');
+      expect(find.byType(ReceiptDetailPage), findsNothing);
+      expect(key('payment-receipt-p1'), findsOneWidget);
+    });
 
     testWidgets('annuler le seul paiement : « En attente », boutons suivis', (
       tester,
