@@ -13,6 +13,7 @@ import 'doc_table.dart';
 import 'fonts.dart';
 import 'letterhead.dart';
 import 'qr_box.dart';
+import 'seal_choice.dart';
 
 export 'doc_table.dart' show pdfMoney, pdfQuantity;
 
@@ -120,10 +121,10 @@ String _paidLabel(Payment p) {
 
 /// PDF A4 d'une facture ou d'une facture pro forma, fabriqué sur l'appareil.
 ///
-/// [draft] : filigrane « BROUILLON », sans cachet ni signatures. Un document
-/// annulé porte « ANNULÉE » sur chaque page et n'est jamais un brouillon.
-/// [embedSeals] à faux (version web) : le cachet et les signatures ne sont ni
-/// lus ni dessinés ; les noms et fonctions restent. [payments] : paiements de la
+/// [draft] : filigrane « BROUILLON ». Un document annulé porte « ANNULÉE » sur
+/// chaque page et n'est jamais un brouillon. [seals] : cachet et signatures à
+/// dessiner, jamais sur un brouillon ni un document annulé ; les noms et
+/// fonctions restent toujours. [payments] : paiements de la
 /// facture, annulés compris, du plus ancien au plus récent (voir
 /// [paymentSums]). [paymentsOmitted] : ils ne sont pas confirmés ; aucun n'est
 /// écrit, et une facture le dit. [qr] : voir [renderTablePdf].
@@ -133,7 +134,7 @@ Future<Uint8List> buildInvoicePdf({
   required Branding branding,
   required DocSettings settings,
   bool draft = false,
-  bool embedSeals = true,
+  SealChoice seals = SealChoice.none,
   List<Payment> payments = const [],
   bool paymentsOmitted = false,
   QrState qr = QrState.unconfirmed,
@@ -144,7 +145,7 @@ Future<Uint8List> buildInvoicePdf({
   final fonts = await loadPdfFonts();
   final images = await loadPdfImages(
     branding,
-    seals: embedSeals && !isDraftPdf(doc, draft: draft),
+    seals: sealsOn(doc, seals, draft: draft),
   );
 
   final known = paymentsOmitted ? const <Payment>[] : payments;

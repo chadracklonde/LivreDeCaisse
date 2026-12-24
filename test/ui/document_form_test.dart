@@ -63,6 +63,22 @@ class _LateOrgs extends OrganizationRepository {
       org?.call() ?? super.watchLoaded(ws);
 }
 
+/// Note si le cachet et les signatures ont été demandés.
+class _SealSpy extends OrganizationRepository {
+  _SealSpy(super.db);
+
+  final asked = <bool>[];
+
+  @override
+  Stream<Loaded<Branding>> watchBrandingLoaded(
+    String ws, {
+    required bool includeSeals,
+  }) {
+    asked.add(includeSeals);
+    return super.watchBrandingLoaded(ws, includeSeals: includeSeals);
+  }
+}
+
 class _CountingDirectory extends DirectoryRepository {
   _CountingDirectory(super.db);
 
@@ -1580,6 +1596,15 @@ void main() {
         find.byKey(const Key('document-form-scroll')),
       );
       expect(pane.dx, greaterThan(form.dx));
+    });
+
+    testWidgets('brouillon : aucune case, ni cachet ni signatures lus', (
+      tester,
+    ) async {
+      final spy = orgs = _SealSpy(db);
+      await open(tester, size: const Size(1000, 800));
+      expect(find.byType(CheckboxListTile), findsNothing);
+      expect(spy.asked, [false]);
     });
 
     testWidgets('à 1000 px, l\'aperçu est refait quand le profil arrive', (

@@ -9,6 +9,7 @@ import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
 import 'package:livre_de_caisse/pdf/qr_box.dart';
 import 'package:livre_de_caisse/pdf/quote_pdf.dart';
+import 'package:livre_de_caisse/pdf/seal_choice.dart';
 
 import '../domain/doc_fixtures.dart';
 import 'invoice_pdf_test.dart' as inv;
@@ -61,7 +62,7 @@ Future<Uint8List> buildQ(
   Document d, {
   Branding b = const Branding(),
   bool draft = false,
-  bool embedSeals = true,
+  SealChoice seals = inv.allSeals,
   Organization? o,
   QrState qr = QrState.unconfirmed,
 }) => buildQuotePdf(
@@ -70,7 +71,7 @@ Future<Uint8List> buildQ(
   branding: b,
   settings: DocSettings.defaults,
   draft: draft,
-  embedSeals: embedSeals,
+  seals: seals,
   qr: qr,
 );
 
@@ -210,9 +211,13 @@ void main() {
       expect(inv.pageCount(b), 1);
     });
 
-    test('embedSeals: false retire cachet et signatures', () async {
+    test('SealChoice.none retire cachet et signatures', () async {
       final withSeals = await buildQ(quote(), b: inv.branding);
-      final without = await buildQ(quote(), b: inv.branding, embedSeals: false);
+      final without = await buildQ(
+        quote(),
+        b: inv.branding,
+        seals: SealChoice.none,
+      );
       expect(without.length, lessThan(withSeals.length));
     });
 
@@ -220,6 +225,17 @@ void main() {
       final draft = await buildQ(quote(), b: inv.branding, draft: true);
       final none = await buildQ(quote(), draft: true);
       expect(draft.length, closeTo(none.length, 50));
+    });
+
+    test('annulé : ni cachet ni signatures', () async {
+      for (final draft in [false, true]) {
+        final b = await buildQ(
+          quote(status: DocStatus.cancelled),
+          b: inv.markedBranding,
+          draft: draft,
+        );
+        expect(inv.sealsDrawn(b), inv.noSealDrawn);
+      }
     });
   });
 
@@ -229,7 +245,7 @@ void main() {
       org: inv.org,
       branding: const Branding(),
       settings: DocSettings.defaults,
-      embedSeals: true,
+      seals: inv.allSeals,
     );
 
     test(
@@ -244,20 +260,36 @@ void main() {
       },
     );
 
-    test(
-      'par défaut le cachet suit la plateforme (hors web : embarqué)',
-      () async {
-        expect(embedSealsByDefault, isTrue);
-        final d = quote();
+    test('sans choix : ni cachet ni signatures', () async {
+      for (final d in [quote(), inv.modelInvoice()]) {
         final byDefault = await buildDocumentPdf(
           doc: d,
           org: inv.org,
-          branding: inv.branding,
+          branding: inv.markedBranding,
           settings: DocSettings.defaults,
         );
-        expect(byDefault.length, (await buildQ(d, b: inv.branding)).length);
-      },
-    );
+        expect(inv.sealsDrawn(byDefault), inv.noSealDrawn);
+      }
+    });
+
+    test('le choix passe à chaque type', () async {
+      for (final d in [
+        quote(),
+        inv.modelInvoice(),
+        inv.bigDoc(DocType.proforma, n: 3),
+      ]) {
+        for (final (seals, drawn) in inv.sealCases) {
+          final b = await buildDocumentPdf(
+            doc: d,
+            org: inv.org,
+            branding: inv.markedBranding,
+            settings: DocSettings.defaults,
+            seals: seals,
+          );
+          expect(inv.sealsDrawn(b), drawn, reason: '${d.type}');
+        }
+      }
+    });
   });
 
   group('texte du devis', skip: inv.skipText, () {
@@ -269,7 +301,7 @@ void main() {
               org: inv.org,
               branding: const Branding(),
               settings: DocSettings.defaults,
-              embedSeals: true,
+              seals: inv.allSeals,
             ),
           )
           .first;

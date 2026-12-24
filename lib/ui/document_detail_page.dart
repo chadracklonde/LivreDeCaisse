@@ -32,6 +32,7 @@ import '../domain/verification.dart';
 import '../pdf/pdf_actions.dart';
 import '../pdf/pdf_inputs.dart';
 import '../pdf/qr_box.dart';
+import '../pdf/seal_choice.dart';
 import 'connection_banner.dart';
 import 'documents_page.dart';
 import 'document_form.dart';
@@ -41,6 +42,7 @@ import 'payments_section.dart';
 import 'pdf_export.dart';
 import 'pdf_preview_pane.dart';
 import 'receipt_detail_page.dart';
+import 'seal_options.dart';
 import 'server_request.dart';
 import 'settlement_badge.dart';
 import 'team_page.dart' show PickDate;
@@ -50,9 +52,12 @@ const _msgPdfFailed = "Le PDF n'a pas pu être préparé. Réessayez.";
 const _msgPreviewIncomplete =
     "Aperçu provisoire : une partie du profil ou des réglages n'a pas pu être "
     'lue. Le PDF final peut différer.';
-const _msgNoSeals =
-    'Vos droits ne permettent pas de lire le logo, le cachet ni les '
-    'signatures : le PDF sera produit sans eux.';
+const _msgLogoDenied =
+    'Vos droits ne permettent pas de lire le logo de la radio : le PDF sortira '
+    "avec celui de l'application.";
+const _msgImagesDenied =
+    'Vos droits ne permettent pas de lire les images de la radio : le PDF '
+    "sortira sans cachet ni signatures, avec le logo de l'application.";
 const _msgPaymentsUnconfirmed =
     'Les paiements de cette facture ne sont pas encore confirmés. Réessayez '
     'quand la connexion est revenue.';
@@ -130,6 +135,7 @@ typedef BuildDocumentPdf = Future<Uint8List> Function({
   required List<Payment> payments,
   required bool paymentsOmitted,
   required QrState qr,
+  required SealChoice seals,
 });
 
 /// Détail d'un document : aperçu du PDF, puis les actions permises. Tout
@@ -159,6 +165,7 @@ class DocumentDetailPage extends StatefulWidget {
     this.platform,
     this.buildPdf = buildDocumentPdf,
     this.now = DateTime.now,
+    this.isWeb = kIsWeb,
     super.key,
   });
 
@@ -195,6 +202,9 @@ class DocumentDetailPage extends StatefulWidget {
   final BuildDocumentPdf buildPdf;
   final DateTime Function() now;
 
+  /// Sur le web, les cases du cachet et des signatures partent décochées.
+  final bool isWeb;
+
   @override
   State<DocumentDetailPage> createState() => _DocumentDetailPageState();
 }
@@ -216,7 +226,22 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
     documents: widget.documents,
     verifications: widget.verifications,
     documentId: widget.document.id,
+    seals: _seals,
   );
+
+  /// Cases cochées ici, pour cet écran seulement. Une personne qui perd le droit
+  /// de les cocher les retrouve décochées s'il revient.
+  late SealChoice _choice;
+
+  bool get _maySeal => _me.can(maySealWith(receipt: false), widget.now());
+
+  /// Ce que le PDF demande vraiment.
+  SealChoice get _seals => _maySeal && !_cancelled ? _choice : SealChoice.none;
+
+  void _choose(SealChoice choice) {
+    setState(() => _choice = choice);
+    _source.seals = _seals;
+  }
 
   /// Garde l'état de la section (question ouverte, annulation en cours d'envoi)
   /// quand l'écran passe d'une à deux colonnes.
@@ -239,6 +264,12 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
   @override
   void initState() {
     super.initState();
+    _choice = initialSeals(
+      _me,
+      receipt: false,
+      now: widget.now(),
+      isWeb: widget.isWeb,
+    );
     widget.member.addListener(_onMember);
     widget.documents.outbox.addListener(_onInputs);
     // Le document lui-même est suivi seul, par [_source] : il reste vivant même
@@ -275,6 +306,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
         _gone = !l.fromCache && !l.incomplete;
       }
     });
+    _source.seals = _seals;
   }
 
   @override
@@ -292,7 +324,12 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
   }
 
   void _onMember() {
-    if (mounted) setState(() => _me = widget.member.value);
+    if (!mounted) return;
+    setState(() {
+      _me = widget.member.value;
+      if (!_maySeal) _choice = SealChoice.none;
+    });
+    _source.seals = _seals;
   }
 
   void _onDocuments(Loaded<List<Document>> l) {
@@ -343,6 +380,8 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
     payments: _printable(inputs),
     paymentsOmitted: !inputs.paymentsConfirmed,
     qr: inputs.profileComplete ? inputs.qr : QrState.unconfirmed,
+    // Le choix de cette lecture ; aucun si le droit s'est perdu depuis.
+    seals: _maySeal ? inputs.seals : SealChoice.none,
   );
 
   /// Aperçu : peut s'appuyer sur des valeurs de remplacement, ce que la page
@@ -381,6 +420,8 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
     if (_pdfBusy) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _pdfBusy = true);
+    // Un intérim a pu finir sans que la fiche du membre change.
+    _source.seals = _seals;
     try {
       final inputs = await _inputsForExport();
       if (inputs == null) return;
@@ -826,6 +867,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
             pendingWrites: widget.pendingWrites,
             platform: widget.platform,
             now: widget.now,
+            isWeb: widget.isWeb,
           ),
         ),
       ),
@@ -863,7 +905,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
   Widget build(BuildContext context) {
     final d = _doc;
     final preview = PdfPreviewPane(
-      key: ValueKey(_source.version),
+      key: ValueKey((_source.version, _seals)),
       document: d,
       buildPdf: _buildPdf,
       viewBuilder: widget.previewBuilder ?? printingViewBuilder,
@@ -884,7 +926,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final wide = constraints.maxWidth >= previewBesideWidth;
-                final info = _info(context);
+                final seals = _sealOptions();
                 if (wide) {
                   return Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -892,7 +934,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
                       Expanded(
                         child: ListView(
                           padding: const EdgeInsets.all(16),
-                          children: info,
+                          children: _info(context),
                         ),
                       ),
                       const VerticalDivider(width: 1),
@@ -900,7 +942,13 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
                         flex: 2,
                         child: Padding(
                           padding: const EdgeInsets.all(8),
-                          child: preview,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ...seals,
+                              Expanded(child: preview),
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -913,7 +961,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
                 return ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    ...info,
+                    ..._info(context, seals: seals),
                     const SizedBox(height: 16),
                     SizedBox(height: height, child: preview),
                   ],
@@ -926,7 +974,22 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
     );
   }
 
-  List<Widget> _info(BuildContext context) {
+  /// Les cases, ou ce qui les remplace ; rien pour qui n'a pas le droit.
+  List<Widget> _sealOptions() => [
+    if (_maySeal)
+      if (_cancelled)
+        const NoteBox('seal-cancelled', msgCancelledNoSeals)
+      else
+        SealOptions(
+          value: _seals,
+          onChanged: _pdfBusy ? null : _choose,
+          why: null,
+        ),
+  ];
+
+  /// [seals] : cases à montrer au-dessus des boutons du PDF, sur un écran
+  /// étroit ; à deux colonnes, elles sont au-dessus de l'aperçu.
+  List<Widget> _info(BuildContext context, {List<Widget> seals = const []}) {
     final d = _doc;
     final theme = Theme.of(context);
     final today = dayStart(widget.now().toLocal()).millisecondsSinceEpoch;
@@ -1019,7 +1082,11 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
             if (!inputs.paymentsConfirmed) msgPaymentsUnconfirmedExport,
           ].join(' '),
         ),
-      if (inputs.brandingDenied) NoteBox('detail-no-seals-note', _msgNoSeals),
+      if (inputs.brandingDenied)
+        NoteBox(
+          'detail-no-seals-note',
+          inputs.seals.any ? _msgImagesDenied : _msgLogoDenied,
+        ),
       if (duplicate)
         NoteBox(
           'detail-duplicate-note',
@@ -1065,7 +1132,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
           pickDate: widget.pickDate,
           now: widget.now,
         ),
-      ..._actions(),
+      ..._actions(seals),
     ];
   }
 
@@ -1082,7 +1149,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
     onPressed: onPressed,
   );
 
-  List<Widget> _actions() {
+  List<Widget> _actions(List<Widget> seals) {
     final d = _doc;
     final write = _canManage && !_cancelled && !_gone;
     final toggled = d.status.toggled;
@@ -1194,6 +1261,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
         child: Text('PDF', style: theme.textTheme.titleMedium),
       ),
       const SizedBox(height: 8),
+      ...seals,
       Wrap(spacing: 8, runSpacing: 8, children: pdfs),
       if (_pdfBusy)
         const Padding(

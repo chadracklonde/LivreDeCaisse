@@ -12,6 +12,7 @@ import 'fonts.dart';
 import 'invoice_pdf.dart';
 import 'letterhead.dart';
 import 'qr_box.dart';
+import 'seal_choice.dart';
 
 /// Titre d'un devis quand aucun titre libre n'est saisi.
 const defaultQuoteTitle = 'ÉTAT DE BESOIN';
@@ -120,14 +121,14 @@ List<TableBlock> quoteBlocks(Document doc, PdfFonts fonts) {
 /// libre, objet, introduction, rubriques A, B… avec leur sous-total, « TOTAL
 /// GÉNÉRAL » et date de validité. Ni remise ni acompte.
 ///
-/// [draft], [embedSeals] et la marque d'annulation : comme `buildInvoicePdf`.
+/// [draft], [seals] et la marque d'annulation : comme `buildInvoicePdf`.
 Future<Uint8List> buildQuotePdf({
   required Document doc,
   required Organization org,
   required Branding branding,
   required DocSettings settings,
   bool draft = false,
-  bool embedSeals = true,
+  SealChoice seals = SealChoice.none,
   QrState qr = QrState.unconfirmed,
 }) async {
   if (doc.type != DocType.quote) {
@@ -136,7 +137,7 @@ Future<Uint8List> buildQuotePdf({
   final fonts = await loadPdfFonts();
   final images = await loadPdfImages(
     branding,
-    seals: embedSeals && !isDraftPdf(doc, draft: draft),
+    seals: sealsOn(doc, seals, draft: draft),
   );
 
   final title = doc.title.trim().isEmpty ? defaultQuoteTitle : doc.title.trim();

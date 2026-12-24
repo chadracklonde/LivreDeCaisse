@@ -16,13 +16,25 @@ import 'package:livre_de_caisse/pdf/fonts.dart';
 import 'package:livre_de_caisse/pdf/letterhead.dart';
 import 'package:livre_de_caisse/pdf/qr_box.dart';
 import 'package:livre_de_caisse/pdf/receipt_pdf.dart';
+import 'package:livre_de_caisse/pdf/seal_choice.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../domain/doc_fixtures.dart';
 import '../domain/receipt_fixtures.dart';
 import 'invoice_pdf_test.dart'
-    show branding, expectPdf, ink, org, pageCount, pageTexts, skipText;
+    show
+        allSeals,
+        branding,
+        expectPdf,
+        ink,
+        markedBranding,
+        noSealDrawn,
+        org,
+        pageCount,
+        pageTexts,
+        sealsDrawn,
+        skipText;
 
 const _provisional =
     'Reçu non confirmé par le serveur : à remplacer par le reçu définitif.';
@@ -87,13 +99,13 @@ Future<Uint8List> build(
   QrState qr = QrState.shown,
   Organization? o,
   Branding b = const Branding(),
-  bool? embedSeals,
+  SealChoice seals = allSeals,
 }) => buildReceiptPdf(
   receipt: r,
   org: o ?? org,
   branding: b,
   qr: qr,
-  embedSeals: embedSeals,
+  seals: seals,
 );
 
 Future<List<pw.Widget>> widgetsOf(
@@ -104,7 +116,7 @@ Future<List<pw.Widget>> widgetsOf(
   receipt: r,
   org: o ?? org,
   fonts: await loadPdfFonts(),
-  images: await loadPdfImages(const Branding(), seals: false),
+  images: await loadPdfImages(const Branding(), seals: SealChoice.none),
   qr: qr,
 ).widgets;
 
@@ -311,29 +323,55 @@ void main() {
   });
 
   group('cachet et signature', () {
-    test(
-      'sur l’application ; jamais sur le web ni sans confirmation',
-      () async {
-        final none = imagesIn(await build(model()));
-        expect(imagesIn(await build(model(), b: branding)), greaterThan(none));
-        expect(
-          imagesIn(await build(model(), b: branding, qr: QrState.withdrawn)),
-          greaterThan(none),
-        );
-        for (final b in [
-          await build(model(), b: branding, embedSeals: false),
-          await build(model(), b: branding, qr: QrState.unconfirmed),
-          await build(
-            model(cancelled: true),
-            b: branding,
-            qr: QrState.unconfirmed,
-          ),
-        ]) {
-          expectPdf(b);
-          expect(imagesIn(b), none);
-        }
-      },
-    );
+    test('selon le choix ; jamais annulé ni sans confirmation', () async {
+      final none = imagesIn(await build(model()));
+      expect(imagesIn(await build(model(), b: branding)), greaterThan(none));
+      expect(
+        imagesIn(await build(model(), b: branding, qr: QrState.withdrawn)),
+        greaterThan(none),
+      );
+      for (final b in [
+        await build(model(), b: branding, seals: SealChoice.none),
+        await build(model(), b: branding, qr: QrState.unconfirmed),
+        await build(model(cancelled: true), b: branding),
+        await build(
+          model(cancelled: true),
+          b: branding,
+          qr: QrState.unconfirmed,
+        ),
+      ]) {
+        expectPdf(b);
+        expect(imagesIn(b), none);
+      }
+    });
+
+    test('chaque case dessine son image', () async {
+      for (final (seals, drawn) in [
+        (
+          const SealChoice(stamp: true, signatures: false),
+          (stamp: true, signature0: false, signature1: false),
+        ),
+        (
+          const SealChoice(stamp: false, signatures: true),
+          (stamp: false, signature0: false, signature1: true),
+        ),
+        (allSeals, (stamp: true, signature0: false, signature1: true)),
+        (SealChoice.none, noSealDrawn),
+      ]) {
+        final b = await build(model(), b: markedBranding, seals: seals);
+        expect(sealsDrawn(b), drawn);
+      }
+    });
+
+    test('sans choix : ni cachet ni signature', () async {
+      final b = await buildReceiptPdf(
+        receipt: model(),
+        org: org,
+        branding: markedBranding,
+        qr: QrState.shown,
+      );
+      expect(sealsDrawn(b), noSealDrawn);
+    });
 
     test('la signature est celle du dernier signataire', () async {
       final sig = ink(oval: false);
@@ -396,7 +434,10 @@ void main() {
             receipt: r,
             org: o,
             fonts: fonts,
-            images: await loadPdfImages(const Branding(), seals: false),
+            images: await loadPdfImages(
+              const Branding(),
+              seals: SealChoice.none,
+            ),
             qr: QrState.shown,
           );
           expect(box.bottom, lessThan(footerTop));
@@ -537,7 +578,7 @@ void main() {
     await save('sample_recu', build(model(), b: branding));
     await save(
       'sample_recu_web',
-      build(model(), b: branding, embedSeals: false),
+      build(model(), b: branding, seals: SealChoice.none),
     );
     await save(
       'sample_recu_provisoire',

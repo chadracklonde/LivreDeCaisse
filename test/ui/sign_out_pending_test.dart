@@ -37,9 +37,13 @@ const _warning =
 
 class _FakeWipe implements LocalWipe {
   int calls = 0;
+  bool fails = false;
 
   @override
-  Future<void> wipe() async => calls++;
+  Future<void> wipe() async {
+    calls++;
+    if (fails) throw StateError('autre onglet');
+  }
 }
 
 void main() {
@@ -161,6 +165,31 @@ void main() {
     expect(find.text(_warning), findsNothing);
     expectSignedOut();
   });
+
+  for (final fails in [false, true]) {
+    testWidgets(
+      'effacement ${fails ? 'impossible : déconnecté, et dit' : 'réussi : '
+                'le message normal'}',
+      (tester) async {
+        wipe.fails = fails;
+        await pumpApp(tester);
+        await tapSignOut(tester);
+        expectSignedOut();
+        expect(
+          find.text(
+            "Déconnecté, mais des données n'ont pas pu être effacées de cet "
+            "appareil. Fermez les autres onglets de l'application, puis "
+            'reconnectez-vous et déconnectez-vous.',
+          ),
+          fails ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.textContaining('Vous êtes déconnecté.'),
+          fails ? findsNothing : findsOneWidget,
+        );
+      },
+    );
+  }
 
   testWidgets('après la déconnexion, aucune barre de message ne reste', (
     tester,

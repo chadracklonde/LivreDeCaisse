@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' show ChangeNotifier;
 
 import '../data/directory_repository.dart';
 import '../data/document_repository.dart';
@@ -14,8 +14,8 @@ import '../domain/document.dart';
 import '../domain/organization.dart';
 import '../domain/payment.dart';
 import '../domain/verification.dart';
-import 'pdf_actions.dart';
 import 'qr_box.dart';
+import 'seal_choice.dart';
 
 /// Ce qu'il faut lire pour fabriquer un PDF de document, avec son degré de
 /// certitude.
@@ -31,6 +31,7 @@ class PdfInputs {
     this.unreadablePayments = 0,
     this.document,
     this.qr = QrState.unconfirmed,
+    this.seals = SealChoice.none,
   });
 
   final Organization org;
@@ -65,8 +66,13 @@ class PdfInputs {
   /// l'utilisateur le sache.
   bool get complete => profileComplete && paymentsConfirmed;
 
-  /// Les droits de ce membre ne lui permettent pas de lire le logo, le cachet
-  /// ni les signatures : le PDF sort sans eux, c'est normal et sans remède.
+  /// Cachet et signatures demandés quand ces lectures ont été composées :
+  /// [branding] et [profileComplete] valent pour ce choix, pas pour un autre.
+  final SealChoice seals;
+
+  /// Les droits de ce membre ne lui permettent pas de lire les images demandées
+  /// (le logo, et le cachet et les signatures avec [seals]) : le PDF sort sans
+  /// elles, c'est normal et sans remède.
   final bool brandingDenied;
 }
 
@@ -93,8 +99,8 @@ class PdfInputsSource extends ChangeNotifier {
     this.verifications,
     this.documentId,
     this.wait = const Duration(seconds: 3),
-    bool? isWeb,
-  }) : _isWeb = isWeb ?? kIsWeb;
+    this._seals = SealChoice.none,
+  });
 
   final OrganizationRepository organizations;
   final DirectoryRepository directory;
@@ -111,7 +117,8 @@ class PdfInputsSource extends ChangeNotifier {
 
   /// Attente maximale d'une valeur confirmée par le serveur.
   final Duration wait;
-  final bool _isWeb;
+  SealChoice _seals;
+  StreamSubscription<Object?>? _brandingSub;
 
   final _org = _Slot<Organization?>();
   final _branding = _Slot<Branding>();
@@ -134,10 +141,7 @@ class PdfInputsSource extends ChangeNotifier {
     if (_started) return;
     _started = true;
     _listen<Organization?>(organizations.watchLoaded(workspaceId), _org);
-    _listen<Branding>(
-      watchBrandingLoadedForPdf(organizations, workspaceId, isWeb: _isWeb),
-      _branding,
-    );
+    _listenBranding();
     _listen<DocSettings?>(
       directory.watchSettingsLoaded(workspaceId),
       _settings,
@@ -156,6 +160,36 @@ class PdfInputsSource extends ChangeNotifier {
       _listen<Document?>(documents.watchOne(workspaceId, id), _document);
       _listen<Verification?>(verifications.watch(id), _verification);
     }
+  }
+
+  void _listenBranding() {
+    _brandingSub = _listen<Branding>(
+      organizations.watchBrandingLoaded(workspaceId, includeSeals: _seals.any),
+      _branding,
+    );
+  }
+
+  /// Cachet et signatures à mettre sur le PDF. Sans aucun, seul le logo est lu.
+  /// Passer de l'un à l'autre relance la lecture des images, et elle seule.
+  SealChoice get seals => _seals;
+  set seals(SealChoice value) {
+    if (value == _seals || _disposed) return;
+    final reread = value.any != _seals.any;
+    _seals = value;
+    if (!_started) return;
+    if (reread) {
+      unawaited(_brandingSub?.cancel());
+      _subs.remove(_brandingSub);
+      // Le logo est le même des deux côtés : il reste, non confirmé.
+      final known = _branding.last;
+      _branding
+        ..last = known == null
+            ? null
+            : Loaded(Branding(logo: known.value.logo), fromCache: true)
+        ..error = null;
+      _listenBranding();
+    }
+    _changed();
   }
 
   /// Dernières lectures du document et de sa fiche ; nulles avant la première
@@ -210,21 +244,24 @@ class PdfInputsSource extends ChangeNotifier {
     _started = false;
   }
 
-  void _listen<T>(Stream<Loaded<T>> stream, _Slot<T> slot) {
-    _subs.add(
-      stream.listen(
-        (v) {
-          slot
-            ..last = v
-            ..error = null;
-          _changed();
-        },
-        onError: (Object e) {
-          slot.error = e;
-          _changed();
-        },
-      ),
+  StreamSubscription<Object?> _listen<T>(
+    Stream<Loaded<T>> stream,
+    _Slot<T> slot,
+  ) {
+    final sub = stream.listen(
+      (v) {
+        slot
+          ..last = v
+          ..error = null;
+        _changed();
+      },
+      onError: (Object e) {
+        slot.error = e;
+        _changed();
+      },
     );
+    _subs.add(sub);
+    return sub;
   }
 
   void _changed() {
@@ -296,14 +333,15 @@ class PdfInputsSource extends ChangeNotifier {
       final b = _branding.last!;
       branding = b.value;
       if (b.fromCache) {
-        // Non confirmé par le serveur. Là où les sceaux sont embarqués, un
-        // résultat sans cachet ou sans aucune signature est peut-être partiel
-        // (le logo seul suffit à l'accueil pour le mettre en cache). Sur le
-        // web, où ils ne le sont jamais, un logo suffit.
+        // Non confirmé par le serveur : une image demandée et absente manque
+        // peut-être seulement au cache (le logo seul suffit à l'accueil pour
+        // le mettre en cache). Sans cachet ni signatures demandés, un logo
+        // suffit.
         final value = b.value;
         final hasSignature = value.signatures.any((e) => e != null);
-        final partial = shouldEmbedSeals(isWeb: _isWeb)
-            ? value.stamp == null || !hasSignature
+        final partial = _seals.any
+            ? _seals.stamp && value.stamp == null ||
+                  _seals.signatures && !hasSignature
             : value.logo == null;
         if (partial) complete = false;
       }
@@ -331,6 +369,7 @@ class PdfInputsSource extends ChangeNotifier {
       settings: settings,
       profileComplete: complete,
       brandingDenied: brandingDenied,
+      seals: _seals,
       payments: paid?.value ?? const [],
       unreadablePayments: paid?.skipped ?? 0,
       paymentsConfirmed:

@@ -30,6 +30,7 @@ import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/domain/verification.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
 import 'package:livre_de_caisse/pdf/qr_box.dart';
+import 'package:livre_de_caisse/pdf/seal_choice.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
 import 'package:livre_de_caisse/ui/receipt_detail_page.dart';
 import 'package:livre_de_caisse/ui/document_form.dart';
@@ -282,6 +283,8 @@ void main() {
     DocumentRepository? repo,
     PaymentRepository? payments,
     SeenRateGaps? seenRateGaps,
+    BuildDocumentPdf buildPdf = buildDocumentPdf,
+    bool isWeb = false,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -313,6 +316,8 @@ void main() {
                         seenRateGaps: seenRateGaps,
                         listLimit: listLimit,
                         previewBuilder: fakeView,
+                        buildPdf: buildPdf,
+                        isWeb: isWeb,
                         now: () => _noon,
                       ),
                     ),
@@ -1015,16 +1020,12 @@ void main() {
       });
     }
 
-    testWidgets('le profil se lit par watchBrandingForPdf', (tester) async {
+    testWidgets('le cachet n\'est lu que s\'il est coché', (tester) async {
       final d = await put(doc(id: 'a', number: '7/X/2026'));
       await pump(tester, d, me: _fin);
       await press(tester, 'detail-share');
       expect(orgs.seals, isNotEmpty);
-      // Hors web : les sceaux sont lus ; sur le web ils ne le seraient pas.
-      expect(
-        orgs.seals.every((s) => s == shouldEmbedSeals(isWeb: false)),
-        isTrue,
-      );
+      expect(orgs.seals, everyElement(isTrue));
     });
 
     testWidgets('un document annulé s\'exporte aussi', (tester) async {
@@ -2278,6 +2279,227 @@ void main() {
       final d = doc(id: 'zz', number: '1/X', clientName: 'Hors liste');
       await pump(tester, d, me: _cai);
       expect(find.text('Hors liste'), findsWidgets);
+    });
+  });
+
+  group('cases du cachet et des signatures', () {
+    const all = SealChoice(stamp: true, signatures: true);
+    const signaturesOnly = SealChoice(stamp: false, signatures: true);
+    late List<(DocStatus, SealChoice, Branding)> built;
+    setUp(() => built = []);
+
+    Future<Uint8List> record({
+      required Document doc,
+      required Organization org,
+      required Branding branding,
+      required DocSettings settings,
+      required List<Payment> payments,
+      required bool paymentsOmitted,
+      required QrState qr,
+      required SealChoice seals,
+    }) async {
+      built.add((doc.status, seals, branding));
+      return Uint8List(1);
+    }
+
+    Future<void> images() => orgs.saveBranding(
+      _ws,
+      Branding(
+        logo: Uint8List(3),
+        stamp: Uint8List(4),
+        signatures: [Uint8List(5), Uint8List(6)],
+      ),
+    );
+
+    bool ticked(WidgetTester tester, String k) =>
+        tester.widget<CheckboxListTile>(key(k)).value!;
+
+    Future<void> previewed(WidgetTester tester) async {
+      final done = preview!(PdfPageFormat.a4);
+      await settleStreams(tester);
+      await done;
+    }
+
+    testWidgets('Directeur : cochées ; en décocher une refait tout sans elle', (
+      tester,
+    ) async {
+      await images();
+      final d = await put(doc(id: 'a', number: '7/X'));
+      await pump(tester, d, buildPdf: record);
+      await settleStreams(tester);
+      expect(find.text('Mettre le cachet'), findsOneWidget);
+      expect(find.text('Mettre les signatures'), findsOneWidget);
+      expect(ticked(tester, 'seal-stamp'), isTrue);
+      expect(ticked(tester, 'seal-signatures'), isTrue);
+      await previewed(tester);
+      expect(built.last.$2, all);
+      final before = preview;
+      await tapAction(tester, 'seal-stamp');
+      expect(ticked(tester, 'seal-stamp'), isFalse);
+      // L'aperçu est un autre.
+      expect(preview, isNot(same(before)));
+      await previewed(tester);
+      for (final k in readKeys) {
+        await tapAction(tester, k);
+      }
+      expect(built, hasLength(5));
+      for (final (_, seals, _) in built.skip(1)) {
+        expect(seals, signaturesOnly);
+      }
+      expect([
+        platform.shared,
+        platform.printed,
+        platform.saved,
+      ], everyElement(hasLength(1)));
+    });
+
+    testWidgets('web : décochées, rien n\'est lu avant d\'en cocher une', (
+      tester,
+    ) async {
+      await images();
+      final d = await put(doc(id: 'a', number: '7/X'));
+      await pump(tester, d, buildPdf: record, isWeb: true);
+      expect(ticked(tester, 'seal-stamp'), isFalse);
+      expect(ticked(tester, 'seal-signatures'), isFalse);
+      expect(orgs.seals, [false]);
+      await tapAction(tester, 'seal-stamp');
+      expect(orgs.seals, [false, true]);
+      await tapAction(tester, 'detail-share');
+      final (_, seals, branding) = built.last;
+      expect(seals, const SealChoice(stamp: true, signatures: false));
+      expect(branding.stamp, isNotNull);
+    });
+
+    testWidgets('web : cochée, puis réseau coupé : dit avant l\'export', (
+      tester,
+    ) async {
+      final logo = Branding(logo: Uint8List(3));
+      orgs.brandingFactory = () =>
+          orgs.seals.last ? const Stream.empty() : Stream.value(Loaded(logo));
+      final d = await put(doc(id: 'a', number: '7/X'));
+      await pump(tester, d, buildPdf: record, isWeb: true);
+      await tapAction(tester, 'seal-stamp');
+      await tapAction(tester, 'detail-share');
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(key('pdf-incomplete-dialog'), findsOneWidget);
+      expect(find.textContaining('cachet, mention'), findsOneWidget);
+      expect(platform.shared, isEmpty);
+    });
+
+    testWidgets('Caissier : aucune case, ni cachet ni signatures', (
+      tester,
+    ) async {
+      await images();
+      final d = await put(doc(id: 'a', number: '7/X'));
+      await pump(tester, d, me: _cai, buildPdf: record);
+      expect(key('seal-stamp'), findsNothing);
+      expect(key('seal-signatures'), findsNothing);
+      await tapAction(tester, 'detail-share');
+      expect(built.last.$2, SealChoice.none);
+      expect(orgs.seals, [false]);
+    });
+
+    testWidgets('annulé : pas de case, une phrase', (tester) async {
+      final d = await put(doc(id: 'a', status: DocStatus.cancelled));
+      await pump(tester, d, buildPdf: record);
+      expect(key('seal-stamp'), findsNothing);
+      expect(key('seal-signatures'), findsNothing);
+      expect(
+        find.text('Un document annulé sort sans cachet ni signatures.'),
+        findsOneWidget,
+      );
+      await tapAction(tester, 'detail-share');
+      expect(built.last.$2, SealChoice.none);
+    });
+
+    testWidgets('annulé pendant l\'affichage : les cases s\'en vont', (
+      tester,
+    ) async {
+      final d = await put(doc(id: 'a', number: '7/X'));
+      await pump(tester, d, buildPdf: record);
+      expect(key('seal-stamp'), findsOneWidget);
+      await db.doc('workspaces/$_ws/documents/a').update({
+        'status': 'cancelled',
+        'rev': 2,
+      });
+      await settleStreams(tester);
+      expect(key('seal-stamp'), findsNothing);
+      expect(key('seal-cancelled'), findsOneWidget);
+      await tapAction(tester, 'detail-share');
+      expect(built.last.$1, DocStatus.cancelled);
+      expect(built.last.$2, SealChoice.none);
+    });
+
+    testWidgets('Chargé devenu Caissier : cases retirées, choix oublié', (
+      tester,
+    ) async {
+      await images();
+      final d = await put(doc(id: 'a', number: '7/X'));
+      final member = ValueNotifier(_fin);
+      await pump(tester, d, member: member, buildPdf: record);
+      expect(key('seal-stamp'), findsOneWidget);
+      member.value = _m('fin', Role.caissier);
+      await settleStreams(tester);
+      expect(key('seal-stamp'), findsNothing);
+      await tapAction(tester, 'detail-share');
+      expect(built.last.$2, SealChoice.none);
+      expect(built.last.$3.stamp, isNull);
+      // Le droit revenu, rien n'est coché à sa place.
+      member.value = _fin;
+      await settleStreams(tester);
+      expect(ticked(tester, 'seal-stamp'), isFalse);
+    });
+
+    testWidgets('droit perdu pendant « PDF incomplet » : aucun cachet', (
+      tester,
+    ) async {
+      orgs.orgFactory = () => Stream.error(
+        FirebaseException(plugin: 'cloud_firestore', code: 'unavailable'),
+      );
+      await images();
+      final d = await put(doc(id: 'a', number: '7/X'));
+      final member = ValueNotifier(_fin);
+      await pump(tester, d, member: member, buildPdf: record);
+      await tapAction(tester, 'detail-share');
+      expect(key('pdf-incomplete-dialog'), findsOneWidget);
+      member.value = _m('fin', Role.caissier);
+      await settleStreams(tester);
+      await tester.tap(key('pdf-anyway'));
+      await settleStreams(tester);
+      expect(built.last.$2, SealChoice.none);
+      expect(platform.shared, hasLength(1));
+    });
+
+    testWidgets('400 px, texte à 1,6 : l\'une sous l\'autre, 48 px', (
+      tester,
+    ) async {
+      final d = await put(doc(id: 'a', number: '7/X'));
+      await pump(tester, d, scale: 1.6);
+      final stamp = tester.getRect(key('seal-stamp'));
+      final signatures = tester.getRect(key('seal-signatures'));
+      expect(stamp.height, greaterThanOrEqualTo(48));
+      expect(signatures.height, greaterThanOrEqualTo(48));
+      expect(signatures.top, greaterThanOrEqualTo(stamp.bottom));
+      expect(signatures.right, lessThanOrEqualTo(400));
+      expect(
+        tester.getRect(find.text('APERCU')).top,
+        greaterThan(signatures.bottom),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('à deux colonnes : au-dessus de l\'aperçu, une seule fois', (
+      tester,
+    ) async {
+      final d = await put(doc(id: 'a', number: '7/X'));
+      await pump(tester, d, size: const Size(1200, 500), scale: 1.6);
+      expect(key('seal-stamp'), findsOneWidget);
+      final signatures = tester.getRect(key('seal-signatures'));
+      final shown = tester.getRect(find.text('APERCU'));
+      expect(shown.top, greaterThan(signatures.bottom));
+      expect(shown.left, greaterThan(signatures.left));
+      expect(tester.takeException(), isNull);
     });
   });
 

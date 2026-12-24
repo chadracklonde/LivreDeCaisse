@@ -25,11 +25,13 @@ import '../pdf/pdf_actions.dart';
 import '../pdf/pdf_inputs.dart';
 import '../pdf/qr_box.dart';
 import '../pdf/receipt_pdf.dart';
+import '../pdf/seal_choice.dart';
 import 'connection_banner.dart';
 import 'documents_page.dart' show DocBadge;
 import 'operation_form.dart' show reportOperationFailure;
 import 'pdf_export.dart';
 import 'receipt_form.dart' show numberYearHint;
+import 'seal_options.dart';
 import 'server_request.dart';
 import 'text_dialog.dart';
 
@@ -57,6 +59,9 @@ const _msgProfileMissing =
     'Exporté tel quel, le reçu sortira sans code QR, cachet ni signature, et '
     '« PROVISOIRE » s\'il n\'est pas annulé.';
 
+const _msgSealsProvisional =
+    'Le reçu sera « PROVISOIRE », sans cachet ni signature.';
+
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
 );
@@ -70,6 +75,7 @@ typedef BuildReceiptPdf = Future<Uint8List> Function({
   required Organization org,
   required Branding branding,
   required QrState qr,
+  required SealChoice seals,
 });
 
 /// Fiche d'un reçu, suivie en direct : tous les membres la lisent et exportent
@@ -93,6 +99,7 @@ class ReceiptDetailPage extends StatefulWidget {
     this.platform,
     this.buildPdf = buildReceiptPdf,
     this.now = DateTime.now,
+    this.isWeb = kIsWeb,
     super.key,
   });
 
@@ -121,6 +128,9 @@ class ReceiptDetailPage extends StatefulWidget {
   final BuildReceiptPdf buildPdf;
   final DateTime Function() now;
 
+  /// Sur le web, les cases du cachet et des signatures partent décochées.
+  final bool isWeb;
+
   @override
   State<ReceiptDetailPage> createState() => _ReceiptDetailPageState();
 }
@@ -140,7 +150,12 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
     organizations: widget.organizations,
     directory: widget.directory,
     workspaceId: widget.workspaceId,
+    seals: _seals,
   );
+
+  /// Cases cochées ici, pour cet écran seulement. Une personne qui perd le droit
+  /// de les cocher les retrouve décochées s'il revient.
+  late SealChoice _choice;
   late final Stream<LinkState>? _link = widget.link?.call();
   late final Stream<int>? _pending = widget.pendingWrites?.call();
 
@@ -151,9 +166,28 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
 
   Member get _me => widget.member.value;
 
+  bool get _maySeal => _can(maySealWith(receipt: true));
+
+  /// Ce que le PDF demande. Un reçu pas encore confirmé garde le choix : ses
+  /// images sont déjà lues quand le serveur le confirme.
+  SealChoice get _seals => _maySeal && (_loaded?.value?.isActive ?? true)
+      ? _choice
+      : SealChoice.none;
+
+  void _choose(SealChoice choice) {
+    setState(() => _choice = choice);
+    _source.seals = _seals;
+  }
+
   @override
   void initState() {
     super.initState();
+    _choice = initialSeals(
+      _me,
+      receipt: true,
+      now: widget.now(),
+      isWeb: widget.isWeb,
+    );
     widget.member.addListener(_onMember);
     _source
       ..addListener(_refresh)
@@ -169,7 +203,10 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
   void _onMember() {
     if (!mounted) return;
     _watchBooks();
-    setState(() {});
+    setState(() {
+      if (!_maySeal) _choice = SealChoice.none;
+    });
+    _source.seals = _seals;
   }
 
   /// Relit le reçu et sa fiche **ensemble** : l'état du code vient des deux.
@@ -192,6 +229,7 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
   void _receive(VoidCallback change) {
     if (!mounted) return;
     setState(change);
+    _source.seals = _seals;
     _watchEntry();
     if (_state != QrState.unconfirmed) {
       _confirmed?.complete();
@@ -287,6 +325,8 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
     if (_pdfBusy) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _pdfBusy = true);
+    // Un intérim a pu finir sans que la fiche du membre change.
+    _source.seals = _seals;
     var label = 'Reçu';
     try {
       final export = await receiptForExport(context, _read);
@@ -318,6 +358,8 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
         org: inputs.org,
         branding: inputs.branding,
         qr: qr,
+        // Le choix de cette lecture ; aucun si le droit s'est perdu depuis.
+        seals: _maySeal ? inputs.seals : SealChoice.none,
       );
       await act(bytes, receiptFileName(receipt));
       if (mounted) setState(() => _redoPdf = qr == QrState.unconfirmed);
@@ -625,6 +667,7 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
     final theme = Theme.of(context);
     final manage = _can(Permission.manageDocuments);
     final fiche = _fiche?.value;
+    final provisional = _state == QrState.unconfirmed;
     VoidCallback? guard(Future<void> Function() f) =>
         requestPending ? null : () => unawaited(f());
     VoidCallback? pdf(
@@ -671,6 +714,15 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
           'receipt-withdrawn',
           'Reçu retiré de la vérification : son PDF sort sans code QR.',
         ),
+      if (_maySeal)
+        if (!r.isActive)
+          const NoteBox('seal-cancelled', msgCancelledNoSeals)
+        else
+          SealOptions(
+            value: provisional ? SealChoice.none : _seals,
+            onChanged: provisional || _pdfBusy ? null : _choose,
+            why: provisional ? _msgSealsProvisional : null,
+          ),
       Wrap(
         spacing: 8,
         runSpacing: 8,

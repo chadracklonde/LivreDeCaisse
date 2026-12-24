@@ -19,6 +19,7 @@ import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/verification.dart';
 import 'package:livre_de_caisse/pdf/pdf_inputs.dart';
 import 'package:livre_de_caisse/pdf/qr_box.dart';
+import 'package:livre_de_caisse/pdf/seal_choice.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
@@ -135,7 +136,7 @@ void main() {
       directory: dir,
       workspaceId: 'w1',
       wait: _short,
-      isWeb: false,
+      seals: _all,
     );
     addTearDown(source.dispose);
   });
@@ -200,7 +201,7 @@ void main() {
       directory: dir,
       workspaceId: 'w1',
       wait: const Duration(seconds: 2),
-      isWeb: false,
+      seals: _all,
     );
     addTearDown(slow.dispose);
     slow.start();
@@ -310,7 +311,7 @@ void main() {
         payments: payments,
         invoiceId: invoiceId,
         wait: _short,
-        isWeb: false,
+        seals: _all,
       );
       addTearDown(source.dispose);
       confirmEverything();
@@ -415,7 +416,7 @@ void main() {
         workspaceId: 'w1',
         payments: CashServices.fromFirestore(db).payments,
         invoiceId: 'd1',
-        isWeb: false,
+        seals: _all,
       );
       addTearDown(s.dispose);
       final i = await s.current();
@@ -439,7 +440,7 @@ void main() {
         verifications: fiches,
         documentId: 'd1',
         wait: _short,
-        isWeb: false,
+        seals: _all,
       );
       addTearDown(source.dispose);
       confirmEverything();
@@ -588,7 +589,7 @@ void main() {
 
     /// Le vrai dépôt, profil et réglages en cache, serveur muet.
     Future<PdfInputs> read({
-      required bool isWeb,
+      required SealChoice seals,
       required Map<String, Map<String, Object?>> branding,
       bool cache = true,
     }) async {
@@ -598,7 +599,7 @@ void main() {
         directory: DirectoryRepository(f),
         workspaceId: 'w1',
         wait: const Duration(milliseconds: 80),
-        isWeb: isWeb,
+        seals: seals,
       )..start();
       f.emitDoc('workspaces/w1/organization/main', {
         'legalName': 'Radio Mali',
@@ -609,42 +610,60 @@ void main() {
         'signOffLabel': 'X',
       }, cache: cache);
       f.emitQuery('workspaces/w1/branding', branding, cache: cache);
-      // Le web ne lit que le logo.
+      // Sans case cochée, seul le logo est lu.
       f.emitDoc('workspaces/w1/branding/logo', branding['logo'], cache: cache);
       final i = await s.current();
       s.dispose();
       return i;
     }
 
-    test('logo seul en cache, serveur muet : incomplet hors web', () async {
-      final i = await read(isWeb: false, branding: images(['logo']));
-      expect(i.branding.logo, isNotNull);
-      expect(i.branding.stamp, isNull);
-      expect(i.complete, isFalse);
-    });
+    test(
+      'logo seul en cache, serveur muet : incomplet, cases cochées',
+      () async {
+        final i = await read(seals: _all, branding: images(['logo']));
+        expect(i.branding.logo, isNotNull);
+        expect(i.branding.stamp, isNull);
+        expect(i.complete, isFalse);
+      },
+    );
 
-    test('le même résultat sur le web : le logo suffit', () async {
-      final i = await read(isWeb: true, branding: images(['logo']));
+    test('le même résultat sans case cochée : le logo suffit', () async {
+      final i = await read(seals: SealChoice.none, branding: images(['logo']));
       expect(i.complete, isTrue);
     });
 
     test('cachet sans signature, en cache : incomplet', () async {
-      final i = await read(isWeb: false, branding: images(['logo', 'stamp']));
+      final i = await read(seals: _all, branding: images(['logo', 'stamp']));
       expect(i.complete, isFalse);
     });
 
     test('cachet et une signature, en cache : complet', () async {
       final i = await read(
-        isWeb: false,
+        seals: _all,
         branding: images(['logo', 'stamp', 'signature1']),
       );
       expect(i.branding.stamp, isNotNull);
       expect(i.complete, isTrue);
     });
 
+    test('image cochée absente : incomplet ; non cochée : complet', () async {
+      const stampOnly = SealChoice(stamp: true, signatures: false);
+      const signaturesOnly = SealChoice(stamp: false, signatures: true);
+      for (final (names, seals, complete) in [
+        (['logo', 'stamp'], stampOnly, true),
+        (['logo', 'signature1'], stampOnly, false),
+        (['logo', 'signature1'], signaturesOnly, true),
+        (['logo', 'stamp'], signaturesOnly, false),
+      ]) {
+        final i = await read(seals: seals, branding: images(names));
+        expect(i.profileComplete, complete, reason: '$names');
+        expect(i.seals, seals);
+      }
+    });
+
     test('absence confirmée par le serveur : complet', () async {
       final i = await read(
-        isWeb: false,
+        seals: _all,
         branding: images(['logo']),
         cache: false,
       );
@@ -652,6 +671,112 @@ void main() {
       expect(i.complete, isTrue);
     });
   });
+
+  group('choix du cachet et des signatures', () {
+    const stampOnly = SealChoice(stamp: true, signatures: false);
+    late _Payments payments;
+
+    /// Tout est confirmé, sans case cochée.
+    Future<void> open() async {
+      payments = _Payments();
+      source = PdfInputsSource(
+        organizations: orgs,
+        directory: dir,
+        workspaceId: 'w1',
+        payments: payments,
+        invoiceId: 'd1',
+        wait: _short,
+      );
+      addTearDown(source.dispose);
+      confirmEverything();
+      payments.flows.single.add(const Loaded([]));
+      await source.current();
+    }
+
+    test('sans choix : le logo seul est demandé', () async {
+      await open();
+      final i = await source.current();
+      expect(orgs.sealsAsked, [false]);
+      expect(i.seals, SealChoice.none);
+      expect(i.complete, isTrue);
+    });
+
+    test('cocher ne relit que les images ; décocher les oublie', () async {
+      await open();
+      source.seals = stampOnly;
+      expect(orgs.sealsAsked, [false, true]);
+      expect(orgs.branding.first.hasListener, isFalse);
+      expect((orgs.org.length, dir.settings.length), (1, 1));
+      expect(payments.asked, hasLength(1));
+      // Le logo déjà lu reste ; le cachet manque encore.
+      expect(source.snapshot.branding.logo, isNotNull);
+      expect(source.snapshot.complete, isFalse);
+      orgs.branding.last.add(
+        Loaded(
+          Branding(logo: _bytes(5), stamp: _bytes(7), signatures: [_bytes(9)]),
+        ),
+      );
+      final i = await source.current();
+      expect(i.branding.stamp, isNotNull);
+      expect(i.complete, isTrue);
+
+      source.seals = SealChoice.none;
+      expect(orgs.sealsAsked, [false, true, false]);
+      final none = source.snapshot;
+      expect(none.branding.stamp, isNull);
+      expect(none.branding.signatures, isEmpty);
+      expect(none.branding.logo, isNotNull);
+      expect(none.complete, isTrue);
+    });
+
+    test('une seconde case ne relit rien, mais prévient', () async {
+      await open();
+      source.seals = stampOnly;
+      final version = source.version;
+      var told = 0;
+      source.addListener(() => told++);
+      source.seals = _all;
+      expect(orgs.sealsAsked, [false, true]);
+      expect((told, source.version > version), (1, true));
+      source.seals = _all;
+      expect(told, 1);
+    });
+
+    test('cochée puis réseau coupé : incomplet', () async {
+      await open();
+      source.seals = stampOnly;
+      // Le cache ne connaît que le logo ; le serveur ne répond pas.
+      orgs.branding.last.add(
+        Loaded(Branding(logo: _bytes(5)), fromCache: true),
+      );
+      final i = await source.current();
+      expect(i.profileComplete, isFalse);
+      expect(i.complete, isFalse);
+    });
+
+    test('cochée, aucune réponse du tout : incomplet', () async {
+      await open();
+      source.seals = stampOnly;
+      expect((await source.current()).profileComplete, isFalse);
+    });
+
+    test('cochée, absence confirmée par le serveur : complet', () async {
+      await open();
+      source.seals = stampOnly;
+      orgs.branding.last.add(Loaded(Branding(logo: _bytes(5))));
+      expect((await source.current()).profileComplete, isTrue);
+    });
+
+    test('« Réessayer » garde le choix', () async {
+      await open();
+      source.seals = stampOnly;
+      final retry = source.current(retry: true);
+      expect(orgs.sealsAsked, [false, true, true]);
+      await retry;
+    });
+  });
 }
+
+const _all = SealChoice(stamp: true, signatures: true);
 
 Uint8List _bytes(int n) => Uint8List.fromList(List<int>.filled(n, 1));

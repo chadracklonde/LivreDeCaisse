@@ -58,8 +58,8 @@ class OrganizationRepository {
     }
   }
 
-  /// Logo, cachet et signatures du profil. Avec [includeSeals] à faux (version
-  /// web), seul le logo est lu : les documents du cachet et des signatures ne
+  /// Logo, cachet et signatures du profil. Avec [includeSeals] à faux,
+  /// seul le logo est lu : les documents du cachet et des signatures ne
   /// sont même pas demandés. Les signatures gardent leur case : si seule la
   /// seconde existe, elle est à l'indice 1 et l'indice 0 est `null`.
   Stream<Branding> watchBranding(String ws, {required bool includeSeals}) {

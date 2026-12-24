@@ -4,11 +4,21 @@ import '../domain/document.dart';
 import '../domain/receipt.dart';
 import '../pdf/pdf_inputs.dart';
 import '../pdf/qr_box.dart';
+import '../pdf/seal_choice.dart';
 
-const _msgIncomplete =
-    "Une partie du profil de la radio ou des réglages n'a pas pu être lue "
-    '(adresse, signataires, cachet, mention de signature…). Le PDF risque '
-    "d'en manquer. Réessayez, ou exportez-le tel quel.";
+/// N'annonce le cachet et les signatures que s'ils sont demandés.
+String _incompleteText(SealChoice seals) {
+  final parts = [
+    'adresse',
+    'signataires',
+    if (seals.stamp) 'cachet',
+    if (seals.signatures) 'signatures',
+    'mention de signature…',
+  ].join(', ');
+  return "Une partie du profil de la radio ou des réglages n'a pas pu être lue "
+      "($parts). Le PDF risque d'en manquer. Réessayez, ou exportez-le tel "
+      'quel.';
+}
 
 /// Dit d'un aperçu ou d'un PDF dont les paiements ne sont pas confirmés.
 const msgPaymentsUnconfirmedExport =
@@ -32,7 +42,7 @@ Future<PdfInputs?> pdfInputsForExport(
   var inputs = await source.current();
   while (!inputs.complete) {
     final text = [
-      if (!inputs.profileComplete) _msgIncomplete,
+      if (!inputs.profileComplete) _incompleteText(inputs.seals),
       if (!inputs.paymentsConfirmed) msgPaymentsUnconfirmedExport,
       if (!inputs.profileComplete) ?consequence,
     ].join('\n\n');

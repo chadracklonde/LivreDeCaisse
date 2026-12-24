@@ -17,6 +17,10 @@ const _msgRevoked =
     "Votre accès a été retiré. Fermez puis rouvrez l'application.";
 const _msgSignedOut =
     "Vous êtes déconnecté. Fermez puis rouvrez l'application pour vous reconnecter.";
+const _msgNotWiped =
+    "Déconnecté, mais des données n'ont pas pu être effacées de cet appareil. "
+    "Fermez les autres onglets de l'application, puis reconnectez-vous et "
+    'déconnectez-vous.';
 const _msgUnreachable =
     'Impossible de joindre le service pour le moment. Vérifiez votre connexion.';
 
@@ -95,7 +99,9 @@ class _AppRootState extends State<AppRoot> {
     try {
       await _wipe.wipe();
     } catch (_) {
-      // L'échec de l'effacement ne doit pas empêcher la déconnexion.
+      // Un autre onglet ouvert, le plus souvent. La déconnexion a lieu quand
+      // même, et l'écran le dit : [_wipe] vient d'y mettre le message normal.
+      if (mounted) setState(() => _endMessage = _msgNotWiped);
     }
     try {
       await auth.signOut();

@@ -28,6 +28,13 @@ enum Permission {
   /// Directeur seul : annuler un reçu sans toucher au paiement. Annuler un
   /// paiement annule aussi son reçu, avec le droit [cancelPayment].
   cancelReceipt,
+
+  /// Mettre le cachet et les signatures sur un document : Directeur et Chargé
+  /// des finances.
+  sealDocuments,
+
+  /// Les mettre sur un reçu : tous les rôles, sauf l'intérimaire hors période.
+  sealReceipts,
   manageBudgets,
   manageDebts,
   payDebts,
@@ -48,6 +55,7 @@ const Set<Permission> _caissier = {
   Permission.collectPayment,
   Permission.cancelPayment,
   Permission.issueReceipt,
+  Permission.sealReceipts,
   Permission.payDebts,
   Permission.useWeb,
 };

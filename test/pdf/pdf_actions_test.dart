@@ -1,10 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:livre_de_caisse/data/loaded.dart';
-import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/domain/doc_settings.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
@@ -43,16 +39,8 @@ class _Fake implements PdfPlatform {
 }
 
 void main() {
-  webRule();
   final bytes = Uint8List.fromList([37, 80, 68, 70]);
   final name = pdfFileName(doc(clientName: 'WCS/PNKB'));
-
-  test('le cachet n’est jamais embarqué sur le web', () {
-    expect(shouldEmbedSeals(isWeb: true), isFalse);
-    expect(shouldEmbedSeals(isWeb: false), isTrue);
-    // Les tests tournent hors web.
-    expect(embedSealsByDefault, isTrue);
-  });
 
   test(
     'partager, imprimer, enregistrer : le nom pdfFileName(doc) est transmis',
@@ -164,43 +152,5 @@ void main() {
     addTearDown(() => pdfPlatform = old);
     await shareDocumentPdf(bytes, name);
     expect(fake.calls.single.$1, 'share');
-  });
-}
-
-class _Spy extends OrganizationRepository {
-  _Spy() : super(FakeFirebaseFirestore());
-  final asked = <bool>[];
-
-  @override
-  Stream<Branding> watchBranding(String ws, {required bool includeSeals}) {
-    asked.add(includeSeals);
-    return const Stream.empty();
-  }
-
-  @override
-  Stream<Loaded<Branding>> watchBrandingLoaded(
-    String ws, {
-    required bool includeSeals,
-  }) {
-    asked.add(includeSeals);
-    return const Stream.empty();
-  }
-}
-
-void webRule() {
-  test('lecture du profil pour un PDF : sur le web, includeSeals est faux', () {
-    final spy = _Spy();
-    watchBrandingForPdf(spy, 'w', isWeb: true);
-    watchBrandingForPdf(spy, 'w', isWeb: false);
-    watchBrandingForPdf(spy, 'w');
-    expect(spy.asked, [false, true, !kIsWeb]);
-  });
-
-  test('lecture avec provenance : sur le web, aucun sceau n\'est demandé', () {
-    final spy = _Spy();
-    watchBrandingLoadedForPdf(spy, 'w', isWeb: true);
-    watchBrandingLoadedForPdf(spy, 'w', isWeb: false);
-    watchBrandingLoadedForPdf(spy, 'w');
-    expect(spy.asked, [false, true, !kIsWeb]);
   });
 }

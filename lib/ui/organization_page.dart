@@ -119,8 +119,8 @@ class _OrganizationPageState extends State<OrganizationPage> {
         .watchBranding(
           widget.workspaceId,
           // L'écran de saisie doit lire le cachet et les signatures pour que le
-          // Directeur les gère ; ils ne sont jamais embarqués dans un PDF de la
-          // version web (voir `shouldEmbedSeals`).
+          // Directeur les gère, sur le web aussi. Sur un PDF, ils suivent les
+          // cases de l'écran (voir `SealChoice`).
           includeSeals: true,
         )
         .listen(_onBrand, onError: (_) => _onBrandError());

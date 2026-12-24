@@ -20,6 +20,7 @@ import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/domain/verification.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
 import 'package:livre_de_caisse/pdf/qr_box.dart';
+import 'package:livre_de_caisse/pdf/seal_choice.dart';
 import 'package:livre_de_caisse/ui/receipt_detail_page.dart';
 
 import '../domain/receipt_fixtures.dart';
@@ -176,6 +177,7 @@ void main() {
   late _Platform platform;
   late ValueNotifier<Member> me;
   late List<(Receipt, QrState, String)> built;
+  late List<SealChoice> sealed;
   late List<String> opened;
 
   setUp(() async {
@@ -186,6 +188,7 @@ void main() {
     platform = _Platform();
     me = ValueNotifier(member(Role.directeur));
     built = [];
+    sealed = [];
     opened = [];
     await db
         .doc('$root/books/b1')
@@ -217,6 +220,7 @@ void main() {
     Size size = tall,
     double scale = 1,
     String id = 'p1-1',
+    bool isWeb = false,
   }) async {
     await pumpHome(
       tester,
@@ -239,11 +243,14 @@ void main() {
               required org,
               required branding,
               required qr,
+              required seals,
             }) async {
               built.add((receipt, qr, org.legalName));
+              sealed.add(seals);
               return Uint8List(1);
             },
         now: () => receiptNow,
+        isWeb: isWeb,
       ),
       size: size,
       scale: scale,
@@ -304,7 +311,8 @@ void main() {
       await pump(tester);
       expect(saying('En attente d\'envoi'), findsOneWidget);
       expect(k('receipt-unconfirmed'), findsOneWidget);
-      expect(saying('PROVISOIRE'), findsOneWidget);
+      // Dans l'encart, et sous les cases du cachet et des signatures.
+      expect(saying('PROVISOIRE'), findsNWidgets(2));
     });
 
     testWidgets('annulé : motif, auteur, et un nouveau reçu possible', (
@@ -639,6 +647,96 @@ void main() {
     });
   });
 
+  group('cases du cachet et des signatures', () {
+    const all = SealChoice(stamp: true, signatures: true);
+    CheckboxListTile box(WidgetTester tester, String key) =>
+        tester.widget<CheckboxListTile>(k(key));
+
+    for (final role in Role.values) {
+      testWidgets('${role.name} : deux cases, cochées', (tester) async {
+        me.value = member(role);
+        await profile();
+        confirmed(receipt());
+        await pump(tester);
+        expect(find.text('Mettre le cachet'), findsOneWidget);
+        expect(find.text('Mettre les signatures'), findsOneWidget);
+        await tapKey(tester, 'receipt-share');
+        expect(sealed.last, all);
+        await tapKey(tester, 'seal-signatures');
+        for (final key in ['receipt-share', 'receipt-print', 'receipt-save']) {
+          await tapKey(tester, key);
+          expect(sealed.last, const SealChoice(stamp: true, signatures: false));
+        }
+      });
+    }
+
+    testWidgets('intérim terminé : aucune case', (tester) async {
+      me.value = member(Role.caissierInterim, over: true);
+      await profile();
+      confirmed(receipt());
+      await pump(tester);
+      expect(k('seal-stamp'), findsNothing);
+      await tapKey(tester, 'receipt-share');
+      expect(sealed.single, SealChoice.none);
+    });
+
+    testWidgets('intérim terminé pendant l\'affichage : choix oublié', (
+      tester,
+    ) async {
+      me.value = member(Role.caissierInterim);
+      await profile();
+      confirmed(receipt());
+      await pump(tester);
+      expect(k('seal-stamp'), findsOneWidget);
+      me.value = member(Role.caissierInterim, over: true);
+      await settle(tester);
+      expect(k('seal-stamp'), findsNothing);
+      await tapKey(tester, 'receipt-share');
+      expect(sealed.single, SealChoice.none);
+    });
+
+    testWidgets('web : décochées', (tester) async {
+      await profile();
+      confirmed(receipt());
+      await pump(tester, isWeb: true);
+      expect(box(tester, 'seal-stamp').value, isFalse);
+      expect(box(tester, 'seal-signatures').value, isFalse);
+      await tapKey(tester, 'receipt-share');
+      expect(sealed.single, SealChoice.none);
+    });
+
+    testWidgets('annulé : pas de case, une phrase', (tester) async {
+      await profile();
+      confirmed(receipt(cancelled: true));
+      await pump(tester);
+      expect(k('seal-stamp'), findsNothing);
+      expect(
+        find.text('Un document annulé sort sans cachet ni signatures.'),
+        findsOneWidget,
+      );
+      await tapKey(tester, 'receipt-share');
+      expect(sealed.single, SealChoice.none);
+    });
+
+    testWidgets('non confirmé : désactivées et dit ; confirmé : le choix '
+        'revient', (tester) async {
+      await profile();
+      receipts.feed.add(Loaded(receipt(), fromCache: true));
+      await pump(tester);
+      const why = 'Le reçu sera « PROVISOIRE », sans cachet ni signature.';
+      expect(find.text(why), findsOneWidget);
+      for (final key in ['seal-stamp', 'seal-signatures']) {
+        expect(box(tester, key).onChanged, isNull);
+        expect(box(tester, key).value, isFalse);
+      }
+      confirmed(receipt());
+      await settle(tester);
+      expect(find.text(why), findsNothing);
+      expect(box(tester, 'seal-stamp').onChanged, isNotNull);
+      expect(box(tester, 'seal-stamp').value, isTrue);
+    });
+  });
+
   testWidgets('400 px, texte à 1,6 : rien ne déborde, cibles de 48 px', (
     tester,
   ) async {
@@ -650,6 +748,8 @@ void main() {
     await expectUsable(tester, [
       'receipt-open-invoice',
       'receipt-open-book',
+      'seal-stamp',
+      'seal-signatures',
       'receipt-share',
       'receipt-print',
       'receipt-save',

@@ -9,6 +9,7 @@ import 'package:pdf/widgets.dart' as pw;
 import '../domain/document.dart';
 import '../domain/organization.dart';
 import 'fonts.dart';
+import 'seal_choice.dart';
 
 // Papier à en-tête de la radio, relevé sur assets/source/modele_facture.pdf
 // (Letter) et ramené à l'A4. Points, origine en haut à gauche.
@@ -61,11 +62,10 @@ pw.ImageProvider? _decode(Uint8List bytes, int maxSide) {
 pw.ImageProvider? _bundledLogo;
 
 /// Logo du profil ou, à défaut (absent ou illisible), celui de l'application,
-/// comme `BrandLogo`. Le cachet et les signatures ne sont même pas lus si
-/// [seals] est faux.
+/// comme `BrandLogo`. Une image que [seals] ne demande pas n'est pas décodée.
 Future<PdfImages> loadPdfImages(
   Branding branding, {
-  required bool seals,
+  required SealChoice seals,
 }) async {
   final custom = branding.logo;
   var logo = custom == null ? null : _decode(custom, _logoSide);
@@ -73,14 +73,14 @@ Future<PdfImages> loadPdfImages(
     (await rootBundle.load('assets/brand/logo.png')).buffer.asUint8List(),
     _logoSide,
   )!;
-  if (!seals) return PdfImages(logo: logo);
-  final stamp = branding.stamp;
+  final stamp = seals.stamp ? branding.stamp : null;
   return PdfImages(
     logo: logo,
     stamp: stamp == null ? null : _decode(stamp, _sealSide),
     signatures: [
-      for (final s in branding.signatures)
-        s == null ? null : _decode(s, _sealSide),
+      if (seals.signatures)
+        for (final s in branding.signatures)
+          s == null ? null : _decode(s, _sealSide),
     ],
   );
 }
@@ -325,10 +325,14 @@ List<String> watermarkLabels(Document doc, {required bool draft}) {
   return draft ? const ['BROUILLON'] : const [];
 }
 
-/// Brouillon au sens du PDF : demandé, et pas annulé. Un brouillon est sans
-/// cachet ni signatures.
+/// Brouillon au sens du PDF : demandé, et pas annulé.
 bool isDraftPdf(Document doc, {required bool draft}) =>
     draft && doc.status != DocStatus.cancelled;
+
+/// Ce que [doc] porte vraiment de [seals] : un brouillon et un document annulé
+/// sont toujours sans cachet ni signatures.
+SealChoice sealsOn(Document doc, SealChoice seals, {required bool draft}) =>
+    draft || doc.status == DocStatus.cancelled ? SealChoice.none : seals;
 
 /// Mot [text] en grand, rouge pâle, en travers de la page.
 pw.Widget buildWatermark(PdfFonts fonts, String text) => pw.Positioned.fill(

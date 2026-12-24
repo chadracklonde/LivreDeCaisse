@@ -17,6 +17,7 @@ import 'package:livre_de_caisse/pdf/fonts.dart';
 import 'package:livre_de_caisse/pdf/invoice_pdf.dart';
 import 'package:livre_de_caisse/pdf/letterhead.dart';
 import 'package:livre_de_caisse/pdf/qr_box.dart';
+import 'package:livre_de_caisse/pdf/seal_choice.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../domain/doc_fixtures.dart';
@@ -58,13 +59,55 @@ final branding = Branding(
   signatures: [ink(oval: false), ink(oval: false)],
 );
 
+const allSeals = SealChoice(stamp: true, signatures: true);
+
+/// Image unie large de [width] points : sa largeur la fait reconnaître dans le
+/// PDF.
+Uint8List _marked(int width) => img.encodePng(
+  img.Image(width: width, height: 100)..clear(img.ColorRgb8(40, 60, 200)),
+);
+
+const _stampWidth = 211, _signature0Width = 223, _signature1Width = 227;
+
+final markedBranding = Branding(
+  stamp: _marked(_stampWidth),
+  signatures: [_marked(_signature0Width), _marked(_signature1Width)],
+);
+
+/// Images de [markedBranding] dessinées dans [pdf].
+({bool stamp, bool signature0, bool signature1}) sealsDrawn(Uint8List pdf) {
+  final text = String.fromCharCodes(pdf);
+  bool has(int width) => RegExp('/Width\\s*$width\\b').hasMatch(text);
+  return (
+    stamp: has(_stampWidth),
+    signature0: has(_signature0Width),
+    signature1: has(_signature1Width),
+  );
+}
+
+const noSealDrawn = (stamp: false, signature0: false, signature1: false);
+
+/// Chaque choix, et ce qui se dessine sur un document qui les accepte.
+final sealCases = [
+  (
+    const SealChoice(stamp: true, signatures: false),
+    (stamp: true, signature0: false, signature1: false),
+  ),
+  (
+    const SealChoice(stamp: false, signatures: true),
+    (stamp: false, signature0: true, signature1: true),
+  ),
+  (SealChoice.none, noSealDrawn),
+  (allSeals, (stamp: true, signature0: true, signature1: true)),
+];
+
 Future<Uint8List> build(
   Document d, {
   Organization? o,
   Branding b = const Branding(),
   DocSettings settings = DocSettings.defaults,
   bool draft = false,
-  bool embedSeals = true,
+  SealChoice seals = allSeals,
   List<Payment> payments = const [],
   bool paymentsOmitted = false,
   QrState qr = QrState.unconfirmed,
@@ -74,7 +117,7 @@ Future<Uint8List> build(
   branding: b,
   settings: settings,
   draft: draft,
-  embedSeals: embedSeals,
+  seals: seals,
   payments: payments,
   paymentsOmitted: paymentsOmitted,
   qr: qr,
@@ -408,10 +451,10 @@ void main() {
       expectPdf(await build(doc(clientName: 'Client 😀 مرحبا')));
     });
 
-    test('embedSeals: false retire cachet et signatures', () async {
+    test('SealChoice.none retire cachet et signatures', () async {
       final d = modelInvoice();
       final withSeals = await build(d, b: branding);
-      final without = await build(d, b: branding, embedSeals: false);
+      final without = await build(d, b: branding, seals: SealChoice.none);
       final none = await build(d);
       expect(without.length, lessThan(withSeals.length));
       expect(without.length, closeTo(none.length, 50));
@@ -747,17 +790,30 @@ void main() {
       expect(isDraftPdf(doc(), draft: false), isFalse);
     });
 
-    test(
-      'annulé : cachet et signatures restent, au contraire du brouillon',
-      () async {
-        final d = modelInvoice().copyWith(status: DocStatus.cancelled);
-        final cancelled = await build(d, b: branding, draft: true);
-        final plain = await build(modelInvoice(), b: branding);
-        final draft = await build(modelInvoice(), b: branding, draft: true);
-        expect(cancelled.length, greaterThan(draft.length));
-        expect(cancelled.length, closeTo(plain.length, 3000));
-      },
-    );
+    test('chaque case dessine son image, confirmé ou non', () async {
+      for (final d in [modelInvoice(), bigDoc(DocType.proforma, n: 2)]) {
+        for (final qr in [QrState.shown, QrState.unconfirmed]) {
+          for (final (seals, drawn) in sealCases) {
+            final b = await build(d, b: markedBranding, seals: seals, qr: qr);
+            expect(sealsDrawn(b), drawn, reason: '${d.type} $qr');
+          }
+        }
+      }
+    });
+
+    test('brouillon ou annulé : jamais de cachet ni de signature', () async {
+      for (final d in [modelInvoice(), bigDoc(DocType.proforma, n: 2)]) {
+        final cancelled = d.copyWith(status: DocStatus.cancelled);
+        for (final b in [
+          await build(d, b: markedBranding, draft: true),
+          await build(cancelled, b: markedBranding),
+          await build(cancelled, b: markedBranding, draft: true),
+          await build(cancelled, b: markedBranding, qr: QrState.shown),
+        ]) {
+          expect(sealsDrawn(b), noSealDrawn, reason: '${d.type}');
+        }
+      }
+    });
   });
 
   group('texte du PDF', skip: skipText, () {
@@ -793,7 +849,7 @@ void main() {
 
     test('noms des signataires gardés sans les cachets', () async {
       final t = pageTexts(
-        await build(modelInvoice(), b: branding, embedSeals: false),
+        await build(modelInvoice(), b: branding, seals: SealChoice.none),
       ).single;
       expect(t, contains('Chadrack Tambwe Londe'));
       expect(t, contains('Assistant Financier'));
@@ -1117,7 +1173,7 @@ void main() {
       final web = await build(
         invoice,
         b: branding,
-        embedSeals: false,
+        seals: SealChoice.none,
         payments: paid,
       );
       final app = await build(invoice, b: branding, payments: paid);

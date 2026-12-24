@@ -73,6 +73,22 @@ class _DownOrgs extends OrganizationRepository {
   );
 }
 
+/// Note si le cachet et les signatures ont été demandés.
+class _SealSpy extends OrganizationRepository {
+  _SealSpy(super.db);
+
+  final asked = <bool>[];
+
+  @override
+  Stream<Loaded<Branding>> watchBrandingLoaded(
+    String ws, {
+    required bool includeSeals,
+  }) {
+    asked.add(includeSeals);
+    return super.watchBrandingLoaded(ws, includeSeals: includeSeals);
+  }
+}
+
 const _notKept = "n'est pas gardé sur l'appareil";
 
 class _FakeWipe implements LocalWipe {
@@ -244,12 +260,15 @@ void main() {
 
     testWidgets('lecture seule, et le PDF sort en brouillon', (tester) async {
       await restarted(refused: [entry(lost)]);
-      await pump(tester);
+      final orgs = _SealSpy(db);
+      await pump(tester, orgs: orgs);
       await open(tester, 'Facture n° 146/DR/2026');
       expect(find.text(_reason), findsOneWidget);
       expect(find.textContaining('Spot radio'), findsOneWidget);
       expect(find.text('APERCU'), findsOneWidget);
       expect(find.textContaining('BROUILLON'), findsOneWidget);
+      expect(find.byType(CheckboxListTile), findsNothing);
+      expect(orgs.asked, [false]);
       for (final (k, kind) in [
         ('refused-share', 'share'),
         ('refused-print', 'print'),

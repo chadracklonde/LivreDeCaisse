@@ -11,8 +11,8 @@ import '../domain/receipt.dart';
 import 'doc_table.dart' show pdfDate;
 import 'fonts.dart';
 import 'letterhead.dart';
-import 'pdf_actions.dart' show embedSealsByDefault;
 import 'qr_box.dart';
+import 'seal_choice.dart';
 
 // Reçu de la radio, relevé sur assets/source/modele_recu.pdf (A4). Points,
 // origine en haut à gauche.
@@ -304,20 +304,21 @@ List<pw.Widget> _signature(
 /// PDF A4 d'un reçu, fabriqué sur l'appareil, toujours sur une page.
 ///
 /// [qr] : le code n'est dessiné que s'il est [QrState.shown]. Non confirmé, le
-/// reçu sort « PROVISOIRE », sans cachet ni signature. [embedSeals] vaut
-/// [embedSealsByDefault] si on ne le donne pas : à faux (version web), le cachet
-/// et la signature ne sont ni lus ni dessinés.
+/// reçu sort « PROVISOIRE ». [seals] : cachet et signature à dessiner, jamais
+/// sur un reçu provisoire ni annulé.
 Future<Uint8List> buildReceiptPdf({
   required Receipt receipt,
   required Organization org,
   required Branding branding,
   required QrState qr,
-  bool? embedSeals,
+  SealChoice seals = SealChoice.none,
 }) async {
   final fonts = await loadPdfFonts();
   final images = await loadPdfImages(
     branding,
-    seals: (embedSeals ?? embedSealsByDefault) && qr != QrState.unconfirmed,
+    seals: receipt.isActive && qr != QrState.unconfirmed
+        ? seals
+        : SealChoice.none,
   );
   final layout = receiptLayout(
     receipt: receipt,
