@@ -18,6 +18,7 @@ import 'package:livre_de_caisse/pdf/invoice_pdf.dart';
 import 'package:livre_de_caisse/pdf/letterhead.dart';
 import 'package:livre_de_caisse/pdf/qr_box.dart';
 import 'package:livre_de_caisse/pdf/seal_choice.dart';
+import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../domain/doc_fixtures.dart';
@@ -29,10 +30,11 @@ final org = Organization(
   province: 'Maniema',
   city: 'Kindu',
   frequency: '105.1 MHz',
-  address: 'MALI ONGDH\nN° 7, Av. Okenge\nCommune de Kasuku\nKINDU/MANIEMA',
-  phones: const ['+243 814479335', '852881888', '975979689'],
-  emails: const ['rtcmali@yahoo.fr', 'radio@maniemalibertes.org'],
-  website: 'www.maniemalibertes.org',
+  address: footerModel.address,
+  postalBox: footerModel.postalBox,
+  phones: footerModel.phones,
+  emails: footerModel.emails,
+  website: footerModel.website,
   signatories: const [
     Signatory(name: 'Symphorien Bakari', title: 'Assistant Financier'),
     Signatory(name: 'Chadrack Tambwe Londe', title: 'Directeur de la Radio'),
@@ -230,11 +232,108 @@ final soloOrg = Organization(
   city: org.city,
   frequency: org.frequency,
   address: org.address,
+  postalBox: org.postalBox,
   phones: org.phones,
   emails: org.emails,
   website: org.website,
   signatories: [org.signatories.last],
 );
+
+/// Lignes du pied de page de la dernière page, de haut en bas : leur texte et
+/// leurs bords, à gauche et à droite du milieu de la page.
+typedef FooterSide = ({String text, double x0, double x1});
+
+Future<List<({FooterSide? left, FooterSide? right})>> footerLines(
+  Uint8List pdf,
+  Organization o,
+) async {
+  final top = buildFooter(o, await loadPdfFonts()).top;
+  final rows = <int, List<PdfWord>>{};
+  for (final w in pageWords(pdf).last.where((w) => w.y0 > top)) {
+    if (w.text.startsWith('Page') || w.text.contains(RegExp(r'^\d+/\d+$'))) {
+      continue;
+    }
+    final y = rows.keys.firstWhere(
+      (k) => (k - w.y0).abs() < 4,
+      orElse: () => w.y0.round(),
+    );
+    (rows[y] ??= []).add(w);
+  }
+  FooterSide? side(List<PdfWord> words) => words.isEmpty
+      ? null
+      : (
+          text: words.map((w) => w.text).join(' '),
+          x0: words.first.x0,
+          x1: words.last.x1,
+        );
+  return [
+    for (final y in rows.keys.toList()..sort())
+      (
+        left: side(
+          rows[y]!.where((w) => w.x0 < pageLeft + 180).toList()
+            ..sort((a, b) => a.x0.compareTo(b.x0)),
+        ),
+        right: side(
+          rows[y]!.where((w) => w.x0 >= pageLeft + 180).toList()
+            ..sort((a, b) => a.x0.compareTo(b.x0)),
+        ),
+      ),
+  ];
+}
+
+/// Le pied de page de [pdf] est celui du modèle de la radio.
+Future<void> expectFooterModel(Uint8List pdf) async {
+  final lines = await footerLines(pdf, org);
+  expect(
+    [for (final l in lines) (l.left?.text, l.right?.text)],
+    [
+      ('Siège : MALI ONGDH', 'Contact : Poste : B.P. 47'),
+      ('N° 7, Av. Okenge', 'Tél : +243 814479335 | 852881888 | 975979689'),
+      (
+        'Commune de Kasuku',
+        'E-mail : rtcmali@yahoo.fr – radio@maniemalibertes.org',
+      ),
+      ('KINDU/MANIEMA', 'fm.maniemalibertes.org'),
+    ],
+  );
+  final indent = (await loadPdfFonts()).regular.width('Siège : ', 9.5);
+  for (final (i, l) in lines.indexed) {
+    expect(l.left!.x0, closeTo(pageLeft + (i == 0 ? 0 : indent), 1));
+    expect(l.right!.x1, closeTo(pageRight, 1));
+  }
+}
+
+/// Rectangles pleins de [widgets] : filets et soulignements.
+List<({double x, double y, double w, double h, PdfColor color})> solidBoxes(
+  List<pw.Widget> widgets,
+) => [
+  for (final p in widgets.whereType<pw.Positioned>())
+    if (p.child case pw.Container(
+      :final constraints?,
+      decoration: pw.BoxDecoration(:final color?),
+    ))
+      (
+        x: p.left!,
+        y: p.top!,
+        w: constraints.maxWidth,
+        h: constraints.maxHeight,
+        color: color,
+      ),
+];
+
+/// Textes de [widgets], avec leur place et leur couleur.
+List<({String text, double x, double y, PdfColor color})> placedTexts(
+  List<pw.Widget> widgets,
+) => [
+  for (final p in widgets.whereType<pw.Positioned>())
+    if (p.child case pw.RichText(:final text))
+      (
+        text: text.toPlainText(),
+        x: p.left!,
+        y: p.top!,
+        color: (text as pw.TextSpan).style!.color!,
+      ),
+];
 
 /// Code en bas à gauche de la dernière page seulement, sans rien dessous ; le
 /// total, les signatures et le pied de page sur cette même page.
@@ -690,7 +789,8 @@ void main() {
     }();
 
     /// Pixels bleus de l'encre de test dans la moitié basse de la page, à
-    /// gauche (premier signataire) et à droite (second).
+    /// gauche (premier signataire) et à droite (second). Le pied de page, dont
+    /// les liens sont bleus, n'est pas compté.
     ({int left, int right}) blueSides(Uint8List pdf) {
       final dir = Directory.systemTemp.createTempSync('ldc_png');
       try {
@@ -709,7 +809,7 @@ void main() {
         )!;
         final k = 50 / 72;
         var left = 0, right = 0;
-        for (var y = (450 * k).round(); y < page.height; y++) {
+        for (var y = (450 * k).round(); y < (740 * k).round(); y++) {
           for (var x = 0; x < page.width; x++) {
             final p = page.getPixel(x, y);
             if (p.b > 150 && p.r < 100 && p.g < 120) {
@@ -816,6 +916,132 @@ void main() {
     });
   });
 
+  group('pied de page', () {
+    Organization change(Map<String, Object?> values) =>
+        Organization.fromMap({...org.toMap(), ...values});
+    Future<List<String>> right(Organization o) async => [
+      for (final l in await footerLines(await build(modelInvoice(), o: o), o))
+        if (l.right case final r?) r.text,
+    ];
+
+    test('modèle de la radio, facture et pro forma', skip: skipText, () async {
+      await expectFooterModel(await build(modelInvoice()));
+      await expectFooterModel(await build(bigDoc(DocType.proforma, n: 1)));
+    });
+
+    test('double filet noir, le fin au-dessus de l’épais', () async {
+      final footer = buildFooter(org, await loadPdfFonts());
+      final [thin, thick] = solidBoxes(footer.widgets)
+          .where((b) => b.color == PdfColors.black)
+          .toList();
+      expect(thin.y, footer.top);
+      expect(thick.y, greaterThan(thin.y + thin.h));
+      expect(thick.h, greaterThanOrEqualTo(2 * thin.h));
+      for (final rule in [thin, thick]) {
+        expect(rule.x, lessThanOrEqualTo(pageLeft));
+        expect(rule.x + rule.w, greaterThanOrEqualTo(pageRight));
+      }
+    });
+
+    test('liens en bleu, soulignés à leur largeur exacte', () async {
+      final fonts = await loadPdfFonts();
+      final footer = buildFooter(org, fonts);
+      final texts = placedTexts(footer.widgets);
+      final links = texts.where((t) => t.color != PdfColors.black).toList();
+      expect(links.map((t) => t.text), [...org.emails, org.website]);
+      for (final s in ['E-mail', '–']) {
+        expect(texts.singleWhere((t) => t.text == s).color, PdfColors.black);
+      }
+      final lines = solidBoxes(footer.widgets)
+          .where((b) => b.color != PdfColors.black)
+          .toList();
+      expect(lines, hasLength(links.length));
+      for (final (i, l) in links.indexed) {
+        expect(l.color.blue, greaterThan(0.8));
+        expect(l.color.red + l.color.green, lessThan(0.2));
+        expect(lines[i].color, l.color);
+        expect(lines[i].h, 0.6);
+        expect(lines[i].x, closeTo(l.x, 0.001));
+        expect(lines[i].w, closeTo(fonts.regular.width(l.text, 9.5), 0.001));
+        // Sous la ligne de base, au-dessus de la ligne suivante.
+        expect(lines[i].y, inExclusiveRange(l.y + 9.5 * 0.905, l.y + 11.4));
+      }
+    });
+
+    test('« Contact : » ouvre la première ligne remplie', () async {
+      final noBox = await right(change({'postalBox': ''}));
+      expect(noBox, hasLength(3));
+      expect(
+        noBox.first,
+        'Contact : Tél : +243 814479335 | 852881888 | 975979689',
+      );
+      final mailOnly = await right(
+        change({'postalBox': '', 'phones': <String>[]}),
+      );
+      expect(mailOnly, [
+        'Contact : E-mail : rtcmali@yahoo.fr – radio@maniemalibertes.org',
+        'fm.maniemalibertes.org',
+      ]);
+      expect(await right(change({'phones': <String>[]})), [
+        'Contact : Poste : B.P. 47',
+        'E-mail : rtcmali@yahoo.fr – radio@maniemalibertes.org',
+        'fm.maniemalibertes.org',
+      ]);
+    }, skip: skipText);
+
+    test('adresse e-mail trop longue : à la ligne suivante', () async {
+      const long = 'direction.generale.provinciale@maniemalibertes.org';
+      final o = change({
+        'address': 'W' * 60,
+        'emails': ['rtcmali@yahoo.fr', long],
+      });
+      expect((await right(o)).sublist(2), [
+        'E-mail : rtcmali@yahoo.fr –',
+        long,
+        'fm.maniemalibertes.org',
+      ]);
+      final fonts = await loadPdfFonts();
+      for (final t in placedTexts(buildFooter(o, fonts).widgets)) {
+        final end = t.x + fonts.regular.width(t.text, 9.5);
+        t.x < pageLeft + 180
+            ? expect(end, lessThanOrEqualTo(pageLeft + 180.001))
+            : expect(t.x, greaterThanOrEqualTo(pageRight - 290.001));
+        expect(end, lessThanOrEqualTo(pageRight + 0.001));
+      }
+    }, skip: skipText);
+
+    test(
+      'plus large que le bloc : les deux morceaux restent un lien',
+      () async {
+        final mail = '${'w' * 60}@radio.cd';
+        final fonts = await loadPdfFonts();
+        final links = placedTexts(
+          buildFooter(
+            change({
+              'emails': [mail],
+            }),
+            fonts,
+          ).widgets,
+        ).where((t) => t.color != PdfColors.black).map((t) => t.text).toList();
+        expect(links.last, org.website);
+        expect(links.length, greaterThan(2));
+        expect(links.take(links.length - 1).join(), mail);
+      },
+    );
+
+    test('la mention reste sous les deux blocs', () async {
+      final fonts = await loadPdfFonts();
+      final o = change({'footerNote': 'Merci de votre confiance.'});
+      final footer = buildFooter(o, fonts);
+      final texts = placedTexts(footer.widgets);
+      final note = texts.singleWhere((t) => t.text.startsWith('Merci'));
+      for (final t in texts.where((t) => t != note)) {
+        expect(note.y, greaterThanOrEqualTo(t.y + 11.9));
+      }
+      expect(footer.top, lessThan(buildFooter(org, fonts).top));
+    });
+  });
+
   group('texte du PDF', skip: skipText, () {
     test('facture du modèle', () async {
       final t = pageTexts(await build(modelInvoice(), b: branding)).single;
@@ -839,7 +1065,7 @@ void main() {
         'Siège : MALI ONGDH',
         'Contact :',
         'rtcmali@yahoo.fr',
-        'www.maniemalibertes.org',
+        'fm.maniemalibertes.org',
       ]) {
         expect(t, contains(s));
       }

@@ -173,9 +173,14 @@ pw.Widget textCenter(
 }
 
 /// Rectangle plein : filets du tableau, soulignés et barres.
-pw.Widget boxAt(double left, double top, double width, double height) =>
-    pw.Positioned(
-      left: left,
-      top: top,
-      child: pw.Container(width: width, height: height, color: PdfColors.black),
-    );
+pw.Widget boxAt(
+  double left,
+  double top,
+  double width,
+  double height, {
+  PdfColor color = PdfColors.black,
+}) => pw.Positioned(
+  left: left,
+  top: top,
+  child: pw.Container(width: width, height: height, color: color),
+);

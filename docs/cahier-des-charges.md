@@ -95,7 +95,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - Politique de confidentialité intégrée et **suppression du compte** (exigence Google Play).
 
 ### 4.2 Identité de la radio
-- Nom légal (« Radio Télé Communautaire Maniema Libertés — RTC-MALI asbl »), pays, province, ville, **fréquence** (105.1 MHz), slogan, adresse du siège, **plusieurs téléphones**, **plusieurs adresses e-mail**, site web, RCCM, numéro d'impôt, ID NAT, mention de bas de page, logo.
+- Nom légal (« Radio Télé Communautaire Maniema Libertés — RTC-MALI asbl »), pays, province, ville, **fréquence** (105.1 MHz), slogan, adresse du siège (une ligne par ligne du pied de page), **boîte postale**, **plusieurs téléphones**, **plusieurs adresses e-mail**, site web, RCCM, numéro d'impôt, ID NAT, mention de bas de page, logo.
 - **Signataires** : jusqu'à deux signataires, chacun avec nom et fonction (dans les modèles : l'Assistant Financier et le Directeur de la Radio), avec signature ; cachet de la radio.
 - Seuils d'alerte de solde bas, en USD et en CDF.
 
@@ -283,7 +283,7 @@ Modèle fourni : `assets/source/modele_recu.pdf` (reçu n° 0150/DR/RTC-MALI/202
 - Titre souligné « RECU N°… ».
 - Lignes à compléter : **« Reçu de : »**, **« La somme de : (en toutes lettres) »**, **« Pour : »** (motif, sur deux lignes).
 - Date (« Kindu, le jj / mm / aaaa »), puis **signature et cachet** dans un cadre.
-- Pied de page : siège, contact, téléphones, e-mail, site web.
+- Pied de page : **le même que celui des factures** (§6.2), avec les mêmes coordonnées.
 
 Règles :
 - Un reçu est émis depuis : un paiement sur une facture, une entrée de caisse, un paiement de créance *(plan 6)*. Une entrée qui vient d'un transfert ou d'un change n'en a pas.
@@ -303,13 +303,13 @@ Modèles fournis : **facture** (`assets/source/modele_facture.pdf`, facture n° 
 - Ligne **« Organisation, Monsieur, Madame : »** + nom du client.
 - Tableau **Qté / Désignation / P.U / P.T**, une ligne **Total**, montants avec la devise (« 180 USD »).
 - Bloc de signature : « POUR LA RADIO MALI », **deux signataires** (nom et fonction), cachet.
-- Pied de page : siège, contacts, e-mails, site web.
+- Pied de page, sous un double filet noir (le fin au-dessus de l'épais) : à gauche le siège, sur ses lignes (« Siège : MALI ONGDH », « N° 7, Av. Okenge », « Commune de Kasuku », « KINDU/MANIEMA ») ; à droite, alignés sur le bord droit, « Contact : Poste : B.P. 47 », les téléphones, les e-mails et le site. Les adresses e-mail et le site sont en bleu, soulignés. Le bouton « Reprendre le modèle de la radio », dans le profil, remplit ces coordonnées ; le Directeur les relit et les enregistre.
 - **Trait de clôture** : sur le modèle, un trait tracé à la main barre les lignes vides du tableau pour empêcher tout ajout. **[PROPOSITION]** : l'application le trace automatiquement sur les lignes inutilisées ; cette option se désactive. **Fait au plan 3**, réglage « Barrer les lignes vides du tableau ».
 - Pro forma et devis : à dériver de la facture (titre et statuts différents), comme dans MPS Invoices ; **[À DÉCIDER]** : fournir des modèles pour ces deux types. *Au plan 3, ils sont dérivés de la facture ; un modèle fourni plus tard pourra encore les remplacer.*
 - Le modèle de facture est dans le **profil de la radio**, pas dans le code : logo, cachet, signatures, coordonnées, mentions.
 
 **Points relevés dans les deux modèles, à trancher** :
-1. **Coordonnées différentes d'un modèle à l'autre** : siège « MALI ONGDH, N° 7, Av. Okenge » sur la facture, « RTC-MALI, N° 8, Av. Okenge » sur le reçu ; téléphones, site web (maniemalibertes.org / radiomali.unblog.fr) et e-mails ne sont pas les mêmes. L'application aura **un seul jeu de coordonnées**, modifiable dans le profil. **Lesquelles retenir ?**
+1. **Coordonnées différentes d'un modèle à l'autre** : siège « MALI ONGDH, N° 7, Av. Okenge » sur la facture, « RTC-MALI, N° 8, Av. Okenge » sur le reçu ; téléphones, site web (maniemalibertes.org / radiomali.unblog.fr) et e-mails ne sont pas les mêmes. **[DÉCIDÉ]** : **un seul jeu de coordonnées**, celui de la facture, reçu compris, modifiable dans le profil ; le site retenu est **fm.maniemalibertes.org**.
 2. **Fonction du signataire** : « Assistant Financier » sur la facture, « Chargé des finances » dans la structure donnée pour les rôles. Le titre imprimé est un champ libre du signataire, **indépendant du rôle** dans l'application.
 3. **Nom du client** : « WCS/PNKB » sur la facture, « WCS / PKB » sur le reçu : le répertoire de clients évite ces écarts (un seul nom, proposé à la frappe).
 4. **Mois du reçu** : le reçu daté du 04/12/2026 parle de « octobre 2026 » ; le lien reçu ↔ facture est donc **explicite** dans l'application, avec les deux références.
@@ -392,7 +392,7 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 4. ~~Numérotation~~ : **décidé**, automatique, modifiable, appuyée sur la série du document précédent (section 6.3).
 5. **Catégories** d'opérations propres à la radio (section 4.5).
 6. ~~Reprise des données existantes~~ : **décidé, on repart de zéro**. Aucun import depuis LivrePME ni MPS Invoices. Les **deux dépôts ne sont pas modifiés** : ils servent uniquement de **référence et d'inspiration** (fonctions, écrans, PDF). Les soldes d'ouverture, les clients et le dernier numéro de chaque série sont saisis à la main au démarrage.
-12. **Coordonnées de la radio** à imprimer (siège, téléphones, e-mails, site) : voir 6.2.
+12. ~~Coordonnées de la radio à imprimer~~ : **décidé**, voir 6.2.
 7. **Adresse web** de l'application.
 8. ~~Mot de passe oublié~~ : **décidé**, e-mail de secours obligatoire (section 9).
 9. **Projet Firebase** : nouveau projet gratuit dédié à la radio (recommandé), pour ne pas mélanger les données ; à confirmer.

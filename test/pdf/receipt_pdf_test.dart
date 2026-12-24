@@ -26,6 +26,7 @@ import 'invoice_pdf_test.dart'
     show
         allSeals,
         branding,
+        expectFooterModel,
         expectPdf,
         ink,
         markedBranding,
@@ -407,6 +408,28 @@ void main() {
         ),
       );
     });
+  });
+
+  test('pied de page des factures, au modèle de la radio', () async {
+    for (final r in [model(), longest(), longest(wide: true)]) {
+      final b = await build(r);
+      expect(pageCount(b), 1);
+      await expectFooterModel(b);
+    }
+  }, skip: skipText);
+
+  test('cadre de signature entier au-dessus du pied, au plus long', () async {
+    final fonts = await loadPdfFonts();
+    final top = buildFooter(org, fonts).top;
+    for (final r in [longest(), longest(wide: true)]) {
+      final frame = (await widgetsOf(r)).whereType<pw.Positioned>().singleWhere(
+        (w) => switch (w.child) {
+          pw.Container(:final constraints?) => constraints.maxHeight == 132,
+          _ => false,
+        },
+      );
+      expect(frame.top! + 132, lessThan(top));
+    }
   });
 
   test('une seule page, même avec les textes les plus longs', () async {

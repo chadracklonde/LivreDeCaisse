@@ -97,10 +97,11 @@ pw.Widget _image(
   child: pw.Image(image, width: width, height: height, fit: pw.BoxFit.contain),
 );
 
-/// Double filet : un trait épais et un trait plus fin.
+/// Double filet du modèle : un trait fin au-dessus d'un trait deux fois plus
+/// épais, séparés par un blanc de l'épaisseur du premier.
 List<pw.Widget> _doubleRule(double top) => [
-  boxAt(pageLeft - 1, top, pageRight - pageLeft + 2, 1),
-  boxAt(pageLeft - 1, top + 2.4, pageRight - pageLeft + 2, 2.6),
+  boxAt(pageLeft - 1, top, pageRight - pageLeft + 2, 1.3),
+  boxAt(pageLeft - 1, top + 2.6, pageRight - pageLeft + 2, 2.6),
 ];
 
 /// « Maniema » → « PROVINCE DU MANIEMA ».
@@ -186,6 +187,15 @@ const _footerSize = 9.5;
 const _footerLine = 12.0;
 const _footerBottom = pageHeight - 40;
 
+/// Du haut du filet au premier texte.
+const _footerGap = 7.0;
+
+/// Largeur au plus du siège, à gauche, et des contacts, à droite.
+const _seatWidth = 180.0, _contactWidth = 290.0;
+
+/// Bleu des liens du modèle.
+const _linkColor = PdfColor.fromInt(0xff0000f5);
+
 /// Pied de page, posé en bas : siège à gauche, contacts à droite. `top` :
 /// ordonnée du filet.
 ({List<pw.Widget> widgets, double top}) buildFooter(
@@ -197,30 +207,38 @@ const _footerBottom = pageHeight - 40;
       text.trim().isEmpty ? const [] : wrapText(text, face, _footerSize, width);
 
   final indent = face.width('Siège : ', _footerSize);
-  final address = wrap(org.address, 215 - indent);
-  final links = RegExp(r'@|^www\.|^https?://');
+  final address = wrap(org.address, _seatWidth - indent);
+  final linkPattern = RegExp(r'@|^www\.|^https?://');
+  const labels = {'Contact', 'E-mail', ':', '–'};
+  final reach = [
+    if (org.postalBox.trim().isNotEmpty)
+      (text: 'Poste : ${org.postalBox.trim()}', links: false),
+    if (org.phones.isNotEmpty)
+      (text: 'Tél : ${org.phones.join(' | ')}', links: false),
+    if (org.emails.isNotEmpty)
+      (text: 'E-mail : ${org.emails.join(' – ')}', links: true),
+  ];
+  // `links` : tout y est lien, sauf les intitulés et les tirets. Le nom du site
+  // n'a pas toujours « www. », et une adresse très longue peut être coupée.
   final contacts = [
-    ...wrap(
-      org.phones.isEmpty ? '' : 'Contact : Tél : ${org.phones.join(' | ')}',
-      255,
-    ),
-    ...wrap(
-      org.emails.isEmpty
-          ? ''
-          : '${org.phones.isEmpty ? 'Contact : ' : ''}'
-                'E-mail : ${org.emails.join(' – ')}',
-      255,
-    ),
-    ...wrap(org.website, 255),
+    for (final (i, c) in reach.indexed)
+      for (final line in wrap(
+        '${i == 0 ? 'Contact : ' : ''}${c.text}',
+        _contactWidth,
+      ))
+        (text: line, links: c.links),
+    for (final line in wrap(org.website, _contactWidth))
+      (text: line, links: true),
   ];
   final note = org.footerNote.trim().isEmpty
       ? const <String>[]
       : wrapText(org.footerNote, fonts.italic, 8.5, pageRight - pageLeft);
 
   final rows = math.max(address.length, contacts.length);
-  final top = _footerBottom - note.length * 10.5 - rows * _footerLine - 9;
+  final top =
+      _footerBottom - note.length * 10.5 - rows * _footerLine - _footerGap;
   final widgets = _doubleRule(top);
-  var y = top + 9;
+  var y = top + _footerGap;
   for (final (i, line) in address.indexed) {
     if (i == 0) {
       widgets.add(textAt('Siège :', pageLeft, y, face, _footerSize));
@@ -229,22 +247,24 @@ const _footerBottom = pageHeight - 40;
       textAt(line, pageLeft + indent, y + i * _footerLine, face, _footerSize),
     );
   }
+  final space = face.width(' ', _footerSize);
   for (final (i, line) in contacts.indexed) {
-    // Adresses en bleu, comme sur le modèle.
-    var x = pageRight - face.width(line, _footerSize);
-    for (final (k, word) in line.split(' ').indexed) {
-      final text = k == 0 ? word : ' $word';
-      widgets.add(
-        textAt(
-          word,
-          k == 0 ? x : x + face.width(' ', _footerSize),
-          y + i * _footerLine,
-          face,
-          _footerSize,
-          color: links.hasMatch(word) ? PdfColors.blue800 : PdfColors.black,
-        ),
-      );
-      x += face.width(text, _footerSize);
+    final top = y + i * _footerLine;
+    var x = pageRight - face.width(line.text, _footerSize);
+    for (final word in line.text.split(' ')) {
+      final width = face.width(word, _footerSize);
+      final link = line.links
+          ? !labels.contains(word)
+          : linkPattern.hasMatch(word);
+      final color = link ? _linkColor : PdfColors.black;
+      widgets.add(textAt(word, x, top, face, _footerSize, color: color));
+      if (link) {
+        // Juste sous la ligne de base.
+        widgets.add(
+          boxAt(x, top + _footerSize * 1.02, width, 0.6, color: color),
+        );
+      }
+      x += width + space;
     }
   }
   y += rows * _footerLine;

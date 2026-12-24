@@ -54,8 +54,9 @@ class PublicProfile {
   }
 
   /// Proposition tirée du profil de la radio, que le Directeur relit avant de
-  /// publier. Premier téléphone exploitable, première adresse e-mail. Seul le
-  /// nom est coupé : un numéro d'enregistrement coupé serait faux.
+  /// publier. Premier téléphone exploitable, première adresse e-mail, siège sur
+  /// une seule ligne. Seuls le nom et le siège sont coupés : un numéro
+  /// d'enregistrement coupé serait faux.
   factory PublicProfile.suggestedFrom(Organization org) {
     final phone = org.phones
         .map(publicPhone)
@@ -70,7 +71,10 @@ class PublicProfile {
       email: org.emails
           .map((e) => e.trim())
           .firstWhere((e) => e.isNotEmpty, orElse: () => ''),
-      address: org.address.trim(),
+      address: truncate(
+        _oneLine(org.address),
+        maxPublicAddressLength,
+      ).replaceFirst(RegExp(r'[\s,]+$'), ''),
       rccm: org.rccm.trim(),
       idNat: org.idNat.trim(),
     );
@@ -90,6 +94,13 @@ class PublicProfile {
     'idNat': idNat,
   };
 }
+
+/// Lignes de [text] à la suite, séparées par des virgules.
+String _oneLine(String text) => text
+    .split(RegExp(r'[\r\n]+'))
+    .map((l) => l.trim().replaceFirst(RegExp(r'[\s,]+$'), ''))
+    .where((l) => l.isNotEmpty)
+    .join(', ');
 
 /// [raw] au format publié (`+243…`) ; tel quel s'il est inexploitable, pour que
 /// [publicProfileProblem] le signale.

@@ -158,6 +158,10 @@ void main() {
     });
   });
 
+  test('pied de page au modèle de la radio', skip: inv.skipText, () async {
+    await inv.expectFooterModel(await buildQ(quote()));
+  });
+
   group('buildQuotePdf', () {
     test('devis de deux rubriques : un PDF', () async {
       final b = await buildQ(quote());

@@ -7,13 +7,14 @@ Organization _org({
   String legalName = 'Radio X',
   List<String> phones = const [],
   List<String> emails = const [],
+  String address = ' Av. du 4 Janvier ',
 }) => Organization(
   legalName: legalName,
   country: 'RDC',
   province: 'Maniema',
   city: 'Kindu',
   frequency: 'F',
-  address: ' Av. du 4 Janvier ',
+  address: address,
   rccm: 'CD/KIN/1',
   taxId: 'IMPOT',
   idNat: '01-93',
@@ -84,6 +85,25 @@ void main() {
       final none = PublicProfile.suggestedFrom(_org(phones: ['poste 12']));
       expect((none.phone, none.whatsapp, none.email), ('', '', ''));
       expect(publicProfileProblem(none), isNull);
+    });
+
+    test('adresse sur plusieurs lignes : une seule, avec des virgules', () {
+      String address(String a) =>
+          PublicProfile.suggestedFrom(_org(address: a)).address;
+      expect(
+        address(footerModel.address),
+        'MALI ONGDH, N° 7, Av. Okenge, Commune de Kasuku, KINDU/MANIEMA',
+      );
+      // Lignes vides, virgule déjà là, retours de Windows.
+      expect(address(' Av. 1, \r\n\r\n Kindu\n'), 'Av. 1, Kindu');
+      // Les virgules ajoutées ne font pas dépasser la limite.
+      final long = PublicProfile.suggestedFrom(
+        _org(address: List.filled(100, 'ab').join('\n')),
+      );
+      expect(long.address.length, lessThanOrEqualTo(maxPublicAddressLength));
+      expect(long.address, startsWith('ab, ab, '));
+      expect(long.address, endsWith('ab'));
+      expect(publicProfileProblem(long), isNull);
     });
 
     test('nom coupé à 120 ; le nom d\'origine passe', () {

@@ -11,6 +11,7 @@ import '../domain/member.dart';
 import '../domain/organization.dart';
 import '../domain/permission.dart';
 import 'public_profile_page.dart';
+import 'text_dialog.dart';
 
 const _msgTooLarge = 'Image trop lourde (250 Ko maximum).';
 const _msgSaved = 'Profil enregistré.';
@@ -59,6 +60,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
     ('province', 'Province'),
     ('city', 'Ville'),
     ('address', 'Adresse'),
+    ('postalBox', 'Boîte postale'),
     ('frequency', 'Fréquence'),
     ('website', 'Site web'),
     ('rccm', 'RCCM'),
@@ -90,6 +92,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
       widget.me.can(Permission.editOrganization, DateTime.now());
 
   bool get _fieldsOn => _editable && !_orgError;
+  bool get _modelOn => _fieldsOn && _orgLoaded && !_busy;
   bool get _imagesOn => _editable && _brandLoaded && !_brandError;
 
   /// Emplacements réellement modifiés depuis le dernier état chargé.
@@ -217,6 +220,47 @@ class _OrganizationPageState extends State<OrganizationPage> {
     });
   }
 
+  /// Valeurs saisies, sans les cases vides.
+  List<String> _filled(List<TextEditingController> list) => [
+    for (final c in list)
+      if (c.text.trim().isNotEmpty) c.text.trim(),
+  ];
+
+  /// Remplit les coordonnées du pied de page, sans rien enregistrer.
+  Future<void> _useFooterModel() async {
+    final texts = {
+      'address': footerModel.address,
+      'postalBox': footerModel.postalBox,
+      'website': footerModel.website,
+    };
+    bool otherList(List<TextEditingController> list, List<String> model) {
+      final values = _filled(list);
+      return values.isNotEmpty && !listEquals(values, model);
+    }
+
+    final other =
+        texts.entries.any((e) {
+          final value = _ctrl[e.key]!.text.trim();
+          return value.isNotEmpty && value != e.value;
+        }) ||
+        otherList(_phones, footerModel.phones) ||
+        otherList(_emails, footerModel.emails);
+    if (other) {
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (_) => const _ReplaceDialog(),
+      );
+      if (yes != true || !mounted || !_modelOn) return;
+    }
+    setState(() {
+      _dirty = true;
+      _info = null;
+      texts.forEach((key, value) => _ctrl[key]!.text = value);
+      _resetList(_phones, footerModel.phones);
+      _resetList(_emails, footerModel.emails);
+    });
+  }
+
   Future<void> _save() async {
     if (_busy) return;
     setState(() {
@@ -240,10 +284,6 @@ class _OrganizationPageState extends State<OrganizationPage> {
             ),
       ];
       String t(String k) => _ctrl[k]!.text.trim();
-      List<String> filled(List<TextEditingController> l) => [
-        for (final c in l)
-          if (c.text.trim().isNotEmpty) c.text.trim(),
-      ];
       await widget.repo.save(
         widget.workspaceId,
         Organization(
@@ -254,13 +294,14 @@ class _OrganizationPageState extends State<OrganizationPage> {
           frequency: t('frequency'),
           slogan: t('slogan'),
           address: t('address'),
+          postalBox: t('postalBox'),
           website: t('website'),
           rccm: t('rccm'),
           taxId: t('taxId'),
           idNat: t('idNat'),
           footerNote: t('footerNote'),
-          phones: filled(_phones),
-          emails: filled(_emails),
+          phones: _filled(_phones),
+          emails: _filled(_emails),
           signatories: signatories,
         ),
       );
@@ -284,14 +325,27 @@ class _OrganizationPageState extends State<OrganizationPage> {
 
   Widget _gap() => const SizedBox(height: 12);
 
-  Widget _field(String label, TextEditingController c, {Key? key}) => Padding(
+  /// [help] : le champ garde les retours à la ligne, sur quatre lignes au moins.
+  Widget _field(
+    String label,
+    TextEditingController c, {
+    Key? key,
+    String? help,
+  }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: TextField(
       key: key,
       controller: c,
       enabled: _fieldsOn,
       onChanged: (_) => _dirty = true,
-      decoration: InputDecoration(labelText: label),
+      minLines: help == null ? null : 4,
+      maxLines: help == null ? 1 : null,
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: help,
+        helperMaxLines: 3,
+        alignLabelWithHint: help != null,
+      ),
     ),
   );
 
@@ -562,8 +616,27 @@ class _OrganizationPageState extends State<OrganizationPage> {
                 ),
                 _gap(),
               ],
+              if (_editable) ...[
+                OutlinedButton.icon(
+                  key: const Key('footer-model'),
+                  style: const ButtonStyle(
+                    minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+                  ),
+                  icon: const Icon(Icons.short_text),
+                  label: const Text('Reprendre le modèle de la radio'),
+                  onPressed: _modelOn ? _useFooterModel : null,
+                ),
+                _gap(),
+              ],
               for (final f in _textFields)
-                _field(f.$2, _ctrl[f.$1]!, key: Key(f.$1)),
+                _field(
+                  f.$2,
+                  _ctrl[f.$1]!,
+                  key: Key(f.$1),
+                  help: f.$1 == 'address'
+                      ? 'Siège, une ligne par ligne du pied de page'
+                      : null,
+                ),
               _title('Téléphones'),
               _repeating(
                 keyPrefix: 'phone',
@@ -606,4 +679,36 @@ class _OrganizationPageState extends State<OrganizationPage> {
       ),
     );
   }
+}
+
+class _ReplaceDialog extends StatelessWidget {
+  const _ReplaceDialog();
+
+  static const _minButton = ButtonStyle(
+    minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+  );
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Remplacer les coordonnées saisies ?'),
+    content: const Text(
+      'Adresse, boîte postale, téléphones, e-mails et site prendront les '
+      'valeurs du modèle. Rien n\'est enregistré avant « Enregistrer ».',
+    ),
+    actions: [
+      TextButton(
+        key: const Key('footer-model-no'),
+        style: _minButton,
+        onPressed: () => answerDialog(context, false),
+        child: const Text('Annuler'),
+      ),
+      FilledButton(
+        key: const Key('footer-model-yes'),
+        style: _minButton,
+        onPressed: () => answerDialog(context, true),
+        child: const Text('Remplacer'),
+      ),
+    ],
+  );
 }
