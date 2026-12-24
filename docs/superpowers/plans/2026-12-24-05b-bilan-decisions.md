@@ -2,11 +2,11 @@
 
 > Bilan du plan 5 « Reçus et vérification par code QR » (`2026-12-24-05-recus.md`), écrit le 24 décembre 2026. Il garde les décisions du propriétaire, celles du plan et de la construction, les limites connues, les défauts corrigés, ce qu'il faut faire avant la mise en service et les questions au propriétaire. **Rien du plan 5 n'est publié**, ni des plans 2, 2b, 3, 4 et 4c ; seul le plan 1 est en ligne (https://livredecaissertcmali.web.app).
 
-**Vérifications** (commit 1d7affb ; seuls des documents et deux contrôles de plus dans le test du parcours ont changé depuis) :
+**Vérifications** (commit b3994e4 ; seuls des documents ont changé depuis) :
 
 | Contrôle | Avant le plan 5 | Maintenant |
 |---|---|---|
-| Tests de l'application | 2 064 | **2 415**, tous réussis |
+| Tests de l'application | 2 064 | **2 416**, tous réussis |
 | Tests des règles et de la page publique, sur le serveur d'essai | 1 629 | **2 436**, tous réussis |
 | dont tests de la page publique | 0 | 85 (77 sans le serveur d'essai) |
 | Analyse et mise en forme du code | — | aucun problème, 253 fichiers |
@@ -90,7 +90,6 @@ Aucune n'affiche « valide » pour un document que la radio n'a pas enregistré.
 - **Trois actions ne sont pas gardées dans la file des refus** : annuler un reçu seul, corriger un numéro, retirer ou rétablir une fiche. Si le serveur refuse après la fermeture de l'application, personne n'est prévenu ; une fiche qu'on croyait retirée peut rester publique. L'écran montre l'état du serveur : y retourner une fois connecté.
 - **Un reçu non confirmé ou refusé reste sur l'appareil après la déconnexion**, non chiffré : numéro, payeur, montant en chiffres et en lettres, motif, date et livre. L'application ne le montre qu'à son auteur reconnecté (cahier, §9).
 - Une saisie dont l'auteur ne se reconnecte jamais reste dans la file, visible par personne d'autre.
-- Documents en attente lors d'une déconnexion : ils ne sont sans doute jugés qu'au redémarrage de l'application (constaté à la lecture du code, pas reproduit).
 - Un paiement annulé hors ligne est refusé si son reçu a été annulé seul entre-temps sur un autre appareil : le refaire une fois connecté.
 - Le message « un reçu a peut-être été émis » est inexact quand le reçu a en fait été annulé seul.
 - Enregistrer un document peut attendre 0,5 seconde quand le profil n'est pas encore sur l'appareil.
@@ -115,6 +114,7 @@ Aucune n'affiche « valide » pour un document que la radio n'a pas enregistré.
 ### Numéros
 - Hors ligne, deux personnes peuvent prendre le même numéro : le doublon est signalé, pas empêché. Un numéro sauté n'est pas signalé.
 - Après `0001/…/2027`, un reçu daté du 31 décembre 2026 se voit proposer `0001/…/2026` : corriger à la main. L'application signale seulement une année qui ne correspond pas à la date.
+- La proposition suit le **dernier reçu créé**. Après un reçu daté de 2026, le reçu suivant de 2027 se voit donc proposer de nouveau `0001/…/2027`, déjà pris. En ligne, l'application trouve le doublon et refuse l'émission. Hors ligne, elle ne le trouve que si l'autre reçu est déjà sur l'appareil ; sinon, il n'est signalé qu'après coup, dans la liste des reçus.
 - Une série à 5 chiffres repart aussi à `0001`.
 - Le numéro de départ ne sert plus dès qu'un reçu existe ; l'écran le dit, mais affiche encore un « Prochain ».
 - Une très longue suite de chiffres dans un ancien numéro provoque une erreur au moment de proposer le suivant.
@@ -146,7 +146,7 @@ Aucune n'affiche « valide » pour un document que la radio n'a pas enregistré.
 - Les écrans ont été vus en images de rendu, y compris à 400 points de large et en grands caractères, pas sur un appareil. Le menu du livre et le bouton « Reçus » ont été testés, pas vus.
 
 ### Tests
-- Deux fichiers de test attendent vraiment (0,7 et 3,5 secondes) au lieu de simuler le temps, et quelques dates viennent de l'horloge de la machine.
+- Six fichiers de test attendent vraiment, de 0,2 à 4,3 secondes à la fois, au lieu de simuler le temps ; le test le plus long attend 5 secondes en tout. D'autres attendent 0,1 seconde au plus. De plus, quelques dates viennent de l'horloge de la machine.
 - Il manque des tests : annulation en attente sur la ligne du paiement, le menu du livre et la fiche ; passage du livre au reçu ; annulation refusée qui garde le blocage ; numéro corrigé pendant « PDF incomplet » ; libération de la file à la déconnexion ; propriétaire révoqué qui publie des coordonnées.
 - Une partie du code a été écrite avant ses tests.
 - La base simulée des tests de l'application n'applique pas les règles ; celles-ci sont testées à part. Le comportement hors ligne du vrai Firestore n'a pas été essayé.
@@ -165,6 +165,7 @@ Aucune n'affiche « valide » pour un document que la radio n'a pas enregistré.
 | L'entrée de caisse se débloquait avant que le serveur ait confirmé l'annulation de son reçu | c08ac63 |
 | Une annulation reçue pendant « PDF incomplet » était ignorée : la version active pouvait sortir avec un code (R76) | c08ac63 |
 | Un paiement non confirmé enlevait le code de la facture (R77) | 25dbf9a |
+| Un document en attente lors d'une déconnexion n'était jugé qu'après un redémarrage : un refus était annoncé en retard (rien n'était perdu) | b3994e4 |
 
 ## 4. Avant de déployer
 
