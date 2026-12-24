@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Vérification de document – Radio Maniema Libertés</title>
+<link rel="icon" type="image/png" href="/icons/Icon-192.png">
+<style>
+:root{--v:#00600a;--t:#17261a;--g:#526056}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#f4f7f4;color:var(--t);font:1rem/1.45 system-ui,-apple-system,Roboto,sans-serif;overflow-wrap:anywhere}
+header{background:var(--v);color:#fff;border-bottom:4px solid #ffeb00;padding:14px;display:flex;gap:12px;align-items:center;justify-content:center;font-weight:700}
+header img{width:42px;height:42px;border-radius:8px;background:#fff;flex:none}
+main{max-width:460px;margin:auto;padding:16px}
+.c,details{background:#fff;border-radius:14px;padding:18px;margin-bottom:12px;box-shadow:0 2px 10px #0000000f}
+details{padding:0 18px}
+details[open]{padding-bottom:18px}
+h1{display:inline-block;margin:0;padding:5px 12px;border-radius:20px;font-size:1rem;font-weight:700}
+.ok{background:#e3f5ea;color:#0b6b1f}.ko{background:#fde8ea;color:#b3261e}.wa{background:#fff3d6;color:#8a5a00}.at{background:#e9efe9;color:var(--t)}
+.c p{margin:12px 0 0}
+dl{margin:0}
+dt{color:var(--g);text-transform:uppercase;letter-spacing:.06em;font-size:.75rem;margin-top:12px}
+dd{margin:0;font-size:1.0625rem;font-weight:700;white-space:pre-line}
+dd.m{color:var(--v);font-size:1.5rem}
+dd a{display:flex;align-items:center;min-height:48px;color:var(--v)}
+summary{font-weight:700;cursor:pointer;min-height:48px;padding:12px 0}
+#d{container-type:inline-size}
+table,tbody,tr,td{display:block}
+table{width:100%;border-collapse:collapse;font-size:.875rem}
+thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+tr{padding:8px 0;border-bottom:1px solid #e3e8e3}
+td{padding:2px 0;text-align:right}
+td:first-child{text-align:left;font-weight:600;white-space:pre-line}
+td[data-l]{display:flex;justify-content:space-between;gap:12px}
+td[data-l]::before{content:attr(data-l);color:var(--g);text-align:left;font-weight:400;flex:none}
+.s td{color:var(--v);font-weight:700}
+.r{display:flex;justify-content:space-between;gap:12px}
+@container (min-width:20em){
+.w{display:table}.w thead{display:table-header-group;position:static;clip-path:none}
+.w tbody{display:table-row-group}.w tr{display:table-row}
+.w td,.w th{display:table-cell;padding:6px 4px;border-bottom:1px solid #e3e8e3;vertical-align:top}
+.w td{white-space:nowrap}
+.w td:first-child{white-space:pre-line;font-weight:400}
+.w .s td{font-weight:700}
+.w td[data-l]::before{content:none}
+.w th{text-align:right;overflow-wrap:normal}.w th:first-child{text-align:left}
+}
+.b{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;padding:10px 12px;border:0;border-radius:10px;margin-bottom:8px;background:var(--v);color:#fff;font:inherit;font-weight:700;text-align:center;text-decoration:none;cursor:pointer}
+.c .b{margin:16px 0 0}
+.b.off{background:#e3e8e3;color:#4a564c;cursor:default}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #17261a;outline-offset:2px}
+.n{font-size:.8125rem;color:var(--g)}
+</style>
+</head>
+<body>
+<header><img src="/icons/Icon-192.png" width="42" height="42" alt=""><span>Radio Maniema Libertés</span></header>
+<main>
+<div class="c">
+<div role="status"><h1 id="pill" class="at">Vérification en cours…</h1><p id="note" hidden></p></div>
+<noscript><p>Vérification impossible : cette page a besoin de JavaScript. Cela ne dit rien de l'authenticité du document.</p></noscript>
+<button id="retry" class="b" type="button" hidden>Réessayer</button>
+<dl id="infos"></dl>
+</div>
+<details id="detail" open hidden><summary>Détail</summary><div id="d"><table id="table"><thead><tr><th>Article</th><th>Qté</th><th>Prix unitaire</th><th>Total</th></tr></thead><tbody id="lines"></tbody></table></div></details>
+<details id="terms" open hidden><summary>Conditions</summary><dl id="conditions"></dl></details>
+<details id="reach" open hidden><summary>Nos contacts</summary><dl id="contacts"></dl><p id="nocontact" hidden>Contacts indisponibles pour l'instant</p></details>
+<div id="buttons"></div>
+<details><summary>Que révèle ce code QR&nbsp;?</summary><p id="about"></p></details>
+<p id="when" class="n" hidden></p>
+</main>
+<script src="/verification.js"></script>
+</body>
+</html>
