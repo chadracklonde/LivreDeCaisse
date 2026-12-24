@@ -150,6 +150,7 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
     organizations: widget.organizations,
     directory: widget.directory,
     workspaceId: widget.workspaceId,
+    receipt: true,
     seals: _seals,
   );
 
@@ -168,11 +169,20 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
 
   bool get _maySeal => _can(maySealWith(receipt: true));
 
-  /// Ce que le PDF demande. Un reçu pas encore confirmé garde le choix : ses
-  /// images sont déjà lues quand le serveur le confirme.
-  SealChoice get _seals => _maySeal && (_loaded?.value?.isActive ?? true)
-      ? _choice
-      : SealChoice.none;
+  /// Ce que les cases montraient quand l'export en cours a été demandé : il
+  /// s'y tient, même si le serveur confirme le reçu entre-temps.
+  SealChoice? _exporting;
+
+  bool get _provisional => _state == QrState.unconfirmed;
+
+  /// Ce que le PDF demande. Un reçu pas encore confirmé sort sans rien, et les
+  /// cases le montrent.
+  SealChoice get _seals {
+    if (!_maySeal || !(_loaded?.value?.isActive ?? true)) {
+      return SealChoice.none;
+    }
+    return _exporting ?? (_provisional ? SealChoice.none : _choice);
+  }
 
   void _choose(SealChoice choice) {
     setState(() => _choice = choice);
@@ -324,7 +334,10 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
   ) async {
     if (_pdfBusy) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
-    setState(() => _pdfBusy = true);
+    setState(() {
+      _pdfBusy = true;
+      _exporting = _seals;
+    });
     // Un intérim a pu finir sans que la fiche du membre change.
     _source.seals = _seals;
     var label = 'Reçu';
@@ -373,7 +386,13 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
         done: 'fait',
       );
     } finally {
-      if (mounted) setState(() => _pdfBusy = false);
+      if (mounted) {
+        setState(() {
+          _pdfBusy = false;
+          _exporting = null;
+        });
+        _source.seals = _seals;
+      }
     }
   }
 
@@ -667,7 +686,6 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
     final theme = Theme.of(context);
     final manage = _can(Permission.manageDocuments);
     final fiche = _fiche?.value;
-    final provisional = _state == QrState.unconfirmed;
     VoidCallback? guard(Future<void> Function() f) =>
         requestPending ? null : () => unawaited(f());
     VoidCallback? pdf(
@@ -719,9 +737,9 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
           const NoteBox('seal-cancelled', msgCancelledNoSeals)
         else
           SealOptions(
-            value: provisional ? SealChoice.none : _seals,
-            onChanged: provisional || _pdfBusy ? null : _choose,
-            why: provisional ? _msgSealsProvisional : null,
+            value: _provisional ? SealChoice.none : _seals,
+            onChanged: _provisional || _pdfBusy ? null : _choose,
+            why: _provisional ? _msgSealsProvisional : null,
           ),
       Wrap(
         spacing: 8,

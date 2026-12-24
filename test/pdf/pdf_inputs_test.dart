@@ -592,6 +592,8 @@ void main() {
       required SealChoice seals,
       required Map<String, Map<String, Object?>> branding,
       bool cache = true,
+      int signers = 1,
+      bool receipt = false,
     }) async {
       final f = ScriptedFirestore();
       final s = PdfInputsSource(
@@ -600,9 +602,13 @@ void main() {
         workspaceId: 'w1',
         wait: const Duration(milliseconds: 80),
         seals: seals,
+        receipt: receipt,
       )..start();
       f.emitDoc('workspaces/w1/organization/main', {
         'legalName': 'Radio Mali',
+        'signatories': [
+          for (var i = 0; i < signers; i++) {'name': 'S$i', 'title': 'T'},
+        ],
       }, cache: cache);
       f.emitDoc('workspaces/w1/docSettings/main', {
         'showWordsDefault': true,
@@ -637,13 +643,36 @@ void main() {
       expect(i.complete, isFalse);
     });
 
-    test('cachet et une signature, en cache : complet', () async {
-      final i = await read(
-        seals: _all,
-        branding: images(['logo', 'stamp', 'signature1']),
-      );
-      expect(i.branding.stamp, isNotNull);
-      expect(i.complete, isTrue);
+    test('en cache : complet si chaque signature imprimée est là', () async {
+      const s0 = 'signature0', s1 = 'signature1';
+      for (final (signers, names, document, receipt) in [
+        (2, [s0, s1], true, true),
+        (2, [s0], false, false),
+        // Le reçu ne porte que celle du dernier signataire.
+        (2, [s1], false, true),
+        (1, [s0], true, true),
+        (1, [s1], false, false),
+        (0, [s0], true, true),
+        // Sans signataire, le reçu n'en porte aucune.
+        (0, <String>[], false, true),
+      ]) {
+        for (final (isReceipt, complete) in [
+          (false, document),
+          (true, receipt),
+        ]) {
+          final i = await read(
+            seals: _all,
+            branding: images(['logo', 'stamp', ...names]),
+            signers: signers,
+            receipt: isReceipt,
+          );
+          expect(
+            i.complete,
+            complete,
+            reason: '$signers signataires, $names, reçu : $isReceipt',
+          );
+        }
+      }
     });
 
     test('image cochée absente : incomplet ; non cochée : complet', () async {
@@ -651,8 +680,8 @@ void main() {
       const signaturesOnly = SealChoice(stamp: false, signatures: true);
       for (final (names, seals, complete) in [
         (['logo', 'stamp'], stampOnly, true),
-        (['logo', 'signature1'], stampOnly, false),
-        (['logo', 'signature1'], signaturesOnly, true),
+        (['logo', 'signature0'], stampOnly, false),
+        (['logo', 'signature0'], signaturesOnly, true),
         (['logo', 'stamp'], signaturesOnly, false),
       ]) {
         final i = await read(seals: seals, branding: images(names));

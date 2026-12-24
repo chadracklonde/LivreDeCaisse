@@ -99,8 +99,12 @@ class PdfInputsSource extends ChangeNotifier {
     this.verifications,
     this.documentId,
     this.wait = const Duration(seconds: 3),
+    this.receipt = false,
     this._seals = SealChoice.none,
   });
+
+  /// Vrai pour un reçu : il ne porte que la signature du dernier signataire.
+  final bool receipt;
 
   final OrganizationRepository organizations;
   final DirectoryRepository directory;
@@ -308,6 +312,16 @@ class PdfInputsSource extends ChangeNotifier {
   static bool _denied(Object? e) =>
       e is FirebaseException && e.code == 'permission-denied';
 
+  /// Vrai si chaque signature que ce PDF porterait est là. Un document sans
+  /// signataire imprime les images qu'il trouve : il en faut au moins une.
+  bool _hasSignatures(Organization org, Branding b) {
+    bool has(int i) => i < b.signatures.length && b.signatures[i] != null;
+    final signers = org.signatories.length;
+    if (receipt) return signers == 0 || has(signers - 1);
+    if (signers == 0) return b.signatures.any((e) => e != null);
+    return [for (var i = 0; i < signers; i++) has(i)].every((e) => e);
+  }
+
   PdfInputs _compose() {
     var complete = true;
 
@@ -338,10 +352,9 @@ class PdfInputsSource extends ChangeNotifier {
         // le mettre en cache). Sans cachet ni signatures demandés, un logo
         // suffit.
         final value = b.value;
-        final hasSignature = value.signatures.any((e) => e != null);
         final partial = _seals.any
             ? _seals.stamp && value.stamp == null ||
-                  _seals.signatures && !hasSignature
+                  _seals.signatures && !_hasSignatures(org, value)
             : value.logo == null;
         if (partial) complete = false;
       }

@@ -35,13 +35,31 @@ const _warning =
     "Des opérations n'ont pas encore été envoyées. Si vous vous déconnectez "
     'maintenant, elles seront perdues définitivement.';
 
+const _notWiped =
+    "Déconnecté, mais des données n'ont pas pu être effacées de cet appareil. "
+    "Fermez les autres onglets de l'application, puis reconnectez-vous et "
+    'déconnectez-vous.';
+const _revokedNotWiped =
+    "Votre accès a été retiré, mais des données n'ont pas pu être effacées de "
+    "cet appareil. Fermez les autres onglets de l'application, puis "
+    "reconnectez-vous : l'effacement sera tenté de nouveau.";
+
+/// L'adresse de l'espace ne se lit pas : service injoignable.
+class _Unreachable extends WorkspaceRepository {
+  _Unreachable(super.db);
+
+  @override
+  Future<String?> currentWorkspaceId() async => throw StateError('réseau');
+}
+
 class _FakeWipe implements LocalWipe {
   int calls = 0;
-  bool fails = false;
+  bool fails = false, hangs = false;
 
   @override
   Future<void> wipe() async {
     calls++;
+    if (hangs) await Completer<void>().future;
     if (fails) throw StateError('autre onglet');
   }
 }
@@ -53,6 +71,7 @@ void main() {
   late _FakeWipe wipe;
   late String ws;
   late Future<void> Function() waitForServer;
+  late WorkspaceRepository workspaces;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -61,8 +80,12 @@ void main() {
     cash = CashServices.fromFirestore(db);
     wipe = _FakeWipe();
     waitForServer = () async {};
-    ws = await WorkspaceRepository(db)
-        .createWorkspace(director: _dir, name: 'Radio', displayName: 'Awa');
+    workspaces = WorkspaceRepository(db);
+    ws = await workspaces.createWorkspace(
+      director: _dir,
+      name: 'Radio',
+      displayName: 'Awa',
+    );
   });
 
   Future<void> pumpApp(
@@ -70,6 +93,7 @@ void main() {
     LinkState link = LinkState.online,
     Size size = const Size(1000, 900),
     double textScale = 1,
+    bool home = true,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -81,7 +105,7 @@ void main() {
         home: AppRoot(
           services: AppServices(
             auth: auth,
-            workspaces: WorkspaceRepository(db),
+            workspaces: workspaces,
             session: FirestoreMemberSession(db),
             wipe: wipe,
             organizations: OrganizationRepository(db),
@@ -95,7 +119,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(HomeShell), findsOneWidget);
+    expect(find.byType(HomeShell), home ? findsOneWidget : findsNothing);
   }
 
   /// Lance une écriture que le serveur ne confirme pas.
@@ -175,14 +199,7 @@ void main() {
         await pumpApp(tester);
         await tapSignOut(tester);
         expectSignedOut();
-        expect(
-          find.text(
-            "Déconnecté, mais des données n'ont pas pu être effacées de cet "
-            "appareil. Fermez les autres onglets de l'application, puis "
-            'reconnectez-vous et déconnectez-vous.',
-          ),
-          fails ? findsOneWidget : findsNothing,
-        );
+        expect(find.text(_notWiped), fails ? findsOneWidget : findsNothing);
         expect(
           find.textContaining('Vous êtes déconnecté.'),
           fails ? findsNothing : findsOneWidget,
@@ -190,6 +207,73 @@ void main() {
       },
     );
   }
+
+  testWidgets('effacement sans fin : déconnecté quand même, et dit', (
+    tester,
+  ) async {
+    wipe.hangs = true;
+    await pumpApp(tester);
+    await tapSignOut(tester);
+    expect(auth.signOutCalls, 0);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expectSignedOut();
+    expect(find.text(_notWiped), findsOneWidget);
+  });
+
+  for (final (label, set) in [
+    ('impossible', () => wipe.fails = true),
+    ('sans fin', () => wipe.hangs = true),
+  ]) {
+    testWidgets('accès retiré, effacement $label : dit', (tester) async {
+      await pumpApp(tester);
+      set();
+      await db.doc('workspaces/$ws/members/dir').update({'status': 'revoked'});
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expectSignedOut();
+      expect(find.text(_revokedNotWiped), findsOneWidget);
+    });
+  }
+
+  group('sans accueil : « Se déconnecter » efface aussi', () {
+    final screens = <String, Future<void> Function()>{
+      'service injoignable': () async => workspaces = _Unreachable(db),
+      'installation non configurée': () async =>
+          (await db.collection('config').get()).docs.first.reference.delete(),
+      'accès pas encore accordé': () =>
+          db.doc('workspaces/$ws/members/dir').delete(),
+    };
+    for (final MapEntry(key: label, value: prepare) in screens.entries) {
+      testWidgets(label, (tester) async {
+        await prepare();
+        await pumpApp(tester, home: false);
+        await tapSignOut(tester);
+        expectSignedOut();
+        expect(find.textContaining('Vous êtes déconnecté.'), findsOneWidget);
+      });
+
+      testWidgets('$label : des saisies attendent, on demande', (tester) async {
+        waitForServer = () => Completer<void>().future;
+        await prepare();
+        await pumpApp(tester, home: false);
+        await tester.tap(find.text('Se déconnecter'));
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+        expect(find.text(_warning), findsOneWidget);
+        await tester.tap(find.text('Rester connecté'));
+        await tester.pumpAndSettle();
+        expect((wipe.calls, auth.signOutCalls), (0, 0));
+        await tester.tap(find.text('Se déconnecter'));
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Me déconnecter quand même'));
+        await tester.pumpAndSettle();
+        expectSignedOut();
+      });
+    }
+  });
 
   testWidgets('après la déconnexion, aucune barre de message ne reste', (
     tester,

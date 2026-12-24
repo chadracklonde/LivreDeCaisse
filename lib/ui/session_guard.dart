@@ -20,6 +20,7 @@ class SessionGuard extends StatefulWidget {
     required this.workspaceId,
     required this.user,
     required this.child,
+    required this.onSignOut,
     this.retryDelay = const Duration(seconds: 5),
     this.onClaimInvite,
     super.key,
@@ -31,6 +32,10 @@ class SessionGuard extends StatefulWidget {
   final String workspaceId;
   final AuthUser user;
   final Widget Function(Member) child;
+
+  /// « Se déconnecter » de l'écran « accès pas encore accordé » : c'est à
+  /// l'application d'effacer d'abord les données de l'appareil.
+  final VoidCallback onSignOut;
 
   /// Délai avant de se réabonner après une erreur de lecture.
   final Duration retryDelay;
@@ -126,7 +131,8 @@ class _SessionGuardState extends State<SessionGuard> {
     try {
       await wipe.wipe();
     } catch (_) {
-      // L'échec de l'effacement ne doit pas empêcher la déconnexion.
+      // L'échec de l'effacement ne doit pas empêcher la déconnexion ; c'est
+      // l'application qui le dit.
     }
     try {
       await auth.signOut();
@@ -168,7 +174,7 @@ class _SessionGuardState extends State<SessionGuard> {
                   const SizedBox(height: 8),
                 ],
                 FilledButton(
-                  onPressed: widget.auth.signOut,
+                  onPressed: widget.onSignOut,
                   child: const Text('Se déconnecter'),
                 ),
               ],

@@ -14,6 +14,7 @@ import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
+import 'package:livre_de_caisse/data/document_outbox.dart';
 import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
@@ -132,6 +133,13 @@ class _Docs extends DocumentRepository {
   Future<void> Function(void Function()? onSent)? statusScript;
   Future<void> Function(void Function()? onSent)? cancelScript;
   int transforms = 0, creates = 0;
+
+  /// Si présent, remplace la lecture du document affiché.
+  Stream<Loaded<Document?>>? one;
+
+  @override
+  Stream<Loaded<Document?>> watchOne(String ws, String id) =>
+      one ?? super.watchOne(ws, id);
 
   @override
   Future<void> setStatus(
@@ -2286,7 +2294,11 @@ void main() {
     const all = SealChoice(stamp: true, signatures: true);
     const signaturesOnly = SealChoice(stamp: false, signatures: true);
     late List<(DocStatus, SealChoice, Branding)> built;
-    setUp(() => built = []);
+    late List<(bool, QrState)> drafts;
+    setUp(() {
+      built = [];
+      drafts = [];
+    });
 
     Future<Uint8List> record({
       required Document doc,
@@ -2297,8 +2309,10 @@ void main() {
       required bool paymentsOmitted,
       required QrState qr,
       required SealChoice seals,
+      required bool draft,
     }) async {
       built.add((doc.status, seals, branding));
+      drafts.add((draft, qr));
       return Uint8List(1);
     }
 
@@ -2317,6 +2331,8 @@ void main() {
     Future<void> previewed(WidgetTester tester) async {
       final done = preview!(PdfPageFormat.a4);
       await settleStreams(tester);
+      // Non confirmé : l'attente du serveur s'épuise.
+      await tester.pump(const Duration(seconds: 4));
       await done;
     }
 
@@ -2398,6 +2414,97 @@ void main() {
       await tapAction(tester, 'detail-share');
       expect(built.last.$2, SealChoice.none);
       expect(orgs.seals, [false]);
+    });
+
+    /// Le serveur a refusé une écriture de [d], faite ici par le Directeur.
+    Future<void> refuse(Document d, {String action = 'create'}) async {
+      await docs.outbox.add(
+        DocumentOutboxEntry(
+          workspaceId: _ws,
+          docId: d.id,
+          byUid: 'dir',
+          byName: 'Awa',
+          action: action,
+          snapshot: d.copyWith(lastAuditId: 'x1').toMap(),
+          label: 'Facture',
+          firedAtMs: 1,
+        ),
+      );
+      await docs.outbox.refuse(d.id, 'Refusé.', auditId: 'x1');
+    }
+
+    /// Partage sans confirmation du serveur.
+    Future<void> shareAnyway(WidgetTester tester) async {
+      await tapAction(tester, 'detail-share');
+      await tester.pump(const Duration(seconds: 4));
+      await settleStreams(tester);
+      for (final k in ['document-unconfirmed-export', 'pdf-anyway']) {
+        if (key(k).evaluate().isNotEmpty) {
+          await tester.tap(key(k));
+          await settleStreams(tester);
+        }
+      }
+    }
+
+    Future<void> expectDraft(WidgetTester tester) async {
+      for (final k in ['seal-stamp', 'seal-signatures', 'seal-cancelled']) {
+        expect(key(k), findsNothing, reason: k);
+      }
+      expect(orgs.seals.last, isFalse);
+      await previewed(tester);
+      expect(built.last.$2, SealChoice.none);
+      expect(drafts.last, (true, QrState.unconfirmed));
+      final before = built.length;
+      await shareAnyway(tester);
+      expect(built.length, greaterThan(before));
+      expect(built.last.$2, SealChoice.none);
+      expect(built.last.$3.stamp, isNull);
+      expect(drafts.last, (true, QrState.unconfirmed));
+      expect(platform.shared, hasLength(1));
+    }
+
+    testWidgets('disparu du serveur : ni case ni cachet, un brouillon', (
+      tester,
+    ) async {
+      await images();
+      final d = await put(doc(id: 'a', number: '7/X'));
+      await pump(tester, d, buildPdf: record);
+      expect(ticked(tester, 'seal-stamp'), isTrue);
+      await previewed(tester);
+      expect(drafts.last, (false, QrState.shown));
+      final before = preview;
+      await db.doc('workspaces/$_ws/documents/a').delete();
+      await settleStreams(tester);
+      expect(key('detail-gone-note'), findsOneWidget);
+      expect(preview, isNot(same(before)));
+      await expectDraft(tester);
+    });
+
+    testWidgets('refusé, encore montré par l\'appareil : un brouillon', (
+      tester,
+    ) async {
+      await images();
+      final d = doc(id: 'a', number: '7/X');
+      docs.one = Stream.value(Loaded<Document?>(d, fromCache: true));
+      await pump(tester, d, buildPdf: record);
+      expect(ticked(tester, 'seal-stamp'), isTrue);
+      await refuse(d);
+      await settleStreams(tester);
+      await expectDraft(tester);
+    });
+
+    testWidgets('modification refusée, document confirmé : reste l\'original', (
+      tester,
+    ) async {
+      await images();
+      final d = await put(doc(id: 'a', number: '7/X'));
+      await pump(tester, d, buildPdf: record);
+      await refuse(d, action: 'update');
+      await settleStreams(tester);
+      expect(ticked(tester, 'seal-stamp'), isTrue);
+      await tapAction(tester, 'detail-share');
+      expect(built.last.$2, all);
+      expect(drafts.last, (false, QrState.shown));
     });
 
     testWidgets('annulé : pas de case, une phrase', (tester) async {

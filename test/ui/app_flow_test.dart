@@ -399,8 +399,9 @@ void main() {
     expect(find.byType(HomeShell), findsNothing);
     await tester.tap(find.text('Se déconnecter'));
     await tester.pumpAndSettle();
-    expect(auth.signOutCalls, 1);
-    expect(find.byType(SignInPage), findsOneWidget);
+    expect(log, ['wipe', 'signOut']);
+    expect(find.textContaining('Vous êtes déconnecté.'), findsOneWidget);
+    expect(find.byType(SignInPage), findsNothing);
   });
 
   testWidgets(

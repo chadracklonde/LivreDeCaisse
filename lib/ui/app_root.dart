@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app.dart';
@@ -12,6 +14,7 @@ import 'join_page.dart';
 import 'session_guard.dart';
 import 'setup_page.dart';
 import 'sign_in_page.dart';
+import 'sign_out_question.dart';
 
 const _msgRevoked =
     "Votre accès a été retiré. Fermez puis rouvrez l'application.";
@@ -21,22 +24,32 @@ const _msgNotWiped =
     "Déconnecté, mais des données n'ont pas pu être effacées de cet appareil. "
     "Fermez les autres onglets de l'application, puis reconnectez-vous et "
     'déconnectez-vous.';
+const _msgRevokedNotWiped =
+    "Votre accès a été retiré, mais des données n'ont pas pu être effacées de "
+    "cet appareil. Fermez les autres onglets de l'application, puis "
+    "reconnectez-vous : l'effacement sera tenté de nouveau.";
+
+/// Au-delà, l'effacement est tenu pour échoué : la déconnexion n'attend plus.
+const _wipeTimeout = Duration(seconds: 10);
 const _msgUnreachable =
     'Impossible de joindre le service pour le moment. Vérifiez votre connexion.';
 
-/// Efface comme `inner`, puis prévient (même si l'effacement échoue).
+/// Efface comme `inner`, puis prévient, en disant si l'effacement a réussi. Un
+/// effacement qui ne finit pas est un échec.
 class _NotifyingWipe implements LocalWipe {
   _NotifyingWipe(this.inner, this.onDone);
 
   final LocalWipe inner;
-  final VoidCallback onDone;
+  final void Function({required bool erased}) onDone;
 
   @override
   Future<void> wipe() async {
+    var erased = false;
     try {
-      await inner.wipe();
+      await inner.wipe().timeout(_wipeTimeout);
+      erased = true;
     } finally {
-      onDone();
+      onDone(erased: erased);
     }
   }
 }
@@ -72,18 +85,24 @@ class _AppRootState extends State<AppRoot> {
   /// Vrai si l'effacement en cours vient de « Se déconnecter ».
   bool _voluntary = false;
 
-  late final LocalWipe _wipe = _NotifyingWipe(widget.services.wipe, () {
+  late final LocalWipe _wipe = _NotifyingWipe(widget.services.wipe, ({
+    required erased,
+  }) {
     // La file des saisies n'est jamais effacée : elle est le seul indice d'une
     // saisie perdue, et chacun n'y voit que les siennes.
     if (mounted) {
-      setState(() => _endMessage = _voluntary ? _msgSignedOut : _msgRevoked);
+      setState(
+        () => _endMessage = _voluntary
+            ? (erased ? _msgSignedOut : _msgNotWiped)
+            : (erased ? _msgRevoked : _msgRevokedNotWiped),
+      );
     }
   });
 
   /// L'effacement de la garde de session : [uid] n'a plus accès à
   /// [workspaceId].
   LocalWipe _revokedWipe(String uid, String workspaceId) =>
-      _NotifyingWipe(_wipe, () {
+      _NotifyingWipe(_wipe, ({required erased}) {
         if (!mounted || _voluntary) return;
         setState(
           () => _leftDocuments = widget.services.cash.documents.outbox
@@ -100,8 +119,7 @@ class _AppRootState extends State<AppRoot> {
       await _wipe.wipe();
     } catch (_) {
       // Un autre onglet ouvert, le plus souvent. La déconnexion a lieu quand
-      // même, et l'écran le dit : [_wipe] vient d'y mettre le message normal.
-      if (mounted) setState(() => _endMessage = _msgNotWiped);
+      // même, et [_wipe] l'a dit à l'écran.
     }
     try {
       await auth.signOut();
@@ -247,6 +265,26 @@ class _SignedInState extends State<_SignedIn> {
   late Future<String?> _workspaceId = widget.services.workspaces
       .currentWorkspaceId();
 
+  bool _signingOut = false;
+
+  /// Déconnexion sans accueil : même question et même effacement.
+  Future<void> _signOut({String? workspaceId}) async {
+    if (_signingOut) return;
+    _signingOut = true;
+    try {
+      final leave = await confirmSignOut(
+        context,
+        cash: widget.services.cash,
+        waitForPendingWrites: widget.services.waitForPendingWrites,
+        uid: widget.user.uid,
+        workspaceId: workspaceId,
+      );
+      if (leave && mounted) widget.onSignOut();
+    } finally {
+      _signingOut = false;
+    }
+  }
+
   Widget _message(String text, {VoidCallback? retry}) => Scaffold(
     body: Center(
       child: Padding(
@@ -263,7 +301,7 @@ class _SignedInState extends State<_SignedIn> {
               const SizedBox(height: 8),
             ],
             OutlinedButton(
-              onPressed: widget.services.auth.signOut,
+              onPressed: () => unawaited(_signOut()),
               child: const Text('Se déconnecter'),
             ),
           ],
@@ -299,6 +337,7 @@ class _SignedInState extends State<_SignedIn> {
             wipe: widget.revokedWipe(widget.user.uid, ws),
             workspaceId: ws,
             user: widget.user,
+            onSignOut: () => unawaited(_signOut(workspaceId: ws)),
             onClaimInvite: () => widget.onClaim(widget.user, ws),
             child: (me) => HomeShell(
               me: me,

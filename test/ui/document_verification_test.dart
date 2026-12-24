@@ -212,6 +212,7 @@ void main() {
               required paymentsOmitted,
               required qr,
               required seals,
+              required draft,
             }) async {
               built.add((doc, qr, org.legalName));
               omitted = paymentsOmitted;

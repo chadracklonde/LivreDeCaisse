@@ -735,6 +735,50 @@ void main() {
       expect(box(tester, 'seal-stamp').onChanged, isNotNull);
       expect(box(tester, 'seal-stamp').value, isTrue);
     });
+
+    testWidgets('confirmé pendant l\'export : ce qui était montré sort', (
+      tester,
+    ) async {
+      await profile();
+      receipts.feed.add(Loaded(receipt(), fromCache: true));
+      await pump(tester);
+      expect(box(tester, 'seal-stamp').value, isFalse);
+      await tapKey(tester, 'receipt-share');
+      expect(built, isEmpty);
+      // Le serveur confirme pendant que l'export attend.
+      confirmed(receipt());
+      await frames(tester);
+      await settle(tester);
+      expect(built.single.$2, QrState.shown);
+      expect(sealed.single, SealChoice.none);
+      // Ensuite, les cases disent le choix, et le PDF suivant le suit.
+      expect(box(tester, 'seal-stamp').value, isTrue);
+      await tapKey(tester, 'receipt-share');
+      expect(sealed.last, all);
+    });
+
+    testWidgets('confirmé pendant une question : les cases ne bougent pas', (
+      tester,
+    ) async {
+      repos = ReceiptRepos(db, profileFromCache: true);
+      receipts.feed.add(Loaded(receipt(), fromCache: true));
+      await pump(tester);
+      await tapKey(tester, 'receipt-share');
+      await tester.pump(const Duration(seconds: 4));
+      await frames(tester);
+      expect(k('receipt-provisional-dialog'), findsOneWidget);
+      confirmed(receipt());
+      await frames(tester);
+      expect(box(tester, 'seal-stamp').value, isFalse);
+      expect(box(tester, 'seal-signatures').value, isFalse);
+      await tapKey(tester, 'receipt-provisional-export');
+      await tester.pump(const Duration(seconds: 4));
+      await frames(tester);
+      if (k('pdf-anyway').evaluate().isNotEmpty) {
+        await tapKey(tester, 'pdf-anyway');
+      }
+      expect(sealed.single, SealChoice.none);
+    });
   });
 
   testWidgets('400 px, texte à 1,6 : rien ne déborde, cibles de 48 px', (

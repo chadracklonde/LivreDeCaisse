@@ -136,6 +136,7 @@ typedef BuildDocumentPdf = Future<Uint8List> Function({
   required bool paymentsOmitted,
   required QrState qr,
   required SealChoice seals,
+  required bool draft,
 });
 
 /// Détail d'un document : aperçu du PDF, puis les actions permises. Tout
@@ -236,7 +237,8 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
   bool get _maySeal => _me.can(maySealWith(receipt: false), widget.now());
 
   /// Ce que le PDF demande vraiment.
-  SealChoice get _seals => _maySeal && !_cancelled ? _choice : SealChoice.none;
+  SealChoice get _seals =>
+      _maySeal && !_cancelled && !_draft ? _choice : SealChoice.none;
 
   void _choose(SealChoice choice) {
     setState(() => _choice = choice);
@@ -249,6 +251,14 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
 
   /// Le serveur confirme que ce document n'existe plus.
   bool _gone = false;
+
+  /// Le serveur confirme le document affiché.
+  bool _confirmed = false;
+
+  /// Le PDF sort « BROUILLON » : le serveur n'a pas ce document, ou il en a
+  /// refusé une écriture et rien ne dit que ce qui s'affiche est sa version. Une
+  /// modification refusée ne fait pas un brouillon du document qu'il confirme.
+  bool get _draft => _gone || _refusedHere && !_confirmed;
   final _waiters = <String, Completer<Document?>>{};
   late final Stream<LinkState>? _link = widget.link?.call();
   late final Stream<int>? _pending = widget.pendingWrites?.call();
@@ -284,7 +294,9 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
   }
 
   void _onInputs() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    _source.seals = _seals;
   }
 
   /// Absent du serveur parce qu'il l'a refusé : l'auteur en garde la copie.
@@ -297,6 +309,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
     setState(() {
       final l = _source.document;
       if (l == null) return;
+      _confirmed = l.value != null && !l.fromCache && !l.incomplete;
       if (l.value case final d?) {
         _doc = d;
         _gone = false;
@@ -379,9 +392,11 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
     settings: inputs.settings,
     payments: _printable(inputs),
     paymentsOmitted: !inputs.paymentsConfirmed,
-    qr: inputs.profileComplete ? inputs.qr : QrState.unconfirmed,
-    // Le choix de cette lecture ; aucun si le droit s'est perdu depuis.
-    seals: _maySeal ? inputs.seals : SealChoice.none,
+    qr: inputs.profileComplete && !_draft ? inputs.qr : QrState.unconfirmed,
+    // Le choix de cette lecture ; aucun si le droit s'est perdu depuis, ou si
+    // le document n'est plus qu'un brouillon.
+    seals: _maySeal && !_draft ? inputs.seals : SealChoice.none,
+    draft: _draft,
   );
 
   /// Aperçu : peut s'appuyer sur des valeurs de remplacement, ce que la page
@@ -905,7 +920,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
   Widget build(BuildContext context) {
     final d = _doc;
     final preview = PdfPreviewPane(
-      key: ValueKey((_source.version, _seals)),
+      key: ValueKey((_source.version, _seals, _draft)),
       document: d,
       buildPdf: _buildPdf,
       viewBuilder: widget.previewBuilder ?? printingViewBuilder,
@@ -974,9 +989,10 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
     );
   }
 
-  /// Les cases, ou ce qui les remplace ; rien pour qui n'a pas le droit.
+  /// Les cases, ou ce qui les remplace ; rien pour qui n'a pas le droit, ni pour
+  /// un brouillon.
   List<Widget> _sealOptions() => [
-    if (_maySeal)
+    if (_maySeal && !_draft)
       if (_cancelled)
         const NoteBox('seal-cancelled', msgCancelledNoSeals)
       else
