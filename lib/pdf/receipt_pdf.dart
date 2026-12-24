@@ -20,9 +20,6 @@ import 'qr_box.dart';
 const _provisionalNote =
     'Reçu non confirmé par le serveur : à remplacer par le reçu définitif.';
 
-/// Côté du code QR, sans sa marge blanche : un peu plus de 25 mm.
-const _qrSize = 72.0;
-
 /// Cadre de la signature, et jour du reçu au-dessus.
 const _frameLeft = 214.0, _frameWidth = 246.0, _frameHeight = 132.0;
 const _dateHeight = 26.0;
@@ -259,15 +256,14 @@ List<pw.Widget> _signature(
   widgets.addAll(_signature(org, fonts, images, y));
   final bottom = y + _frameHeight;
   if (qr == QrState.shown) {
-    final box = qrBoxSize(size: _qrSize);
+    final box = qrBoxSize();
     widgets.addAll(
       buildQrBox(
         fonts,
         r.id,
         // Le code, sans sa marge blanche, s'aligne sur les textes.
-        left: pageLeft - (box.width - _qrSize) / 2,
+        left: pageLeft - (box.width - qrSize) / 2,
         top: bottom - box.height,
-        size: _qrSize,
         legend: 'Vérifier ce reçu',
       ),
     );

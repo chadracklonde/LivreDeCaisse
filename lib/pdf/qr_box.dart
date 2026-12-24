@@ -31,6 +31,10 @@ QrState qrStateOf({
   return fiche.withdrawn ? QrState.withdrawn : QrState.shown;
 }
 
+/// Côté du code QR sur tous les papiers, sans sa marge blanche : 72 points,
+/// soit 25,4 mm. En dessous de 25 mm, un téléphone ordinaire peine à le lire.
+const qrSize = 72.0;
+
 /// Marge blanche autour du code, pour un côté de [size] points. Un lecteur
 /// demande quatre modules ; l'adresse de la fiche en donne au moins 33 par
 /// côté.
@@ -39,7 +43,7 @@ double _blank(double size) => size * 4 / 33;
 const _legendSize = 8.5;
 
 /// Place prise par le code, sa marge blanche et sa légende.
-({double width, double height}) qrBoxSize({double size = 68}) {
+({double width, double height}) qrBoxSize({double size = qrSize}) {
   final side = size + 2 * _blank(size);
   return (width: side, height: side + _legendSize * 1.2);
 }
@@ -53,7 +57,7 @@ List<pw.Widget> buildQrBox(
   String id, {
   required double left,
   required double top,
-  double size = 68,
+  double size = qrSize,
   String legend = 'Vérifier ce document',
 }) {
   final side = qrBoxSize(size: size).width;

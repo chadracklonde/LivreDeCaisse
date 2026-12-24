@@ -233,7 +233,8 @@ void main() {
         final fonts = await loadPdfFonts();
         final c = codesIn(buildQrBox(fonts, id, left: 0, top: 0)).single;
         final inner = c.width! - c.padding!.horizontal;
-        expect(inner, closeTo(68, 0.001));
+        expect(qrSize, 72);
+        expect(inner, closeTo(qrSize, 0.001));
         final narrowest = c.barcode
             .make(utf8.decode(c.data), width: inner, height: inner)
             .map((e) => e.height)

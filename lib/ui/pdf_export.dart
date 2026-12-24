@@ -80,13 +80,13 @@ Future<PdfInputs?> pdfInputsForExport(
 typedef ReceiptExport = ({Receipt receipt, QrState qr});
 
 const _msgReceiptProvisional =
-    "Ce reçu n'est pas encore confirmé par le serveur. Le PDF sortira "
+    "Ce reçu n'a pas pu être confirmé par le serveur. Le PDF sortira "
     '« PROVISOIRE », sans code QR, cachet ni signature.';
 
 /// Un reçu annulé n'est jamais « PROVISOIRE » (voir `receiptWatermarks`).
 const _msgCancelUnconfirmed =
-    "L'annulation de ce reçu n'est pas encore confirmée par le serveur. Le PDF "
-    'sortira « ANNULÉ », sans code QR, cachet ni signature.';
+    "L'annulation de ce reçu n'a pas pu être confirmée par le serveur. Le "
+    'PDF sortira « ANNULÉ », sans code QR, cachet ni signature.';
 
 /// Le reçu à exporter, ou `null` si l'utilisateur renonce : tant que le serveur
 /// ne l'a pas confirmé, il choisit entre « Réessayer » et « Exporter en
@@ -104,7 +104,7 @@ Future<ReceiptExport?> receiptForExport(
       context: context,
       builder: (context) => AlertDialog(
         key: const Key('receipt-provisional-dialog'),
-        title: const Text('Reçu non confirmé'),
+        title: Text(active ? 'Reçu non confirmé' : 'Annulation non confirmée'),
         content: Text(active ? _msgReceiptProvisional : _msgCancelUnconfirmed),
         scrollable: true,
         actions: [

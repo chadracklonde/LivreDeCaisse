@@ -71,7 +71,8 @@ class VerificationRepository {
       _fiche(id)
           .snapshots(includeMetadataChanges: true)
           .map((snap) {
-            final fromCache = snap.metadata.isFromCache;
+            final fromCache =
+                snap.metadata.isFromCache || snap.metadata.hasPendingWrites;
             final data = snap.data();
             if (!snap.exists || data == null) {
               return Loaded<Verification?>(null, fromCache: fromCache);

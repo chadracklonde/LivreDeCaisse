@@ -121,6 +121,14 @@ void main() {
       );
     });
 
+    test('écriture de cet appareil en attente : pas confirmée', () async {
+      final data = {..._projection(), ..._own};
+      var l = await next(() => scripted.emitDoc(path, data, pending: true));
+      expect((l.value?.withdrawn, l.fromCache), (false, true));
+      l = await next(() => scripted.emitDoc(path, data));
+      expect(l.fromCache, isFalse);
+    });
+
     test('absente : inconnue du cache, puis confirmée', () async {
       var l = await next(() => scripted.emitDoc(path, null, cache: true));
       expect((l.value, l.fromCache, l.incomplete), (null, true, false));

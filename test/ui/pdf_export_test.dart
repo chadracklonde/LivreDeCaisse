@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../domain/receipt_fixtures.dart';
 
 const _message =
-    "Ce reçu n'est pas encore confirmé par le serveur. Le PDF sortira "
+    "Ce reçu n'a pas pu être confirmé par le serveur. Le PDF sortira "
     '« PROVISOIRE », sans code QR, cachet ni signature.';
 
 void main() {
@@ -69,6 +69,7 @@ void main() {
       (receipt: active, qr: QrState.unconfirmed),
     ]);
     expect(find.text(_message), findsOneWidget);
+    expect(find.text('Reçu non confirmé'), findsOneWidget);
     expect(find.text('Annuler'), findsOneWidget);
     expect(find.text('Réessayer'), findsOneWidget);
     expect(find.text('Exporter en provisoire'), findsOneWidget);
@@ -123,7 +124,16 @@ void main() {
     ]);
     expect(find.textContaining('PROVISOIRE'), findsNothing);
     expect(find.textContaining('provisoire'), findsNothing);
-    expect(find.textContaining('« ANNULÉ »'), findsOneWidget);
+    expect(
+      find.text(
+        "L'annulation de ce reçu n'a pas pu être confirmée par le serveur. Le "
+        'PDF sortira « ANNULÉ », sans code QR, cachet ni signature.',
+      ),
+      findsOneWidget,
+    );
+    // Le reçu, lui, a pu être confirmé : le titre parle de l'annulation.
+    expect(find.text('Reçu non confirmé'), findsNothing);
+    expect(find.text('Annulation non confirmée'), findsOneWidget);
     await tester.tap(key('receipt-provisional-export'));
     await tester.pumpAndSettle();
     expect(run.results, [(receipt: cancelled, qr: QrState.unconfirmed)]);
