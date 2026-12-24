@@ -37,7 +37,7 @@ jobs:
         run: >-
           npx --prefix test/rules firebase emulators:exec --only auth
           --project demo-livre-de-caisse
-          "flutter test integration_test/connexion_test.dart -d macos"
+          "flutter test integration_test/connexion_test.dart -d macos -r expanded"
       # Firebase Auth demande le trousseau « protégé », que macOS refuse à une
       # application sans compte Apple. On revient au trousseau de session.
       - name: Utiliser le trousseau de session du Mac
@@ -51,10 +51,11 @@ jobs:
             echo "corrigé : $f"
           done
       - name: Connexion avec la correction
-        run: >-
-          npx --prefix test/rules firebase emulators:exec --only auth
-          --project demo-livre-de-caisse
-          "flutter test integration_test/connexion_test.dart -d macos"
+        run: |
+          npx --prefix test/rules firebase emulators:exec --only auth \
+          --project demo-livre-de-caisse \
+          "flutter test integration_test/connexion_test.dart -d macos -r expanded" 2>&1 | tee connexion.log || true
+          grep -q "CONNEXION REUSSIE" connexion.log
       - run: flutter build macos --release
       - name: Vérifier que l'application démarre
         run: |

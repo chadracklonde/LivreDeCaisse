@@ -21,17 +21,25 @@ void main() {
     await auth.useAuthEmulator('127.0.0.1', 9099);
     final email = 'essai${DateTime.now().microsecondsSinceEpoch}@example.com';
 
-    await auth.createUserWithEmailAndPassword(
-      email: email,
-      password: 'essai-1234',
-    );
-    await auth.signOut();
-    final credential = await auth.signInWithEmailAndPassword(
-      email: email,
-      password: 'essai-1234',
-    );
-
-    expect(credential.user?.email, email);
-    await auth.signOut();
+    // Les lignes « CONNEXION » sont lues par la construction Mac.
+    try {
+      await auth.createUserWithEmailAndPassword(
+        email: email,
+        password: 'essai-1234',
+      );
+      await auth.signOut();
+      final credential = await auth.signInWithEmailAndPassword(
+        email: email,
+        password: 'essai-1234',
+      );
+      expect(credential.user?.email, email);
+      await auth.signOut();
+      // ignore: avoid_print
+      print('CONNEXION REUSSIE');
+    } on FirebaseAuthException catch (e) {
+      // ignore: avoid_print
+      print('CONNEXION ECHOUEE ${e.code} : ${e.message}');
+      rethrow;
+    }
   });
 }
