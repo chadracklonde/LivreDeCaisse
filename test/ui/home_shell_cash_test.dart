@@ -355,6 +355,9 @@ void main() {
       of: find.byType(BooksPage),
       matching: find.byType(ListView),
     );
+    // Les livres sont en haut : repartir du début.
+    await tester.drag(list, const Offset(0, 20000));
+    await tester.pumpAndSettle();
     await tester.dragUntilVisible(
       find.byKey(Key('book-$id')),
       list,

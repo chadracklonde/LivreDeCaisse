@@ -162,11 +162,16 @@ class _BooksPageState extends State<BooksPage> {
               for (final b in loaded.value)
                 if (!b.archived || (_isDirector && _showArchived)) b,
             ];
-            // Au-dessus de la liste : celle-ci jette ce qui sort de l'écran.
-            return StreamBuilder<Loaded<List<Transfer>>>(
-              stream: _inTransit,
-              builder: (context, transit) =>
-                  _content(context, shown, loaded, transit),
+            // Au-dessus de la liste : celle-ci jette ce qui sort de l'écran,
+            // et recrée ce qui change de place quand un bandeau apparaît ou
+            // part. Un flux de Firestore ne redonne pas sa dernière valeur.
+            return StreamBuilder<Loaded<ExchangeRate?>>(
+              stream: _rate,
+              builder: (context, rate) => StreamBuilder<Loaded<List<Transfer>>>(
+                stream: _inTransit,
+                builder: (context, transit) =>
+                    _content(context, shown, loaded, rate, transit),
+              ),
             );
           },
         ),
@@ -178,6 +183,7 @@ class _BooksPageState extends State<BooksPage> {
     BuildContext context,
     List<Book> shown,
     Loaded<List<Book>> loaded,
+    AsyncSnapshot<Loaded<ExchangeRate?>> rate,
     AsyncSnapshot<Loaded<List<Transfer>>> transit,
   ) {
     final canManage = _canManage;
@@ -189,14 +195,37 @@ class _BooksPageState extends State<BooksPage> {
         if (loaded.fromCache) const OfflineNotice(),
         if (!unknown)
           _Consolidated(
-            rate: _rate,
+            rate: rate,
             books: shown,
             partial: loaded.incomplete || loaded.skipped > 0,
             display: _display,
             onCurrency: _setCurrency,
           ),
-        _InTransit(snap: transit),
-        ?_summary,
+        const SizedBox(height: 8),
+        if (unknown)
+          const _Message(msgNotReceived)
+        else if (shown.isEmpty)
+          _Message(_isDirector ? _msgNoBookDirector : _msgNoBook)
+        else
+          for (final b in shown)
+            _BookTile(
+              book: b,
+              onTap: () => widget.onOpenBook(b),
+              onEdit: canManage
+                  ? () => showBookForm(
+                      context,
+                      existing: b,
+                      hasOutgoingTransfers:
+                          transit.data?.value.any(
+                            (t) => t.fromBookId == b.id,
+                          ) ??
+                          false,
+                      books: widget.books,
+                      workspaceId: widget.workspaceId,
+                      me: widget.me,
+                    )
+                  : null,
+            ),
         const SizedBox(height: 8),
         if (_isDirector)
           SwitchListTile(
@@ -224,31 +253,8 @@ class _BooksPageState extends State<BooksPage> {
               label: const Text('Nouveau livre'),
             ),
           ),
-        const SizedBox(height: 8),
-        if (unknown)
-          const _Message(msgNotReceived)
-        else if (shown.isEmpty)
-          _Message(_isDirector ? _msgNoBookDirector : _msgNoBook)
-        else
-          for (final b in shown)
-            _BookTile(
-              book: b,
-              onTap: () => widget.onOpenBook(b),
-              onEdit: canManage
-                  ? () => showBookForm(
-                      context,
-                      existing: b,
-                      hasOutgoingTransfers:
-                          transit.data?.value.any(
-                            (t) => t.fromBookId == b.id,
-                          ) ??
-                          false,
-                      books: widget.books,
-                      workspaceId: widget.workspaceId,
-                      me: widget.me,
-                    )
-                  : null,
-            ),
+        _InTransit(snap: transit),
+        ?_summary,
       ],
     );
   }
@@ -282,7 +288,7 @@ class _Consolidated extends StatelessWidget {
     required this.onCurrency,
   });
 
-  final Stream<Loaded<ExchangeRate?>> rate;
+  final AsyncSnapshot<Loaded<ExchangeRate?>> rate;
   final List<Book> books;
 
   /// Un livre au moins n'a pas encore été reçu.
@@ -298,92 +304,86 @@ class _Consolidated extends StatelessWidget {
       usd += b.balanceUsdCents;
       cdf += b.balanceCdfCents;
     }
+    final snap = rate;
+    final waiting =
+        snap.connectionState == ConnectionState.waiting &&
+        !snap.hasData &&
+        !snap.hasError;
+    final r = snap.data?.value;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: StreamBuilder<Loaded<ExchangeRate?>>(
-          stream: rate,
-          builder: (context, snap) {
-            final waiting =
-                snap.connectionState == ConnectionState.waiting &&
-                !snap.hasData &&
-                !snap.hasError;
-            final r = snap.data?.value;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              partial ? 'Solde consolidé (total partiel)' : 'Solde consolidé',
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            if (waiting)
+              const SizedBox(height: 40)
+            else if (r != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  formatMoney(
+                    consolidateCents(
+                      usdCents: usd,
+                      cdfCents: cdf,
+                      into: display,
+                      rateX100: r.rateX100,
+                    ),
+                    display,
+                  ),
+                  key: const Key('consolidated-total'),
+                  style: theme.textTheme.headlineMedium,
+                ),
+              )
+            else ...[
+              Text(
+                formatMoney(usd, Currency.usd),
+                key: const Key('consolidated-usd'),
+                style: theme.textTheme.headlineSmall,
+              ),
+              Text(
+                formatMoney(cdf, Currency.cdf),
+                key: const Key('consolidated-cdf'),
+                style: theme.textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                snap.hasError
+                    ? _msgRateError
+                    : snap.data?.fromCache ?? false
+                    ? msgRateNotReceived
+                    : _msgNoRate,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text(
-                  partial
-                      ? 'Solde consolidé (total partiel)'
-                      : 'Solde consolidé',
-                  style: theme.textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                if (waiting)
-                  const SizedBox(height: 40)
-                else if (r != null)
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      formatMoney(
-                        consolidateCents(
-                          usdCents: usd,
-                          cdfCents: cdf,
-                          into: display,
-                          rateX100: r.rateX100,
-                        ),
-                        display,
+                Text('Afficher en', style: theme.textTheme.bodyMedium),
+                for (final c in Currency.values)
+                  SizedBox(
+                    key: Key('currency-${c.name}'),
+                    height: 48,
+                    child: Center(
+                      child: ChoiceChip(
+                        label: Text(c.code),
+                        selected: display == c,
+                        onSelected: (_) => onCurrency(c),
                       ),
-                      key: const Key('consolidated-total'),
-                      style: theme.textTheme.headlineMedium,
-                    ),
-                  )
-                else ...[
-                  Text(
-                    formatMoney(usd, Currency.usd),
-                    key: const Key('consolidated-usd'),
-                    style: theme.textTheme.headlineSmall,
-                  ),
-                  Text(
-                    formatMoney(cdf, Currency.cdf),
-                    key: const Key('consolidated-cdf'),
-                    style: theme.textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    snap.hasError
-                        ? _msgRateError
-                        : snap.data?.fromCache ?? false
-                        ? msgRateNotReceived
-                        : _msgNoRate,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.error,
                     ),
                   ),
-                ],
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text('Afficher en', style: theme.textTheme.bodyMedium),
-                    for (final c in Currency.values)
-                      SizedBox(
-                        key: Key('currency-${c.name}'),
-                        height: 48,
-                        child: Center(
-                          child: ChoiceChip(
-                            label: Text(c.code),
-                            selected: display == c,
-                            onSelected: (_) => onCurrency(c),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
               ],
-            );
-          },
+            ),
+          ],
         ),
       ),
     );

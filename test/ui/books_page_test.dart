@@ -212,20 +212,59 @@ void main() {
   group('résumé des factures', () {
     const summary = _Summary();
 
-    testWidgets('sous le solde et l\'argent en transit, avant les livres', (
-      tester,
-    ) async {
+    testWidgets('sous le solde consolidé puis les livres', (tester) async {
       await pumpPage(tester, _dir, summary: summary);
       double top(Finder f) => tester.getTopLeft(f).dy;
       final y = top(find.byType(_Summary));
       expect(y, greaterThan(top(find.text('Solde consolidé'))));
-      expect(y, lessThan(top(find.byKey(const Key('book-b1')))));
+      final livre = top(find.byKey(const Key('book-b1')));
+      expect(livre, greaterThan(top(find.text('Solde consolidé'))));
+      expect(y, greaterThan(livre));
     });
 
     testWidgets('membre sans livre : affiché quand même', (tester) async {
       await pumpPage(tester, _m('cai', Role.caissier), summary: summary);
       expect(find.byType(_Summary), findsOneWidget);
     });
+
+    testWidgets(
+      'le solde consolidé reste affiché quand le bandeau hors ligne disparaît',
+      (tester) async {
+        // Comme Firestore : un flux partagé, qui ne redonne pas la dernière
+        // valeur à un abonné arrivé après.
+        final taux = StreamController<Loaded<ExchangeRate?>>.broadcast();
+        final livres = StreamController<Loaded<List<Book>>>();
+        rates.loaded = taux.stream;
+        books.loaded = livres.stream;
+        await tester.pumpWidget(app(_dir));
+        final liste = [_book('b1', 'Caisse principale', cdf: 280000)];
+
+        livres.add(Loaded(liste, fromCache: true));
+        await tester.pump();
+        await tester.pump();
+        taux.add(
+          Loaded(
+            ExchangeRate(
+              id: 't',
+              rateX100: 280000,
+              at: DateTime.utc(2026, 12, 21),
+              setByName: 'Nom dir',
+              note: '',
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.byKey(const Key('consolidated-total')), findsOneWidget);
+
+        // Le serveur confirme : le bandeau placé au-dessus s'en va.
+        livres.add(Loaded(liste));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(OfflineNotice), findsNothing);
+        expect(find.byKey(const Key('consolidated-total')), findsOneWidget);
+      },
+    );
 
     testWidgets('livres illisibles : affiché quand même', (tester) async {
       books.loaded = Stream.error(StateError('refusé'));
@@ -639,7 +678,7 @@ void main() {
   });
 
   testWidgets('cibles tactiles d\'au moins 48 dp', (tester) async {
-    await pumpPage(tester, _dir, size: const Size(360, 640));
+    await pumpPage(tester, _dir, size: const Size(360, 1400));
     for (final key in ['new-book', 'edit-b1', 'currency-usd', 'currency-cdf']) {
       final size = tester.getSize(find.byKey(Key(key)));
       expect(size.height, greaterThanOrEqualTo(48), reason: key);
