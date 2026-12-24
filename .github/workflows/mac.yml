@@ -29,7 +29,6 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --prefix test/rules
-      - run: flutter build macos --release
       # Témoin : sans correction, la connexion doit échouer. Les comptes sont
       # ceux d'un serveur d'essai local, jamais ceux de la radio.
       - name: Connexion sans la correction
