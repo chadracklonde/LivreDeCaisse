@@ -13,6 +13,7 @@ import '../domain/document.dart';
 import '../domain/organization.dart';
 import '../domain/payment.dart';
 import 'invoice_pdf.dart';
+import 'qr_box.dart';
 import 'quote_pdf.dart';
 
 /// Le cachet et les signatures ne sont jamais embarqués dans la version web :
@@ -46,7 +47,8 @@ Stream<Loaded<Branding>> watchBrandingLoadedForPdf(
 /// Fabrique le PDF du document : une facture ou une facture pro forma par
 /// [buildInvoicePdf], un devis par [buildQuotePdf]. [embedSeals] vaut
 /// [embedSealsByDefault] si on ne le donne pas. [payments] et
-/// [paymentsOmitted] ne servent qu'à une facture.
+/// [paymentsOmitted] ne servent qu'à une facture. [qr] : état du code de la page
+/// publique ; sans le donner, le PDF sort sans code.
 Future<Uint8List> buildDocumentPdf({
   required Document doc,
   required Organization org,
@@ -56,6 +58,7 @@ Future<Uint8List> buildDocumentPdf({
   bool? embedSeals,
   List<Payment> payments = const [],
   bool paymentsOmitted = false,
+  QrState qr = QrState.unconfirmed,
 }) {
   final seals = embedSeals ?? embedSealsByDefault;
   return switch (doc.type) {
@@ -66,6 +69,7 @@ Future<Uint8List> buildDocumentPdf({
       settings: settings,
       draft: draft,
       embedSeals: seals,
+      qr: qr,
     ),
     DocType.invoice || DocType.proforma => buildInvoicePdf(
       doc: doc,
@@ -76,6 +80,7 @@ Future<Uint8List> buildDocumentPdf({
       settings: settings,
       draft: draft,
       embedSeals: seals,
+      qr: qr,
     ),
   };
 }

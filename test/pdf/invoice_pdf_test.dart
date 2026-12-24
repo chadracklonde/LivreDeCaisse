@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,11 +10,14 @@ import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/settlement.dart';
+import 'package:livre_de_caisse/domain/verification.dart';
 import 'package:livre_de_caisse/pdf/doc_table.dart'
-    show tableCellPad, tableCols, tableTextSize;
+    show documentQrCorner, tableCellPad, tableCols, tableTextSize;
 import 'package:livre_de_caisse/pdf/fonts.dart';
 import 'package:livre_de_caisse/pdf/invoice_pdf.dart';
 import 'package:livre_de_caisse/pdf/letterhead.dart';
+import 'package:livre_de_caisse/pdf/qr_box.dart';
+import 'package:pdf/widgets.dart' as pw;
 
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
@@ -63,6 +67,7 @@ Future<Uint8List> build(
   bool embedSeals = true,
   List<Payment> payments = const [],
   bool paymentsOmitted = false,
+  QrState qr = QrState.unconfirmed,
 }) => buildInvoicePdf(
   doc: d,
   org: o ?? org,
@@ -72,7 +77,166 @@ Future<Uint8List> build(
   embedSeals: embedSeals,
   payments: payments,
   paymentsOmitted: paymentsOmitted,
+  qr: qr,
 );
+
+/// Page [page] (à partir de 1) en image, à [dpi] points par pouce.
+img.Image rasterPage(Uint8List pdf, int page, {int dpi = 150}) {
+  final dir = Directory.systemTemp.createTempSync('ldc_png');
+  try {
+    File('${dir.path}/a.pdf').writeAsBytesSync(pdf);
+    final r = Process.runSync('pdftoppm', [
+      '-r', '$dpi', '-f', '$page', '-l', '$page', //
+      '-png', '-singlefile', '${dir.path}/a.pdf', '${dir.path}/a',
+    ]);
+    expect(r.exitCode, 0);
+    return img.decodePng(File('${dir.path}/a.png').readAsBytesSync())!;
+  } finally {
+    dir.deleteSync(recursive: true);
+  }
+}
+
+/// Le code de l'adresse publique de [id] est-il imprimé sur la page [page], à
+/// sa place et à la taille commune ? Chaque module est comparé, et la marge
+/// blanche doit être nue.
+Future<bool> qrPrinted(
+  Uint8List pdf, {
+  required int page,
+  String id = 'd1',
+  Organization? o,
+}) async {
+  const dpi = 300, k = dpi / 72;
+  final corner = documentQrCorner(o ?? org, await loadPdfFonts());
+  final blank = (qrBoxSize().width - qrSize) / 2;
+  final image = rasterPage(pdf, page, dpi: dpi);
+  num light(double x, double y) =>
+      image.getPixel((x * k).floor(), (y * k).floor()).luminance;
+  final code = pw.Barcode.qrCode(
+    errorCorrectLevel: pw.BarcodeQRCorrectionLevel.medium,
+  );
+  final x0 = corner.left + blank, y0 = corner.top + blank;
+  for (final dynamic b in code.makeBytes(
+    utf8.encode(verificationUrl(id)),
+    width: qrSize,
+    height: qrSize,
+  )) {
+    final value = light(
+      x0 + (b.left as double) + (b.width as double) / 2,
+      y0 + (b.top as double) + (b.height as double) / 2,
+    );
+    if ((b.black as bool) ? value > 60 : value < 240) return false;
+  }
+  for (var t = 0.0; t < qrSize + 2 * blank; t += 0.5) {
+    for (final (x, y) in [
+      (t, blank / 2),
+      (t, qrSize + 1.5 * blank),
+      (blank / 2, t),
+      (qrSize + 1.5 * blank, t),
+    ]) {
+      if (light(corner.left + x, corner.top + y) < 240) return false;
+    }
+  }
+  return true;
+}
+
+/// Mots d'une page et leur cadre, en points, du haut à gauche.
+typedef PdfWord = ({String text, double x0, double y0, double x1, double y1});
+
+List<List<PdfWord>> pageWords(Uint8List b) {
+  final dir = Directory.systemTemp.createTempSync('ldc_pdf');
+  try {
+    final f = File('${dir.path}/a.pdf')..writeAsBytesSync(b);
+    expect(
+      Process.runSync('pdftotext', [
+        '-bbox',
+        f.path,
+        '${f.path}.html',
+      ]).exitCode,
+      0,
+    );
+    final word = RegExp(
+      r'<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" '
+      r'yMax="([\d.-]+)">(.*?)</word>',
+    );
+    return [
+      for (final p in File(
+        '${f.path}.html',
+      ).readAsStringSync().split('<page ').skip(1))
+        [
+          for (final m in word.allMatches(p))
+            (
+              text: m[5]!,
+              x0: double.parse(m[1]!),
+              y0: double.parse(m[2]!),
+              x1: double.parse(m[3]!),
+              y1: double.parse(m[4]!),
+            ),
+        ],
+    ];
+  } finally {
+    dir.deleteSync(recursive: true);
+  }
+}
+
+const qrLegend = 'Vérifier ce document';
+
+final soloOrg = Organization(
+  legalName: org.legalName,
+  country: org.country,
+  province: org.province,
+  city: org.city,
+  frequency: org.frequency,
+  address: org.address,
+  phones: org.phones,
+  emails: org.emails,
+  website: org.website,
+  signatories: [org.signatories.last],
+);
+
+/// Code en bas à gauche de la dernière page seulement, sans rien dessous ; le
+/// total, les signatures et le pied de page sur cette même page.
+Future<void> expectQrPage(
+  Uint8List pdf, {
+  Organization? o,
+  String total = 'Total',
+  String id = 'd1',
+}) async {
+  final texts = pageTexts(pdf);
+  final corner = documentQrCorner(o ?? org, await loadPdfFonts());
+  final box = qrBoxSize();
+  for (final (i, t) in texts.indexed) {
+    final last = i == texts.length - 1;
+    expect(t, last ? contains(qrLegend) : isNot(contains(qrLegend)));
+    for (final s in ['POUR LA RADIO MALI', 'Chadrack Tambwe Londe']) {
+      expect(t, last ? contains(s) : isNot(contains(s)));
+    }
+  }
+  expect(texts.last, contains(total));
+  expect(await qrPrinted(pdf, page: texts.length, id: id, o: o), isTrue);
+  // Aucun mot dans le cadre, sauf la légende ; tout ce qui précède est
+  // au-dessus, bloc des signatures compris.
+  final words = pageWords(pdf).last;
+  for (final w in words) {
+    // La marque en travers (lettres géantes) passe sous le code.
+    if (w.y1 - w.y0 > 30) continue;
+    if (w.x1 <= corner.left || w.x0 >= corner.left + box.width) continue;
+    if (w.y1 <= corner.top || w.y0 >= corner.top + box.height) continue;
+    expect(qrLegend.split(' '), contains(w.text));
+    expect(w.y0, greaterThan(corner.top + qrSize));
+  }
+  final label = words.firstWhere((w) => w.text == 'POUR');
+  // La mention est à 22 points du haut du bloc.
+  expect(label.y0 - 22 + signOffHeight, lessThanOrEqualTo(corner.top + 3));
+  // Le cachet et les signatures (encre bleue) n'entrent pas dans le code.
+  final image = rasterPage(pdf, texts.length, dpi: 100);
+  const k = 100 / 72;
+  for (var y = corner.top; y < corner.top + box.height; y += 0.5) {
+    for (var x = corner.left; x < corner.left + box.width; x += 0.5) {
+      final p = image.getPixel((x * k).floor(), (y * k).floor());
+      expect(p.b - p.r, lessThan(60), reason: 'encre en $x, $y');
+    }
+  }
+}
 
 void expectPdf(Uint8List b) => expect(String.fromCharCodes(b.take(4)), '%PDF');
 
@@ -272,6 +436,180 @@ void main() {
         (await build(d, settings: off)).length,
         lessThan((await build(d)).length),
       );
+    });
+  });
+
+  group('code QR', skip: skipText, () {
+    test('en bas à gauche de la page, sous les signatures', () async {
+      final b = await build(modelInvoice(), b: branding, qr: QrState.shown);
+      expect(pageCount(b), 1);
+      await expectQrPage(b);
+      // Témoin : ce n'est pas le code d'un autre document.
+      expect(await qrPrinted(b, page: 1, id: 'd2'), isFalse);
+    });
+
+    test('l\'adresse seule, au côté commun à tous les papiers', () async {
+      expect(qrSize, 72);
+      final b = await build(doc(id: 'abcdefghijklmnopqrst'), qr: QrState.shown);
+      await expectQrPage(b, id: 'abcdefghijklmnopqrst');
+    });
+
+    for (final (name, o) in [('deux', null), ('un', soloOrg)]) {
+      for (final n in [1, 40, 100]) {
+        test('$n lignes, $name signataire(s) : le total, les signatures et le '
+            'code restent ensemble', () async {
+          for (final type in [DocType.invoice, DocType.proforma]) {
+            final b = await build(
+              bigDoc(type, n: n),
+              o: o,
+              b: branding,
+              qr: QrState.shown,
+            );
+            await expectQrPage(b, o: o);
+            expect(pageTexts(b).last, contains('Ligne $n :'));
+          }
+        });
+      }
+    }
+
+    test('de 1 à 30 lignes : jamais rien sur le code', () async {
+      for (var n = 1; n <= 30; n++) {
+        await expectQrPage(
+          await build(
+            bigDoc(DocType.invoice, n: n),
+            payments: [for (var i = 0; i < n % 4; i++) pay(id: 'p$i')],
+            b: branding,
+            qr: QrState.shown,
+          ),
+        );
+      }
+    });
+
+    test('sans place sous la seule ligne : le bloc entier passe à la page '
+        'suivante', () async {
+      final d = doc(
+        discountCents: 100,
+        dueMs: day(2027, 1, 15),
+        lines: [line(100, 5000000, 'mot ' * 75)],
+        footnote: 'Payable à la caisse de la radio. ' * 9,
+        deposit: 'W' * 120,
+        delay: 'W' * 120,
+        warranty: 'W' * 120,
+      );
+      final b = await build(
+        d,
+        b: branding,
+        payments: [
+          for (var i = 0; i < 12; i++) pay(id: 'p$i', amountCents: 1000),
+        ],
+        qr: QrState.shown,
+      );
+      await expectQrPage(b);
+      final texts = pageTexts(b);
+      expect(texts, hasLength(2));
+      expect(texts.first, contains('mot mot'));
+      expect(texts.first, isNot(contains('Reste à payer')));
+      expect(texts.last, contains('Reste à payer'));
+    });
+
+    test('rien s\'il n\'est pas à montrer : le PDF d\'avant', () async {
+      final before = await build(modelInvoice(), b: branding);
+      for (final qr in [QrState.unconfirmed, QrState.withdrawn]) {
+        final b = await build(modelInvoice(), b: branding, qr: qr);
+        expect(b.length, closeTo(before.length, 20));
+        expect(pageTexts(b), pageTexts(before));
+        expect(pageTexts(b).single, isNot(contains(qrLegend)));
+        expect(await qrPrinted(b, page: 1), isFalse);
+      }
+    });
+
+    test('jamais sur un brouillon, même demandé', () async {
+      final b = await build(modelInvoice(), draft: true, qr: QrState.shown);
+      expect(pageTexts(b).single, isNot(contains(qrLegend)));
+      expect(await qrPrinted(b, page: 1), isFalse);
+    });
+
+    test('document annulé : la marque et le code, lisible', () async {
+      for (final n in [1, 40]) {
+        final b = await build(
+          bigDoc(DocType.invoice, n: n).copyWith(status: DocStatus.cancelled),
+          b: branding,
+          qr: QrState.shown,
+        );
+        await expectQrPage(b);
+        for (final t in pageTexts(b, mode: '-raw')) {
+          expect(t.replaceAll(' ', ''), contains('ANNULÉE'));
+        }
+      }
+    });
+  });
+
+  group('conditions', skip: skipText, () {
+    test(
+      'écrites, avec leurs accents, avant la mention de signature',
+      () async {
+        for (final type in [DocType.invoice, DocType.proforma]) {
+          final b = await build(
+            doc(
+              type: type,
+              deposit: ' 50 % à la commande ',
+              delay: 'Trois semaines après l’acompte reçu',
+              warranty: 'Douze mois, pièces et main-d’œuvre',
+              footnote: 'Payable à la caisse.',
+            ),
+          );
+          final t = pageTexts(b).single;
+          final at = [
+            for (final s in [
+              'Arrêtée',
+              'Acompte : 50 % à la commande Délai',
+              "Délai d'exécution : "
+                  'Trois semaines après l’acompte reçu',
+              'Garantie : Douze mois, pièces et main-d’œuvre',
+              'Payable à la caisse.',
+              'POUR LA RADIO MALI',
+            ])
+              t.indexOf(s),
+          ];
+          expect(at, everyElement(greaterThanOrEqualTo(0)));
+          expect(at, [...at]..sort());
+        }
+      },
+    );
+
+    test('vides ou blanches : aucun intitulé, le PDF d\'avant', () async {
+      final before = await build(modelInvoice());
+      final b = await build(
+        modelInvoice().copyWith(deposit: '  ', delay: '\n'),
+      );
+      expect(pageTexts(b), pageTexts(before));
+      expect(b.length, closeTo(before.length, 20));
+      for (final s in ['Acompte', 'Délai', 'Garantie']) {
+        expect(pageTexts(b).single, isNot(contains(s)));
+      }
+    });
+
+    test('une seule remplie : la sienne seulement', () async {
+      final t = pageTexts(await build(doc(warranty: 'Un an'))).single;
+      expect(t, contains('Garantie : Un an'));
+      expect(t, isNot(contains('Acompte')));
+      expect(t, isNot(contains('Délai')));
+    });
+
+    test('120 signes chacune, avec et sans code : tout est écrit', () async {
+      final d = bigDoc(DocType.invoice, n: 12).copyWith(
+        deposit: 'a' * 119 + 'x',
+        delay: 'b' * 119 + 'y',
+        warranty: 'c' * 119 + 'z',
+      );
+      for (final qr in [QrState.shown, QrState.unconfirmed]) {
+        final b = await build(d, b: branding, qr: qr);
+        final t = pageTexts(b).last.replaceAll(' ', '');
+        for (final s in [d.deposit, d.delay, d.warranty]) {
+          expect(t, contains(s));
+        }
+        if (qr == QrState.shown) await expectQrPage(b);
+      }
     });
   });
 

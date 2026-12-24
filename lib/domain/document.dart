@@ -97,6 +97,11 @@ String _str(Map<String, Object?> map, String key) {
   return v is String ? v : _bad(key, v, 'texte attendu');
 }
 
+/// Condition d'un document écrit avant que les trois existent : clé absente,
+/// donc vide. Une clé présente doit porter un texte.
+String _condition(Map<String, Object?> map, String key) =>
+    map.containsKey(key) ? _str(map, key) : '';
+
 String? _strOrNull(Map<String, Object?> map, String key) {
   final v = map[key];
   return v == null || v is String
@@ -398,9 +403,9 @@ class Document {
       discountCents: _int(map, 'discountCents'),
       showWords: _bool(map, 'showWords'),
       footnote: _str(map, 'footnote'),
-      deposit: _str(map, 'deposit'),
-      delay: _str(map, 'delay'),
-      warranty: _str(map, 'warranty'),
+      deposit: _condition(map, 'deposit'),
+      delay: _condition(map, 'delay'),
+      warranty: _condition(map, 'warranty'),
       sourceDocId: _strOrNull(map, 'sourceDocId'),
       status: DocStatus.fromCode(_str(map, 'status')),
       totalCents: _int(map, 'totalCents'),

@@ -11,6 +11,7 @@ import '../domain/organization.dart';
 import 'fonts.dart';
 import 'letterhead.dart';
 import 'paginate.dart';
+import 'qr_box.dart';
 
 /// Montant tel que sur les modèles, avec le code de la devise et sans
 /// centimes nuls : `180 USD`, `1 250,50 USD`.
@@ -96,6 +97,31 @@ class PdfNote {
     for (final (i, l) in _text.lines.indexed)
       textAt(l, pageLeft, top + 5 + i * _line, fonts.italic, _text.size),
   ];
+}
+
+/// Conditions de l'offre, une par texte ; une condition vide n'écrit pas son
+/// intitulé. Elles se lisent aussi sur la page publique du document : le papier
+/// les porte donc toujours.
+List<PdfNote> conditionNotes(Document doc, PdfFonts fonts) => [
+  for (final (label, text) in [
+    ('Acompte', doc.deposit),
+    ("Délai d'exécution", doc.delay),
+    ('Garantie', doc.warranty),
+  ])
+    if (text.trim().isNotEmpty) PdfNote('$label : ${text.trim()}', fonts),
+];
+
+/// Espace entre le code QR et ce qui l'entoure.
+const _qrGap = 2.0;
+
+/// Coin du code QR d'un document : en bas à gauche de la dernière page, posé
+/// sur le pied de page de [org], ses traits à l'aplomb du tableau.
+({double left, double top}) documentQrCorner(Organization org, PdfFonts fonts) {
+  final box = qrBoxSize();
+  return (
+    left: pageLeft - (box.width - qrSize) / 2,
+    top: buildFooter(org, fonts).top - _qrGap - box.height,
+  );
 }
 
 /// Texte centré dans la colonne [c] du tableau.
@@ -317,6 +343,10 @@ pw.Widget _strike(double top, double bottom) {
 /// colonnes répétés, total, textes, signataires et pied de page sur la
 /// dernière, « Page n/N » en bas de chacune, marque en travers si [doc] est un
 /// brouillon ou annulé.
+///
+/// [qr] : le code de la page publique n'est dessiné, en bas à gauche de la
+/// dernière page, que s'il est à montrer et que ce n'est pas un brouillon. Sa
+/// place n'est prise qu'alors.
 Future<Uint8List> renderTablePdf({
   required Document doc,
   required Organization org,
@@ -328,15 +358,18 @@ Future<Uint8List> renderTablePdf({
   required List<TableSum> sums,
   required List<PdfNote> notes,
   required bool draft,
+  QrState qr = QrState.unconfirmed,
 }) async {
   final footer = buildFooter(org, fonts);
+  final corner = qr == QrState.shown && !isDraftPdf(doc, draft: draft)
+      ? documentQrCorner(org, fonts)
+      : null;
   final marks = watermarkLabels(doc, draft: draft);
 
   // Bas du corps du tableau quand le total, les textes, les signatures et le
   // pied de page suivent.
   final lastBottom =
-      footer.top -
-      8 -
+      (corner == null ? footer.top - 8 : corner.top - _qrGap) -
       signOffHeight -
       notes.fold(0.0, (h, n) => h + n.height) -
       sums.length * _sumHeight;
@@ -350,6 +383,7 @@ Future<Uint8List> renderTablePdf({
       otherLast: lastBottom - nextBody - _bodyPad,
       otherNonLast: _openBottom - nextBody - _bodyPad,
     ),
+    splitTotal: corner != null || conditionNotes(doc, fonts).isNotEmpty,
   );
 
   final pdf = pw.Document(
@@ -368,7 +402,10 @@ Future<Uint8List> renderTablePdf({
       widgets.addAll(blocks[i].paint(y));
       y += blocks[i].height;
     }
-    final bodyBottom = last
+    // Page sans ligne : le total seul, sans cadre vide au-dessus.
+    final bodyBottom = page.isEmpty && p > 0
+        ? bodyTop
+        : last
         ? math.max(y, math.min(bodyTop + _minBody, lastBottom))
         : y;
     // Place libre sous la dernière ligne : barrée, pour que rien n'y soit
@@ -405,6 +442,12 @@ Future<Uint8List> renderTablePdf({
     );
     for (final mark in marks) {
       widgets.add(buildWatermark(fonts, mark));
+    }
+    // Par-dessus la marque : un document annulé garde un code lisible.
+    if (corner != null && last) {
+      widgets.addAll(
+        buildQrBox(fonts, doc.id, left: corner.left, top: corner.top),
+      );
     }
 
     pdf.addPage(

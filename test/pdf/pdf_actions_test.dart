@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/domain/doc_settings.dart';
+import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
 import 'package:livre_de_caisse/domain/document_ops.dart';
@@ -14,6 +16,7 @@ import 'package:livre_de_caisse/pdf/receipt_pdf.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../domain/receipt_fixtures.dart';
+import 'invoice_pdf_test.dart' as inv;
 
 class _Fake implements PdfPlatform {
   final calls = <(String action, String fileName, int length)>[];
@@ -86,6 +89,44 @@ void main() {
       for (final action in ['share', 'print', 'save'])
         (action, file, pdf.length),
     ]);
+  });
+
+  group('buildDocumentPdf : le code suit chaque type', skip: inv.skipText, () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    for (final type in DocType.values) {
+      test(type.label, () async {
+        final d = doc(
+          type: type,
+          sections: type == DocType.quote
+              ? [
+                  QuoteSection(name: 'A', items: [line(100, 100)]),
+                ]
+              : const [],
+        );
+        Future<bool> printed(QrState? qr) async {
+          Future<Uint8List> make() => qr == null
+              ? buildDocumentPdf(
+                  doc: d,
+                  org: inv.org,
+                  branding: const Branding(),
+                  settings: DocSettings.defaults,
+                )
+              : buildDocumentPdf(
+                  doc: d,
+                  org: inv.org,
+                  branding: const Branding(),
+                  settings: DocSettings.defaults,
+                  qr: qr,
+                );
+          return inv.qrPrinted(await make(), page: 1);
+        }
+
+        expect(await printed(QrState.shown), isTrue);
+        expect(await printed(QrState.withdrawn), isFalse);
+        // Sans rien demander : jamais de code.
+        expect(await printed(null), isFalse);
+      });
+    }
   });
 
   test('enregistrer : renoncer rend false, sans erreur', () async {

@@ -12,6 +12,7 @@ import '../domain/settlement.dart';
 import 'doc_table.dart';
 import 'fonts.dart';
 import 'letterhead.dart';
+import 'qr_box.dart';
 
 export 'doc_table.dart' show pdfMoney, pdfQuantity;
 
@@ -125,7 +126,7 @@ String _paidLabel(Payment p) {
 /// lus ni dessinés ; les noms et fonctions restent. [payments] : paiements de la
 /// facture, annulés compris, du plus ancien au plus récent (voir
 /// [paymentSums]). [paymentsOmitted] : ils ne sont pas confirmés ; aucun n'est
-/// écrit, et une facture le dit.
+/// écrit, et une facture le dit. [qr] : voir [renderTablePdf].
 Future<Uint8List> buildInvoicePdf({
   required Document doc,
   required Organization org,
@@ -135,6 +136,7 @@ Future<Uint8List> buildInvoicePdf({
   bool embedSeals = true,
   List<Payment> payments = const [],
   bool paymentsOmitted = false,
+  QrState qr = QrState.unconfirmed,
 }) async {
   if (doc.type == DocType.quote) {
     throw ArgumentError.value(doc.type, 'doc.type', 'Facture ou pro forma');
@@ -170,6 +172,7 @@ Future<Uint8List> buildInvoicePdf({
         amountInWordsSentence(doc.type, doc.totalCents, doc.currency),
         fonts,
       ),
+    ...conditionNotes(doc, fonts),
     if (doc.footnote.trim().isNotEmpty) PdfNote(doc.footnote, fonts),
     if (notJoined) PdfNote('Paiements non joints à cette copie.', fonts),
   ];
@@ -192,5 +195,6 @@ Future<Uint8List> buildInvoicePdf({
     sums: sums,
     notes: notes,
     draft: draft,
+    qr: qr,
   );
 }

@@ -6,15 +6,21 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/data/directory_repository.dart';
+import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/payment_repository.dart';
+import 'package:livre_de_caisse/data/verification_repository.dart';
 import 'package:livre_de_caisse/domain/doc_settings.dart';
+import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
+import 'package:livre_de_caisse/domain/verification.dart';
 import 'package:livre_de_caisse/pdf/pdf_inputs.dart';
+import 'package:livre_de_caisse/pdf/qr_box.dart';
 
+import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
 import '../helpers/scripted_firestore.dart';
 
@@ -73,6 +79,45 @@ class _Payments implements PaymentRepository {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
+
+class _Documents implements DocumentRepository {
+  final asked = <String>[];
+  final flows = <StreamController<Loaded<Document?>>>[];
+
+  @override
+  Stream<Loaded<Document?>> watchOne(String ws, String id) {
+    asked.add(id);
+    final c = StreamController<Loaded<Document?>>();
+    flows.add(c);
+    return c.stream;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Verifications implements VerificationRepository {
+  final asked = <String>[];
+  final flows = <StreamController<Loaded<Verification?>>>[];
+
+  @override
+  Stream<Loaded<Verification?>> watch(String id) {
+    asked.add(id);
+    final c = StreamController<Loaded<Verification?>>();
+    flows.add(c);
+    return c.stream;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Verification _fiche({bool withdrawn = false}) => Verification.fromMap({
+  ...documentVerification('w1', doc().toMap(), signer: 'X'),
+  'replacedBy': null,
+  'withdrawn': withdrawn,
+  'withdrawAuditId': withdrawn ? 'a1' : null,
+});
 
 const _short = Duration(milliseconds: 50);
 
@@ -376,6 +421,160 @@ void main() {
       final i = await s.current();
       expect([for (final p in i.payments) p.id], ['p1']);
       expect(i.complete, isTrue);
+    });
+  });
+
+  group('document et fiche publique', () {
+    late _Documents documents;
+    late _Verifications fiches;
+
+    void open() {
+      documents = _Documents();
+      fiches = _Verifications();
+      source = PdfInputsSource(
+        organizations: orgs,
+        directory: dir,
+        workspaceId: 'w1',
+        documents: documents,
+        verifications: fiches,
+        documentId: 'd1',
+        wait: _short,
+        isWeb: false,
+      );
+      addTearDown(source.dispose);
+      confirmEverything();
+    }
+
+    Future<PdfInputs> read(
+      Loaded<Document?>? d,
+      Loaded<Verification?>? v,
+    ) async {
+      open();
+      if (d != null) documents.flows.single.add(d);
+      if (v != null) fiches.flows.single.add(v);
+      return source.current();
+    }
+
+    test('sans document à suivre : aucune lecture, pas de code', () async {
+      confirmEverything();
+      final i = await source.current();
+      expect(i.qr, QrState.unconfirmed);
+      expect(i.document, isNull);
+      expect(i.complete, isTrue);
+    });
+
+    test(
+      'les deux confirmés : le code, et le document de cette lecture',
+      () async {
+        final d = doc(number: '7/X');
+        final i = await read(Loaded(d), Loaded(_fiche()));
+        expect(documents.asked, ['d1']);
+        expect(fiches.asked, ['d1']);
+        expect(i.qr, QrState.shown);
+        expect(i.document, same(d));
+        expect(i.complete, isTrue);
+      },
+    );
+
+    test('fiche retirée', () async {
+      final i = await read(Loaded(doc()), Loaded(_fiche(withdrawn: true)));
+      expect(i.qr, QrState.withdrawn);
+    });
+
+    final d = doc();
+    for (final (name, document, fiche) in [
+      (
+        'document en cache ou en attente',
+        Loaded<Document?>(d, fromCache: true),
+        Loaded<Verification?>(_fiche()),
+      ),
+      (
+        'document incomplet',
+        Loaded<Document?>(d, incomplete: true),
+        Loaded<Verification?>(_fiche()),
+      ),
+      (
+        'document illisible',
+        const Loaded<Document?>(null, incomplete: true),
+        Loaded<Verification?>(_fiche()),
+      ),
+      (
+        'document absent',
+        const Loaded<Document?>(null),
+        Loaded<Verification?>(_fiche()),
+      ),
+      ('document jamais reçu', null, Loaded<Verification?>(_fiche())),
+      (
+        'fiche en cache ou en attente',
+        Loaded<Document?>(d),
+        Loaded<Verification?>(_fiche(), fromCache: true),
+      ),
+      (
+        'fiche illisible',
+        Loaded<Document?>(d),
+        const Loaded<Verification?>(null, incomplete: true),
+      ),
+      (
+        'fiche absente',
+        Loaded<Document?>(d),
+        const Loaded<Verification?>(null),
+      ),
+      ('fiche jamais reçue', Loaded<Document?>(d), null),
+    ]) {
+      test('$name : pas de code, sans rendre le profil incomplet', () async {
+        final i = await read(document, fiche);
+        expect(i.qr, QrState.unconfirmed);
+        expect(i.document, document?.value);
+        expect(i.complete, isTrue);
+      });
+    }
+
+    test('un flux en erreur après une confirmation : plus de code', () async {
+      for (final broken in [0, 1]) {
+        open();
+        documents.flows.single.add(Loaded(doc()));
+        fiches.flows.single.add(Loaded(_fiche()));
+        expect((await source.current()).qr, QrState.shown);
+        (broken == 0 ? documents.flows : fiches.flows).single.addError(
+          StateError('x'),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(source.snapshot.qr, QrState.unconfirmed);
+      }
+    });
+
+    test('attend la réponse du serveur sur les deux', () async {
+      open();
+      documents.flows.single.add(Loaded(doc(), fromCache: true));
+      fiches.flows.single.add(Loaded(_fiche(), fromCache: true));
+      Timer(const Duration(milliseconds: 5), () {
+        documents.flows.single.add(Loaded(doc(number: '8/X')));
+      });
+      Timer(const Duration(milliseconds: 10), () {
+        fiches.flows.single.add(Loaded(_fiche()));
+      });
+      final i = await source.current();
+      expect(i.qr, QrState.shown);
+      expect(i.document!.number, '8/X');
+    });
+
+    test('« Réessayer » relit les deux ; le document connu reste, non '
+        'confirmé', () async {
+      open();
+      documents.flows.single.add(Loaded(doc()));
+      fiches.flows.single.add(Loaded(_fiche()));
+      await source.current();
+      final retry = source.current(retry: true);
+      expect(documents.asked, hasLength(2));
+      expect(fiches.asked, hasLength(2));
+      expect(source.snapshot.document, isNotNull);
+      expect(source.snapshot.qr, QrState.unconfirmed);
+      orgs.org.last.add(Loaded<Organization?>(org));
+      orgs.branding.last.add(Loaded(Branding(logo: _bytes(5))));
+      dir.settings.last.add(const Loaded<DocSettings?>(null));
+      documents.flows.last.add(Loaded(doc()));
+      fiches.flows.last.add(Loaded(_fiche()));
+      expect((await retry).qr, QrState.shown);
     });
   });
 

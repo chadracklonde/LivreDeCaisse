@@ -4,13 +4,18 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
 import '../data/directory_repository.dart';
+import '../data/document_repository.dart';
 import '../data/loaded.dart';
 import '../data/organization_repository.dart';
 import '../data/payment_repository.dart';
+import '../data/verification_repository.dart';
 import '../domain/doc_settings.dart';
+import '../domain/document.dart';
 import '../domain/organization.dart';
 import '../domain/payment.dart';
+import '../domain/verification.dart';
 import 'pdf_actions.dart';
+import 'qr_box.dart';
 
 /// Ce qu'il faut lire pour fabriquer un PDF de document, avec son degré de
 /// certitude.
@@ -24,6 +29,8 @@ class PdfInputs {
     this.payments = const [],
     this.paymentsConfirmed = true,
     this.unreadablePayments = 0,
+    this.document,
+    this.qr = QrState.unconfirmed,
   });
 
   final Organization org;
@@ -45,6 +52,14 @@ class PdfInputs {
 
   /// Paiements reçus mais illisibles, absents de [payments].
   final int unreadablePayments;
+
+  /// Document de la lecture même qui a donné [qr] : c'est lui qu'il faut
+  /// imprimer avec ce code. Nul s'il n'est pas suivi, pas reçu ou illisible.
+  final Document? document;
+
+  /// État du code QR de [document]. Il ne compte pas dans [complete] : un
+  /// document non confirmé a sa propre question.
+  final QrState qr;
 
   /// Un PDF officiel ne doit pas partir d'une lecture incomplète sans que
   /// l'utilisateur le sache.
@@ -74,6 +89,9 @@ class PdfInputsSource extends ChangeNotifier {
     required this.workspaceId,
     this.payments,
     this.invoiceId,
+    this.documents,
+    this.verifications,
+    this.documentId,
     this.wait = const Duration(seconds: 3),
     bool? isWeb,
   }) : _isWeb = isWeb ?? kIsWeb;
@@ -86,6 +104,11 @@ class PdfInputsSource extends ChangeNotifier {
   final PaymentRepository? payments;
   final String? invoiceId;
 
+  /// Donnés ensemble, ils font suivre ce document et sa fiche publique.
+  final DocumentRepository? documents;
+  final VerificationRepository? verifications;
+  final String? documentId;
+
   /// Attente maximale d'une valeur confirmée par le serveur.
   final Duration wait;
   final bool _isWeb;
@@ -94,6 +117,8 @@ class PdfInputsSource extends ChangeNotifier {
   final _branding = _Slot<Branding>();
   final _settings = _Slot<DocSettings?>();
   final _payments = _Slot<List<Payment>>();
+  final _document = _Slot<Document?>();
+  final _verification = _Slot<Verification?>();
   final _subs = <StreamSubscription<Object?>>[];
   bool _started = false, _disposed = false;
 
@@ -123,7 +148,24 @@ class PdfInputsSource extends ChangeNotifier {
         _payments,
       );
     }
+    if ((documents, verifications, documentId) case (
+      final documents?,
+      final verifications?,
+      final id?,
+    )) {
+      _listen<Document?>(documents.watchOne(workspaceId, id), _document);
+      _listen<Verification?>(verifications.watch(id), _verification);
+    }
   }
+
+  /// Dernières lectures du document et de sa fiche ; nulles avant la première
+  /// ou sans document à suivre.
+  Loaded<Document?>? get document => _document.last;
+  Loaded<Verification?>? get verification =>
+      _verification.error == null ? _verification.last : null;
+
+  bool get _followsDocument =>
+      documents != null && verifications != null && documentId != null;
 
   bool get _followsPayments => payments != null && invoiceId != null;
 
@@ -149,6 +191,20 @@ class PdfInputsSource extends ChangeNotifier {
       ..last = known == null
           ? null
           : Loaded(known.value, fromCache: true, skipped: known.skipped)
+      ..error = null;
+    // De même pour le document : connu, mais plus confirmé.
+    final document = _document.last;
+    _document
+      ..last = document == null
+          ? null
+          : Loaded(
+              document.value,
+              fromCache: true,
+              incomplete: document.incomplete,
+            )
+      ..error = null;
+    _verification
+      ..last = null
       ..error = null;
     _gaveUp = false;
     _started = false;
@@ -185,7 +241,8 @@ class PdfInputsSource extends ChangeNotifier {
       _org.settled &&
       _branding.settled &&
       _settings.settled &&
-      (!_followsPayments || _payments.settled);
+      (!_followsPayments || _payments.settled) &&
+      (!_followsDocument || _document.settled && _verification.settled);
 
   /// Résultat d'après ce qui est reçu ; n'attend rien.
   PdfInputs get snapshot => _compose();
@@ -267,6 +324,7 @@ class PdfInputsSource extends ChangeNotifier {
     }
 
     final paid = _payments.last;
+    final read = _document.last;
     return PdfInputs(
       org: org,
       branding: branding,
@@ -282,6 +340,16 @@ class PdfInputsSource extends ChangeNotifier {
               !paid.fromCache &&
               !paid.incomplete &&
               paid.skipped == 0),
+      document: read?.value,
+      qr: qrStateOf(
+        sourceConfirmed:
+            _document.error == null &&
+            read != null &&
+            !read.fromCache &&
+            !read.incomplete &&
+            read.value != null,
+        verification: verification,
+      ),
     );
   }
 

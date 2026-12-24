@@ -17,7 +17,15 @@ class PageCaps {
 /// Aucune page n'est vide, et la dernière porte toujours au moins la dernière
 /// ligne : le total et les signatures ne sont jamais seuls. Une ligne plus
 /// haute que la page y est placée seule. Sans aucune ligne, une page vide.
-List<List<int>> paginateRows(List<double> heights, PageCaps caps) {
+///
+/// [splitTotal] : quand la dernière ligne, seule sur sa page, ne laisse pas la
+/// place du total et des signatures, ils passent ensemble à une page sans
+/// ligne, au lieu de déborder.
+List<List<int>> paginateRows(
+  List<double> heights,
+  PageCaps caps, {
+  bool splitTotal = false,
+}) {
   final n = heights.length;
   final pages = <List<int>>[];
   var i = 0;
@@ -28,7 +36,8 @@ List<List<int>> paginateRows(List<double> heights, PageCaps caps) {
       rest += heights[k];
     }
     // Une dernière ligne trop haute, seule, porte quand même le total.
-    if (n - i <= 1 || rest <= (first ? caps.firstLast : caps.otherLast)) {
+    if (n - i <= (splitTotal ? 0 : 1) ||
+        rest <= (first ? caps.firstLast : caps.otherLast)) {
       pages.add([for (var k = i; k < n; k++) k]);
       return pages;
     }

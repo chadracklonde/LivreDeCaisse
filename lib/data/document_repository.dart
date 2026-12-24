@@ -188,7 +188,9 @@ class DocumentRepository {
             );
           });
 
-  /// Un seul document, suivi en direct, avec sa provenance. `null` avec
+  /// Un seul document, suivi en direct, avec sa provenance. `fromCache` est vrai
+  /// aussi tant qu'une écriture de cet appareil attend : le serveur peut encore
+  /// la refuser, et aucun code QR ne s'imprime sur une telle lecture. `null` avec
   /// `fromCache` : pas encore reçu (inconnu) ; `null` sans `fromCache` : le
   /// serveur confirme qu'il n'existe pas. Un document illisible ou une lecture
   /// refusée donnent `null` avec [Loaded.incomplete] : jamais présentés comme
@@ -197,7 +199,8 @@ class DocumentRepository {
       .doc(id)
       .snapshots(includeMetadataChanges: true)
       .map((snap) {
-        final fromCache = snap.metadata.isFromCache;
+        final fromCache =
+            snap.metadata.isFromCache || snap.metadata.hasPendingWrites;
         final data = snap.data();
         if (!snap.exists || data == null) {
           return Loaded<Document?>(null, fromCache: fromCache);

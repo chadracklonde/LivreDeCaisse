@@ -70,6 +70,22 @@ void main() {
       await sub.cancel();
     });
 
+    test('écrit sur l\'appareil, pas encore reçu : non confirmé', () async {
+      final f = ScriptedFirestore();
+      final seen = <Loaded<Document?>>[];
+      final sub = docsOn(f).watchOne(_ws, 'a').listen(seen.add);
+      const path = 'workspaces/$_ws/documents/a';
+      final data = doc(id: 'a', number: '1/X').toMap();
+      f.emitDoc(path, data, pending: true);
+      await _tick();
+      expect(seen.single.value?.number, '1/X');
+      expect(seen.single.fromCache, isTrue);
+      f.emitDoc(path, data);
+      await _tick();
+      expect(seen.last.fromCache, isFalse);
+      await sub.cancel();
+    });
+
     test('lecture refusée : incomplète, jamais annulé ni absent', () async {
       final f = ScriptedFirestore();
       final seen = <Loaded<Document?>>[];

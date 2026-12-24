@@ -151,6 +151,21 @@ void main() {
       final blank = doc();
       expect((blank.deposit, blank.delay, blank.warranty), ('', '', ''));
     });
+    test(
+      'écrit avant les conditions : les trois clés absentes valent vide',
+      () {
+        final old = invoiceMap()
+          ..remove('deposit')
+          ..remove('delay')
+          ..remove('warranty');
+        final d = Document.fromMap('d1', old);
+        expect((d.deposit, d.delay, d.warranty), ('', '', ''));
+        expect(d.toMap(), containsPair('deposit', ''));
+        final partial = Document.fromMap('d1', {...old, 'delay': '3 j'});
+        expect((partial.deposit, partial.delay), ('', '3 j'));
+      },
+    );
+
     test('rejette les données inconnues ou mal typées', () {
       void bad(String key, Object? value) => expect(
         () => Document.fromMap('d1', {...invoiceMap(), key: value}),

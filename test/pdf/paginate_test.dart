@@ -90,4 +90,30 @@ void main() {
   test('aucune ligne : une page', () {
     expect(paginateRows([], caps), [<int>[]]);
   });
+
+  group('le total peut passer seul à la page suivante', () {
+    test('la seule ligne ne tient pas avec lui', () {
+      expect(paginateRows([150], caps, splitTotal: true), [
+        [0],
+        <int>[],
+      ]);
+      expect(paginateRows([20, 180], caps, splitTotal: true), [
+        [0],
+        [1],
+        <int>[],
+      ]);
+    });
+
+    test('il tient : rien ne change', () {
+      for (var n = 0; n <= 60; n++) {
+        for (final size in [7.0, 33.0, 90.0]) {
+          final h = List.filled(n, size);
+          expect(
+            paginateRows(h, caps, splitTotal: true),
+            paginateRows(h, caps),
+          );
+        }
+      }
+    });
+  });
 }

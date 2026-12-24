@@ -7,6 +7,7 @@ import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
+import 'package:livre_de_caisse/pdf/qr_box.dart';
 import 'package:livre_de_caisse/pdf/quote_pdf.dart';
 
 import '../domain/doc_fixtures.dart';
@@ -61,13 +62,16 @@ Future<Uint8List> buildQ(
   Branding b = const Branding(),
   bool draft = false,
   bool embedSeals = true,
+  Organization? o,
+  QrState qr = QrState.unconfirmed,
 }) => buildQuotePdf(
   doc: d,
-  org: inv.org,
+  org: o ?? inv.org,
   branding: b,
   settings: DocSettings.defaults,
   draft: draft,
   embedSeals: embedSeals,
+  qr: qr,
 );
 
 void main() {
@@ -77,6 +81,80 @@ void main() {
     expect(sectionLetter(0), 'A');
     expect(sectionLetter(1), 'B');
     expect(sectionLetter(25), 'Z');
+  });
+
+  group('code QR et conditions', skip: inv.skipText, () {
+    const total = 'TOTAL GÉNÉRAL';
+
+    for (final (name, o) in [('deux', null), ('un', inv.soloOrg)]) {
+      test('1, 40 et 100 articles, $name signataire(s)', () async {
+        for (final (s, i) in [(1, 1), (4, 10), (10, 10)]) {
+          final b = await buildQ(
+            quote(sections: s, items: i),
+            o: o,
+            b: inv.branding,
+            qr: QrState.shown,
+          );
+          await inv.expectQrPage(b, o: o, total: total);
+        }
+      });
+    }
+
+    test(
+      'conditions après la validité, avant la mention de signature',
+      () async {
+        final d = quote(validUntilMs: day(2027, 1, 15), footnote: 'Note.')
+            .copyWith(
+              deposit: '30 % à la commande',
+              delay: '45 jours',
+              warranty: 'Deux ans',
+            );
+        final t = inv.pageTexts(await buildQ(d)).single;
+        final at = [
+          for (final s in [
+            'Offre valable jusqu’au 15/01/2027.',
+            'Acompte : 30 % à la commande',
+            "Délai d'exécution : 45 jours",
+            'Garantie : Deux ans',
+            'Note.',
+            'POUR LA RADIO MALI',
+          ])
+            t.indexOf(s),
+        ];
+        expect(at, everyElement(greaterThanOrEqualTo(0)));
+        expect(at, [...at]..sort());
+      },
+    );
+
+    test('sans condition ni code : aucun intitulé', () async {
+      final t = inv.pageTexts(await buildQ(quote())).single;
+      for (final s in ['Acompte', 'Délai', 'Garantie', inv.qrLegend]) {
+        expect(t, isNot(contains(s)));
+      }
+    });
+
+    test('brouillon, retiré ou non confirmé : pas de code', () async {
+      for (final b in [
+        await buildQ(quote(), draft: true, qr: QrState.shown),
+        await buildQ(quote(), qr: QrState.withdrawn),
+        await buildQ(quote()),
+      ]) {
+        expect(await inv.qrPrinted(b, page: 1), isFalse);
+      }
+    });
+
+    test('annulé : la marque et le code', () async {
+      final b = await buildQ(
+        quote(status: DocStatus.cancelled),
+        b: inv.branding,
+        qr: QrState.shown,
+      );
+      await inv.expectQrPage(b, total: total);
+      expect(
+        inv.pageTexts(b, mode: '-raw').last.replaceAll(' ', ''),
+        contains('ANNULÉ'),
+      );
+    });
   });
 
   group('buildQuotePdf', () {

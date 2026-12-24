@@ -11,6 +11,7 @@ import 'doc_table.dart';
 import 'fonts.dart';
 import 'invoice_pdf.dart';
 import 'letterhead.dart';
+import 'qr_box.dart';
 
 /// Titre d'un devis quand aucun titre libre n'est saisi.
 const defaultQuoteTitle = 'ÉTAT DE BESOIN';
@@ -127,6 +128,7 @@ Future<Uint8List> buildQuotePdf({
   required DocSettings settings,
   bool draft = false,
   bool embedSeals = true,
+  QrState qr = QrState.unconfirmed,
 }) async {
   if (doc.type != DocType.quote) {
     throw ArgumentError.value(doc.type, 'doc.type', 'Devis');
@@ -147,6 +149,7 @@ Future<Uint8List> buildQuotePdf({
       ),
     if (until != null)
       PdfNote('Offre valable jusqu’au ${pdfDate(until)}.', fonts),
+    ...conditionNotes(doc, fonts),
     if (doc.footnote.trim().isNotEmpty) PdfNote(doc.footnote, fonts),
   ];
 
@@ -180,5 +183,6 @@ Future<Uint8List> buildQuotePdf({
     ],
     notes: notes,
     draft: draft,
+    qr: qr,
   );
 }
