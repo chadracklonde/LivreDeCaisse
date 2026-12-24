@@ -4,15 +4,15 @@ Demandes du propriétaire après la mise en ligne, avec leur état.
 
 | N° | Demande | État |
 |---|---|---|
-| 1 | Bouton d'import d'un export CashBook (CSV), pour reprendre l'historique | à construire |
-| 2 | Cases « Mettre le cachet » et « Mettre les signatures » à la sortie d'un PDF, web compris | à construire ; qui peut cocher reste à confirmer |
-| 3 | Versions Android et Mac | construites ; connexion Mac en correction |
+| 1 | Bouton d'import d'un export CashBook (CSV), pour reprendre l'historique | construit, pas encore en ligne |
+| 2 | Cases « Mettre le cachet » et « Mettre les signatures » à la sortie d'un PDF, web compris | construit, pas encore en ligne |
+| 3 | Versions Android et Mac | construites ; connexion Mac à confirmer sur un vrai Mac |
 | 4 | Le solde consolidé disparaît au bout de quelques secondes | corrigé et en ligne |
-| 5 | Une personne sans aucun livre attribué ne voit aucune information d’argent (comme CashBook) | à construire |
+| 5 | Une personne sans aucun livre attribué ne voit aucune information d’argent (comme CashBook) | construit, pas encore en ligne |
 | 6 | Rapports par période, PDF et Excel, avec partage | au plan 6, comme prévu |
 | 7 | Les livres attribués à la personne s’affichent juste sous le solde consolidé, au-dessus de la partie factures | en ligne |
-| 8 | Le pied de page des factures reproduit le modèle de la radio (double trait, deux blocs) | à préparer pour une étape suivante |
-| 9 | Numéros des factures et des reçus au modèle « N°…/DR-RTC-MALI/20… », saisie manuelle comprise | à préparer pour une étape suivante |
+| 8 | Le pied de page des factures reproduit le modèle de la radio (double trait, deux blocs) | construit, pas encore en ligne |
+| 9 | Numéros des factures et des reçus au modèle « N°…/DR-RTC-MALI/20… », saisie manuelle comprise | construit, pas encore en ligne |
 
 ## Précisions sur le point 5
 
