@@ -1644,6 +1644,127 @@ void main() {
     });
   });
 
+  group('conditions', () {
+    const fields = ['doc-deposit', 'doc-delay', 'doc-warranty'];
+
+    for (final type in DocType.values) {
+      testWidgets('${type.label} : bloc replié, rognées et enregistrées', (
+        tester,
+      ) async {
+        await open(
+          tester,
+          type: type,
+          template: doc(
+            id: '',
+            type: type,
+            number: '1/DR/2026',
+            sections: type == DocType.quote
+                ? [
+                    QuoteSection(name: 'A', items: [line(100, 1000)]),
+                  ]
+                : const [],
+          ),
+          scale: 1.6,
+        );
+        expect(find.text('Conditions (facultatif)'), findsOneWidget);
+        for (final f in fields) {
+          expect(find.byKey(Key(f)).hitTestable(), findsNothing);
+        }
+        await tapVisible(tester, 'doc-conditions');
+        for (final f in fields) {
+          await tester.ensureVisible(find.byKey(Key(f)));
+          await tester.pumpAndSettle();
+          expect(
+            tester.getSize(find.byKey(Key(f))).height,
+            greaterThanOrEqualTo(48),
+          );
+        }
+        await tester.enterText(field('doc-deposit'), '  50 % à la commande ');
+        await tester.enterText(field('doc-delay'), 'Dix jours');
+        await tester.pump();
+        await save(tester);
+        final d = (await stored()).single;
+        expect(
+          (d.deposit, d.delay, d.warranty),
+          ('50 % à la commande', 'Dix jours', ''),
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('plus de 120 signes : refusé en français, champ par champ', (
+      tester,
+    ) async {
+      await open(tester, scale: 1.6);
+      await fillValidInvoice(tester);
+      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tapVisible(tester, 'doc-conditions');
+      expect(canSave(tester), isTrue);
+      for (final (f, message) in [
+        ('doc-deposit', "L'acompte ne peut pas dépasser 120 caractères."),
+        (
+          'doc-delay',
+          "Le délai d'exécution ne peut pas dépasser 120 caractères.",
+        ),
+        ('doc-warranty', 'La garantie ne peut pas dépasser 120 caractères.'),
+      ]) {
+        await tester.enterText(field(f), 'x' * 121);
+        await tester.pump();
+        expect(find.text(message), findsWidgets);
+        expect(canSave(tester), isFalse);
+        // Les espaces autour ne comptent pas.
+        await tester.enterText(field(f), ' ${'x' * 120} ');
+        await tester.pump();
+        expect(find.text(message), findsNothing);
+        expect(canSave(tester), isTrue);
+      }
+      expect(tester.takeException(), isNull);
+      await save(tester);
+      expect((await stored()).single.warranty, 'x' * 120);
+    });
+
+    testWidgets('modifier : bloc ouvert et rempli s\'il y en a une', (
+      tester,
+    ) async {
+      final d = doc(number: '1/X', warranty: 'Un an');
+      await seed(d);
+      await open(tester, editing: d);
+      expect(fieldText(tester, 'doc-warranty'), 'Un an');
+      expect(find.byKey(const Key('doc-delay')), findsOneWidget);
+    });
+
+    testWidgets('un document écrit avant les conditions s\'ouvre et se '
+        'modifie', (tester) async {
+      final map = doc(number: '1/X').toMap()
+        ..remove('deposit')
+        ..remove('delay')
+        ..remove('warranty');
+      await db.doc('$_docs/d1').set(map);
+      await db.doc('verifications/d1').set({'ws': _ws});
+      final old = (await stored()).single;
+      await open(tester, editing: old);
+      await tapVisible(tester, 'doc-conditions');
+      expect(fieldText(tester, 'doc-deposit'), '');
+      await tester.enterText(field('doc-delay'), 'Dix jours');
+      await tester.pump();
+      await save(tester);
+      expect((await stored()).single.delay, 'Dix jours');
+    });
+
+    testWidgets('à la création : ce que le code rend public', (tester) async {
+      const note =
+          'Le code QR rend publics les lignes et les prix de ce document.';
+      await open(tester, scale: 1.6);
+      expect(find.text(note), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('à la modification : la note n\'y est plus', (tester) async {
+      await open(tester, editing: doc(number: '1/X'));
+      expect(find.byKey(const Key('doc-public-note')), findsNothing);
+    });
+  });
+
   group('mise en page', () {
     final long = 'Désignation très longue ' * 13;
     final longClient = 'Client à nom très long ' * 6; // 138 caractères

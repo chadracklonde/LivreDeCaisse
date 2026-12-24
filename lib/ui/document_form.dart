@@ -216,6 +216,9 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
   final _subject = TextEditingController();
   final _intro = TextEditingController();
   final _footnote = TextEditingController();
+  final _deposit = TextEditingController();
+  final _delay = TextEditingController();
+  final _warranty = TextEditingController();
   final _discount = TextEditingController();
   late final LinesController _lines;
   late final SectionsController _sections;
@@ -231,6 +234,9 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
   int? _dueMs;
   String? _clientId;
   bool _discountOn = false;
+
+  /// Le bloc des conditions s'ouvre déplié si l'une est remplie.
+  bool _conditionsOpen = false;
   late bool _showWords;
   bool _showWordsTouched = false;
 
@@ -278,6 +284,14 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     _subject.text = b?.subject ?? '';
     _intro.text = b?.intro ?? '';
     _footnote.text = b?.footnote ?? '';
+    _deposit.text = b?.deposit ?? '';
+    _delay.text = b?.delay ?? '';
+    _warranty.text = b?.warranty ?? '';
+    _conditionsOpen = [
+      _deposit,
+      _delay,
+      _warranty,
+    ].any((c) => c.text.trim().isNotEmpty);
     _showWords = b?.showWords ?? true;
     if (b != null && b.discountCents > 0) {
       _discountOn = true;
@@ -299,6 +313,9 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
       _subject,
       _intro,
       _footnote,
+      _deposit,
+      _delay,
+      _warranty,
       _discount,
     ]) {
       _watched[c] = c.text;
@@ -361,6 +378,9 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
       _subject,
       _intro,
       _footnote,
+      _deposit,
+      _delay,
+      _warranty,
       _discount,
     ]) {
       c.dispose();
@@ -543,6 +563,9 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
       discountCents: 0,
       showWords: _showWords,
       footnote: _footnote.text.trim(),
+      deposit: _deposit.text.trim(),
+      delay: _delay.text.trim(),
+      warranty: _warranty.text.trim(),
     );
     if (_isQuote) return base.copyWith(totalCents: computedTotalCents(base));
     final subtotal = subtotalCents(base);
@@ -624,6 +647,18 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
             '(${formatMoney(maxAmountCents, _currency)}).'
       : null;
 
+  /// Conditions de l'offre : champ, clé, libellé et début du message d'erreur.
+  late final _conditions = [
+    (_deposit, 'doc-deposit', 'Acompte', "L'acompte"),
+    (_delay, 'doc-delay', "Délai d'exécution", "Le délai d'exécution"),
+    (_warranty, 'doc-warranty', 'Garantie', 'La garantie'),
+  ];
+
+  static String? _conditionError(TextEditingController c, String subject) =>
+      c.text.trim().length > maxConditionLength
+      ? '$subject ne peut pas dépasser $maxConditionLength caractères.'
+      : null;
+
   String? _textsError() {
     if (_isQuote) {
       if (_title.text.trim().length > maxTitleLength) {
@@ -636,6 +671,9 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
         return "L'introduction ne peut pas dépasser $maxIntroLength "
             'caractères.';
       }
+    }
+    for (final (c, _, _, subject) in _conditions) {
+      if (_conditionError(c, subject) case final error?) return error;
     }
     if (_footnote.text.trim().length > maxFootnoteLength) {
       return 'La mention ne peut pas dépasser $maxFootnoteLength caractères.';
@@ -1072,6 +1110,15 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
                 style: theme.textTheme.titleMedium,
               ),
               _gap(4),
+              if (!_isEditing && !_readOnly) ...[
+                Text(
+                  'Le code QR rend publics les lignes et les prix de ce '
+                  'document.',
+                  key: const Key('doc-public-note'),
+                  style: theme.textTheme.bodySmall,
+                ),
+                _gap(8),
+              ],
               if (_isQuote)
                 QuoteSectionsEditor(
                   controller: _sections,
@@ -1103,6 +1150,8 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
                     : null,
               ),
               _gap(4),
+              _conditionsBlock(en),
+              _gap(4),
               TextFormField(
                 key: const Key('doc-footnote'),
                 controller: _footnote,
@@ -1126,6 +1175,34 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
       ),
     );
   }
+
+  Widget _conditionsBlock(bool en) => ExpansionTile(
+    key: const Key('doc-conditions'),
+    tilePadding: EdgeInsets.zero,
+    childrenPadding: const EdgeInsets.only(top: 8),
+    // Les champs gardent leur texte et leur erreur, même repliés.
+    maintainState: true,
+    initiallyExpanded: _conditionsOpen,
+    title: const Text('Conditions (facultatif)'),
+    children: [
+      for (final (c, key, label, subject) in _conditions)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: TextFormField(
+            key: Key(key),
+            controller: c,
+            enabled: en,
+            textInputAction: TextInputAction.next,
+            decoration: InputDecoration(
+              labelText: label,
+              errorText: _conditionError(c, subject),
+              errorMaxLines: 3,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ),
+    ],
+  );
 
   List<Widget> _dueField(bool en) {
     final due = _dueMs;
