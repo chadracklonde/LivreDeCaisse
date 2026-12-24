@@ -644,6 +644,7 @@ void main() {
       final payId = paid['id'] as String, receiptId = '$payId-1';
       final receiptPath = 'workspaces/$ws/receipts/$receiptId';
       expect(paid['receiptId'], receiptId);
+      expect((await all('receipts')).single['id'], receiptId);
       final receipt = await one(receiptPath);
       expect((receipt['number'], receipt['status']), (number, 'active'));
       expect((receipt['amountCents'], receipt['currency']), (18000, 'USD'));
@@ -669,6 +670,7 @@ void main() {
 
       final cancelled = await one('workspaces/$ws/payments/$payId');
       expect(cancelled['status'], 'cancelled');
+      expect(await all('receipts'), hasLength(1));
       final kept = await one(receiptPath);
       expect((kept['number'], kept['status']), (number, 'cancelled'));
       expect(
