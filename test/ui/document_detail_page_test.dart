@@ -2480,6 +2480,37 @@ void main() {
       await expectDraft(tester);
     });
 
+    for (final (label, vague) in [
+      ('en cache', const Loaded<Document?>(null, fromCache: true)),
+      ('illisible', const Loaded<Document?>(null, incomplete: true)),
+    ]) {
+      testWidgets('disparu, puis une absence $label : reste un brouillon', (
+        tester,
+      ) async {
+        await images();
+        final d = doc(id: 'a', number: '7/X');
+        final reads = StreamController<Loaded<Document?>>.broadcast();
+        addTearDown(reads.close);
+        docs.one = reads.stream;
+        await pump(tester, d, buildPdf: record);
+        reads.add(Loaded<Document?>(d));
+        await settleStreams(tester);
+        expect(ticked(tester, 'seal-stamp'), isTrue);
+        reads.add(const Loaded<Document?>(null));
+        await settleStreams(tester);
+        expect(key('detail-gone-note'), findsOneWidget);
+        reads.add(vague);
+        await settleStreams(tester);
+        expect(key('detail-gone-note'), findsOneWidget);
+        await expectDraft(tester);
+        // Le document revenu, ses cases reviennent.
+        reads.add(Loaded<Document?>(d));
+        await settleStreams(tester);
+        expect(key('detail-gone-note'), findsNothing);
+        expect(ticked(tester, 'seal-stamp'), isTrue);
+      });
+    }
+
     testWidgets('refusé, encore montré par l\'appareil : un brouillon', (
       tester,
     ) async {

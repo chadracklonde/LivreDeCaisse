@@ -315,8 +315,9 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
         _gone = false;
       } else {
         // Illisible, refusé ou pas encore reçu : on garde le dernier état
-        // connu, sans le présenter comme absent ni comme annulé.
-        _gone = !l.fromCache && !l.incomplete;
+        // connu, sans le présenter comme absent ni comme annulé. Une absence
+        // déjà confirmée le reste, tant que le document ne revient pas.
+        if (!l.fromCache && !l.incomplete) _gone = true;
       }
     });
     _source.seals = _seals;

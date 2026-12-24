@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../app.dart';
@@ -20,14 +21,17 @@ const _msgRevoked =
     "Votre accès a été retiré. Fermez puis rouvrez l'application.";
 const _msgSignedOut =
     "Vous êtes déconnecté. Fermez puis rouvrez l'application pour vous reconnecter.";
-const _msgNotWiped =
+String _msgNotWiped({required bool isWeb}) =>
     "Déconnecté, mais des données n'ont pas pu être effacées de cet appareil. "
-    "Fermez les autres onglets de l'application, puis reconnectez-vous et "
+    '${_beforeRetry(isWeb: isWeb)}, puis reconnectez-vous et '
     'déconnectez-vous.';
-const _msgRevokedNotWiped =
+String _msgRevokedNotWiped({required bool isWeb}) =>
     "Votre accès a été retiré, mais des données n'ont pas pu être effacées de "
-    "cet appareil. Fermez les autres onglets de l'application, puis "
-    "reconnectez-vous : l'effacement sera tenté de nouveau.";
+    'cet appareil. ${_beforeRetry(isWeb: isWeb)}, puis reconnectez-vous : '
+    "l'effacement sera tenté de nouveau.";
+String _beforeRetry({required bool isWeb}) => isWeb
+    ? "Fermez les autres onglets de l'application"
+    : "Fermez puis rouvrez l'application";
 
 /// Au-delà, l'effacement est tenu pour échoué : la déconnexion n'attend plus.
 const _wipeTimeout = Duration(seconds: 10);
@@ -57,9 +61,12 @@ class _NotifyingWipe implements LocalWipe {
 /// Parcours complet : connexion (ou adhésion / première installation), puis
 /// espace de la radio, garde de session et coquille selon les droits.
 class AppRoot extends StatefulWidget {
-  const AppRoot({required this.services, super.key});
+  const AppRoot({required this.services, this.isWeb = kIsWeb, super.key});
 
   final AppServices services;
+
+  /// Dans un navigateur, un effacement manqué vient surtout d'un autre onglet.
+  final bool isWeb;
 
   @override
   State<AppRoot> createState() => _AppRootState();
@@ -93,8 +100,8 @@ class _AppRootState extends State<AppRoot> {
     if (mounted) {
       setState(
         () => _endMessage = _voluntary
-            ? (erased ? _msgSignedOut : _msgNotWiped)
-            : (erased ? _msgRevoked : _msgRevokedNotWiped),
+            ? (erased ? _msgSignedOut : _msgNotWiped(isWeb: widget.isWeb))
+            : (erased ? _msgRevoked : _msgRevokedNotWiped(isWeb: widget.isWeb)),
       );
     }
   });

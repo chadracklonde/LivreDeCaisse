@@ -44,6 +44,15 @@ const _revokedNotWiped =
     "cet appareil. Fermez les autres onglets de l'application, puis "
     "reconnectez-vous : l'effacement sera tenté de nouveau.";
 
+const _notWipedApp =
+    "Déconnecté, mais des données n'ont pas pu être effacées de cet appareil. "
+    "Fermez puis rouvrez l'application, puis reconnectez-vous et "
+    'déconnectez-vous.';
+const _revokedNotWipedApp =
+    "Votre accès a été retiré, mais des données n'ont pas pu être effacées de "
+    "cet appareil. Fermez puis rouvrez l'application, puis reconnectez-vous : "
+    "l'effacement sera tenté de nouveau.";
+
 /// L'adresse de l'espace ne se lit pas : service injoignable.
 class _Unreachable extends WorkspaceRepository {
   _Unreachable(super.db);
@@ -94,6 +103,7 @@ void main() {
     Size size = const Size(1000, 900),
     double textScale = 1,
     bool home = true,
+    bool isWeb = true,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -103,6 +113,7 @@ void main() {
     await tester.pumpWidget(
       LivreDeCaisseApp(
         home: AppRoot(
+          isWeb: isWeb,
           services: AppServices(
             auth: auth,
             workspaces: workspaces,
@@ -219,6 +230,27 @@ void main() {
     await tester.pumpAndSettle();
     expectSignedOut();
     expect(find.text(_notWiped), findsOneWidget);
+  });
+
+  testWidgets('application installée : fermer et rouvrir, pas d\'onglets', (
+    tester,
+  ) async {
+    wipe.fails = true;
+    await pumpApp(tester, isWeb: false);
+    await tapSignOut(tester);
+    expectSignedOut();
+    expect(find.text(_notWipedApp), findsOneWidget);
+  });
+
+  testWidgets('application installée, accès retiré : même consigne', (
+    tester,
+  ) async {
+    wipe.fails = true;
+    await pumpApp(tester, isWeb: false);
+    await db.doc('workspaces/$ws/members/dir').update({'status': 'revoked'});
+    await tester.pumpAndSettle();
+    expectSignedOut();
+    expect(find.text(_revokedNotWipedApp), findsOneWidget);
   });
 
   for (final (label, set) in [
