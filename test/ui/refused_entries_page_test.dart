@@ -65,6 +65,7 @@ OutboxEntry _entry(
   String? docId,
   String? details,
   int? firedAtMs,
+  bool receipt = false,
 }) => OutboxEntry(
   opId: id,
   bookId: 'b1',
@@ -76,6 +77,7 @@ OutboxEntry _entry(
   move: move,
   docId: docId,
   details: details,
+  receipt: receipt,
 );
 
 const _move = OutboxMove(bookId: 'b0', opId: 'o0', auditId: 'aud');
@@ -279,6 +281,51 @@ void main() {
       expect(opened, ['d1']);
     });
 
+    testWidgets('reçu refusé : ses champs, la facture, quoi vérifier', (
+      tester,
+    ) async {
+      const details =
+          'Reçu n° 0151/DR/RTC-MALI/2026\n'
+          'Reçu de : Fondation X\n'
+          'La somme de : 180,00 \$ (Cent quatre-vingts dollars américains.)\n'
+          'Pour : Diffusion de spots\n'
+          'Date : 01/12/2026';
+      final opened = <String>[];
+      final box = await restarted(
+        refused: [
+          _entry('p1-1', docId: 'd1', details: details, receipt: true),
+          _entry('o1-1', details: details, receipt: true),
+        ],
+      );
+      setView(tester, const Size(400, 2400), 1.6);
+      await tester.pumpWidget(
+        LivreDeCaisseApp(
+          home: RefusedEntriesPage(
+            outbox: box,
+            uid: 'dir',
+            onOpenInvoice: opened.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Reçu refusé'), findsNWidgets(2));
+      expect(find.text(details), findsNWidgets(2));
+      expect(
+        find.text(
+          "Ce reçu n'existe pas. Si vous avez remis un PDF provisoire au "
+          "client, prévenez-le. Vérifiez d'abord qu'un autre reçu n'a pas été "
+          'émis pour ce paiement.',
+        ),
+        findsNWidgets(2),
+      );
+      expect(find.text(payment), findsNothing);
+      // Une entrée de caisse n'a pas de facture à ouvrir.
+      expect(find.byKey(const Key('refused-open-invoice-o1-1')), findsNothing);
+      await tester.tap(find.byKey(const Key('refused-open-invoice-p1-1')));
+      expect(opened, ['d1']);
+    });
+
     testWidgets('paiement refusé : la saisie est rappelée, pour la refaire', (
       tester,
     ) async {
@@ -446,6 +493,7 @@ void main() {
         )..check = check,
         transfers: real.transfers,
         payments: real.payments,
+        receipts: real.receipts,
         closures: real.closures,
         rates: real.rates,
         directory: real.directory,
@@ -534,6 +582,27 @@ void main() {
       expect(find.text(_one), findsOneWidget);
       expect([for (final e in box.refused) e.opId], ['perdue']);
       expect([for (final e in box.pending) e.opId], ['autre']);
+    });
+
+    testWidgets('reçu après un redémarrage : le sien ou celui d\'un autre', (
+      tester,
+    ) async {
+      for (final (id, at) in [('p1-1', 1), ('p2-1', 99)]) {
+        await db.doc('workspaces/$ws/receipts/$id').set({
+          'createdByUid': 'dir',
+          'createdAt': at,
+        });
+      }
+      final box = await restarted(
+        pending: [
+          _entry('p1-1', receipt: true),
+          _entry('p2-1', at: 2, receipt: true),
+        ],
+      );
+      await pumpApp(tester, box);
+      expect(box.pending, isEmpty);
+      expect([for (final e in box.refused) e.opId], ['p2-1']);
+      expect(find.text(_one), findsOneWidget);
     });
 
     testWidgets('hors ligne : jugé seulement au retour du réseau', (

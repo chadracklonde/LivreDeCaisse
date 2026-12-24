@@ -36,8 +36,8 @@ class OutboxMove {
   };
 }
 
-/// Une création d'opération ou de clôture envoyée depuis cet appareil, décrite en clair :
-/// si elle est refusée, le document n'existe plus nulle part.
+/// Une création d'opération, de clôture ou de reçu envoyée depuis cet appareil,
+/// décrite en clair : si elle est refusée, le document n'existe plus nulle part.
 class OutboxEntry {
   const OutboxEntry({
     required this.opId,
@@ -51,6 +51,7 @@ class OutboxEntry {
     this.move,
     this.notice,
     this.closure = false,
+    this.receipt = false,
     this.docId,
     this.details,
   });
@@ -69,11 +70,13 @@ class OutboxEntry {
     move: OutboxMove._fromMap(m['move']),
     notice: m['notice'] as String?,
     closure: m['closure'] == true,
+    receipt: m['receipt'] == true,
     docId: m['docId'] as String?,
     details: m['details'] as String?,
   );
 
-  /// [opId] : identifiant de l'opération, ou de la clôture si [closure].
+  /// [opId] : identifiant de l'opération, de la clôture si [closure], ou du
+  /// reçu si [receipt].
   final String opId, bookId, bookName;
 
   /// `Entrée « Loyer » de 120,00 $`.
@@ -101,14 +104,25 @@ class OutboxEntry {
   /// Vrai pour une clôture de caisse, rangée ailleurs que les opérations.
   final bool closure;
 
-  /// Facture de la saisie, pour un paiement ou son annulation.
+  /// Vrai pour un reçu. Son identifiant est prévisible : un autre appareil a pu
+  /// émettre le même, que seuls [byUid] et [firedAtMs] distinguent de celui-ci.
+  final bool receipt;
+
+  /// Facture de la saisie, pour un paiement, son annulation ou son reçu.
   final String? docId;
 
-  /// Reste de la saisie d'un paiement ou de son annulation, une ligne par champ,
-  /// pour la refaire sans la retrouver de mémoire.
+  /// Reste de la saisie d'un paiement ou de son annulation, ou saisie entière
+  /// d'un reçu, une ligne par champ, pour la refaire sans la retrouver de mémoire.
   final String? details;
 
-  OutboxEntry _flagged(String? notice) => OutboxEntry(
+  OutboxEntry _flagged(String? notice) =>
+      _copy(opId: opId, toVerify: true, notice: notice);
+
+  OutboxEntry _copy({
+    required String opId,
+    required bool toVerify,
+    required String? notice,
+  }) => OutboxEntry(
     opId: opId,
     bookId: bookId,
     bookName: bookName,
@@ -116,10 +130,11 @@ class OutboxEntry {
     dateLabel: dateLabel,
     firedAtMs: firedAtMs,
     byUid: byUid,
-    toVerify: true,
+    toVerify: toVerify,
     move: move,
     notice: notice,
     closure: closure,
+    receipt: receipt,
     docId: docId,
     details: details,
   );
@@ -136,6 +151,7 @@ class OutboxEntry {
     if (move case final m?) 'move': m._toMap(),
     'notice': ?notice,
     if (closure) 'closure': true,
+    if (receipt) 'receipt': true,
     'docId': ?docId,
     'details': ?details,
   };
@@ -146,9 +162,10 @@ String originalKeptNotice(String target) =>
     'Copiée dans « $target », mais l\'originale n\'a pas été supprimée : '
     'vérifiez et supprimez-la si besoin.';
 
-/// File durable des créations d'opérations et de clôtures. Une saisie y entre avant l'envoi
-/// et en sort quand le serveur la confirme ; refusée, elle y reste jusqu'à ce
-/// que l'utilisateur la ferme, même après un redémarrage de l'application.
+/// File durable des créations d'opérations, de clôtures et de reçus. Une saisie
+/// y entre avant l'envoi et en sort quand le serveur la confirme ; refusée, elle
+/// y reste jusqu'à ce que l'utilisateur la ferme, même après un redémarrage de
+/// l'application.
 ///
 /// Une clé par saisie : deux onglets ouverts n'écrasent pas leurs listes.
 class Outbox {
@@ -193,10 +210,23 @@ class Outbox {
   }
 
   /// À appeler avant l'envoi de la saisie.
-  Future<void> add(OutboxEntry e) {
+  ///
+  /// Un reçu refait après un refus reprend le même identifiant : le refus pas
+  /// encore fermé change alors de clé, pour ne pas être écrasé.
+  Future<void> add(OutboxEntry e) async {
     _live.add(e.opId);
     _pending[e.opId] = e;
-    return _write(e, refused: false);
+    if (_refused.remove(e.opId) case final old?) {
+      final kept = old._copy(
+        opId: '${old.opId}~${old.firedAtMs}',
+        toVerify: old.toVerify,
+        notice: old.notice,
+      );
+      _refused[kept.opId] = kept;
+      _changes.add(refused);
+      await _write(kept, refused: true);
+    }
+    await _write(e, refused: false);
   }
 
   /// Le serveur a la saisie : elle sort de la file.
@@ -232,8 +262,8 @@ class Outbox {
   /// lecture interdite alors que [stillSignedIn] dit l'auteur toujours
   /// connecté. Il a perdu l'accès au livre, et la saisie est « à vérifier ».
   ///
-  /// [closureExistsOnServer] cherche les clôtures ; sans lui, elles restent en
-  /// attente.
+  /// [closureExistsOnServer] cherche les clôtures et [receiptExistsOnServer] les
+  /// reçus ; sans eux, ils restent en attente.
   ///
   /// La copie d'un déplacement ne suffit pas : [moveNotice] rend `null` si ce
   /// déplacement a supprimé l'originale, sinon ce qu'il faut vérifier.
@@ -245,6 +275,7 @@ class Outbox {
     Future<String?> Function(OutboxEntry e)? moveNotice,
     Future<bool> Function(String bookId, String closureId)?
     closureExistsOnServer,
+    Future<bool> Function(OutboxEntry e)? receiptExistsOnServer,
   }) async {
     final left = [
       for (final e in pending)
@@ -259,10 +290,12 @@ class Outbox {
     var moved = 0;
     for (final e in left) {
       final find = e.closure ? closureExistsOnServer : existsOnServer;
-      if (find == null) continue;
+      if (e.receipt ? receiptExistsOnServer == null : find == null) continue;
       final bool exists;
       try {
-        exists = await find(e.bookId, e.opId);
+        exists = e.receipt
+            ? await receiptExistsOnServer!(e)
+            : await find!(e.bookId, e.opId);
       } on FirebaseException catch (error) {
         if (error.code == 'permission-denied' &&
             stillSignedIn() &&

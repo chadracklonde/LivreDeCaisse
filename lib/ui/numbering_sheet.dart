@@ -8,6 +8,7 @@ import '../domain/document.dart';
 import '../domain/document_math.dart';
 import '../domain/member.dart';
 import '../domain/numbering.dart';
+import '../domain/operation.dart' show dayStart;
 import '../domain/permission.dart';
 import 'directory_pages.dart' show directoryErrorMessage;
 import 'offline_notice.dart';
@@ -25,11 +26,21 @@ const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
 );
 
-String _plural(DocType t) => switch (t) {
-  DocType.invoice => 'Factures',
-  DocType.proforma => 'Factures pro forma',
-  DocType.quote => 'Devis',
-};
+/// Séries numérotées : une par type de document, plus les reçus.
+enum _Series {
+  invoice(DocType.invoice, 'Factures'),
+  proforma(DocType.proforma, 'Factures pro forma'),
+  quote(DocType.quote, 'Devis'),
+  receipt(null, 'Reçus');
+
+  const _Series(this.type, this.plural);
+
+  /// `null` pour les reçus.
+  final DocType? type;
+  final String plural;
+
+  String get code => type?.code ?? 'receipt';
+}
 
 /// Ouvre la feuille de numérotation en bas de l'écran.
 Future<void> showNumberingSheet(
@@ -50,8 +61,8 @@ Future<void> showNumberingSheet(
   ),
 );
 
-/// Dernier numéro déjà émis pour chaque type de document : le prochain
-/// document en prendra le suivant, tant qu'aucun document de ce type n'existe.
+/// Dernier numéro déjà émis pour chaque type de document et pour les reçus : le
+/// prochain en prendra le suivant, tant qu'aucun de cette série n'existe.
 ///
 /// Réservée à ceux qui gèrent les documents : pour les autres, la feuille
 /// n'affiche qu'un message et ne lit rien. L'enregistrement ne bloque pas :
@@ -81,35 +92,67 @@ class _NumberingSheetState extends State<NumberingSheet> {
     widget.now(),
   );
   final _controllers = {
-    for (final t in DocType.values) t: TextEditingController(),
+    for (final t in _Series.values) t: TextEditingController(),
   };
-  final _errors = <DocType, String>{};
-  final _seeds = <DocType, Loaded<String?>>{};
+  final _errors = <_Series, String>{};
+  final _seeds = <_Series, Loaded<String?>>{};
   final _subscriptions = <StreamSubscription<Loaded<String?>>>[];
-  final _failed = <DocType>{};
+  final _failed = <_Series>{};
   String? _formError;
 
   @override
   void initState() {
     super.initState();
     if (!_allowed) return;
-    for (final t in DocType.values) {
+    for (final t in _Series.values) {
       _subscriptions.add(
-        widget.directory
-            .watchSeedLoaded(widget.workspaceId, t)
-            .listen(
-              (l) {
-                if (!mounted) return;
-                setState(() {
-                  _seeds[t] = l;
-                  _failed.remove(t);
-                });
-              },
-              onError: (Object _) {
-                if (mounted) setState(() => _failed.add(t));
-              },
-            ),
+        _watch(t).listen(
+          (l) {
+            if (!mounted) return;
+            setState(() {
+              _seeds[t] = l;
+              _failed.remove(t);
+            });
+          },
+          onError: (Object _) {
+            if (mounted) setState(() => _failed.add(t));
+          },
+        ),
       );
+    }
+  }
+
+  Stream<Loaded<String?>> _watch(_Series s) => switch (s.type) {
+    final type? => widget.directory.watchSeedLoaded(widget.workspaceId, type),
+    null => widget.directory.watchReceiptSeedLoaded(widget.workspaceId),
+  };
+
+  Future<void> _write(_Series s, String number) => switch (s.type) {
+    final type? => widget.directory.setSeed(
+      widget.workspaceId,
+      type,
+      number,
+      widget.me,
+    ),
+    null => widget.directory.setReceiptSeed(
+      widget.workspaceId,
+      number,
+      widget.me,
+    ),
+  };
+
+  /// Numéro que prendrait un reçu émis aujourd'hui, d'après la saisie.
+  String? _nextReceipt() {
+    final text = _controllers[_Series.receipt]!.text.trim();
+    if (text.length > maxNumberLength) return null;
+    try {
+      return nextNumber(
+        text,
+        dayStart(widget.now().toLocal()).millisecondsSinceEpoch,
+      );
+    } on FormatException catch (_) {
+      // Suite de chiffres démesurée, en cours de frappe : pas d'aperçu.
+      return null;
     }
   }
 
@@ -126,7 +169,7 @@ class _NumberingSheetState extends State<NumberingSheet> {
 
   /// Ce que la feuille dit du numéro de départ : jamais « pas défini » tant
   /// qu'on ne sait pas.
-  (String, bool) _status(DocType t) {
+  (String, bool) _status(_Series t) {
     if (_failed.contains(t)) {
       return ('Numéro de départ illisible pour le moment.', false);
     }
@@ -146,9 +189,9 @@ class _NumberingSheetState extends State<NumberingSheet> {
   }
 
   void _save() {
-    final writes = <DocType, String>{};
-    final errors = <DocType, String>{};
-    for (final t in DocType.values) {
+    final writes = <_Series, String>{};
+    final errors = <_Series, String>{};
+    for (final t in _Series.values) {
       final text = _controllers[t]!.text.trim();
       if (text.isEmpty) continue;
       if (text.length > maxNumberLength) {
@@ -171,12 +214,7 @@ class _NumberingSheetState extends State<NumberingSheet> {
     for (final e in writes.entries) {
       Future<void> run;
       try {
-        run = widget.directory.setSeed(
-          widget.workspaceId,
-          e.key,
-          e.value,
-          widget.me,
-        );
+        run = _write(e.key, e.value);
       } on Object catch (error) {
         run = Future<void>.error(error);
       }
@@ -230,11 +268,11 @@ class _NumberingSheetState extends State<NumberingSheet> {
               "tant qu'aucun document de ce type n'existe dans l'application. "
               'Laissez vide pour ne rien changer.',
             ),
-            for (final t in DocType.values) ...[
+            for (final t in _Series.values) ...[
               const SizedBox(height: 20),
               Semantics(
                 header: true,
-                child: Text(_plural(t), style: theme.textTheme.titleMedium),
+                child: Text(t.plural, style: theme.textTheme.titleMedium),
               ),
               const SizedBox(height: 4),
               Builder(
@@ -254,8 +292,19 @@ class _NumberingSheetState extends State<NumberingSheet> {
                 key: Key('seed-${t.code}'),
                 controller: _controllers[t],
                 decoration: InputDecoration(
-                  labelText: 'Dernier numéro déjà émis',
-                  hintText: '145/DR-RTCMALI/2026',
+                  labelText: t == _Series.receipt
+                      ? 'Dernier numéro de reçu utilisé'
+                      : 'Dernier numéro déjà émis',
+                  // Posé dans le champ, ce libellé plus long serait coupé.
+                  floatingLabelBehavior: t == _Series.receipt
+                      ? FloatingLabelBehavior.always
+                      : null,
+                  hintText: t == _Series.receipt ? null : '145/DR-RTCMALI/2026',
+                  helperText: t == _Series.receipt
+                      ? 'Le prochain reçu prendra le numéro suivant. '
+                            'Ex. 0150/DR/RTC-MALI/2026'
+                      : null,
+                  helperMaxLines: 4,
                   errorText: _errors[t],
                   errorMaxLines: 3,
                   border: const OutlineInputBorder(),
@@ -266,6 +315,10 @@ class _NumberingSheetState extends State<NumberingSheet> {
                   _formError = null;
                 }),
               ),
+            ],
+            if (_nextReceipt() case final next?) ...[
+              const SizedBox(height: 8),
+              Text('Prochain : $next', key: const Key('seed-next-receipt')),
             ],
             if (_formError != null) ...[
               const SizedBox(height: 12),

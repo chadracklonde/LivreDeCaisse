@@ -14,7 +14,7 @@ import 'loaded.dart';
 import 'pending_writes.dart';
 
 /// Répertoire de clients et d'articles, numéro de départ de chaque type de
-/// document et réglages des documents (`workspaces/{ws}/...`).
+/// document et des reçus, et réglages des documents (`workspaces/{ws}/...`).
 ///
 /// Les règles réservent ces chemins au Directeur et au Chargé des finances ;
 /// l'écran vérifie le rôle. Ici, une lecture refusée ne fait pas échouer le
@@ -84,8 +84,11 @@ class DirectoryRepository {
   DocumentReference<Map<String, dynamic>> _settings(String ws) =>
       _ws(ws).collection('docSettings').doc('main');
 
-  DocumentReference<Map<String, dynamic>> _seed(String ws, DocType t) =>
-      _ws(ws).collection('numbering').doc(t.code);
+  /// Série des reçus, à côté des codes de [DocType].
+  static const _receiptSeries = 'receipt';
+
+  DocumentReference<Map<String, dynamic>> _seed(String ws, String series) =>
+      _ws(ws).collection('numbering').doc(series);
 
   /// Objet lisible, ou `null` (et trace) si le document est illisible.
   static T? _readable<T>(String what, String id, T Function() read) {
@@ -294,7 +297,12 @@ class DirectoryRepository {
 
   /// Dernier numéro utilisé pour [t] ; `null` s'il n'est pas défini (ou
   /// illisible, ou lecture refusée).
-  Stream<String?> watchSeed(String ws, DocType t) => _seed(ws, t)
+  Stream<String?> watchSeed(String ws, DocType t) => _watchSeed(ws, t.code);
+
+  /// Comme [watchSeed], pour les reçus.
+  Stream<String?> watchReceiptSeed(String ws) => _watchSeed(ws, _receiptSeries);
+
+  Stream<String?> _watchSeed(String ws, String series) => _seed(ws, series)
       .snapshots()
       .map((snap) {
         final n = snap.data()?['lastNumber'];
@@ -311,7 +319,17 @@ class DirectoryRepository {
   /// tant que le serveur n'a pas répondu (absent du cache = inconnu), et
   /// [Loaded.incomplete] si la lecture est refusée ou si le numéro est
   /// illisible. `null` sans l'un ni l'autre veut seulement dire « pas défini ».
-  Stream<Loaded<String?>> watchSeedLoaded(String ws, DocType t) => _seed(ws, t)
+  Stream<Loaded<String?>> watchSeedLoaded(String ws, DocType t) =>
+      _watchSeedLoaded(ws, t.code);
+
+  /// Comme [watchSeedLoaded], pour les reçus.
+  Stream<Loaded<String?>> watchReceiptSeedLoaded(String ws) =>
+      _watchSeedLoaded(ws, _receiptSeries);
+
+  Stream<Loaded<String?>> _watchSeedLoaded(
+    String ws,
+    String series,
+  ) => _seed(ws, series)
       .snapshots(includeMetadataChanges: true)
       .map((snap) {
         final fromCache = snap.metadata.isFromCache;
@@ -332,9 +350,16 @@ class DirectoryRepository {
 
   /// Enregistre le dernier numéro utilisé : le prochain document en prendra le
   /// suivant. Refuse un numéro vide ou de plus de 60 caractères.
-  Future<void> setSeed(
+  Future<void> setSeed(String ws, DocType t, String lastNumber, Member by) =>
+      _setSeed(ws, t.code, lastNumber, by);
+
+  /// Comme [setSeed], pour les reçus.
+  Future<void> setReceiptSeed(String ws, String lastNumber, Member by) =>
+      _setSeed(ws, _receiptSeries, lastNumber, by);
+
+  Future<void> _setSeed(
     String ws,
-    DocType t,
+    String series,
     String lastNumber,
     Member by,
   ) async {
@@ -355,7 +380,7 @@ class DirectoryRepository {
     }
     // Le futur attend le serveur (voir [saveClient]).
     await _pending.track(
-      _write(_seed(ws, t), {
+      _write(_seed(ws, series), {
         'lastNumber': n,
         'setByUid': by.uid,
         'setAt': DateTime.now().toUtc().millisecondsSinceEpoch,

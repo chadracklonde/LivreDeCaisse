@@ -214,6 +214,43 @@ void main() {
     });
   });
 
+  group('numéro de départ des reçus', () {
+    test('à part des documents, sans espaces autour', () async {
+      expect(await repo.watchReceiptSeed(_ws).first, isNull);
+      await repo.setReceiptSeed(_ws, ' 0150/DR/RTC-MALI/2026 ', fin);
+      expect(await repo.watchReceiptSeed(_ws).first, '0150/DR/RTC-MALI/2026');
+      final l = await repo.watchReceiptSeedLoaded(_ws).first;
+      expect(
+        (l.value, l.fromCache, l.incomplete),
+        ('0150/DR/RTC-MALI/2026', false, false),
+      );
+      final raw = (await db.doc('workspaces/$_ws/numbering/receipt').get())
+          .data()!;
+      expect(raw.keys.toSet(), {'lastNumber', 'setByUid', 'setAt'});
+      for (final t in DocType.values) {
+        expect(await repo.watchSeed(_ws, t).first, isNull);
+      }
+      for (final bad in ['   ', 'x' * 61]) {
+        await expectLater(
+          repo.setReceiptSeed(_ws, bad, fin),
+          throwsArgumentError,
+        );
+      }
+    });
+
+    test('absent du cache : inconnu, pas « pas défini »', () async {
+      final scripted = ScriptedFirestore();
+      final seen = <Loaded<String?>>[];
+      final sub = DirectoryRepository(scripted)
+          .watchReceiptSeedLoaded(_ws)
+          .listen(seen.add);
+      scripted.emitDoc('workspaces/$_ws/numbering/receipt', null, cache: true);
+      await Future<void>.delayed(Duration.zero);
+      expect((seen.single.value, seen.single.fromCache), (null, true));
+      await sub.cancel();
+    });
+  });
+
   group('numéro de départ lu avec sa provenance', () {
     test('absent du serveur : pas défini ; présent : sa valeur', () async {
       final absent = await repo.watchSeedLoaded(_ws, DocType.invoice).first;

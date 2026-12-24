@@ -323,6 +323,8 @@ class _HomeShellState extends State<HomeShell> {
           widget.cash.operations.moveNotice(widget.workspaceId, e),
       closureExistsOnServer: (bookId, id) =>
           widget.cash.closures.existsOnServer(widget.workspaceId, bookId, id),
+      receiptExistsOnServer: (e) =>
+          widget.cash.receipts.existsOnServer(widget.workspaceId, e),
     );
     _refreshInterim();
   }

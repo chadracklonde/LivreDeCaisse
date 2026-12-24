@@ -466,6 +466,78 @@ void main() {
       );
     });
 
+    group('reçu', () {
+      OutboxEntry receiptEntry(String id, {int at = 1}) => OutboxEntry(
+        opId: id,
+        bookId: 'b1',
+        bookName: 'Caisse',
+        label: 'Reçu n° 1',
+        dateLabel: '21/12/2026',
+        firedAtMs: at,
+        byUid: 'cai',
+        receipt: true,
+        docId: 'd1',
+        details: 'Reçu n° 1',
+      );
+
+      test(
+        'se relit comme tel ; une entrée d\'avant n\'en est pas un',
+        () async {
+          final box = Outbox(prefs);
+          await box.add(receiptEntry('p1-1'));
+          await box.add(_entry('a', at: 2));
+          expect(prefs.getString('outbox.a'), isNot(contains('receipt')));
+          final again = await restart();
+          expect([for (final e in again.pending) e.receipt], [true, false]);
+          await again.refuse('p1-1', toVerify: true);
+          expect((await restart()).refused.single.receipt, isTrue);
+        },
+      );
+
+      test('cherché parmi les reçus, avec toute son entrée', () async {
+        await Outbox(prefs).add(receiptEntry('p1-1', at: 7));
+        final box = await restart();
+        Future<int> judge(Future<bool> Function(OutboxEntry)? find) =>
+            box.reconcile(
+              waitForPendingWrites: sent,
+              existsOnServer: (_, _) => fail('cherché parmi les opérations'),
+              closureExistsOnServer: (_, _) => fail('parmi les clôtures'),
+              receiptExistsOnServer: find,
+              byUid: 'cai',
+              stillSignedIn: () => true,
+            );
+        expect(await judge(null), 0);
+        expect(_ids(box.pending), ['p1-1']);
+        final asked = <(String, int)>[];
+        expect(
+          await judge((e) async {
+            asked.add((e.opId, e.firedAtMs));
+            return false;
+          }),
+          1,
+        );
+        expect(asked, [('p1-1', 7)]);
+        expect(_ids(box.refused), ['p1-1']);
+      });
+
+      test(
+        'refait sous le même identifiant : le premier refus reste',
+        () async {
+          final box = Outbox(prefs);
+          await box.add(receiptEntry('p1-1', at: 1));
+          await box.refuse('p1-1');
+          await box.add(receiptEntry('p1-1', at: 2));
+          expect([for (final e in box.refused) e.firedAtMs], [1]);
+          await box.acknowledge('p1-1');
+          final again = await restart();
+          expect(again.pending, isEmpty);
+          expect([for (final e in again.refused) e.firedAtMs], [1]);
+          await again.dismiss(again.refused.single.opId);
+          expect((await restart()).refused, isEmpty);
+        },
+      );
+    });
+
     test('release : la saisie peut être jugée sans redémarrer', () async {
       final box = Outbox(prefs);
       await box.add(_entry('a'));

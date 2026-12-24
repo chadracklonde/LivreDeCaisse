@@ -63,8 +63,14 @@ class ScriptedFirestore implements FirebaseFirestore {
     ], _Meta(cache, hasPendingWrites: pending)),
   );
 
-  void emitDoc(String path, JsonMap? data, {bool cache = false}) =>
-      _at(path).add(_DocSnap(path.split('/').last, data, cache));
+  void emitDoc(
+    String path,
+    JsonMap? data, {
+    bool cache = false,
+    bool pending = false,
+  }) =>
+      _at(path)
+          .add(_DocSnap(path.split('/').last, data, cache, pending: pending));
 
   void emitDocError(String path, Object error) => _at(path).addError(error);
 

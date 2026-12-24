@@ -12,6 +12,7 @@ import 'outbox.dart';
 import 'payment_repository.dart';
 import 'pending_writes.dart';
 import 'rate_repository.dart';
+import 'receipt_repository.dart';
 import 'transfer_repository.dart';
 import 'verification_repository.dart';
 
@@ -23,6 +24,7 @@ class CashServices {
     required this.operations,
     required this.transfers,
     required this.payments,
+    required this.receipts,
     required this.closures,
     required this.rates,
     required this.directory,
@@ -48,6 +50,7 @@ class CashServices {
     );
     final directory = DirectoryRepository(db, pending: pending);
     final verifications = VerificationRepository(db, audit, pending);
+    final organizations = OrganizationRepository(db);
     return CashServices(
       books: BookRepository(db, audit, pending: pending),
       operations: operations,
@@ -64,6 +67,15 @@ class CashServices {
         operations: operations,
         verifications: verifications,
       ),
+      receipts: ReceiptRepository(
+        db,
+        audit,
+        pending,
+        outbox,
+        directory: directory,
+        verifications: verifications,
+        organizations: organizations,
+      ),
       closures: ClosureRepository(db, audit, pending, outbox),
       rates: RateRepository(db, audit, pending: pending),
       directory: directory,
@@ -74,7 +86,7 @@ class CashServices {
         pending: pending,
         outbox: documentOutbox,
         verifications: verifications,
-        organizations: OrganizationRepository(db),
+        organizations: organizations,
       ),
       verifications: verifications,
       audit: audit,
@@ -87,6 +99,7 @@ class CashServices {
   final OperationRepository operations;
   final TransferRepository transfers;
   final PaymentRepository payments;
+  final ReceiptRepository receipts;
   final ClosureRepository closures;
   final RateRepository rates;
   final DirectoryRepository directory;

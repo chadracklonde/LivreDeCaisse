@@ -35,6 +35,14 @@ void main() {
       );
     });
 
+    test('le 31 décembre garde l\'année, le 1er janvier la change', () {
+      const last = '0163/DR/RTC-MALI/2026';
+      expect(nextNumber(last, day(2026, 12, 31)), '0164/DR/RTC-MALI/2026');
+      expect(nextNumber(last, day(2027, 1, 1)), '0001/DR/RTC-MALI/2027');
+      // Le jour compte en UTC, quelle que soit l'heure de l'appareil.
+      expect(nextNumber(last, day(2027, 1, 1) - 1), '0164/DR/RTC-MALI/2026');
+    });
+
     test('la nouvelle année continue sur quatre chiffres', () {
       expect(
         nextNumber('0001/DR/RTC-MALI/2027', day(2027, 1, 2)),

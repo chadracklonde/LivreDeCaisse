@@ -16,6 +16,11 @@ const _msgPaymentRefused =
     "Cette écriture n'a pas été acceptée : ni la facture ni le livre n'ont "
     'changé. Ouvrez la facture, vérifiez, puis refaites-la si besoin.';
 
+const _msgReceiptRefused =
+    "Ce reçu n'existe pas. Si vous avez remis un PDF provisoire au client, "
+    "prévenez-le. Vérifiez d'abord qu'un autre reçu n'a pas été émis pour ce "
+    'paiement.';
+
 /// Règle d'envoi d'un intérim, pour un délai de [days] jours après la fin.
 String _interimRule(int days) {
   final until = days == 0
@@ -144,7 +149,7 @@ class RefusedEntriesPage extends StatelessWidget {
   /// Sa fiche : une période d'intérim peut expliquer un refus.
   final Member? me;
 
-  /// Ouvre la facture d'un paiement refusé.
+  /// Ouvre la facture d'un paiement ou d'un reçu refusé.
   final void Function(String docId)? onOpenInvoice;
   final DateTime Function() now;
 
@@ -208,10 +213,19 @@ class RefusedEntriesPage extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(e.label, style: text.titleMedium),
+            Text(
+              !e.receipt
+                  ? e.label
+                  : e.toVerify
+                  ? 'Reçu à vérifier'
+                  : 'Reçu refusé',
+              style: text.titleMedium,
+            ),
             const SizedBox(height: 4),
             Text(e.bookName, style: text.bodyMedium),
-            Text('Datée du ${e.dateLabel}', style: text.bodyMedium),
+            // Un reçu donne sa date avec ses autres champs.
+            if (!e.receipt)
+              Text('Datée du ${e.dateLabel}', style: text.bodyMedium),
             if (e.details case final details?)
               Text(
                 details,
@@ -224,6 +238,8 @@ class RefusedEntriesPage extends StatelessWidget {
                   ? e.notice ?? _msgToVerify
                   : e.move != null
                   ? _msgMoveRefused
+                  : e.receipt
+                  ? _msgReceiptRefused
                   : docId != null
                   ? _msgPaymentRefused
                   : _msgRefused,

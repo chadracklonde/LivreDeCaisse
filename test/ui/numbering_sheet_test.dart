@@ -44,6 +44,12 @@ class _Dir extends DirectoryRepository {
   }
 
   @override
+  Stream<Loaded<String?>> watchReceiptSeedLoaded(String ws) {
+    seedReads++;
+    return super.watchReceiptSeedLoaded(ws);
+  }
+
+  @override
   Stream<Loaded<DocSettings?>> watchSettingsLoaded(String ws) {
     settingsReads++;
     return settings ?? super.watchSettingsLoaded(ws);
@@ -132,7 +138,7 @@ void main() {
       dir.seeds[DocType.invoice] = never.stream;
       await pumpApp(tester, (_) => numbering(_m('dir', Role.directeur)));
       expect(status(tester, DocType.invoice), 'Lecture en cours…');
-      expect(find.text('Aucun numéro de départ enregistré.'), findsNWidgets(2));
+      expect(find.text('Aucun numéro de départ enregistré.'), findsNWidgets(3));
     });
 
     testWidgets('absent du cache : « pas encore reçu », jamais « aucun »', (
@@ -220,6 +226,56 @@ void main() {
         ),
       );
       expect(next, '146/DR-RTCMALI/2026');
+    });
+
+    testWidgets('reçus : champ vide, aide, aperçu en direct, enregistré', (
+      tester,
+    ) async {
+      final field = find.byKey(const Key('seed-receipt'));
+      final next = find.byKey(const Key('seed-next-receipt'));
+      await pumpApp(
+        tester,
+        (_) => numbering(_m('dir', Role.directeur)),
+        scale: 1.6,
+      );
+      expect(find.text('Reçus'), findsOneWidget);
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      expect(find.text('Dernier numéro de reçu utilisé'), findsOneWidget);
+      expect(
+        find.text(
+          'Le prochain reçu prendra le numéro suivant. '
+          'Ex. 0150/DR/RTC-MALI/2026',
+        ),
+        findsOneWidget,
+      );
+      expect(next, findsNothing);
+      Future<void> type(String text) async {
+        await tester.enterText(field, text);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      }
+
+      await type(' 0150/DR/RTC-MALI/2026');
+      expect(
+        tester.widget<Text>(next).data,
+        'Prochain : 0151/DR/RTC-MALI/2026',
+      );
+      await type('0150/DR/RTC-MALI/2025');
+      expect(
+        tester.widget<Text>(next).data,
+        'Prochain : 0001/DR/RTC-MALI/2026',
+      );
+      // Sans chiffre, ou suite démesurée : pas d'aperçu, pas de plantage.
+      await type('DR');
+      expect(next, findsNothing);
+      await type('1/${'9' * 40}');
+      await type(' 0150/DR/RTC-MALI/2026');
+      await tester.ensureVisible(find.byKey(const Key('numbering-save')));
+      await tester.tap(find.byKey(const Key('numbering-save')));
+      await tester.pumpAndSettle();
+      final all = await db.collection('workspaces/$_ws/numbering').get();
+      expect(all.docs.single.id, 'receipt');
+      expect(all.docs.single.data()['lastNumber'], '0150/DR/RTC-MALI/2026');
     });
 
     testWidgets('un numéro sans chiffre ou trop long est refusé sur place', (

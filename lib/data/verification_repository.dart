@@ -55,6 +55,14 @@ class VerificationRepository {
             e.key: e.value,
       });
 
+  /// Ajoute à [batch] la mention « remplacé » sur la fiche du reçu annulé [id],
+  /// au profit du reçu [by] créé par ce lot. Sa révision ne change pas.
+  void addReplace(WriteBatch batch, String id, {required String by}) =>
+      batch.update(_fiche(id), {
+        'status': VerificationStatus.replaced.name,
+        'replacedBy': by,
+      });
+
   /// La fiche [id], suivie en direct, avec sa provenance. `null` avec
   /// `fromCache` : pas encore reçue ; `null` sans `fromCache` : le serveur
   /// confirme son absence. Illisible (état inconnu compris) ou refusée, elle
