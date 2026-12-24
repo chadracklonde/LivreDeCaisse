@@ -162,15 +162,17 @@ function stateOf(r, nowMs) {
   if (r.status === 'cancelled') {
     return verdict('cancelled', 'ko', KINDS[r.kind][1], 'Ce document n\'est plus valable.');
   }
+  const offer = (r.kind === 'quote' || r.kind === 'proforma') && r.validUntilMs !== null;
+  const clock = 'Validité vérifiée selon l\'heure de votre téléphone.';
   // Fin du jour de validité à Kindu (UTC+2).
-  if ((r.kind === 'quote' || r.kind === 'proforma') && r.validUntilMs !== null
-    && nowMs >= r.validUntilMs + DAY - 2 * HOUR) {
+  if (offer && nowMs >= r.validUntilMs + DAY - 2 * HOUR) {
     return verdict('expired', 'ko', 'Offre expirée',
-      'Document authentique, mais l\'offre n\'est plus valable.');
+      `Document authentique, mais l'offre n'est plus valable. ${clock}`);
   }
-  return verdict('valid', 'ok', '✓ Document authentique et valide', r.rev > 1
-    ? 'Ce document a été modifié depuis sa création : en cas de différence avec votre papier, demandez la dernière version.'
-    : '');
+  return verdict('valid', 'ok', '✓ Document authentique et valide', [
+    ...(r.rev > 1 ? ['Ce document a été modifié depuis sa création : en cas de différence avec votre papier, demandez la dernière version.'] : []),
+    ...(offer ? [clock] : []),
+  ].join(' '));
 }
 
 function contentOf(r) {
@@ -240,6 +242,7 @@ function contactsOf(profile) {
 /**
  * Une lecture. `status` vaut 0 si la réponse ne vient pas clairement de
  * Firestore : portail Wi-Fi, clé d'accès exigée, service coupé, base absente.
+ * Un refus des règles n'a que deux textes : serveur réel, émulateur.
  */
 async function read(env, url) {
   const abort = new AbortController();
@@ -260,7 +263,8 @@ async function read(env, url) {
     const clear = response.status === 404
       ? error.status === 'NOT_FOUND' && /^Document .*not found/.test(message)
       : response.status === 403 && error.status === 'PERMISSION_DENIED'
-        && !error.details && !/\bAPI\b/.test(message);
+        && !error.details
+        && /^Missing or insufficient permissions\.$|\bfalse for 'get' @ L\d/.test(message);
     return { status: clear ? response.status : 0 };
   } catch (_) {
     return { status: 0 };
@@ -353,6 +357,7 @@ async function check(env) {
     fill('conditions', terms(view.conditions));
     $('terms').hidden = view.conditions.length === 0;
     $('about').textContent = `Il ouvre cette page de la ${RADIO}. Elle affiche ${about}. Comparez ces informations avec le document en votre possession.`;
+    $('reveal').hidden = false;
     $('when').textContent = `Vérification effectuée le ${new Date(env.now())
       .toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })}. Elle ne remplace pas le contrôle du document original.`;
     $('when').hidden = view.state === 'unavailable';
@@ -375,6 +380,7 @@ async function check(env) {
   $('pill').textContent = 'Vérification en cours…';
   $('pill').className = 'at';
   $('note').hidden = true;
+  $('reload').hidden = true;
   $('retry').hidden = true;
   const id = idFromPath(env.pathname);
   const { status, data } = id ? await read(env, recordUrl(id)) : { status: 0 };

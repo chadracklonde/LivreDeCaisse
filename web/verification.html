@@ -58,17 +58,19 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #17
 <body>
 <header><img src="/icons/Icon-192.png" width="42" height="42" alt=""><span>Radio Maniema Libertés</span></header>
 <main>
+<!-- État montré si verification.js ne se charge pas ou n'est pas compris du navigateur ; il le remplace dès son départ. -->
 <div class="c">
-<div role="status"><h1 id="pill" class="at">Vérification en cours…</h1><p id="note" hidden></p></div>
-<noscript><p>Vérification impossible : cette page a besoin de JavaScript. Cela ne dit rien de l'authenticité du document.</p></noscript>
+<div role="status"><h1 id="pill" class="wa">Vérification impossible pour l'instant</h1><p id="note">Vérifiez votre connexion et réessayez. Cela ne dit rien de l'authenticité du document.</p></div>
+<noscript><p>Cette page a besoin de JavaScript.</p></noscript>
+<a id="reload" class="b" href="">Réessayer</a>
 <button id="retry" class="b" type="button" hidden>Réessayer</button>
 <dl id="infos"></dl>
 </div>
-<details id="detail" open hidden><summary>Détail</summary><div id="d"><table id="table"><thead><tr><th>Article</th><th>Qté</th><th>Prix unitaire</th><th>Total</th></tr></thead><tbody id="lines"></tbody></table></div></details>
+<details id="detail" open hidden><summary>Détail</summary><div id="d"><table id="table"><thead><tr><th scope="col">Article</th><th scope="col">Qté</th><th scope="col">Prix unitaire</th><th scope="col">Total</th></tr></thead><tbody id="lines"></tbody></table></div></details>
 <details id="terms" open hidden><summary>Conditions</summary><dl id="conditions"></dl></details>
 <details id="reach" open hidden><summary>Nos contacts</summary><dl id="contacts"></dl><p id="nocontact" hidden>Contacts indisponibles pour l'instant</p></details>
 <div id="buttons"></div>
-<details><summary>Que révèle ce code QR&nbsp;?</summary><p id="about"></p></details>
+<details id="reveal" hidden><summary>Que révèle ce code QR&nbsp;?</summary><p id="about"></p></details>
 <p id="when" class="n" hidden></p>
 </main>
 <script src="/verification.js"></script>

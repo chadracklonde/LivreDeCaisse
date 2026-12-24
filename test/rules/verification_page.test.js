@@ -116,6 +116,7 @@ const memory = () => {
 async function open({
   record = [200, responses.invoice], profile = [200, responses.profile],
   storage = memory(), time = now, pathname = '/v/inv1',
+  seen = () => {},
 } = {}) {
   const ids = [...html.matchAll(/<(\w+)[^>]* id="([^"]+)"([^>]*)>/g)];
   const elements = Object.fromEntries(ids.map(([tag, name, id]) => {
@@ -154,7 +155,9 @@ async function open({
       },
     },
   };
-  await start(page.env);
+  const started = start(page.env);
+  seen(page);
+  await started;
   return page;
 }
 const withRecord = (data) => ({ record: [200, rest(responses.invoice, data)] });
@@ -221,6 +224,21 @@ describe('Verdict', () => {
         ['expired', 'ko', 'Offre expirée']);
       assert.equal(state({ ...devis, status: 'cancelled' }, at('2027-02-01T00:00:00Z')),
         'cancelled');
+    }
+  });
+
+  it('l\'heure du téléphone est dite là où elle décide, et seulement là', () => {
+    const CLOCK = 'Validité vérifiée selon l\'heure de votre téléphone.';
+    const note = (over) => viewOf(200, fiche(over), now).note;
+    const devis = { kind: 'quote', validUntilMs: Date.UTC(2026, 11, 31) };
+    const past = { ...devis, validUntilMs: Date.UTC(2026, 11, 1) };
+    assert.equal(note(past),
+      `Document authentique, mais l'offre n'est plus valable. ${CLOCK}`);
+    assert.equal(note(devis), CLOCK);
+    assert.match(note({ ...devis, rev: 2 }), /dernière version\. Validité vérifiée/);
+    for (const over of [{}, { ...devis, validUntilMs: null },
+      { ...past, status: 'cancelled' }, { validUntilMs: past.validUntilMs }]) {
+      assert.doesNotMatch(note(over), /téléphone/);
     }
   });
 
@@ -401,6 +419,34 @@ describe('Contacts', () => {
 // --- Page entière -----------------------------------------------------------
 
 describe('Page', () => {
+  it('sans son script, elle dit « impossible » et propose de recharger', () => {
+    const { pill, tone, note } = viewOf(0, undefined, now);
+    assert.ok(html.includes(`<h1 id="pill" class="${tone}">${pill}</h1>`));
+    assert.ok(html.includes(`<p id="note">${note}</p>`));
+    assert.match(html, /<a id="reload" class="b" href="">Réessayer<\/a>/);
+    assert.doesNotMatch(html, /en cours/);
+    // Rien d'autre n'est montré : ni bouton sans effet, ni bloc vide.
+    assert.match(html, /<button id="retry"[^>]* hidden>/);
+    for (const [tag] of html.matchAll(/<details[^>]*>/g)) assert.match(tag, / hidden>/);
+  });
+
+  it('dès son départ, le script remplace cet état par « en cours »', async () => {
+    let answer;
+    const opened = new Promise((resolve) => {
+      open({ record: () => new Promise((r) => { answer = r; }), seen: resolve });
+    });
+    const page = await opened;
+    assert.equal(page.text('pill'), 'Vérification en cours…');
+    assert.equal(page.elements.pill.className, 'at');
+    assert.ok(page.elements.reload.hidden && page.elements.note.hidden);
+    answer({ status: 500, json: async () => ({}) });
+  });
+
+  it('les titres de colonnes le sont pour les lecteurs d\'écran', () => {
+    assert.equal(html.match(/<th scope="col">/g).length, 4);
+    assert.doesNotMatch(html, /<th>/);
+  });
+
   it('facture valide', async () => {
     const p = await open();
     assert.equal(p.text('pill'), '✓ Document authentique et valide');
@@ -456,6 +502,9 @@ describe('Page', () => {
     ['403 d\'un portail', [403, {}]],
     ['clé d\'accès exigée', [403, { error: { ...denied,
       message: 'The request is missing a valid API key.' } }]],
+    ['403 formulé autrement', [403, { error: { ...denied,
+      message: 'Permission denied on resource project livredecaissertcmali.' } }]],
+    ['403 sans message', [403, { error: { code: 403, status: 'PERMISSION_DENIED' } }]],
     ['service fermé', [403, { error: { ...denied, details: [{ reason: 'SERVICE_DISABLED' }] } }]],
     ['quota épuisé', [429, { error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }]],
     ['panne', [500, {}]],
