@@ -430,6 +430,18 @@ describe('Documents : création', () => {
   it('refusée : identifiant de document avec un point', () =>
     assertFails(create('fin', { id: 'a.b' })));
 
+  // Le tiret est réservé aux reçus : `{source}-{rang}`.
+  it('refusée : identifiant de document avec un tiret', async () => {
+    for (const id of ['pay-1', '-pay', 'pay-']) {
+      await assertFails(create('fin', { id }));
+    }
+  });
+
+  it('acceptée : identifiant tiré par Firestore', () =>
+    assertSucceeds(create('fin', {
+      id: as('fin').collection(`${WS}/documents`).doc().id,
+    })));
+
   it('ne remplace pas un document existant, même annulé', async () => {
     await assertFails(create('dir', { id: 'invoice' }));
     await assertFails(create('dir', { id: 'invoiceOff' }));

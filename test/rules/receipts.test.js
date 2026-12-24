@@ -958,6 +958,58 @@ describe('Reçus : lecture et suppression', () => {
   });
 });
 
+// L'identifiant d'un reçu a toujours un tiret, celui d'un document jamais : un
+// document ne peut donc pas se passer de fiche en comptant sur celle d'un reçu.
+describe('Reçus : leur identifiant est fermé aux documents', () => {
+  const invoice = (uid) => ({
+    type: 'invoice', number: '9/2026', dateMs: DAY_MS, currency: 'USD',
+    clientId: null, clientName: 'Client', lines: [{
+      qtyHundredths: 100, unit: '', designation: 'Spot', unitPriceCents: 500,
+    }],
+    sections: [], title: '', subject: '', intro: '', validUntilMs: null,
+    dueMs: null, discountCents: 0, showWords: true, footnote: '', deposit: '',
+    delay: '', warranty: '', sourceDocId: null, status: 'pending',
+    totalCents: 500, createdByUid: uid, createdByName: 'Nom',
+    createdAsInterim: false, createdAt: 1700000000000, updatedAt: null,
+    lastAuditId: 'aNew', rev: 1,
+  });
+  /** Ajoute à `batch` la facture `id` ; sa fiche seulement si `fiche`. */
+  const addInvoice = (batch, uid, id, { fiche }) => {
+    const db = as(uid);
+    batch.set(db.doc(`${WS}/documents/${id}`), invoice(uid));
+    if (fiche) batch.set(db.doc(fichePath(id)), ficheOf(invoice(uid)));
+    return batch.set(
+      db.doc(auditPath('aNew')),
+      entry(uid, 'documentCreated', id, { bookId: null }),
+    );
+  };
+
+  for (const uid of ['dir', 'fin']) {
+    it(`${uid} : document \`pRec-1\` refusé, sur la fiche du reçu`, async () => {
+      // La fiche du reçu est à la révision 1, celle que le document attend.
+      assert.equal((await read(fichePath('pRec-1'))).rev, 1);
+      await assertFails(addInvoice(
+        as(uid).batch(), uid, 'pRec-1', { fiche: false },
+      ).commit());
+    });
+
+    it(`${uid} : document refusé dans le lot du reçu`, () =>
+      assertFails(addInvoice(
+        issueBatch(uid), uid, 'pFree-1', { fiche: false },
+      ).commit()));
+
+    it(`${uid} : identifiant tiré par Firestore accepté, avec sa fiche`, async () => {
+      const id = as(uid).collection(`${WS}/documents`).doc().id;
+      await assertFails(addInvoice(
+        as(uid).batch(), uid, id, { fiche: false },
+      ).commit());
+      await assertSucceeds(addInvoice(
+        as(uid).batch(), uid, id, { fiche: true },
+      ).commit());
+    });
+  }
+});
+
 // Lots des reçus, dans l'ordre : le Caissier émet pour un paiement ; le Chargé
 // corrige le numéro ; le Directeur annule ; le Caissier émet le rang 2 ; il émet
 // pour une entrée de caisse. Le même fichier est relu par le code Dart

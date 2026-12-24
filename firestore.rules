@@ -1170,7 +1170,7 @@ service cloud.firestore {
     // texte : lib/domain/document_math.dart.
     // Marge mesurée sous la limite de 1000 expressions par requête, fiche
     // publique comprise, pour le plus grand document et le Chargé des finances :
-    // 22 conditions simples à la création, 26 à la modification, 23 à
+    // 23 conditions simples à la création, 26 à la modification, 23 à
     // l'annulation. Ne pas descendre sous 13. Les écritures de la fiche
     // elle-même, retrait compris, en gardent plus de 100.
     function isDocumentShape(d) {
@@ -1214,7 +1214,10 @@ service cloud.firestore {
     function isDocumentCreate(ws, id) {
       let d = request.resource.data;
       return isFinanceManager(ws)
-        && isDocId(id)
+        // Comme isDocId, sans tiret : `{source}-{rang}` est réservé aux reçus,
+        // dont la fiche passerait sinon pour celle du document (verifiedAt).
+        // Les identifiants tirés par Firestore n'en ont jamais.
+        && id.matches('^[A-Za-z0-9_]{1,128}$')
         && isDocumentShape(d)
         && isLiveStatus(d)
         && d.createdByUid == request.auth.uid
