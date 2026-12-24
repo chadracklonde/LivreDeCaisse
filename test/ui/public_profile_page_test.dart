@@ -312,6 +312,69 @@ void main() {
     expect(find.textContaining('Publication refusée'), findsOneWidget);
   });
 
+  group('quitter l\'écran', () {
+    Future<void> open(WidgetTester tester, {double scale = 1}) async {
+      await pump(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () =>
+                Navigator.of(context)
+                    .push(MaterialPageRoute<void>(builder: (_) => page())),
+            child: const Text('ouvrir'),
+          ),
+        ),
+        size: const Size(400, 800),
+        scale: scale,
+      );
+      await tester.tap(find.text('ouvrir'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back(WidgetTester tester) async {
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('sans saisie, ou une fois publié : sans question', (
+      tester,
+    ) async {
+      await open(tester);
+      await back(tester);
+      expect(find.byType(PublicProfilePage), findsNothing);
+
+      await tester.tap(find.text('ouvrir'));
+      await tester.pumpAndSettle();
+      await tester.enterText(field('name'), 'Radio Y');
+      await publish(tester);
+      await back(tester);
+      expect(find.byType(PublicProfilePage), findsNothing);
+    });
+
+    testWidgets('saisie non publiée : demande, et la garde si on reste', (
+      tester,
+    ) async {
+      await open(tester, scale: 1.6);
+      await tester.enterText(field('name'), 'Radio Y');
+      await tester.pump();
+      await back(tester);
+      expect(
+        find.text('Vos modifications ne sont pas publiées.'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(const Key('discard-keep')));
+      await tester.pumpAndSettle();
+      expect(text(tester, 'name'), 'Radio Y');
+
+      await back(tester);
+      await tester.tap(find.byKey(const Key('discard-confirm')));
+      await tester.pumpAndSettle();
+      expect(find.byType(PublicProfilePage), findsNothing);
+      expect(await stored(), isNull);
+    });
+  });
+
   testWidgets('rien reçu : pas de publication à l\'aveugle', (tester) async {
     final stream = StreamController<Loaded<PublicProfile?>>();
     addTearDown(stream.close);

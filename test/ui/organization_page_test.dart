@@ -45,9 +45,16 @@ void main() {
     next = null;
   });
 
-  Future<void> pumpPage(WidgetTester tester, Role role) async {
-    tester.view.physicalSize = const Size(1000, 4000);
+  Future<void> pumpPage(
+    WidgetTester tester,
+    Role role, {
+    Size size = const Size(1000, 4000),
+    double scale = 1,
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = scale;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
@@ -66,6 +73,40 @@ void main() {
   }
 
   final saveButton = find.widgetWithText(FilledButton, 'Enregistrer');
+
+  testWidgets('400 px, texte à 1,6 : rien ne déborde, images comprises', (
+    tester,
+  ) async {
+    await repo.save(
+      _ws,
+      Organization(
+        legalName: 'Radio X',
+        country: 'RDC',
+        province: 'P',
+        city: 'Kindu',
+        frequency: 'F',
+        phones: const ['0812345678'],
+        emails: const ['a@radio.cd'],
+        signatories: const [Signatory(name: 'Jean', title: 'Directeur')],
+      ),
+    );
+    await repo.saveBranding(_ws, Branding(logo: _bytes(5)));
+    await pumpPage(
+      tester,
+      Role.directeur,
+      size: const Size(400, 4000),
+      scale: 1.6,
+    );
+    expect(tester.takeException(), isNull);
+    for (final key in ['pick-logo', 'remove-logo', 'pick-stamp']) {
+      final box = tester.getRect(find.byKey(Key(key)));
+      expect(box.left, greaterThanOrEqualTo(0), reason: key);
+      expect(box.right, lessThanOrEqualTo(400), reason: key);
+      expect(box.height, greaterThanOrEqualTo(48), reason: key);
+    }
+    // Le libellé se lit en entier, sur une ligne.
+    expect(tester.getSize(find.text('Cachet')).height, lessThan(40));
+  });
 
   for (final role in [Role.chargeFinances, Role.caissier]) {
     testWidgets('lecture seule pour ${role.labelFr}', (tester) async {

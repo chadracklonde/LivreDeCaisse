@@ -415,36 +415,51 @@ class _OrganizationPageState extends State<OrganizationPage> {
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
+      // Sur un écran étroit ou en grands caractères, les boutons passent
+      // dessous.
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
         children: [
-          SizedBox(
-            width: 96,
-            height: 64,
-            child: bytes == null
-                ? const Icon(Icons.image_outlined)
-                : Image.memory(
-                    bytes,
-                    key: Key('preview-$keyName'),
-                    fit: BoxFit.contain,
-                    gaplessPlayback: true,
-                    errorBuilder: (_, _, _) => const Icon(Icons.image),
-                  ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(child: Text(label)),
-          if (_editable) ...[
-            TextButton(
-              key: Key('pick-$keyName'),
-              onPressed: _imagesOn ? onPick : null,
-              child: Text(bytes == null ? 'Choisir une image' : 'Remplacer'),
-            ),
-            if (bytes != null)
-              TextButton(
-                key: Key('remove-$keyName'),
-                onPressed: _imagesOn ? onRemove : null,
-                child: const Text('Retirer'),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 96,
+                height: 64,
+                child: bytes == null
+                    ? const Icon(Icons.image_outlined)
+                    : Image.memory(
+                        bytes,
+                        key: Key('preview-$keyName'),
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, _, _) => const Icon(Icons.image),
+                      ),
               ),
-          ],
+              const SizedBox(width: 12),
+              Flexible(child: Text(label)),
+            ],
+          ),
+          if (_editable)
+            Wrap(
+              children: [
+                TextButton(
+                  key: Key('pick-$keyName'),
+                  onPressed: _imagesOn ? onPick : null,
+                  child: Text(
+                    bytes == null ? 'Choisir une image' : 'Remplacer',
+                  ),
+                ),
+                if (bytes != null)
+                  TextButton(
+                    key: Key('remove-$keyName'),
+                    onPressed: _imagesOn ? onRemove : null,
+                    child: const Text('Retirer'),
+                  ),
+              ],
+            ),
         ],
       ),
     );

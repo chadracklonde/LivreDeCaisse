@@ -19,6 +19,7 @@ import '../domain/settlement.dart' show defaultDueDays;
 import '../pdf/pdf_actions.dart';
 import '../pdf/pdf_inputs.dart';
 import '../pdf/quote_pdf.dart' show defaultQuoteTitle;
+import 'discard_dialog.dart';
 import 'line_editor.dart';
 import 'operation_form.dart'
     show amountError, reportOperationFailure, showOperationConfirmation;
@@ -772,32 +773,9 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     }
   }
 
-  Future<bool> _confirmDiscard() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Abandonner cette saisie ?'),
-        content: const Text('Ce que vous avez saisi ne sera pas enregistré.'),
-        actions: [
-          TextButton(
-            key: const Key('discard-keep'),
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Continuer la saisie'),
-          ),
-          FilledButton(
-            key: const Key('discard-confirm'),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Abandonner'),
-          ),
-        ],
-      ),
-    );
-    return ok == true;
-  }
-
   Future<void> _close() async {
     if (_saving) return;
-    if (_dirty && !_readOnly && !await _confirmDiscard()) return;
+    if (_dirty && !_readOnly && !await confirmDiscard(context)) return;
     if (mounted) _closeWith<_Saved>();
   }
 

@@ -11,6 +11,7 @@ import '../domain/member.dart';
 import '../domain/organization.dart';
 import '../domain/permission.dart';
 import '../domain/public_profile.dart';
+import 'discard_dialog.dart';
 import 'offline_notice.dart';
 
 const _msgNoAccess = 'Les coordonnées publiques sont réservées au Directeur.';
@@ -152,10 +153,19 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
   }
 
   void _onChanged(String _) {
-    _dirty = true;
-    if (_error != null || _info != null) {
-      setState(() => _error = _info = null);
-    }
+    if (_dirty && _error == null && _info == null) return;
+    setState(() {
+      _dirty = true;
+      _error = _info = null;
+    });
+  }
+
+  Future<void> _leave() async {
+    final leave = await confirmDiscard(
+      context,
+      text: 'Vos modifications ne sont pas publiées.',
+    );
+    if (leave && mounted) Navigator.of(context).pop();
   }
 
   PublicProfile _typed() {
@@ -293,18 +303,26 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Coordonnées publiques')),
-      body: SafeArea(
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
-              child: _allowed
-                  ? _form(context)
-                  : const Text(_msgNoAccess, key: Key('public-no-access')),
+    return PopScope(
+      // Un envoi en cours se suit sans rester sur l'écran : seule une saisie
+      // qui n'est pas partie serait perdue.
+      canPop: !_dirty || _busy,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_leave());
+      },
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Coordonnées publiques')),
+        body: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: _allowed
+                    ? _form(context)
+                    : const Text(_msgNoAccess, key: Key('public-no-access')),
+              ),
             ),
           ),
         ),
