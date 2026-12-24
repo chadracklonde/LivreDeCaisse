@@ -137,7 +137,8 @@ Future<T> _guard<T>(String failure, Future<T> Function() action) async {
   }
 }
 
-/// Ouvre le partage de l'appareil (ou télécharge le fichier sur le web).
+/// Ouvre le partage de l'appareil (ou télécharge le fichier sur le web). Comme
+/// les deux suivantes, sert aussi aux reçus.
 Future<void> shareDocumentPdf(
   Uint8List bytes,
   String fileName, {

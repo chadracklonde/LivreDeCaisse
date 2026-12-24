@@ -9,8 +9,11 @@ import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
 import 'package:livre_de_caisse/domain/document_ops.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
+import 'package:livre_de_caisse/pdf/qr_box.dart';
+import 'package:livre_de_caisse/pdf/receipt_pdf.dart';
 
 import '../domain/doc_fixtures.dart';
+import '../domain/receipt_fixtures.dart';
 
 class _Fake implements PdfPlatform {
   final calls = <(String action, String fileName, int length)>[];
@@ -63,6 +66,27 @@ void main() {
       ]);
     },
   );
+
+  test('un reçu part par les mêmes chemins, sous son propre nom', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final r = receipt(number: '0150/DR/RTC-MALI/2026');
+    final pdf = await buildReceiptPdf(
+      receipt: r,
+      org: Organization.initial(),
+      branding: const Branding(),
+      qr: QrState.shown,
+    );
+    final fake = _Fake();
+    final file = receiptFileName(r);
+    expect(file, 'Recu-0150-DR-RTC-MALI-2026.pdf');
+    await shareDocumentPdf(pdf, file, platform: fake);
+    await printDocumentPdf(pdf, file, platform: fake);
+    expect(await saveDocumentPdf(pdf, file, platform: fake), isTrue);
+    expect(fake.calls, [
+      for (final action in ['share', 'print', 'save'])
+        (action, file, pdf.length),
+    ]);
+  });
 
   test('enregistrer : renoncer rend false, sans erreur', () async {
     final fake = _Fake()..saved = false;

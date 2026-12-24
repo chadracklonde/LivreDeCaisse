@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../domain/receipt.dart';
 import '../pdf/pdf_inputs.dart';
+import '../pdf/qr_box.dart';
 
 const _msgIncomplete =
     "Une partie du profil de la radio ou des réglages n'a pas pu être lue "
@@ -72,4 +74,71 @@ Future<PdfInputs?> pdfInputsForExport(
     }
   }
   return inputs;
+}
+
+/// Un reçu à exporter et l'état de son code, lus ensemble.
+typedef ReceiptExport = ({Receipt receipt, QrState qr});
+
+const _msgReceiptProvisional =
+    "Ce reçu n'est pas encore confirmé par le serveur. Le PDF sortira "
+    '« PROVISOIRE », sans code QR, cachet ni signature.';
+
+/// Un reçu annulé n'est jamais « PROVISOIRE » (voir `receiptWatermarks`).
+const _msgCancelUnconfirmed =
+    "L'annulation de ce reçu n'est pas encore confirmée par le serveur. Le PDF "
+    'sortira « ANNULÉ », sans code QR, cachet ni signature.';
+
+/// Le reçu à exporter, ou `null` si l'utilisateur renonce : tant que le serveur
+/// ne l'a pas confirmé, il choisit entre « Réessayer » et « Exporter en
+/// provisoire ». [read] lit le reçu et son état ; `retry` demande une nouvelle
+/// lecture.
+Future<ReceiptExport?> receiptForExport(
+  BuildContext context,
+  Future<ReceiptExport> Function({bool retry}) read,
+) async {
+  var current = await read();
+  while (current.qr == QrState.unconfirmed) {
+    if (!context.mounted) return null;
+    final active = current.receipt.isActive;
+    final choice = await showDialog<_Export>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('receipt-provisional-dialog'),
+        title: const Text('Reçu non confirmé'),
+        content: Text(active ? _msgReceiptProvisional : _msgCancelUnconfirmed),
+        scrollable: true,
+        actions: [
+          TextButton(
+            key: const Key('receipt-provisional-cancel'),
+            style: _minButton,
+            onPressed: () => Navigator.of(context).pop(_Export.cancel),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            key: const Key('receipt-provisional-export'),
+            style: _minButton,
+            onPressed: () => Navigator.of(context).pop(_Export.anyway),
+            child: Text(
+              active ? 'Exporter en provisoire' : 'Exporter quand même',
+            ),
+          ),
+          FilledButton(
+            key: const Key('receipt-provisional-retry'),
+            style: _minButton,
+            onPressed: () => Navigator.of(context).pop(_Export.retry),
+            child: const Text('Réessayer'),
+          ),
+        ],
+      ),
+    );
+    switch (choice) {
+      case _Export.anyway:
+        return current;
+      case _Export.retry:
+        current = await read(retry: true);
+      case _Export.cancel || null:
+        return null;
+    }
+  }
+  return current;
 }
