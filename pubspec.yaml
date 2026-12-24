@@ -42,11 +42,10 @@ dependencies:
   image: ^4.13.1
   pdf: ^3.13.1
   printing: ^5.15.1
+  crypto: ^3.0.7
 
 dev_dependencies:
   flutter_test:
-    sdk: flutter
-  integration_test:
     sdk: flutter
 
   # The "flutter_lints" package below contains a set of recommended lints to

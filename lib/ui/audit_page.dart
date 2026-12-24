@@ -33,6 +33,7 @@ String auditActionSentence(AuditAction action) => switch (action) {
   AuditAction.verificationRestored => 'QR rétabli',
   AuditAction.receiptCancelled => 'Reçu annulé',
   AuditAction.receiptRenumbered => 'Numéro de reçu corrigé',
+  AuditAction.operationsImported => 'a importé un historique CashBook',
 };
 
 /// Journal d'audit : du plus récent au plus ancien, 100 entrées à la fois.

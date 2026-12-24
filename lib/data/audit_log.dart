@@ -7,9 +7,10 @@ import '../domain/truncate.dart';
 
 /// Construction et lecture du journal d'audit (`workspaces/{ws}/audit`).
 ///
-/// Une entrée est toujours créée dans le même lot que l'écriture qu'elle
-/// trace : les règles de sécurité exigent que le document tracé nomme
-/// l'entrée (`lastAuditId`) et que l'entrée vise ce document (`targetId`).
+/// Une entrée est créée dans le même lot que l'écriture qu'elle trace : les
+/// règles de sécurité exigent que le document tracé nomme l'entrée
+/// (`lastAuditId`) et que l'entrée vise ce document (`targetId`). Seule
+/// exception : le lancement d'un import CashBook, écrit avant ses lignes.
 class AuditLog {
   AuditLog(this._db);
 
@@ -23,6 +24,10 @@ class AuditLog {
 
   /// Nouvel identifiant d'entrée (aucune lecture, aucune écriture).
   String newId(String ws) => _col(ws).doc().id;
+
+  /// Document de l'entrée [id], pour l'écrire dans une transaction.
+  DocumentReference<Map<String, dynamic>> entryRef(String ws, String id) =>
+      _col(ws).doc(id);
 
   /// Vrai si le serveur a l'entrée [id], jamais d'après le cache. Lève une
   /// erreur s'il ne répond pas, ou refuse la lecture (réservée au Directeur).

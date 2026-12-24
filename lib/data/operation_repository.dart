@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../domain/audit_entry.dart';
 import '../domain/book.dart';
+import '../domain/cashbook_import.dart';
 import '../domain/categories.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
@@ -584,6 +585,89 @@ class OperationRepository {
     await batch.commit();
   }
 
+  // --------------------------------------------- Reprise d'un export CashBook
+
+  /// Au-delà, l'issue d'une ligne est tenue pour inconnue.
+  static const _importCheckLimit = Duration(seconds: 15);
+
+  /// Identifiants des lignes de CashBook déjà dans le livre, lus sur le serveur.
+  /// Une ligne importée puis supprimée en fait partie : elle ne revient pas.
+  Future<Set<String>> importedIds(String ws, String bookId) async {
+    final snap = await _operations(ws, bookId)
+        .where(FieldPath.documentId, isGreaterThanOrEqualTo: cashbookIdPrefix)
+        .where(FieldPath.documentId, isLessThan: cashbookIdEnd)
+        .get(const GetOptions(source: Source.server));
+    return {for (final d in snap.docs) d.id};
+  }
+
+  /// Enregistre [op], tirée d'une ligne de CashBook (`cashbookOperation`), et
+  /// le mouvement du solde. Faux si le serveur l'avait déjà.
+  ///
+  /// Une transaction, et non un lot : hors ligne elle échoue au lieu d'attendre
+  /// en file, donc rien ne part plus tard sans qu'on le sache. Rien n'entre dans
+  /// la file durable non plus : le fichier est la copie, le relancer suffit.
+  ///
+  /// Un échec ne prouve rien seul : la ligne est relue sur le serveur. Absente,
+  /// l'erreur ressort ; relecture impossible, [OperationUnconfirmedException].
+  Future<bool> importLine(String ws, Member by, Operation op) async {
+    _checkCanImport(by);
+    checkValues(op);
+    return _pending.track(_importLine(ws, op));
+  }
+
+  Future<bool> _importLine(String ws, Operation op) async {
+    try {
+      await _db.runTransaction<void>((tx) async {
+        tx.set(_operations(ws, op.bookId).doc(op.id), op.toMap());
+        tx.update(_book(ws, op.bookId), _creationMove(op));
+      });
+      return true;
+    } catch (e, stack) {
+      final bool exists;
+      try {
+        exists = await existsOnServer(
+          ws,
+          op.bookId,
+          op.id,
+        ).timeout(_importCheckLimit);
+      } catch (_) {
+        Error.throwWithStackTrace(OperationUnconfirmedException(e), stack);
+      }
+      if (!exists) rethrow;
+      return false;
+    }
+  }
+
+  /// Trace le lancement d'un import dans le livre [bookId]. Échoue hors ligne,
+  /// comme [importLine].
+  Future<void> logImport(
+    String ws,
+    Member by, {
+    required String bookId,
+    required String detail,
+  }) async {
+    _checkCanImport(by);
+    final entry = _audit.entryMap(
+      by: by,
+      action: AuditAction.operationsImported,
+      bookId: bookId,
+      targetId: bookId,
+      detail: detail,
+    );
+    final ref = _audit.entryRef(ws, _audit.newId(ws));
+    await _pending.track(
+      _db.runTransaction<void>((tx) async => tx.set(ref, entry)),
+    );
+  }
+
+  static void _checkCanImport(Member by) {
+    if (by.role != Role.directeur || by.status != MemberStatus.active) {
+      throw const OperationException(
+        'Seul le Directeur peut importer un historique CashBook.',
+      );
+    }
+  }
+
   // ------------------------------------------------------ Copie, déplacement
 
   /// Au-delà, la photo est tenue pour illisible : rien n'est encore parti.
@@ -933,15 +1017,16 @@ class OperationRepository {
   WriteBatch _creation(String ws, Operation op, Uint8List? photo) {
     final batch = _db.batch();
     batch.set(_operations(ws, op.bookId).doc(op.id), op.toMap());
-    batch.update(_book(ws, op.bookId), {
-      balanceKey(op.currency): FieldValue.increment(
-        op.effectCents(op.currency),
-      ),
-      'lastOpId': op.id,
-    });
+    batch.update(_book(ws, op.bookId), _creationMove(op));
     if (photo != null) _addPhoto(batch, ws, op.bookId, op.id, photo);
     return batch;
   }
+
+  /// Mouvement du livre pour une entrée ou une sortie nouvelle.
+  static Map<String, Object?> _creationMove(Operation op) => {
+    balanceKey(op.currency): FieldValue.increment(op.effectCents(op.currency)),
+    'lastOpId': op.id,
+  };
 
   /// Ajoute au lot l'opération avancée d'une révision, l'écart de solde et
   /// l'entrée d'audit.

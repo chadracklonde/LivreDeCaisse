@@ -66,8 +66,8 @@ void main() {
     });
   });
 
-  test('les 16 actions d\'audit sont celles des règles', () {
-    expect(AuditAction.values, hasLength(16));
+  test('les 17 actions d\'audit sont celles des règles', () {
+    expect(AuditAction.values, hasLength(17));
     expect(_allowed('isAuditCreate', 'd.action'), {
       for (final a in AuditAction.values) a.name,
     });

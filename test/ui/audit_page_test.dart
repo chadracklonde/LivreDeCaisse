@@ -144,6 +144,7 @@ void main() {
       AuditAction.verificationRestored: 'QR rétabli',
       AuditAction.receiptCancelled: 'Reçu annulé',
       AuditAction.receiptRenumbered: 'Numéro de reçu corrigé',
+      AuditAction.operationsImported: 'a importé un historique CashBook',
     };
     expect(expected.values.toSet().length, AuditAction.values.length);
     await _pump(

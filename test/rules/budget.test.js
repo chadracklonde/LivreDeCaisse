@@ -1016,6 +1016,16 @@ const BATCHES = [
     writes: [{ match: 'publicProfiles', operation: 'update' }],
     reads: 2,
   },
+  {
+    // Chaque ligne part ensuite comme une opération sans photo, seule dans son
+    // envoi (CREATE_WRITES en compte davantage).
+    name: 'le Directeur lance un import CashBook, au journal seul',
+    uid: 'dir',
+    batch: (db) =>
+      db.batch().set(db.doc(AUDIT), directorAudit('operationsImported', 'b1')),
+    writes: [{ match: 'audit', operation: 'create' }],
+    reads: 2,
+  },
 ];
 
 // --- Tests ------------------------------------------------------------------

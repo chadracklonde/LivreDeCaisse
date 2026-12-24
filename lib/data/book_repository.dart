@@ -141,6 +141,20 @@ class BookRepository {
     return controller.stream;
   }
 
+  /// Livre [id] lu à l'instant sur le serveur, jamais dans le cache ; `null` s'il
+  /// n'existe pas. Lève une erreur si le serveur ne répond pas ou refuse, ou si
+  /// une écriture de cet appareil fausse encore le solde.
+  Future<Book?> fromServer(String ws, String id) async {
+    final snap = await _books(ws)
+        .doc(id)
+        .get(const GetOptions(source: Source.server));
+    if (snap.metadata.hasPendingWrites) {
+      throw StateError('Livre pas encore confirmé : $id');
+    }
+    final data = snap.data();
+    return data == null ? null : _book(id, data);
+  }
+
   /// Crée un livre et l'audit `bookCreated` dans un lot. Renvoie son id.
   Future<String> createBook(
     String ws,

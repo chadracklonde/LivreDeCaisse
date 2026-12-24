@@ -334,6 +334,38 @@ void main() {
     });
   });
 
+  group('import CashBook', () {
+    testWidgets('« Importer » : Directeur et livre non archivé seulement', (
+      tester,
+    ) async {
+      for (final (me, archived, shown) in [
+        (_dir, false, true),
+        (_dir, true, false),
+        (_fin, false, false),
+        (_cai, false, false),
+      ]) {
+        await pumpPage(
+          tester,
+          me: me,
+          book: _book(archived: archived),
+        );
+        expect(k('import-cashbook'), shown ? findsOneWidget : findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('ouvre la page d\'import', (tester) async {
+      await pumpPage(tester, size: const Size(400, 1400), scale: 1.6);
+      expect(
+        tester.getSize(k('import-cashbook')).height,
+        greaterThanOrEqualTo(48),
+      );
+      await tapKey(tester, 'import-cashbook');
+      expect(k('import-pick'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   group('liste', () {
     testWidgets('mois courant, total signé par devise, sans les supprimées', (
       tester,

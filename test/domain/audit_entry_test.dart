@@ -57,6 +57,7 @@ void main() {
       'verificationRestored',
       'receiptCancelled',
       'receiptRenumbered',
+      'operationsImported',
     ]);
   });
 

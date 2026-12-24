@@ -20,6 +20,7 @@ import '../domain/operation.dart';
 import '../domain/permission.dart';
 import '../domain/receipt.dart';
 import '../domain/transfer.dart';
+import 'cashbook_import_page.dart';
 import 'closures_page.dart';
 import 'offline_notice.dart';
 import 'exchange_form.dart';
@@ -409,6 +410,26 @@ class _BookPageState extends State<BookPage> {
     ),
   );
 
+  Future<void> _importCashbook() => _open(null, () async {
+    final bookId = widget.book.id, workspaceId = widget.workspaceId;
+    await showCashbookImportPage(
+      context,
+      // Suivi pendant tout l'import : un droit ou un livre retiré l'arrête.
+      current: () =>
+          mounted &&
+              widget.book.id == bookId &&
+              widget.workspaceId == workspaceId
+          ? (me: widget.me, book: widget.book)
+          : null,
+      workspaceId: workspaceId,
+      books: widget.books,
+      operations: widget.operations,
+      closures: widget.closures,
+      rates: widget.rates,
+      now: widget.now,
+    );
+  });
+
   /// Pourquoi [op] ne peut être ni modifiée, ni déplacée, ni supprimée, ou
   /// `null`. Sans réponse confirmée du serveur, le dépôt relit d'abord :
   /// « je ne sais pas » n'est pas « aucun reçu ».
@@ -772,6 +793,11 @@ class _BookPageState extends State<BookPage> {
     int skipped = 0,
   }) {
     final theme = Theme.of(context);
+    final canClose = widget.me.can(Permission.closingSubmit, widget.now());
+    final canImport = mayImportCashbook(widget.me, widget.book);
+    const button = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -811,17 +837,30 @@ class _BookPageState extends State<BookPage> {
         _BookBalance(book: widget.book),
         _InTransitButton(snap: transit, onPressed: _showTransfers),
         // Sur un livre archivé aussi : il peut y rester une clôture à valider.
-        if (widget.me.can(Permission.closingSubmit, widget.now()))
+        if (canClose || canImport)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
-            child: OutlinedButton.icon(
-              key: const Key('closures'),
-              style: const ButtonStyle(
-                minimumSize: WidgetStatePropertyAll(Size(64, 48)),
-              ),
-              onPressed: _showClosures,
-              icon: const Icon(Icons.calculate_outlined),
-              label: const Text('Clôtures de caisse'),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                if (canClose)
+                  OutlinedButton.icon(
+                    key: const Key('closures'),
+                    style: button,
+                    onPressed: _showClosures,
+                    icon: const Icon(Icons.calculate_outlined),
+                    label: const Text('Clôtures de caisse'),
+                  ),
+                if (canImport)
+                  OutlinedButton.icon(
+                    key: const Key('import-cashbook'),
+                    style: button,
+                    onPressed: _importCashbook,
+                    icon: const Icon(Icons.upload_file),
+                    label: const Text('Importer'),
+                  ),
+              ],
             ),
           ),
         if (all != null) _MonthTotal(operations: all, skipped: skipped),

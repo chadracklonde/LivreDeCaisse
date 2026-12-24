@@ -12,6 +12,8 @@ rules_version = '2';
 //   - livre et taux : lot {books/{b} ou rates/{id}, audit/{id} créé avec}
 //   - opération : lot {books/{b}/operations/{op}, books/{b} (solde)}, plus
 //     audit/{id} à la modification et books/{b}/attachments/{op} s'il y a photo
+//   - import CashBook : audit/{id} seul au lancement, puis chaque ligne comme
+//     une opération sans photo, seule dans son envoi
 //   - transfert : un lot par étape {transfers/{id}, opération et solde d'un
 //     seul livre}, plus audit/{id} à l'annulation
 //   - paiement d'une facture : lot {payments/{id}, opération et solde du
@@ -35,8 +37,8 @@ rules_version = '2';
 // interimUntil en millisecondes UTC (entiers) ; adresses en minuscules.
 //
 // Tests : test/rules/ (rules, transfers, closures, documents, verifications,
-// payments, receipts, public_profiles, doubles et budget ; émulateur
-// Firestore).
+// payments, receipts, public_profiles, doubles, cashbook_import et budget ;
+// émulateur Firestore).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -491,7 +493,10 @@ service cloud.firestore {
     }
 
     // Toute action tracée revient au Directeur ou au Chargé des finances ;
-    // celles des livres et l'annulation d'un reçu seul, au Directeur seul.
+    // celles des livres, l'annulation d'un reçu seul et l'import d'un historique
+    // CashBook, au Directeur seul.
+    // Marge mesurée d'une entrée seule (import CashBook), comme dans canRecordIn :
+    // 98 conditions simples.
     function isAuditCreate(ws) {
       let d = request.resource.data;
       return isFinanceManager(ws)
@@ -509,7 +514,7 @@ service cloud.firestore {
                          'verificationWithdrawn', 'verificationRestored',
                          'receiptRenumbered']
             || (d.action in ['bookCreated', 'bookUpdated', 'bookAccessChanged',
-                             'receiptCancelled']
+                             'receiptCancelled', 'operationsImported']
                 && isDirector(ws)))
         && (d.bookId == null || d.bookId is string)
         && (d.targetId == null || d.targetId is string)

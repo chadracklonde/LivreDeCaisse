@@ -38,6 +38,7 @@ Structure de la radio : **Directeur · Chargé des finances · Caissier · Caiss
 | Fixer le taux du jour CDF/USD | Oui | Oui | Non | Non |
 | Enregistrer une entrée ou une sortie de caisse (dans les livres auxquels on a accès) | Oui | Oui | Oui | Oui (pendant l'intérim) |
 | Modifier ou supprimer une opération | Oui | Oui (tracé dans l'audit) | Non | Non |
+| Importer un historique CashBook dans un livre (section 4.5) | Oui | Non | Non | Non |
 | Transferts entre livres et changes | Oui | Oui | Oui | Oui (pendant l'intérim) |
 | Clôture de caisse : soumettre | Oui | Oui | Oui | Oui (pendant l'intérim) |
 | Clôture de caisse : valider | Oui | Oui | Non | Non |
@@ -122,6 +123,11 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - **Photo de pièce justificative** jointe, avec visionneuse. **Toujours facultative [DÉCIDÉ]** : aucune opération (entrée, sortie, change, transfert, clôture) n'exige une photo, et une règle ne doit jamais la rendre obligatoire.
 - Modification et suppression, avec contrôle des droits. Une opération liée à un paiement de facture ne se modifie, ne se supprime, ne se déplace ni ne se copie : on annule le paiement depuis la facture (§7, I9), et le livre le dit. Une entrée de caisse qui a un **reçu actif** ne se modifie, ne se supprime ni ne se déplace : on annule d'abord le reçu, et l'entrée reste bloquée tant que le serveur n'a pas confirmé cette annulation. C'est l'application qui l'empêche, pas le serveur (D12 du plan 5) ; si cela arrive quand même hors ligne, la fiche du reçu affiche « À vérifier ».
 - Liste avec recherche et navigation par mois.
+- **Import d'un historique CashBook** (fichier CSV exporté), dans un livre non archivé, par le **Directeur seul** ; c'est l'application qui l'impose (D17 du plan 5d). Un aperçu montre d'abord les lignes, les totaux et le solde obtenu. Les lignes partent ensuite une à une, écran ouvert et connecté ; arrêté, l'import se reprend avec le même fichier, sans compter une ligne deux fois. Un fichier douteux (ligne illisible, colonne Balance fausse) est refusé en entier.
+  - Montants en francs congolais. Catégories : Carburant → Transport & Logistique, Emprunt → Apport/Financement, Couverture médiatique → Prestations, toute autre → Autre. L'auteur, l'heure et la catégorie d'origine sont dans la note.
+  - Toutes les lignes portent le taux du jour de l'import : une équivalence en dollars sur 2023 est indicative.
+  - Une ligne dont la date, l'heure, la remarque ou le montant change dans CashBook après l'import revient comme une ligne nouvelle.
+  - Une ligne importée se corrige ou se supprime une à une, avec trace ; il n'y a pas d'annulation d'ensemble. Conseil affiché : importer dans un livre neuf, sans solde d'ouverture.
 
 ### 4.6 Transferts et changes
 - Transfert **entre livres de caisse** ; **change USD ↔ CDF** au taux utilisé, avec les deux montants.
@@ -171,7 +177,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - **Reste (plan 6)** : répartition des dépenses, comparaison mensuelle, budgets, trésorerie basse, récurrences.
 
 ### 4.12 Journal d'audit
-- Toute action sensible est tracée : qui, quand, quoi (clôtures, paiements de dettes, récurrences, profil de l'organisation, etc.).
+- Toute action sensible est tracée : qui, quand, quoi (clôtures, paiements de dettes, récurrences, profil de l'organisation, lancement d'un import CashBook, etc.).
 - **Exception — [PROPOSITION, D12 du plan 4]** : les **paiements de factures** n'écrivent rien dans le journal, quel que soit le rôle, car un Caissier ne peut pas y écrire. Le paiement porte lui-même, sans changement possible, qui l'a encaissé, qui l'a annulé, quand, pourquoi, et si c'était en intérim ; un excédent accepté garde qui l'a accepté et quand. La fiche de la facture montre tout cela.
 - **Même exception pour les reçus — [PROPOSITION, D9 du plan 5]** : émettre un reçu, ou l'annuler avec son paiement, n'écrit rien dans le journal ; le reçu garde lui-même ces traces. Annuler un reçu seul, corriger son numéro, retirer une fiche de la vérification ou l'y rétablir s'écrivent dans le journal (I8).
 
@@ -394,7 +400,7 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 3. Matrice des **droits par rôle** (section 3), dont les règles du **caissier par intérim**. ~~Accès du caissier aux factures~~ : lecture seule (D1 du plan 3).
 4. ~~Numérotation~~ : **décidé**, automatique, modifiable, appuyée sur la série du document précédent (section 6.3).
 5. **Catégories** d'opérations propres à la radio (section 4.5).
-6. ~~Reprise des données existantes~~ : **décidé, on repart de zéro**. Aucun import depuis LivrePME ni MPS Invoices. Les **deux dépôts ne sont pas modifiés** : ils servent uniquement de **référence et d'inspiration** (fonctions, écrans, PDF). Les soldes d'ouverture, les clients et le dernier numéro de chaque série sont saisis à la main au démarrage.
+6. ~~Reprise des données existantes~~ : **décidé, on repart de zéro**. Aucun import depuis LivrePME ni MPS Invoices. Seul l'historique **CashBook** s'importe, dans un livre, par le Directeur (section 4.5). Les **deux dépôts ne sont pas modifiés** : ils servent uniquement de **référence et d'inspiration** (fonctions, écrans, PDF). Les soldes d'ouverture, les clients et le dernier numéro de chaque série sont saisis à la main au démarrage.
 12. ~~Coordonnées de la radio à imprimer~~ : **décidé**, voir 6.2.
 7. **Adresse web** de l'application.
 8. ~~Mot de passe oublié~~ : **décidé**, e-mail de secours obligatoire (section 9).
