@@ -1,0 +1,46 @@
+name: Mac
+
+# Construit l'application Mac (fichier .dmg) sur une machine Apple de GitHub.
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/mac.yml', 'pubspec.yaml']
+
+jobs:
+  dmg:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - run: flutter pub get
+      # Sans compte Apple payant, l'application est signée « ad hoc » : macOS
+      # refuse alors de la lancer avec le bac à sable et le groupe de trousseau.
+      - name: Retirer les droits réservés aux comptes Apple payants
+        run: |
+          for f in macos/Runner/Release.entitlements; do
+            /usr/libexec/PlistBuddy -c 'Delete :keychain-access-groups' "$f"
+            /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.app-sandbox' "$f"
+          done
+      - run: flutter build macos --release
+      - name: Vérifier que l'application démarre
+        run: |
+          "build/macos/Build/Products/Release/livre_de_caisse.app/Contents/MacOS/livre_de_caisse" &
+          pid=$!
+          sleep 20
+          kill -0 $pid
+          kill $pid
+      - name: Faire le fichier d'installation
+        run: |
+          mkdir dmg
+          cp -R build/macos/Build/Products/Release/livre_de_caisse.app "dmg/Livre de Caisse.app"
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "Livre de Caisse" -srcfolder dmg -ov -format UDZO Livre-de-Caisse.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: livre-de-caisse-mac
+          path: Livre-de-Caisse.dmg
+          if-no-files-found: error
