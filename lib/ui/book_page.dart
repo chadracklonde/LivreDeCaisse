@@ -46,6 +46,9 @@ const _msgRateError = 'Taux du jour indisponible.';
 const _msgReceiptIssued =
     "Un reçu a été émis pour cette entrée. Le Directeur doit d'abord "
     "l'annuler.";
+const _msgReceiptCancelPending =
+    "L'annulation du reçu de cette entrée n'est pas encore confirmée par le "
+    "serveur. L'entrée reste bloquée jusque-là.";
 const _msgArchived = 'Livre archivé : lecture seule.';
 
 const _months = [
@@ -411,17 +414,26 @@ class _BookPageState extends State<BookPage> {
   /// « je ne sais pas » n'est pas « aucun reçu ».
   Future<String?> _receiptRefusal(Operation op) async {
     if (!_mayHaveReceipt(op)) return null;
-    if (_receiptOf(op.id)?.isActive ?? false) return _msgReceiptIssued;
+    if (_knownRefusal(op) case final refusal?) return refusal;
     final l = _receipts;
     if (l != null && !l.fromCache && !l.incomplete && l.skipped == 0) {
       return null;
     }
     try {
       final r = await widget.receipts.activeForEntry(widget.workspaceId, op.id);
-      return r == null ? null : _msgReceiptIssued;
+      // Les reçus suivis ont pu arriver pendant cette lecture.
+      return r == null ? _knownRefusal(op) : _msgReceiptIssued;
     } on OperationException catch (e) {
       return e.messageFr;
     }
+  }
+
+  /// Ce que disent les reçus suivis. Une annulation que le serveur n'a pas
+  /// datée peut encore être refusée : le reçu retient toujours l'entrée.
+  String? _knownRefusal(Operation op) {
+    final r = _receiptOf(op.id);
+    if (r == null || r.cancelStampedAt != null) return null;
+    return r.isActive ? _msgReceiptIssued : _msgReceiptCancelPending;
   }
 
   /// Vrai si un reçu retient [op] ; une fenêtre dit alors pourquoi.
@@ -432,8 +444,7 @@ class _BookPageState extends State<BookPage> {
     final receipt = _receiptOf(op.id);
     final see = await showDialog<bool>(
       context: context,
-      builder: (_) =>
-          _HeldDialog(text: refusal, canOpen: receipt?.isActive ?? false),
+      builder: (_) => _HeldDialog(text: refusal, canOpen: receipt != null),
     );
     if (see == true && mounted) widget.onOpenReceipt(receipt!.id);
     return true;

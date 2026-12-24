@@ -10,6 +10,7 @@ import '../domain/numbering.dart';
 import '../domain/operation.dart' show dayStart, formatDay;
 import '../domain/payment.dart' show maxPayerLength;
 import '../domain/receipt.dart';
+import 'discard_dialog.dart';
 import 'operation_form.dart';
 import 'team_page.dart' show PickDate;
 
@@ -210,6 +211,9 @@ class _ReceiptFormState extends State<_ReceiptForm> {
   bool _searching = false;
   bool _noSeries = false, _numberTyped = false;
   bool _busy = false;
+
+  /// Numéro proposé, sans saisie : celui de la série une fois trouvé.
+  late String _proposed = widget.draft.number;
   (_Field, String)? _problem;
   String? _error;
 
@@ -242,7 +246,7 @@ class _ReceiptFormState extends State<_ReceiptForm> {
       _searching = false;
       _noSeries = found == null;
       if (found != null && !_numberTyped) {
-        _controllers[_Field.number]!.text = found;
+        _controllers[_Field.number]!.text = _proposed = found;
       }
     });
   }
@@ -257,6 +261,22 @@ class _ReceiptFormState extends State<_ReceiptForm> {
   }
 
   String _text(_Field f) => _controllers[f]!.text.trim();
+
+  bool get _dirty {
+    final d = widget.draft;
+    return _dateMs != d.dateMs ||
+        _text(_Field.number) != _proposed.trim() ||
+        _text(_Field.payer) != d.payer.trim() ||
+        _text(_Field.purpose) != d.purpose.trim() ||
+        _text(_Field.words) != d.amountWords.trim();
+  }
+
+  /// « Annuler » ou retour : une saisie ne se perd pas sans question.
+  Future<void> _leave() async {
+    if (_busy || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if (_dirty && !await confirmDiscard(context)) return;
+    if (mounted) Navigator.of(context).pop();
+  }
 
   /// Un champ vidé reprend la somme calculée.
   void _restoreWords() {
@@ -456,14 +476,18 @@ class _ReceiptFormState extends State<_ReceiptForm> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_busy,
+    // `_leave` décide : fermer, demander, ou rien pendant l'envoi.
+    canPop: false,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) unawaited(_leave());
+    },
     child: ReceiptSheet(
       body: _body(Theme.of(context)),
       actions: [
         TextButton(
           key: const Key('receipt-close'),
           style: _minButton,
-          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          onPressed: _busy ? null : _leave,
           child: const Text('Annuler'),
         ),
         FilledButton(

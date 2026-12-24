@@ -541,6 +541,66 @@ void main() {
       expect(k('receipt-redo-pdf'), findsNothing);
     });
 
+    testWidgets('reçu du cache, fiche confirmée : provisoire, sans code', (
+      tester,
+    ) async {
+      await profile();
+      receipts.feed.add(Loaded(receipt(), fromCache: true));
+      fiches.feed.add(Loaded(_fiche(receipt())));
+      await pump(tester, size: const Size(400, 800), scale: 1.6);
+      expect(k('receipt-unconfirmed'), findsOneWidget);
+      await tapKey(tester, 'receipt-share');
+      await tester.pump(const Duration(seconds: 10));
+      await frames(tester);
+      expect(k('receipt-provisional-dialog'), findsOneWidget);
+      expect(built, isEmpty);
+      await tapKey(tester, 'receipt-provisional-export');
+      expect(built.single.$2, QrState.unconfirmed);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('annulé pendant « PDF incomplet » : l\'annulé sort', (
+      tester,
+    ) async {
+      repos = ReceiptRepos(db, profileFromCache: true);
+      confirmed(receipt());
+      await pump(tester);
+      await tapKey(tester, 'receipt-share');
+      await tester.pump(const Duration(seconds: 10));
+      await frames(tester);
+      expect(k('pdf-incomplete-dialog'), findsOneWidget);
+      confirmed(receipt(cancelled: true));
+      await profile();
+      repos.profileArrives();
+      await settle(tester);
+      await tapKey(tester, 'pdf-retry');
+      await tester.pump(const Duration(seconds: 10));
+      await frames(tester);
+      final (r, qr, org) = built.single;
+      expect((r.isActive, qr, org), (false, QrState.shown, 'Radio X'));
+    });
+
+    testWidgets('annulation non confirmée arrivée entre-temps : redemandé', (
+      tester,
+    ) async {
+      repos = ReceiptRepos(db, profileFromCache: true);
+      confirmed(receipt());
+      await pump(tester);
+      await tapKey(tester, 'receipt-share');
+      await tester.pump(const Duration(seconds: 10));
+      await frames(tester);
+      receipts.feed.add(Loaded(receipt(cancelled: true), fromCache: true));
+      await frames(tester);
+      await tapKey(tester, 'pdf-anyway');
+      await tester.pump(const Duration(seconds: 10));
+      await frames(tester);
+      expect(find.text('Annulation non confirmée'), findsOneWidget);
+      expect(built, isEmpty);
+      await tapKey(tester, 'receipt-provisional-export');
+      expect(built.single.$1.isActive, isFalse);
+      expect(built.single.$2, QrState.unconfirmed);
+    });
+
     testWidgets('« Réessayer » relit le reçu et sa fiche ensemble', (
       tester,
     ) async {

@@ -57,13 +57,16 @@ Book book(String id, String name, {bool archived = false}) => Book(
   createdAt: DateTime.utc(2026, 1, 1),
 );
 
-/// Profil jamais reçu du serveur.
+/// Profil jamais reçu du serveur, tant que [offline].
 class _CachedOrganizations extends OrganizationRepository {
   _CachedOrganizations(super.db);
 
   @override
-  Stream<Loaded<Organization?>> watchLoaded(String ws) =>
-      Stream.value(const Loaded(null, fromCache: true));
+  Stream<Loaded<Organization?>> watchLoaded(String ws) => offline
+      ? Stream.value(const Loaded(null, fromCache: true))
+      : super.watchLoaded(ws);
+
+  bool offline = true;
 }
 
 /// Les dépôts des écrans de reçus, tous sur la même base.
@@ -94,6 +97,10 @@ class ReceiptRepos {
       now: () => receiptNow,
     );
   }
+
+  /// Le serveur répond enfin pour le profil : la prochaine lecture l'aura.
+  void profileArrives() =>
+      (organizations as _CachedOrganizations).offline = false;
 
   final FirebaseFirestore db;
   final Outbox? outbox;

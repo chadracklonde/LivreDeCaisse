@@ -1381,6 +1381,51 @@ void main() {
       expect(find.byType(AlertDialog), findsOneWidget);
     });
 
+    testWidgets('annulation du reçu non confirmée : l\'entrée reste bloquée', (
+      tester,
+    ) async {
+      const pending =
+          'L\'annulation du reçu de cette entrée n\'est pas encore confirmée '
+          'par le serveur. L\'entrée reste bloquée jusque-là.';
+      await seed([_op('a')]);
+      await putReceipt(cancelled: true);
+      final doc = db.doc('workspaces/$_ws/receipts/a-1');
+      await doc.update({'cancelStampedAt': null});
+      await pumpPage(tester, size: const Size(400, 1600), scale: 1.6);
+      expect(find.textContaining('annulation en attente'), findsOneWidget);
+      for (final action in ['Modifier', 'Supprimer']) {
+        await menu(tester, 'a');
+        expect(find.text('Émettre un reçu'), findsNothing);
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+        expect(find.text(pending), findsOneWidget, reason: action);
+        await tapKey(tester, 'op-held-close');
+      }
+      await menu(tester, 'a');
+      await tester.tap(find.text('Déplacer ou copier'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(pending), findsOneWidget);
+      expect(k('mc-move'), findsNothing);
+      await tapKey(tester, 'mc-cancel');
+      expect(tester.takeException(), isNull);
+      await menu(tester, 'a');
+      await tester.tap(find.text('Modifier'));
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'op-held-receipt');
+      expect(opened, ['a-1']);
+
+      // Le serveur date l'annulation : l'entrée se libère.
+      await doc.set(
+        receipt(id: 'a-1', entry: true, sourceId: 'a', cancelled: true).toMap(),
+      );
+      await tester.pumpAndSettle();
+      await menu(tester, 'a');
+      await tester.tap(find.text('Supprimer'));
+      await tester.pumpAndSettle();
+      expect(k('op-held-dialog'), findsNothing);
+      expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
     testWidgets('400 px, texte à 160 % : menu et refus tiennent', (
       tester,
     ) async {

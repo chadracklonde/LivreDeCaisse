@@ -243,4 +243,49 @@ void main() {
       'receipt-submit',
     ]);
   });
+
+  testWidgets('saisie en cours : « Annuler » et le retour demandent', (
+    tester,
+  ) async {
+    await open(tester, scale: 1.6);
+    await tester.enterText(k('receipt-payer'), 'Mme Y');
+    await tapKey(tester, 'receipt-close');
+    expect(find.text('Abandonner cette saisie ?'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tapKey(tester, 'discard-keep');
+    expect(typed(tester, 'receipt-payer'), 'Mme Y');
+
+    await tester.binding.handlePopRoute();
+    await frames(tester);
+    expect(k('discard-confirm'), findsOneWidget);
+    await tapKey(tester, 'discard-confirm');
+    expect(k('receipt-number'), findsNothing);
+    expect(closed, isNull);
+    expect(sent, isEmpty);
+  });
+
+  testWidgets('une date changée est une saisie', (tester) async {
+    picked = DateTime.utc(2026, 12, 20);
+    await open(tester);
+    await tapKey(tester, 'receipt-date');
+    await tapKey(tester, 'receipt-close');
+    expect(k('discard-keep'), findsOneWidget);
+  });
+
+  testWidgets('rien de saisi, numéro proposé trouvé : ferme sans question', (
+    tester,
+  ) async {
+    for (final back in [false, true]) {
+      await open(tester, number: '', suggest: () async => _number);
+      expect(typed(tester, 'receipt-number'), _number);
+      if (back) {
+        await tester.binding.handlePopRoute();
+        await frames(tester);
+      } else {
+        await tapKey(tester, 'receipt-close');
+      }
+      expect(k('discard-keep'), findsNothing);
+      expect(k('receipt-number'), findsNothing);
+    }
+  });
 }

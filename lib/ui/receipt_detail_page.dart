@@ -276,6 +276,10 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
       final waiting = _confirmed ??= Completer<void>();
       await waiting.future.timeout(_wait, onTimeout: () {});
     }
+    return _reading();
+  }
+
+  ReceiptExport _reading() {
     final receipt = _loaded?.value;
     if (receipt == null) {
       throw const OperationException("Ce reçu n'a pas pu être lu. Réessayez.");
@@ -293,8 +297,7 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
     try {
       final export = await receiptForExport(context, _read);
       if (export == null || !mounted) return;
-      final receipt = export.receipt;
-      label = 'Reçu n° ${receipt.number}';
+      label = 'Reçu n° ${export.receipt.number}';
       final inputs = await pdfInputsForExport(
         context,
         _source,
@@ -302,10 +305,20 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage> {
             ? null
             : _msgProfileMissing,
       );
-      if (inputs == null) return;
+      if (inputs == null || !mounted) return;
+      // Une question a pu rester ouverte longtemps : le PDF se fait avec le
+      // reçu tel qu'il est lu maintenant. S'il n'est plus confirmé, on le dit.
+      var latest = _reading();
+      if (latest.qr == QrState.unconfirmed &&
+          export.qr != QrState.unconfirmed) {
+        if (await receiptForExport(context, _read) == null || !mounted) return;
+        latest = _reading();
+      }
+      final receipt = latest.receipt;
+      label = 'Reçu n° ${receipt.number}';
       // Un reçu à en-tête provisoire ne porte pas de code : il passerait pour
       // un original.
-      final qr = inputs.complete ? export.qr : QrState.unconfirmed;
+      final qr = inputs.complete ? latest.qr : QrState.unconfirmed;
       final bytes = await widget.buildPdf(
         receipt: receipt,
         org: inputs.org,
