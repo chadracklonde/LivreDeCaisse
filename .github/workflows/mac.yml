@@ -4,7 +4,7 @@ name: Mac
 on:
   workflow_dispatch:
   push:
-    paths: ['.github/workflows/mac.yml', 'pubspec.yaml', 'integration_test/**']
+    paths: ['.github/workflows/mac.yml', 'pubspec.yaml', 'integration_test/**', 'firebase.json']
 
 jobs:
   dmg:

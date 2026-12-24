@@ -18,7 +18,7 @@ void main() {
       ),
     );
     final auth = FirebaseAuth.instance;
-    await auth.useAuthEmulator('localhost', 9099);
+    await auth.useAuthEmulator('127.0.0.1', 9099);
     final email = 'essai${DateTime.now().microsecondsSinceEpoch}@example.com';
 
     await auth.createUserWithEmailAndPassword(
