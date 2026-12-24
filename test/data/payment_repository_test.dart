@@ -198,6 +198,7 @@ void main() {
     String payer = 'Jean',
     String note = 'Solde',
     void Function()? onSent,
+    void Function(Payment)? onRecorded,
     PaymentRepository? through,
   }) => (through ?? repo).record(
     _ws,
@@ -213,6 +214,7 @@ void main() {
     payer: payer,
     note: note,
     onSent: onSent,
+    onRecorded: onRecorded,
   );
 
   Future<void> cancel(
@@ -245,8 +247,13 @@ void main() {
       final recording = RecordingFirestore();
       await build(recording);
       var sent = 0;
-      final id = await record(onSent: () => sent++);
+      Payment? recorded;
+      final id = await record(
+        onSent: () => sent++,
+        onRecorded: (p) => recorded = p,
+      );
       expect(sent, 1);
+      expect(recorded?.id, id);
       expect([for (final b in recording.batches) b.length], [3]);
       final p = await raw('payments/$id');
       final opId = p['opId'] as String;

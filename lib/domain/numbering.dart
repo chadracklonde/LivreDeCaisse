@@ -8,6 +8,30 @@ const int yearStartWidth = 4;
 /// Suite de chiffres d'un numéro, avec sa position.
 final _digitRun = RegExp(r'\d+');
 
+/// L'année parmi les suites [runs] d'un numéro : voir [nextNumber].
+Match? _yearRun(List<RegExpMatch> runs) {
+  Match? year;
+  for (final m in runs.skip(1)) {
+    final text = m.group(0)!;
+    final value = int.parse(text);
+    if (text.length == 4 && value >= 1990 && value <= 2099) year = m;
+  }
+  return year;
+}
+
+/// Année que porte [number] (`0150/DR/RTC-MALI/2026` → 2026), ou `null`.
+int? yearOfNumber(String number) {
+  try {
+    return switch (_yearRun(_digitRun.allMatches(number).toList())) {
+      final m? => int.parse(m.group(0)!),
+      null => null,
+    };
+  } on FormatException catch (_) {
+    // Suite de chiffres démesurée : pas d'année à y lire.
+    return null;
+  }
+}
+
 /// Numéro suivant celui du document précédent, ou `null` s'il n'y a pas de
 /// précédent exploitable.
 ///
@@ -24,12 +48,7 @@ String? nextNumber(String? previous, int dateMs) {
   if (runs.isEmpty) return null;
   final seq = runs.first;
 
-  Match? year;
-  for (final m in runs.skip(1)) {
-    final text = m.group(0)!;
-    final value = int.parse(text);
-    if (text.length == 4 && value >= 1990 && value <= 2099) year = m;
-  }
+  final year = _yearRun(runs);
 
   final dateYear = DateTime.fromMillisecondsSinceEpoch(
     dateMs,

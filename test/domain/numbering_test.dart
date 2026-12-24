@@ -169,4 +169,12 @@ void main() {
       expect(previousNumberOf(DocType.proforma, [cancelled, quote]), isNull);
     });
   });
+
+  test('yearOfNumber : l\'année, jamais la séquence', () {
+    expect(yearOfNumber('0150/DR/RTC-MALI/2026'), 2026);
+    expect(yearOfNumber('2026/DR'), isNull);
+    expect(yearOfNumber('12/DR'), isNull);
+    expect(yearOfNumber(''), isNull);
+    expect(yearOfNumber('1/${'9' * 40}'), isNull);
+  });
 }

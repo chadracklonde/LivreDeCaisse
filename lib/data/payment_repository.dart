@@ -253,7 +253,8 @@ class PaymentRepository {
   ///
   /// Mêmes erreurs que [OperationRepository.record]. [onSent] est appelé quand
   /// le paiement est en file et remis à Firestore : avant, l'écran n'annonce
-  /// rien.
+  /// rien. [onRecorded] suit et donne le paiement, pour lui proposer un reçu
+  /// sans attendre le serveur.
   Future<String> record(
     String ws,
     Member by, {
@@ -268,6 +269,7 @@ class PaymentRepository {
     String payer = '',
     String note = '',
     void Function()? onSent,
+    void Function(Payment sent)? onRecorded,
   }) async {
     final now = _now();
     _checkAccess(
@@ -328,7 +330,10 @@ class PaymentRepository {
         label: 'Paiement de ${_what(p)}',
         details: _details(p),
         localCheck: () => _checkInvoice(ws, invoice),
-        onSent: onSent,
+        onSent: () {
+          onSent?.call();
+          onRecorded?.call(p);
+        },
       ),
     );
     return p.id;

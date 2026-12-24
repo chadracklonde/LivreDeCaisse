@@ -263,9 +263,11 @@ class _NumberingSheetState extends State<NumberingSheet> {
             ),
             const SizedBox(height: 8),
             const Text(
-              'Saisissez le dernier numéro déjà émis pour chaque type : le '
-              'prochain document prendra le suivant. Ce numéro ne sert que '
-              "tant qu'aucun document de ce type n'existe dans l'application. "
+              'Saisissez le dernier numéro déjà émis pour chaque type de '
+              'document et pour les reçus : le prochain prendra le suivant. '
+              "Ce numéro ne sert que tant qu'aucun document de ce type, ou "
+              "aucun reçu, n'existe dans l'application ; ensuite, il est "
+              'ignoré. '
               'Laissez vide pour ne rien changer.',
             ),
             for (final t in _Series.values) ...[

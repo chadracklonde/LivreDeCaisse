@@ -21,6 +21,7 @@ import '../domain/settlement.dart';
 import 'operation_form.dart';
 import 'payment_form.dart';
 import 'team_page.dart' show PickDate;
+import 'text_dialog.dart';
 
 const _msgUnconfirmed =
     'Les paiements de cette facture ne sont pas confirmés par le serveur : '
@@ -222,7 +223,11 @@ class _PaymentsSectionState extends State<PaymentsSection>
     final reason = await _ask<String>(
       () => showDialog<String>(
         context: context,
-        builder: (_) => _CancelDialog(
+        builder: (_) => CancelReasonDialog(
+          title: 'Annuler ce paiement ?',
+          keyPrefix: 'payment-cancel',
+          keep: 'Garder le paiement',
+          confirm: 'Annuler le paiement',
           text: [
             '${formatMoney(p.amountCents, p.currency)} sortiront du livre '
                 "« ${book.name} » aujourd'hui. Le paiement reste visible, "
@@ -598,91 +603,6 @@ class _PaymentsSectionState extends State<PaymentsSection>
   }
 }
 
-/// Ferme la question avec [answer] ; un double appui fermerait aussi la page.
-void _answer(BuildContext context, [Object? answer]) {
-  if (ModalRoute.of(context)?.isCurrent ?? false) {
-    Navigator.of(context).pop(answer);
-  }
-}
-
-/// Demande le motif d'une annulation ; rend le motif rogné, ou `null`.
-class _CancelDialog extends StatefulWidget {
-  const _CancelDialog({required this.text});
-
-  final String text;
-
-  @override
-  State<_CancelDialog> createState() => _CancelDialogState();
-}
-
-class _CancelDialogState extends State<_CancelDialog> {
-  final _reason = TextEditingController();
-  String? _error;
-
-  @override
-  void dispose() {
-    _reason.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final reason = _reason.text.trim();
-    if (reason.isEmpty || reason.length > maxCancelReasonLength) {
-      setState(
-        () => _error = reason.isEmpty
-            ? 'Indiquez le motif.'
-            : 'Au plus $maxCancelReasonLength caractères.',
-      );
-      return;
-    }
-    _answer(context, reason);
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: const Text('Annuler ce paiement ?'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(widget.text),
-        const SizedBox(height: 12),
-        TextField(
-          key: const Key('payment-cancel-reason'),
-          controller: _reason,
-          maxLength: maxCancelReasonLength,
-          minLines: 1,
-          maxLines: 3,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(
-            labelText: 'Motif (obligatoire)',
-            errorText: _error,
-            border: const OutlineInputBorder(),
-          ),
-          onChanged: (_) {
-            if (_error != null) setState(() => _error = null);
-          },
-        ),
-      ],
-    ),
-    actions: [
-      TextButton(
-        key: const Key('payment-cancel-no'),
-        style: _minButton,
-        onPressed: () => _answer(context),
-        child: const Text('Garder le paiement'),
-      ),
-      FilledButton(
-        key: const Key('payment-cancel-yes'),
-        style: _minButton,
-        onPressed: _submit,
-        child: const Text('Annuler le paiement'),
-      ),
-    ],
-  );
-}
-
 class _AcceptDialog extends StatelessWidget {
   const _AcceptDialog({required this.amount});
 
@@ -699,13 +619,13 @@ class _AcceptDialog extends StatelessWidget {
       TextButton(
         key: const Key('excess-no'),
         style: _minButton,
-        onPressed: () => _answer(context, false),
+        onPressed: () => answerDialog(context, false),
         child: const Text('Ne pas accepter'),
       ),
       FilledButton(
         key: const Key('excess-yes'),
         style: _minButton,
-        onPressed: () => _answer(context, true),
+        onPressed: () => answerDialog(context, true),
         child: const Text("Accepter l'excédent"),
       ),
     ],

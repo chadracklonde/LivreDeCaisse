@@ -479,6 +479,58 @@ void main() {
     });
   });
 
+  group('reçus de quelques sources', () {
+    test('ceux des sources demandées, au-delà de 30', () async {
+      await issue();
+      final id = await issue(
+        p: _pay('p2'),
+        draft: _draft(number: '0152/DR/RTC-MALI/2026'),
+      );
+      final many = [for (var i = 0; i < 40; i++) 'x$i', 'p2'];
+      final l = await repo.watchForSources(_ws, many).first;
+      expect([for (final r in l.value) r.id], [id]);
+      expect((await repo.watchForSources(_ws, []).first).value, isEmpty);
+    });
+
+    test('illisible : compté ; en attente : non confirmé', () async {
+      final scripted = ScriptedFirestore();
+      final seen = <Loaded<List<Receipt>>>[];
+      final sub = on(scripted).watchForSources(_ws, ['p1']).listen(seen.add);
+      addTearDown(sub.cancel);
+      scripted.emitQuery('$_root/receipts', {
+        'p1-1': receipt(id: 'p1-1', sourceId: 'p1').toMap(),
+        'bad': {'number': 3},
+      }, pending: true);
+      await pumpEventQueue();
+      final l = seen.single;
+      expect((l.value.single.id, l.skipped, l.fromCache), ('p1-1', 1, true));
+    });
+  });
+
+  test(
+    'l\'id est donné à la remise ; en attente jusqu\'à la réponse',
+    () async {
+      gated.gate = Completer<void>();
+      String? id;
+      final done = repo.issueForPayment(
+        _ws,
+        _cai,
+        _pay('p1'),
+        book: _book(),
+        draft: _draft(),
+        onIssued: (v) => id = v,
+      );
+      await _settle();
+      expect(id, 'p1-1');
+      expect(repo.isAwaiting('p1-1', 'cai'), isTrue);
+      expect(repo.isAwaiting('p1-1', 'dir'), isFalse);
+      expect(repo.outbox, same(box));
+      gated.gate!.complete();
+      expect(await done, 'p1-1');
+      expect(repo.isAwaiting('p1-1', 'cai'), isFalse);
+    },
+  );
+
   group('file durable', () {
     test('hors ligne : en file avant l\'envoi, annoncé ensuite', () async {
       final offline = ScriptedFirestore()..getHangs = true;

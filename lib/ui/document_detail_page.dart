@@ -35,6 +35,7 @@ import 'pdf_export.dart';
 import 'pdf_preview_pane.dart';
 import 'settlement_badge.dart';
 import 'team_page.dart' show PickDate;
+import 'text_dialog.dart';
 
 const _msgPdfFailed = "Le PDF n'a pas pu être préparé. Réessayez.";
 const _msgPreviewIncomplete =
@@ -603,7 +604,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
 
   Future<String?> _askClient(DocType target) => showDialog<String>(
     context: context,
-    builder: (_) => _TextDialog(
+    builder: (_) => TextDialog(
       dialogKey: const Key('client-dialog'),
       fieldKey: const Key('client-dialog-field'),
       okKey: const Key('client-dialog-ok'),
@@ -625,7 +626,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
     String? problem,
   ) => showDialog<String>(
     context: context,
-    builder: (_) => _TextDialog(
+    builder: (_) => TextDialog(
       dialogKey: const Key('number-dialog'),
       fieldKey: const Key('number-dialog-field'),
       okKey: const Key('number-dialog-ok'),
@@ -1032,104 +1033,4 @@ class _DocumentDetailPageState extends State<DocumentDetailPage> {
         ),
     ];
   }
-}
-
-/// Fenêtre à un champ de texte (client, numéro) : refuse un champ vide sur
-/// place et rend le texte rogné.
-class _TextDialog extends StatefulWidget {
-  const _TextDialog({
-    required this.dialogKey,
-    required this.fieldKey,
-    required this.okKey,
-    required this.cancelKey,
-    required this.title,
-    required this.message,
-    required this.label,
-    required this.maxLength,
-    required this.required,
-    required this.confirm,
-    this.problem,
-  });
-
-  final Key dialogKey, fieldKey, okKey, cancelKey;
-  final String title, message, label, required, confirm;
-  final String? problem;
-  final int maxLength;
-
-  @override
-  State<_TextDialog> createState() => _TextDialogState();
-}
-
-class _TextDialogState extends State<_TextDialog> {
-  final _controller = TextEditingController();
-  String? _error;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final text = _controller.text.trim();
-    if (text.isEmpty) {
-      setState(() => _error = widget.required);
-      return;
-    }
-    if (text.length > widget.maxLength) {
-      setState(() => _error = 'Au plus ${widget.maxLength} caractères.');
-      return;
-    }
-    Navigator.of(context).pop(text);
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    key: widget.dialogKey,
-    scrollable: true,
-    title: Text(widget.title),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(widget.message),
-        if (widget.problem != null) ...[
-          const SizedBox(height: 8),
-          Text(
-            widget.problem!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        ],
-        const SizedBox(height: 12),
-        TextField(
-          key: widget.fieldKey,
-          controller: _controller,
-          autofocus: true,
-          decoration: InputDecoration(
-            labelText: widget.label,
-            errorText: _error,
-            errorMaxLines: 3,
-            border: const OutlineInputBorder(),
-          ),
-          textInputAction: TextInputAction.done,
-          onChanged: (_) => setState(() => _error = null),
-          onSubmitted: (_) => _submit(),
-        ),
-      ],
-    ),
-    actions: [
-      TextButton(
-        key: widget.cancelKey,
-        style: _minButton,
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Annuler'),
-      ),
-      FilledButton(
-        key: widget.okKey,
-        style: _minButton,
-        onPressed: _submit,
-        child: Text(widget.confirm),
-      ),
-    ],
-  );
 }

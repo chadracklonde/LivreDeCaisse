@@ -54,6 +54,17 @@ class ReceiptRepository {
   final OrganizationRepository _organizations;
   final DateTime Function() _now;
 
+  /// File durable des envois, `null` si l'appareil ne mémorise rien.
+  Outbox? get outbox => _outbox;
+
+  /// Vrai si le reçu [id], émis ici par [uid], attend encore la réponse du
+  /// serveur, même depuis une exécution précédente.
+  bool isAwaiting(String id, String uid) =>
+      _outbox?.pending.any(
+        (e) => e.receipt && e.receiptId == id && e.byUid == uid,
+      ) ??
+      false;
+
   /// Attentes maximales : serveur, cache de l'appareil et numéro de départ.
   static const _serverLimit = Duration(seconds: 1);
   static const _cacheLimit = Duration(milliseconds: 500);
@@ -83,17 +94,7 @@ class ReceiptRepository {
           .orderBy('createdAt', descending: true)
           .limit(limit)
           .snapshots(includeMetadataChanges: true)
-          .map((snap) {
-            final list = [
-              for (final d in snap.docs) ?_readable(d.id, d.data()),
-            ];
-            return Loaded(
-              list,
-              fromCache:
-                  snap.metadata.isFromCache || snap.metadata.hasPendingWrites,
-              skipped: snap.docs.length - list.length,
-            );
-          });
+          .map(_page);
 
   /// Un seul reçu, suivi en direct. `null` avec `fromCache` : pas encore reçu ;
   /// `null` sans `fromCache` : le serveur confirme qu'il n'existe pas ;
@@ -119,6 +120,58 @@ class ReceiptRepository {
               sink.add(const Loaded<Receipt?>(null, incomplete: true)),
         ),
       );
+
+  /// Identifiants acceptés par une requête `whereIn`.
+  static const _maxSources = 30;
+
+  /// Tous les reçus des sources [sourceIds] (paiements ou entrées), annulés
+  /// compris, suivis en direct : une lecture par reçu trouvé, et non toute la
+  /// série. Rien n'arrive avant que toutes les requêtes aient répondu.
+  Stream<Loaded<List<Receipt>>> watchForSources(
+    String ws,
+    List<String> sourceIds,
+  ) {
+    if (sourceIds.isEmpty) return Stream.value(const Loaded([]));
+    final parts = <List<String>>[
+      for (var i = 0; i < sourceIds.length; i += _maxSources)
+        sourceIds.sublist(i, math.min(i + _maxSources, sourceIds.length)),
+    ];
+    return Stream.multi((out) {
+      final last = List<Loaded<List<Receipt>>?>.filled(parts.length, null);
+      final subs = <StreamSubscription<Object?>>[
+        for (final (i, ids) in parts.indexed)
+          _receipts(ws)
+              .where('sourceId', whereIn: ids)
+              .snapshots(includeMetadataChanges: true)
+              .listen((snap) {
+                last[i] = _page(snap);
+                final all = last.nonNulls.toList();
+                if (all.length < parts.length) return;
+                out.add(
+                  Loaded(
+                    [for (final l in all) ...l.value],
+                    fromCache: all.any((l) => l.fromCache),
+                    skipped: all.fold(0, (n, l) => n + l.skipped),
+                  ),
+                );
+              }, onError: out.addError),
+      ];
+      out.onCancel = () async {
+        for (final s in subs) {
+          await s.cancel();
+        }
+      };
+    });
+  }
+
+  static Loaded<List<Receipt>> _page(QuerySnapshot<Map<String, dynamic>> snap) {
+    final list = [for (final d in snap.docs) ?_readable(d.id, d.data())];
+    return Loaded(
+      list,
+      fromCache: snap.metadata.isFromCache || snap.metadata.hasPendingWrites,
+      skipped: snap.docs.length - list.length,
+    );
+  }
 
   /// Reçu lisible, ou `null` si le document est illisible : il est ignoré au
   /// lieu de faire échouer le flux.
@@ -238,7 +291,8 @@ class ReceiptRepository {
   /// [OperationException] s'il n'est pas émis, [OperationUnconfirmedException]
   /// si on ne sait pas. [onSent] est appelé quand il est en file et remis à
   /// Firestore : avant, l'écran n'annonce rien ; hors ligne, le futur ne se
-  /// termine qu'au retour du réseau.
+  /// termine qu'au retour du réseau. [onIssued] suit et donne l'id du
+  /// reçu.
   Future<String> issueForPayment(
     String ws,
     Member by,
@@ -246,6 +300,7 @@ class ReceiptRepository {
     required Book book,
     required ReceiptDraft draft,
     void Function()? onSent,
+    void Function(String id)? onIssued,
   }) async {
     if (!p.isActive) throw _paymentCancelled;
     return _issue(
@@ -273,6 +328,7 @@ class ReceiptRepository {
         return named is String ? named : null;
       },
       onSent: onSent,
+      onIssued: onIssued,
     );
   }
 
@@ -286,6 +342,7 @@ class ReceiptRepository {
     required Book book,
     required ReceiptDraft draft,
     void Function()? onSent,
+    void Function(String id)? onIssued,
   }) async {
     if (op.kind != OpKind.entree) {
       throw const OperationException(
@@ -336,6 +393,7 @@ class ReceiptRepository {
         return null;
       },
       onSent: onSent,
+      onIssued: onIssued,
     );
   }
 
@@ -359,6 +417,7 @@ class ReceiptRepository {
     required bool collectedAsInterim,
     required Future<String?> Function() namedReceipt,
     void Function()? onSent,
+    void Function(String id)? onIssued,
   }) async {
     final now = _now();
     _checkIssue(by, book, bookId, now);
@@ -409,7 +468,10 @@ class ReceiptRepository {
       } finally {
         _preparing.remove(key);
       }
-      await _commit(ws, r, batch, onSent);
+      await _commit(ws, r, batch, () {
+        onSent?.call();
+        onIssued?.call(r.id);
+      });
       return r.id;
     }());
   }

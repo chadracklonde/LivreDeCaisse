@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
@@ -164,6 +166,30 @@ class OperationRepository {
           );
         });
   }
+
+  /// Une seule opération, suivie en direct. `null` avec `fromCache` : pas encore
+  /// reçue ; `null` sans `fromCache` : le serveur confirme son absence ;
+  /// illisible ou refusée, `null` avec [Loaded.incomplete].
+  Stream<Loaded<Operation?>> watchOne(String ws, String bookId, String opId) =>
+      _operations(ws, bookId)
+          .doc(opId)
+          .snapshots(includeMetadataChanges: true)
+          .map((snap) {
+            final data = snap.data();
+            final op = data == null ? null : _readable(bookId, snap.id, data);
+            return Loaded<Operation?>(
+              op,
+              fromCache:
+                  snap.metadata.isFromCache || snap.metadata.hasPendingWrites,
+              incomplete: data != null && op == null,
+            );
+          })
+          .transform(
+            StreamTransformer.fromHandlers(
+              handleError: (_, _, sink) =>
+                  sink.add(const Loaded<Operation?>(null, incomplete: true)),
+            ),
+          );
 
   /// Enregistre une opération et le mouvement du solde. Renvoie son id.
   /// [bookName] nomme le livre si la saisie est refusée plus tard.

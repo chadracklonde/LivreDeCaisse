@@ -22,16 +22,18 @@ enum _Export { cancel, anyway, retry }
 
 /// Les données d'un PDF à exporter, ou `null` si l'utilisateur renonce : quand
 /// une lecture manque, il choisit entre « Réessayer » et « Exporter quand
-/// même ».
+/// même ». [consequence] dit, s'il y a lieu, ce que devient alors le PDF.
 Future<PdfInputs?> pdfInputsForExport(
   BuildContext context,
-  PdfInputsSource source,
-) async {
+  PdfInputsSource source, {
+  String? consequence,
+}) async {
   var inputs = await source.current();
   while (!inputs.complete) {
     final text = [
       if (!inputs.profileComplete) _msgIncomplete,
       if (!inputs.paymentsConfirmed) msgPaymentsUnconfirmedExport,
+      ?consequence,
     ].join('\n\n');
     if (!context.mounted) return null;
     final choice = await showDialog<_Export>(
@@ -40,6 +42,7 @@ Future<PdfInputs?> pdfInputsForExport(
         key: const Key('pdf-incomplete-dialog'),
         title: const Text('PDF incomplet'),
         content: Text(text),
+        scrollable: true,
         actions: [
           TextButton(
             key: const Key('pdf-incomplete-cancel'),
