@@ -7,10 +7,10 @@ Demandes du propriétaire après la mise en ligne, avec leur état.
 | 1 | Bouton d'import d'un export CashBook (CSV), pour reprendre l'historique | à construire |
 | 2 | Cases « Mettre le cachet » et « Mettre les signatures » à la sortie d'un PDF, web compris | à construire ; qui peut cocher reste à confirmer |
 | 3 | Versions Android et Mac | construites ; connexion Mac en correction |
-| 4 | Le solde consolidé disparaît au bout de quelques secondes | en correction |
+| 4 | Le solde consolidé disparaît au bout de quelques secondes | corrigé et en ligne |
 | 5 | Une personne sans aucun livre attribué ne voit aucune information d’argent (comme CashBook) | à construire |
 | 6 | Rapports par période, PDF et Excel, avec partage | au plan 6, comme prévu |
-| 7 | Les livres attribués à la personne s’affichent juste sous le solde consolidé, au-dessus de la partie factures | en cours |
+| 7 | Les livres attribués à la personne s’affichent juste sous le solde consolidé, au-dessus de la partie factures | en ligne |
 | 8 | Le pied de page des factures reproduit le modèle de la radio (double trait, deux blocs) | à préparer pour une étape suivante |
 | 9 | Numéros des factures et des reçus au modèle « N°…/DR-RTC-MALI/20… », saisie manuelle comprise | à préparer pour une étape suivante |
 
