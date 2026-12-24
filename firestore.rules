@@ -1928,16 +1928,16 @@ service cloud.firestore {
               'idNat'];
     }
 
-    // Les deux numéros deviennent des liens dans la page : vides, ou en
-    // chiffres seulement.
+    // Les deux numéros deviennent des liens dans la page : vides, ou 8 à
+    // 15 chiffres, le premier jamais 0 (aucun indicatif n'en a).
     function isPublicProfileShape(d) {
       return d.keys().hasAll(publicProfileKeys())
         && d.keys().hasOnly(publicProfileKeys())
         && isText(d.name, 1, 120)
         && d.phone is string
-        && d.phone.matches('^([+][0-9]{8,15})?$')
+        && d.phone.matches('^([+][1-9][0-9]{7,14})?$')
         && d.whatsapp is string
-        && d.whatsapp.matches('^([0-9]{8,15})?$')
+        && d.whatsapp.matches('^([1-9][0-9]{7,14})?$')
         && isText(d.email, 0, 120)
         && isText(d.address, 0, 300)
         && isText(d.rccm, 0, 60)

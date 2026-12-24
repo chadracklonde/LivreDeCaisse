@@ -12,9 +12,13 @@ const maxPublicAddressLength = 300;
 const maxPublicIdLength = 60;
 
 /// Formats des deux numéros, les mêmes que dans les règles : la page de
-/// vérification en fait des liens.
-const publicPhonePattern = r'^([+][0-9]{8,15})?$';
-const publicWhatsappPattern = r'^([0-9]{8,15})?$';
+/// vérification en fait des liens. Aucun indicatif de pays ne commence par 0.
+const publicPhonePattern = r'^([+][1-9][0-9]{7,14})?$';
+const publicWhatsappPattern = r'^([1-9][0-9]{7,14})?$';
+
+/// Sans `+`, un numéro plus court est presque sûrement un numéro local tapé
+/// sans indicatif : l'application le refuse, les règles en acceptent 8.
+const minPublicWhatsappLength = 10;
 
 final _phone = RegExp(publicPhonePattern);
 final _whatsapp = RegExp(publicWhatsappPattern);
@@ -119,10 +123,13 @@ String? publicProfileProblem(PublicProfile p) {
     if (value.length > max) return '$label dépasse $max caractères.';
   }
   if (!_phone.hasMatch(p.phone)) {
-    return 'Téléphone invalide. Exemple : +243812345678.';
+    return 'Téléphone invalide, à écrire avec l\'indicatif. '
+        'Exemple : +243812345678.';
   }
-  if (!_whatsapp.hasMatch(p.whatsapp)) {
-    return 'Numéro WhatsApp invalide. Exemple : 243812345678.';
+  if (!_whatsapp.hasMatch(p.whatsapp) ||
+      (p.whatsapp.isNotEmpty && p.whatsapp.length < minPublicWhatsappLength)) {
+    return 'Numéro WhatsApp invalide, à écrire avec l\'indicatif. '
+        'Exemple : 243812345678.';
   }
   if (p.email.isNotEmpty && !_email.hasMatch(p.email)) {
     return 'Adresse e-mail invalide.';

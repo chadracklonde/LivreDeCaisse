@@ -106,6 +106,25 @@ void main() {
     expect(publicWhatsapp('poste 12'), 'poste 12');
   });
 
+  test('un numéro local mal tapé n\'est jamais publiable', () {
+    String? typed({String phone = '', String whatsapp = ''}) =>
+        publicProfileProblem(
+          PublicProfile.fromMap({
+            ..._full.toMap(),
+            'phone': publicPhone(phone),
+            'whatsapp': publicWhatsapp(whatsapp),
+          }),
+        );
+    expect(typed(whatsapp: '08123456789'), contains('WhatsApp'));
+    expect(typed(whatsapp: '12345678'), contains('WhatsApp'));
+    expect(typed(whatsapp: '+0812345678'), contains('WhatsApp'));
+    expect(typed(phone: '08123456789'), contains('Téléphone'));
+    expect(typed(phone: '12345678'), contains('Téléphone'));
+    expect(typed(phone: '+0812345678'), contains('Téléphone'));
+    expect(typed(phone: '+243812345678', whatsapp: '243812345678'), isNull);
+    expect(typed(phone: '0812345678', whatsapp: '0812345678'), isNull);
+  });
+
   group('publicProfileProblem', () {
     PublicProfile change(String key, String value) =>
         PublicProfile.fromMap({..._full.toMap(), key: value});
@@ -147,7 +166,11 @@ void main() {
         ('phone', '243812345678', false),
         ('phone', 'javascript:x', false),
         ('phone', '+243812345678\n', false),
-        ('whatsapp', '12345678', true),
+        ('phone', '+0812345678', false),
+        ('whatsapp', '243812345678', true),
+        ('whatsapp', '1234567890', true),
+        ('whatsapp', '12345678', false),
+        ('whatsapp', '08123456789', false),
         ('whatsapp', '1' * 16, false),
         ('whatsapp', '+243812345678', false),
         ('email', 'radio', false),

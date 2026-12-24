@@ -336,6 +336,30 @@ void main() {
     expect(enabled(tester), isTrue);
   });
 
+  testWidgets('publication en attente, écran rouvert : pas dite « publiée »', (
+    tester,
+  ) async {
+    final stream = StreamController<Loaded<PublicProfile?>>();
+    addTearDown(stream.close);
+    repo.stream = stream.stream;
+    await pump(tester, page());
+
+    // Ce que rend `watch` tant que l'envoi attend le serveur.
+    stream.add(const Loaded(_published, fromCache: true));
+    await tester.pumpAndSettle();
+    expect(text(tester, 'name'), 'Radio publiée');
+    expect(find.textContaining('déjà publiées'), findsNothing);
+    expect(
+      find.textContaining('le serveur ne l\'a pas confirmé'),
+      findsOneWidget,
+    );
+
+    stream.add(const Loaded(_published));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('déjà publiées'), findsOneWidget);
+    expect(find.textContaining('pas confirmé'), findsNothing);
+  });
+
   testWidgets('une saisie en cours n\'est pas remplacée', (tester) async {
     await pump(tester, page());
     await tester.enterText(field('name'), 'Saisie');

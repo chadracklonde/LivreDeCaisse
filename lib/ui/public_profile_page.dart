@@ -23,6 +23,9 @@ const _msgNothingYet =
 const _msgPublished =
     'Voici les coordonnées déjà publiées. Un champ vidé puis publié n\'est '
     'plus montré.';
+const _msgUnconfirmed =
+    'Voici les coordonnées connues de cet appareil. Une modification récente '
+    'n\'est peut-être pas encore publiée : le serveur ne l\'a pas confirmé.';
 const _msgUnreadable = 'Coordonnées publiées illisibles pour le moment.';
 const _msgSending =
     'Envoi en cours : rien n\'est publié tant que le serveur n\'a pas '
@@ -214,7 +217,9 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
     final published = _published;
     if (published == null) return 'Lecture en cours…';
     if (published.incomplete) return _msgUnreadable;
-    if (published.value != null) return _msgPublished;
+    if (published.value != null) {
+      return published.fromCache ? _msgUnconfirmed : _msgPublished;
+    }
     return published.fromCache ? msgNotReceived : _msgNothingYet;
   }
 
