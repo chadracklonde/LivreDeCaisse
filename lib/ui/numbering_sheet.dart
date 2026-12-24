@@ -40,6 +40,12 @@ enum _Series {
   final String plural;
 
   String get code => type?.code ?? 'receipt';
+
+  /// Vrai si le numéro doit suivre le modèle officiel.
+  bool get official => switch (type) {
+    final t? => usesOfficialNumber(t),
+    null => true,
+  };
 }
 
 /// Ouvre la feuille de numérotation en bas de l'écran.
@@ -141,19 +147,22 @@ class _NumberingSheetState extends State<NumberingSheet> {
     ),
   };
 
-  /// Numéro que prendrait un reçu émis aujourd'hui, d'après la saisie.
+  int get _todayMs => dayStart(widget.now().toLocal()).millisecondsSinceEpoch;
+
+  /// Numéro que prendrait un reçu émis aujourd'hui, d'après la saisie ; `null`
+  /// si elle serait refusée.
   String? _nextReceipt() {
     final text = _controllers[_Series.receipt]!.text.trim();
-    if (text.length > maxNumberLength) return null;
-    try {
-      return nextNumber(
-        text,
-        dayStart(widget.now().toLocal()).millisecondsSinceEpoch,
-      );
-    } on FormatException catch (_) {
-      // Suite de chiffres démesurée, en cours de frappe : pas d'aperçu.
-      return null;
-    }
+    return text.length <= maxNumberLength && isOfficialNumber(text)
+        ? nextOfficialNumber(text, _todayMs)
+        : null;
+  }
+
+  /// Ce qui empêche d'enregistrer [text] pour [s], ou `null`.
+  String? _problem(_Series s, String text) {
+    if (text.length > maxNumberLength) return _msgTooLong;
+    if (s.official) return officialNumberProblem(text, _todayMs);
+    return nextNumber(text, 0) == null ? _msgNeedDigit : null;
   }
 
   @override
@@ -193,12 +202,11 @@ class _NumberingSheetState extends State<NumberingSheet> {
     final errors = <_Series, String>{};
     for (final t in _Series.values) {
       final text = _controllers[t]!.text.trim();
-      if (text.isEmpty) continue;
-      if (text.length > maxNumberLength) {
-        errors[t] = _msgTooLong;
-      } else if (nextNumber(text, 0) == null) {
-        errors[t] = _msgNeedDigit;
-      } else if (text != _seeds[t]?.value) {
+      // Déjà enregistré, un numéro à un ancien format reste valable.
+      if (text.isEmpty || text == _seeds[t]?.value) continue;
+      if (_problem(t, text) case final problem?) {
+        errors[t] = problem;
+      } else {
         writes[t] = text;
       }
     }
@@ -301,14 +309,15 @@ class _NumberingSheetState extends State<NumberingSheet> {
                   floatingLabelBehavior: t == _Series.receipt
                       ? FloatingLabelBehavior.always
                       : null,
-                  hintText: t == _Series.receipt ? null : '145/DR-RTCMALI/2026',
+                  hintText: t.official
+                      ? officialNumberExample(_todayMs)
+                      : '145/DR-RTCMALI/2026',
                   helperText: t == _Series.receipt
-                      ? 'Le prochain reçu prendra le numéro suivant. '
-                            'Ex. 0150/DR/RTC-MALI/2026'
+                      ? 'Le prochain reçu prendra le numéro suivant.'
                       : null,
                   helperMaxLines: 4,
                   errorText: _errors[t],
-                  errorMaxLines: 3,
+                  errorMaxLines: 10,
                   border: const OutlineInputBorder(),
                 ),
                 textInputAction: TextInputAction.next,

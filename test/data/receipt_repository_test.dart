@@ -39,7 +39,7 @@ import '../helpers/scripted_firestore.dart';
 
 const _ws = 'w1';
 const _root = 'workspaces/$_ws';
-const _first = '0151/DR/RTC-MALI/2026';
+const _first = '0151/DR-RTC-MALI/2026';
 
 Member _m(
   String uid,
@@ -132,6 +132,12 @@ ReceiptDraft _draft({
   purpose: 'Diffusion de spots',
   amountWords: words,
 );
+
+Future<void> _renumberTo(
+  ReceiptRepository repo,
+  Future<Receipt> Function(String id) stored,
+  String number,
+) async => repo.renumber(_ws, _fin, await stored('p1-1'), number);
 
 Matcher _refused([String text = '']) => throwsA(
   isA<OperationException>().having(
@@ -257,13 +263,13 @@ void main() {
     final id = await issue(draft: _draft(number: ' $_first '));
     expect(id, 'p1-1');
     later();
-    await repo.renumber(_ws, _fin, await stored(id), ' 0152/DR/RTC-MALI/2026 ');
+    await repo.renumber(_ws, _fin, await stored(id), ' 0152/DR-RTC-MALI/2026 ');
     later();
     await cancel(id, reason: ' Erreur de payeur ');
     later();
     final second = await issue(
       p: _pay('p1', receiptId: 'p1-1'),
-      draft: _draft(number: '0153/DR/RTC-MALI/2026'),
+      draft: _draft(number: '0153/DR-RTC-MALI/2026'),
     );
     expect(second, 'p1-2');
     later();
@@ -273,7 +279,7 @@ void main() {
       _op(),
       book: _book(),
       draft: _draft(
-        number: '0154/DR/RTC-MALI/2026',
+        number: '0154/DR-RTC-MALI/2026',
         words: 'Cinquante dollars américains.',
       ),
     );
@@ -312,12 +318,12 @@ void main() {
       expect(await repo.suggestNumber(_ws, december), isNull);
       await seed('0150/DR/RTC-MALI/2026');
       expect(await repo.suggestNumber(_ws, december), _first);
-      await put('a-1', '0163/DR/RTC-MALI/2026', 2, off: true);
-      await put('b-1', '0170/DR/RTC-MALI/2026', 1);
-      expect(await repo.suggestNumber(_ws, december), '0164/DR/RTC-MALI/2026');
+      await put('a-1', '0163/DR-RTC-MALI/2026', 2, off: true);
+      await put('b-1', '0170/DR-RTC-MALI/2026', 1);
+      expect(await repo.suggestNumber(_ws, december), '0164/DR-RTC-MALI/2026');
       expect(
         await repo.suggestNumber(_ws, day(2027, 1, 2)),
-        '0001/DR/RTC-MALI/2027',
+        '0001/DR-RTC-MALI/2027',
       );
     });
 
@@ -325,7 +331,7 @@ void main() {
       await put('a-1', 'Sans chiffre', 1);
       expect(await repo.suggestNumber(_ws, december), isNull);
       await put('a-1', '1/${'9' * 40}', 1);
-      await repo.suggestNumber(_ws, december);
+      expect(await repo.suggestNumber(_ws, december), isNull);
     });
 
     test('hors ligne : le cache après une seconde', () {
@@ -340,7 +346,7 @@ void main() {
         async.elapse(const Duration(milliseconds: 999));
         expect(found, isNull);
         async.elapse(const Duration(milliseconds: 1));
-        expect(found, '0152/DR/RTC-MALI/2026');
+        expect(found, '0152/DR-RTC-MALI/2026');
       });
     });
 
@@ -368,12 +374,12 @@ void main() {
       await issue();
       // L'écran ne connaît pas encore le lien : l'appareil, si.
       await untouched(
-        () => issue(draft: _draft(number: '0152/DR/RTC-MALI/2026')),
+        () => issue(draft: _draft(number: '0152/DR-RTC-MALI/2026')),
         'déjà un reçu actif',
       );
       await cancel('p1-1');
       expect(
-        await issue(draft: _draft(number: '0152/DR/RTC-MALI/2026')),
+        await issue(draft: _draft(number: '0152/DR-RTC-MALI/2026')),
         'p1-2',
       );
       expect((await raw('verifications/p1-1'))['status'], 'replaced');
@@ -432,18 +438,27 @@ void main() {
       await untouched(() => entry(_op()), 'déjà un reçu actif');
     });
 
-    test('numéro tapé à la main : gardé tel quel, la série suit', () async {
-      await issue(draft: _draft(number: ' Reçu 0900/Spécial/2026 '));
-      expect((await stored('p1-1')).number, 'Reçu 0900/Spécial/2026');
-      expect(
-        await repo.suggestNumber(_ws, day(2026, 12, 2)),
-        'Reçu 0901/Spécial/2026',
-      );
-    });
+    test(
+      'numéro tapé à la main : au modèle seulement, la série suit',
+      () async {
+        for (final bad in ['Reçu 0900/Spécial/2026', '0900/DR/RTC-MALI/2026']) {
+          await untouched(
+            () => issue(draft: _draft(number: bad)),
+            'suivre le modèle 0146/DR-RTC-MALI/2026',
+          );
+        }
+        await issue(draft: _draft(number: ' 0900/DR-RTC-MALI/2026 '));
+        expect((await stored('p1-1')).number, '0900/DR-RTC-MALI/2026');
+        expect(
+          await repo.suggestNumber(_ws, day(2026, 12, 2)),
+          '0901/DR-RTC-MALI/2026',
+        );
+      },
+    );
 
     test('même numéro deux fois sur cet appareil : refusé', () async {
       await issue();
-      for (final same in [_first, ' $_first', '0151/dr/rtc-mali/2026']) {
+      for (final same in [_first, ' $_first']) {
         await untouched(
           () => issue(
             p: _pay('p2'),
@@ -469,7 +484,7 @@ void main() {
       final one = issue();
       await _settle();
       await expectLater(
-        issue(draft: _draft(number: '0999/X/2026')),
+        issue(draft: _draft(number: '0999/DR-RTC-MALI/2026')),
         _refused('en cours d\'envoi'),
       );
       expect(box.pending.single.details, contains(_first));
@@ -484,7 +499,7 @@ void main() {
       await issue();
       final id = await issue(
         p: _pay('p2'),
-        draft: _draft(number: '0152/DR/RTC-MALI/2026'),
+        draft: _draft(number: '0152/DR-RTC-MALI/2026'),
       );
       final many = [for (var i = 0; i < 40; i++) 'x$i', 'p2'];
       final l = await repo.watchForSources(_ws, many).first;
@@ -747,7 +762,7 @@ void main() {
       byUid: uid,
       stillSignedIn: () => true,
     );
-    final otherDraft = _draft(number: '0152/DR/RTC-MALI/2026');
+    final otherDraft = _draft(number: '0152/DR-RTC-MALI/2026');
 
     for (final restarted in [false, true]) {
       test('une autre personne n\'est pas bloquée ; l\'entrée laissée est '
@@ -874,7 +889,7 @@ void main() {
     test('renuméroter : Directeur ou Chargé, numéro libre', () async {
       await issue(
         p: _pay('p2'),
-        draft: _draft(number: '0152/DR/RTC-MALI/2026'),
+        draft: _draft(number: '0152/DR-RTC-MALI/2026'),
       );
       Future<void> to(String number, {Member? by}) async =>
           repo.renumber(_ws, by ?? _fin, await stored('p1-1'), number);
@@ -883,28 +898,51 @@ void main() {
       await untouched(() => to('x' * 61), '60');
       await untouched(() => to(' $_first '), 'déjà ce numéro');
       await untouched(
-        () => to(' 0152/DR/RTC-MALI/2026'),
-        'Le numéro 0152/DR/RTC-MALI/2026 est déjà utilisé par un autre reçu.',
+        () => to(' 0152/DR-RTC-MALI/2026'),
+        'Le numéro 0152/DR-RTC-MALI/2026 est déjà utilisé par un autre reçu.',
       );
-      await untouched(() => to('0152/dr/rtc-mali/2026'), 'déjà utilisé');
-      // Seule la casse change : c'est encore le sien.
-      await to('0151/dr/rtc-mali/2026');
-      await to('0153/DR/RTC-MALI/2026', by: _dir);
+      for (final bad in ['0153', '0151/dr-rtc-mali/2026']) {
+        await untouched(
+          () => to(bad),
+          'suivre le modèle 0146/DR-RTC-MALI/2026',
+        );
+      }
+      await to('0153/DR-RTC-MALI/2026', by: _dir);
       final r = await stored('p1-1');
-      expect((r.number, r.rev), ('0153/DR/RTC-MALI/2026', 3));
+      expect((r.number, r.rev), ('0153/DR-RTC-MALI/2026', 2));
       await cancel('p1-1');
-      await untouched(() => to('0154'), 'déjà annulé');
+      await untouched(() => to('0154/DR-RTC-MALI/2026'), 'déjà annulé');
+    });
+
+    test('reçu à l\'ancien numéro : corrigé vers le modèle, ou annulé tel '
+        'quel', () async {
+      const old = '0150/DR/RTC-MALI/2026';
+      await db.doc('$_root/receipts/p1-1').update({'number': old});
+      await untouched(() => _renumberTo(repo, stored, old), 'déjà ce numéro');
+      await untouched(
+        () => _renumberTo(repo, stored, '0149/DR/RTC-MALI/2026'),
+        'suivre le modèle',
+      );
+      await _renumberTo(repo, stored, '0150/DR-RTC-MALI/2026');
+      expect((await stored('p1-1')).number, '0150/DR-RTC-MALI/2026');
+
+      await db.doc('$_root/receipts/p1-1').update({'number': old});
+      await cancel('p1-1');
+      final r = await stored('p1-1');
+      expect((r.number, r.status), (old, ReceiptStatus.cancelled));
     });
 
     test('numéro pris, connu du serveur seul : refusé', () async {
       final scripted = ScriptedFirestore()
-        ..queryDocs = {'p9-1': receipt(number: '0153/X').toMap()}
+        ..queryDocs = {'p9-1': receipt(number: '0153/DR-RTC-MALI/2026').toMap()}
         ..cacheDocs = {};
       await expectLater(
-        on(scripted).renumber(_ws, _dir, await stored('p1-1'), ' 0153/X'),
-        _refused('Le numéro 0153/X est déjà utilisé'),
+        on(
+          scripted,
+        ).renumber(_ws, _dir, await stored('p1-1'), ' 0153/DR-RTC-MALI/2026'),
+        _refused('Le numéro 0153/DR-RTC-MALI/2026 est déjà utilisé'),
       );
-      expect(scripted.filters, [('number', '0153/X')]);
+      expect(scripted.filters, [('number', '0153/DR-RTC-MALI/2026')]);
       expect(scripted.commits, isEmpty);
     });
 
@@ -913,7 +951,12 @@ void main() {
       for (final (send, text) in [
         (() => cancel('p1-1'), 'Annulation refusée'),
         (
-          () async => repo.renumber(_ws, _fin, await stored('p1-1'), '0159'),
+          () async => repo.renumber(
+            _ws,
+            _fin,
+            await stored('p1-1'),
+            '0159/DR-RTC-MALI/2026',
+          ),
           'Correction refusée',
         ),
       ]) {

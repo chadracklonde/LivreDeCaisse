@@ -470,7 +470,11 @@ void main() {
       repo = build(db, box);
     });
 
-    final draft = doc(id: '', number: '146/DR/2026', clientName: 'Étoile ONG');
+    final draft = doc(
+      id: '',
+      number: '0146/DR-RTC-MALI/2026',
+      clientName: 'Étoile ONG',
+    );
 
     Future<Document> stored(Document d) async {
       await db.doc('$_docs/${d.id}').set(d.toMap());
@@ -496,7 +500,7 @@ void main() {
     }
 
     test('chaque écriture est en file, complète, avant onSent', () async {
-      final d = await stored(doc(id: 'd', number: '1/DR/2026'));
+      final d = await stored(doc(id: 'd', number: '0001/DR-RTC-MALI/2026'));
       await stored(quote);
       final other = await stored(
         Document.fromMap('q2', {...quote.toMap(), 'number': '8/Q/2026'}),
@@ -522,12 +526,23 @@ void main() {
         (['cancel'], (s) => repo.cancel(ws, _fin, d, onSent: s)),
         (
           ['create'],
-          (s) => repo.duplicate(ws, _fin, d, number: '2', onSent: s),
+          (s) => repo.duplicate(
+            ws,
+            _fin,
+            d,
+            number: '0002/DR-RTC-MALI/2026',
+            onSent: s,
+          ),
         ),
         (
           ['create'],
-          (s) =>
-              repo.duplicateForNextMonth(ws, _fin, d, number: '3', onSent: s),
+          (s) => repo.duplicateForNextMonth(
+            ws,
+            _fin,
+            d,
+            number: '0003/DR-RTC-MALI/2026',
+            onSent: s,
+          ),
         ),
         (
           ['create', 'status'],
@@ -536,7 +551,7 @@ void main() {
             _fin,
             quote,
             DocType.invoice,
-            number: '4',
+            number: '0004/DR-RTC-MALI/2026',
             onSent: s,
           ),
         ),
@@ -570,7 +585,7 @@ void main() {
       expect(of('status', 'q2')['status'], 'accepted');
       expect(of('cancel', 'd')['status'], 'cancelled');
       expect(of('status', 'q')['status'], 'accepted');
-      expect(all.first.label, 'Facture 146/DR/2026');
+      expect(all.first.label, 'Facture 0146/DR-RTC-MALI/2026');
     });
 
     test('la copie locale est exactement ce que le serveur reçoit', () async {
@@ -600,10 +615,14 @@ void main() {
     test(
       'un refus local n\'entre pas en file ; sans changement non plus',
       () async {
-        final d = await stored(doc(id: 'd', number: '1/DR/2026'));
+        final d = await stored(doc(id: 'd', number: '0001/DR-RTC-MALI/2026'));
         await repo.update(_ws, _fin, d, d);
         await expectLater(
-          repo.create(_ws, _fin, draft.copyWith(number: '1/DR/2026')),
+          repo.create(
+            _ws,
+            _fin,
+            draft.copyWith(number: '0001/DR-RTC-MALI/2026'),
+          ),
           throwsA(isA<NumberTaken>()),
         );
         expect(pending(box), isEmpty);
@@ -627,14 +646,20 @@ void main() {
         e.refusedReason,
         documentErrorMessage(_error('permission-denied')),
       );
-      expect(e.document!.number, '146/DR/2026');
+      expect(e.document!.number, '0146/DR-RTC-MALI/2026');
     });
 
     test('transformation refusée : les deux écritures sont rangées', () async {
       await stored(quote);
       db.gate = Completer<void>();
       final check = expectLater(
-        repo.transform(_ws, _fin, quote, DocType.invoice, number: '4'),
+        repo.transform(
+          _ws,
+          _fin,
+          quote,
+          DocType.invoice,
+          number: '0004/DR-RTC-MALI/2026',
+        ),
         throwsA(isA<FirebaseException>()),
       );
       await pumpEventQueue();
@@ -643,7 +668,10 @@ void main() {
       final all = refused(await restart());
       expect(
         {for (final e in all) (e.action, e.label)},
-        {('create', 'Facture 4'), ('status', 'Devis 9/Q/2026')},
+        {
+          ('create', 'Facture 0004/DR-RTC-MALI/2026'),
+          ('status', 'Devis 9/Q/2026'),
+        },
       );
     });
 
@@ -671,7 +699,7 @@ void main() {
     });
 
     test('confirmation perdue : enregistré, jamais « refusé »', () async {
-      final d = await stored(doc(id: 'd', number: '1/DR/2026'));
+      final d = await stored(doc(id: 'd', number: '0001/DR-RTC-MALI/2026'));
       for (final send in <Future<Object?> Function()>[
         () => repo.create(_ws, _fin, draft),
         () => repo.update(_ws, _fin, d, d.copyWith(footnote: 'Merci')),
@@ -744,7 +772,7 @@ void main() {
       test(
         'modification : même révision prise par un autre = refusée',
         () async {
-          final d = await stored(doc(id: 'd', number: '1/DR/2026'));
+          final d = await stored(doc(id: 'd', number: '0001/DR-RTC-MALI/2026'));
           await lost(
             () => repo.update(_ws, _fin, d, d.copyWith(footnote: 'M')),
           );
@@ -757,7 +785,7 @@ void main() {
       test(
         'modification suivie d\'autres : contenu présent = retirée',
         () async {
-          final d = await stored(doc(id: 'd', number: '1/DR/2026'));
+          final d = await stored(doc(id: 'd', number: '0001/DR-RTC-MALI/2026'));
           final e = await lost(
             () => repo.update(_ws, _fin, d, d.copyWith(footnote: 'M')),
           );
@@ -774,7 +802,7 @@ void main() {
       );
 
       test('contenu présent, clés dans un autre ordre : retirée', () async {
-        final d = await stored(doc(id: 'd', number: '1/DR/2026'));
+        final d = await stored(doc(id: 'd', number: '0001/DR-RTC-MALI/2026'));
         final e = await lost(
           () => repo.update(
             _ws,
@@ -801,7 +829,7 @@ void main() {
 
       test('modification recouverte : le journal tranche pour le Directeur, '
           'sinon elle reste en attente', () async {
-        final d = await stored(doc(id: 'd', number: '1/DR/2026'));
+        final d = await stored(doc(id: 'd', number: '0001/DR-RTC-MALI/2026'));
         final e = await lost(
           () => repo.update(_ws, _fin, d, d.copyWith(footnote: 'M')),
         );
@@ -823,8 +851,13 @@ void main() {
         () async {
           await stored(quote);
           await lost(
-            () =>
-                repo.transform(_ws, _fin, quote, DocType.invoice, number: '4'),
+            () => repo.transform(
+              _ws,
+              _fin,
+              quote,
+              DocType.invoice,
+              number: '0004/DR-RTC-MALI/2026',
+            ),
           );
           for (final e in pending(box)) {
             await db.doc('$_docs/${e.docId}').set(e.snapshot);

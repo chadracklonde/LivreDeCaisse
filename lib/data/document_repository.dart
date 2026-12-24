@@ -79,6 +79,11 @@ class NumberMissing extends DocumentException {
   const NumberMissing() : super('Saisissez le premier numéro.');
 }
 
+/// Le numéro d'une facture ne suit pas le modèle officiel.
+class NumberMalformed extends DocumentException {
+  const NumberMalformed(super.messageFr);
+}
+
 /// Message français d'un échec d'enregistrement.
 String documentErrorMessage(Object error) {
   if (error is OperationUnconfirmedException) {
@@ -256,8 +261,10 @@ class DocumentRepository {
   /// Numéro à proposer pour un document [t] daté de [dateMs] : la suite du
   /// dernier **créé** de ce type, même annulé ; sans aucun document, la suite
   /// du numéro de départ. `null` si rien n'est exploitable ou n'a pu être lu :
-  /// c'est à l'utilisateur de saisir le numéro, jamais « 1 » par défaut.
+  /// c'est à l'utilisateur de saisir le numéro, jamais « 1 » par défaut. Une
+  /// facture suit le modèle officiel, les autres types le format du précédent.
   Future<String?> suggestNumber(String ws, DocType t, int dateMs) async {
+    final next = usesOfficialNumber(t) ? nextOfficialNumber : nextNumber;
     final snap = await _serverThenCache(
       _documents(ws)
           .where('type', isEqualTo: t.code)
@@ -267,7 +274,7 @@ class DocumentRepository {
     if (snap == null) return null;
     if (snap.docs.isNotEmpty) {
       final previous = snap.docs.first.data()['number'];
-      return previous is String ? nextNumber(previous, dateMs) : null;
+      return previous is String ? next(previous, dateMs) : null;
     }
     // `Stream.timeout` libère aussi l'abonnement si rien n'arrive.
     final seed = await _directory
@@ -279,7 +286,7 @@ class DocumentRepository {
             ..close(),
         )
         .first;
-    return nextNumber(seed, dateMs);
+    return next(seed, dateMs);
   }
 
   /// Vrai si un document [t] autre que [exceptId] porte déjà [number].
@@ -322,9 +329,10 @@ class DocumentRepository {
   /// remise du lot à Firestore (avec [onSent], jamais avant, jamais sur un
   /// refus) ; l'identifiant est connu avant la réponse du serveur.
   ///
-  /// Lève [DocumentInvalid], [NumberMissing] ou [NumberTaken] sans rien
-  /// écrire, et [OperationUnconfirmedException] si l'issue de l'envoi est
-  /// inconnue ; toute autre erreur veut dire que rien n'est enregistré.
+  /// Lève [DocumentInvalid], [NumberMissing], [NumberMalformed] ou
+  /// [NumberTaken] sans rien écrire, et [OperationUnconfirmedException] si
+  /// l'issue de l'envoi est inconnue ; toute autre erreur veut dire que rien
+  /// n'est enregistré.
   Future<String> create(
     String ws,
     Member by,
@@ -343,8 +351,8 @@ class DocumentRepository {
   /// la création et l'origine ne changent jamais. Sans aucun changement, rien
   /// n'est écrit et [onSent] n'est pas appelé.
   ///
-  /// L'unicité n'est contrôlée que si le numéro change : un doublon né hors
-  /// ligne reste modifiable.
+  /// Le numéro n'est contrôlé que s'il change : un doublon né hors ligne ou une
+  /// facture à un ancien format restent modifiables.
   Future<void> update(
     String ws,
     Member by,
@@ -360,6 +368,7 @@ class DocumentRepository {
       );
     }
     final d = _checked(after);
+    if (d.number != before.number.trim()) _checkModel(d);
     await _pending.track(_update(ws, by, before, d, onSent));
   }
 
@@ -586,6 +595,7 @@ class DocumentRepository {
     void Function()? onSent,
     void Function(String id)? onCreated,
   }) async {
+    _checkModel(d);
     final signing = _signer(ws);
     await _checkNumber(ws, d);
     final clientId = d.clientId ?? await _clientId(ws, d.clientName);
@@ -926,6 +936,12 @@ class DocumentRepository {
 
   /// Jour civil de l'appareil, à minuit UTC.
   int _todayMs() => dayStart(_now().toLocal()).millisecondsSinceEpoch;
+
+  static void _checkModel(Document d) {
+    if (!usesOfficialNumber(d.type)) return;
+    final problem = officialNumberProblem(d.number, d.dateMs);
+    if (problem != null) throw NumberMalformed(problem);
+  }
 
   Future<void> _checkNumber(String ws, Document d, {String? exceptId}) async {
     if (await isNumberTaken(ws, d.type, d.number, exceptId: exceptId)) {

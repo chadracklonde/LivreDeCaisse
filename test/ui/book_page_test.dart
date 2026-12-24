@@ -1310,7 +1310,7 @@ void main() {
       await tapKey(tester, 'op-receipt-a');
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
-      await tester.enterText(k('receipt-number'), '1/2026');
+      await tester.enterText(k('receipt-number'), '0001/DR-RTC-MALI/2026');
       await tapKey(tester, 'receipt-submit');
       expect(find.text('Saisissez le nom du payeur.'), findsOneWidget);
       await tester.enterText(k('receipt-payer'), 'Mme Y');
@@ -1324,7 +1324,7 @@ void main() {
       await tester.pumpAndSettle();
       final r = (await db.doc('workspaces/$_ws/receipts/a-1').get()).data()!;
       expect((r['payer'], r['sourceKind']), ('Mme Y', 'entry'));
-      expect(find.text('Reçu n° 1/2026'), findsOneWidget);
+      expect(find.text('Reçu n° 0001/DR-RTC-MALI/2026'), findsOneWidget);
       await menu(tester, 'a');
       expect(find.text('Voir le reçu'), findsOneWidget);
       await tapKey(tester, 'op-receipt-a');

@@ -15,6 +15,7 @@ import '../domain/document_math.dart' show maxNumberLength;
 import '../domain/link_state.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
+import '../domain/numbering.dart';
 import '../domain/operation.dart';
 import '../domain/organization.dart';
 import '../domain/permission.dart';
@@ -450,6 +451,9 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
         confirm: 'Corriger',
         initial: r.number,
         hint: (text) => numberYearHint(text, r.dateMs),
+        // Inchangé, un ancien numéro reste valable : le dépôt le dit.
+        check: (text) =>
+            text == r.number ? null : officialNumberProblem(text, r.dateMs),
       ),
     );
     if (number == null) return;

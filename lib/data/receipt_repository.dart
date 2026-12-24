@@ -206,10 +206,10 @@ class ReceiptRepository {
   Query<Map<String, dynamic>> _ofSource(String ws, String sourceId) =>
       _receipts(ws).where('sourceId', isEqualTo: sourceId);
 
-  /// Numéro à proposer pour un reçu daté de [dateMs] : la suite du dernier
-  /// **créé**, même annulé ; sans aucun reçu, la suite du numéro de départ.
-  /// `null` si rien n'est exploitable ou n'a pu être lu : c'est à l'utilisateur
-  /// de saisir le numéro.
+  /// Numéro à proposer pour un reçu daté de [dateMs], au modèle officiel : la
+  /// suite du dernier **créé**, même annulé ; sans aucun reçu, la suite du
+  /// numéro de départ. `null` si rien n'est exploitable ou n'a pu être lu :
+  /// c'est à l'utilisateur de saisir le numéro.
   Future<String?> suggestNumber(String ws, int dateMs) async {
     final snap = await _serverThenCache(
       _receipts(ws).orderBy('createdAt', descending: true).limit(1),
@@ -230,11 +230,7 @@ class ReceiptRepository {
           )
           .first;
     }
-    try {
-      return previous is String ? nextNumber(previous, dateMs) : null;
-    } on FormatException catch (_) {
-      return null;
-    }
+    return previous is String ? nextOfficialNumber(previous, dateMs) : null;
   }
 
   /// Vrai si un reçu autre que [exceptId], annulé ou non, porte déjà [number].
@@ -673,7 +669,8 @@ class ReceiptRepository {
   }
 
   /// Corrige le numéro de [r], et rien d'autre : Directeur ou Chargé des
-  /// finances, avec trace au journal. Un numéro déjà pris est refusé.
+  /// finances, avec trace au journal. Un numéro déjà pris ou hors du modèle est
+  /// refusé.
   Future<void> renumber(String ws, Member by, Receipt r, String number) async {
     if (!by.can(Permission.manageDocuments, _now())) {
       throw const OperationException(
@@ -694,6 +691,8 @@ class ReceiptRepository {
     if (n == r.number) {
       throw const OperationException('Ce reçu porte déjà ce numéro.');
     }
+    final problem = officialNumberProblem(n, r.dateMs);
+    if (problem != null) throw OperationException(problem);
     await _pending.track(() async {
       if (await _isNumberTaken(ws, n, exceptId: r.id)) throw _numberTaken(n);
       await _step(

@@ -26,9 +26,14 @@ import 'package:livre_de_caisse/ui/team_page.dart' show PickDate;
 
 import '../helpers/flaky_prefs.dart';
 import '../domain/doc_fixtures.dart';
+import '../helpers/whole_text.dart';
 
 const _ws = 'w1';
 const _docs = 'workspaces/$_ws/documents';
+
+const _model =
+    'Le numéro doit suivre le modèle 0146/DR-RTC-MALI/2026 : quatre chiffres, '
+    '/DR-RTC-MALI/, puis l\'année.';
 
 /// Midi, heure de l'appareil : le jour est le même dans tous les fuseaux.
 final _noon = DateTime(2026, 12, 22, 12);
@@ -314,7 +319,7 @@ void main() {
       await open(tester);
       expect(find.text('Date : 22/12/2026'), findsOneWidget);
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tester.pump();
       await save(tester);
       final saved = (await stored()).single;
@@ -327,15 +332,15 @@ void main() {
     ) async {
       await seed(doc(id: 'p1', number: '145/DR/2026'));
       await open(tester);
-      expect(fieldText(tester, 'doc-number'), '146/DR/2026');
-      await tester.enterText(field('doc-number'), '200/DR/2026');
+      expect(fieldText(tester, 'doc-number'), '0146/DR-RTC-MALI/2026');
+      await tester.enterText(field('doc-number'), '0200/DR-RTC-MALI/2026');
       await tester.pump();
       await fillValidInvoice(tester);
       await save(tester);
       final all = await stored();
       expect(
         all.map((d) => d.number),
-        containsAll(['145/DR/2026', '200/DR/2026']),
+        containsAll(['145/DR/2026', '0200/DR-RTC-MALI/2026']),
       );
     });
 
@@ -349,7 +354,7 @@ void main() {
         await fillValidInvoice(tester);
         expect(canSave(tester), isFalse);
         expect(find.byKey(const Key('form-problem')), findsOneWidget);
-        await tester.enterText(field('doc-number'), '1/DR/2026');
+        await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
         await tester.pump();
         expect(canSave(tester), isTrue);
         await tester.pumpAndSettle();
@@ -369,10 +374,11 @@ void main() {
       'un numéro déjà pris : message clair, rien d\'écrit, formulaire '
       'gardé',
       (tester) async {
-        await seed(doc(id: 'p1', number: '145/DR/2026'));
+        const taken = '0145/DR-RTC-MALI/2026';
+        await seed(doc(id: 'p1', number: taken));
         await open(tester);
         await fillValidInvoice(tester);
-        await tester.enterText(field('doc-number'), '145/DR/2026');
+        await tester.enterText(field('doc-number'), taken);
         await tester.pump();
         await save(tester);
         expect(
@@ -383,13 +389,45 @@ void main() {
         expect((await stored()), hasLength(1));
         expect(closed, isFalse);
         // corriger le numéro rend l'enregistrement possible
-        await tester.enterText(field('doc-number'), '146/DR/2026');
+        await tester.enterText(field('doc-number'), '0146/DR-RTC-MALI/2026');
         await tester.pump();
         expect(canSave(tester), isTrue);
         await save(tester);
         expect(await stored(), hasLength(2));
       },
     );
+
+    testWidgets('facture : le modèle est montré, un autre format est refusé '
+        'sous le champ', (tester) async {
+      await open(tester);
+      TextField number() => tester.widget<TextField>(
+        find.descendant(
+          of: find.byKey(const Key('doc-number')),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(number().decoration!.hintText, '0146/DR-RTC-MALI/2026');
+      await fillValidInvoice(tester);
+      await tester.enterText(field('doc-number'), '146/DR-RTCMALI/2026');
+      await tester.pump();
+      expect(number().decoration!.errorText, _model);
+      expect(canSave(tester), isFalse);
+      await tester.enterText(field('doc-number'), ' 0146/DR-RTC-MALI/2026 ');
+      await tester.pump();
+      expect(number().decoration!.errorText, isNull);
+      await save(tester);
+      expect((await stored()).single.number, '0146/DR-RTC-MALI/2026');
+    });
+
+    for (final type in [DocType.proforma, DocType.quote]) {
+      testWidgets('${type.code} : aucun modèle imposé', (tester) async {
+        await open(tester, type: type);
+        await tester.enterText(field('doc-number'), '12/X');
+        await tester.pump();
+        expect(find.text(_model), findsNothing);
+        expect(find.text('0146/DR-RTC-MALI/2026'), findsNothing);
+      });
+    }
 
     testWidgets('un numéro de plus de 60 caractères est refusé', (
       tester,
@@ -426,9 +464,9 @@ void main() {
         pickDate: (context, {required initial, required help}) async =>
             DateTime(2027, 1, 2),
       );
-      expect(fieldText(tester, 'doc-number'), '146/DR/2026');
+      expect(fieldText(tester, 'doc-number'), '0146/DR-RTC-MALI/2026');
       await tapVisible(tester, 'doc-date');
-      expect(fieldText(tester, 'doc-number'), '0001/DR/2027');
+      expect(fieldText(tester, 'doc-number'), '0001/DR-RTC-MALI/2027');
     });
 
     testWidgets('un numéro saisi n\'est jamais remplacé par une proposition', (
@@ -457,18 +495,18 @@ void main() {
         pickDate: (context, {required initial, required help}) async =>
             DateTime(2027, 1, 2),
       );
-      gated.gates[0].complete('146/DR/2026');
+      gated.gates[0].complete('0146/DR-RTC-MALI/2026');
       await tester.pumpAndSettle();
-      expect(fieldText(tester, 'doc-number'), '146/DR/2026');
+      expect(fieldText(tester, 'doc-number'), '0146/DR-RTC-MALI/2026');
       await fillValidInvoice(tester);
       expect(canSave(tester), isTrue);
       await tapVisible(tester, 'doc-date');
       expect(gated.asked, hasLength(2));
       expect(canSave(tester), isFalse);
       expect(find.byKey(const Key('form-problem')), findsOneWidget);
-      gated.gates[1].complete('1/DR/2027');
+      gated.gates[1].complete('0001/DR-RTC-MALI/2027');
       await tester.pumpAndSettle();
-      expect(fieldText(tester, 'doc-number'), '1/DR/2027');
+      expect(fieldText(tester, 'doc-number'), '0001/DR-RTC-MALI/2027');
       expect(canSave(tester), isTrue);
     });
 
@@ -486,13 +524,13 @@ void main() {
       await tapVisible(tester, 'doc-date');
       expect(gated.asked, hasLength(2));
       expect(gated.asked[1], day(2027, 1, 2));
-      gated.gates[0].complete('146/DR/2026');
+      gated.gates[0].complete('0146/DR-RTC-MALI/2026');
       await tester.pumpAndSettle();
       expect(fieldText(tester, 'doc-number'), '', reason: 'réponse périmée');
       expect(canSave(tester), isFalse);
-      gated.gates[1].complete('1/DR/2027');
+      gated.gates[1].complete('0001/DR-RTC-MALI/2027');
       await tester.pumpAndSettle();
-      expect(fieldText(tester, 'doc-number'), '1/DR/2027');
+      expect(fieldText(tester, 'doc-number'), '0001/DR-RTC-MALI/2027');
       expect(canSave(tester), isTrue);
     });
 
@@ -503,7 +541,7 @@ void main() {
       await open(tester, repo: gated);
       await tester.enterText(field('doc-number'), 'MIEN');
       await tester.pump();
-      gated.gates[0].complete('146/DR/2026');
+      gated.gates[0].complete('0146/DR-RTC-MALI/2026');
       await tester.pumpAndSettle();
       expect(fieldText(tester, 'doc-number'), 'MIEN');
     });
@@ -520,7 +558,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(fieldText(tester, 'doc-client'), 'Étoile ONG');
       await fillLine(tester, 0, '1', 'Câble', '10');
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tester.pump();
       await save(tester);
       final saved = (await stored()).single;
@@ -552,7 +590,7 @@ void main() {
       await tester.enterText(field('doc-client'), 'Étoile ONG Sud');
       await tester.pump();
       await fillLine(tester, 0, '1', 'Câble', '10');
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tester.pump();
       await save(tester);
       final saved = (await stored()).single;
@@ -568,7 +606,7 @@ void main() {
     testWidgets('un nom nouveau est accepté', (tester) async {
       await open(tester);
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tester.pump();
       expect(canSave(tester), isTrue);
       await save(tester);
@@ -580,7 +618,7 @@ void main() {
     ) async {
       await open(tester);
       await fillLine(tester, 0, '1', 'Câble', '10');
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tester.pump();
       expect(canSave(tester), isFalse);
       expect(find.textContaining('Indiquez le client.'), findsWidgets);
@@ -591,7 +629,7 @@ void main() {
     ) async {
       await open(tester);
       await fillLine(tester, 0, '1', 'Câble', '10');
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await setClient(tester, 'x' * 121);
       expect(canSave(tester), isFalse);
       expect(find.textContaining('120'), findsWidgets);
@@ -630,7 +668,7 @@ void main() {
     testWidgets('remise et total en centimes exacts', (tester) async {
       await open(tester);
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tapVisible(tester, 'doc-discount-switch');
       await tester.enterText(field('doc-discount'), '2,50');
       await tester.pump();
@@ -646,7 +684,7 @@ void main() {
     testWidgets('une remise désactivée n\'est pas enregistrée', (tester) async {
       await open(tester);
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tapVisible(tester, 'doc-discount-switch');
       await tester.enterText(field('doc-discount'), '5');
       await tapVisible(tester, 'doc-discount-switch');
@@ -674,7 +712,7 @@ void main() {
       expect(sw.value, isTrue);
       await tapVisible(tester, 'doc-words');
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await save(tester);
       expect((await stored()).single.showWords, isFalse);
     });
@@ -692,7 +730,7 @@ void main() {
     testWidgets('Enregistrer reste inactif sans ligne', (tester) async {
       await open(tester);
       await setClient(tester, 'Étoile ONG');
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tester.pump();
       expect(canSave(tester), isFalse);
       expect(
@@ -706,7 +744,7 @@ void main() {
     ) async {
       await open(tester);
       await setClient(tester, 'Étoile ONG');
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await fillLine(tester, 0, '0', 'Câble', '10');
       expect(canSave(tester), isFalse);
       expect(
@@ -726,7 +764,7 @@ void main() {
     testWidgets('remise plus grande que le sous-total', (tester) async {
       await open(tester);
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tapVisible(tester, 'doc-discount-switch');
       await tester.enterText(field('doc-discount'), '20,01');
       await tester.pump();
@@ -746,7 +784,7 @@ void main() {
     ) async {
       await open(tester);
       await setClient(tester, 'Étoile ONG');
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await fillLine(tester, 0, '1', 'A', '600000000');
       await tapVisible(tester, 'line-add');
       await fillLine(tester, 1, '1', 'B', '600000000');
@@ -760,7 +798,7 @@ void main() {
     ) async {
       await open(tester);
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tester.ensureVisible(find.byKey(const Key('doc-footnote')));
       await tester.pumpAndSettle();
       await tester.enterText(field('doc-footnote'), 'x' * 501);
@@ -776,12 +814,12 @@ void main() {
       (tester) async {
         await open(tester);
         await setClient(tester, '  Étoile ONG  ');
-        await tester.enterText(field('doc-number'), ' 1/DR/2026 ');
+        await tester.enterText(field('doc-number'), ' 0001/DR-RTC-MALI/2026 ');
         await fillLine(tester, 0, '1', '  Câble  ', '10');
         await save(tester);
         final saved = (await stored()).single;
         expect(saved.clientName, 'Étoile ONG');
-        expect(saved.number, '1/DR/2026');
+        expect(saved.number, '0001/DR-RTC-MALI/2026');
         expect(saved.lines.single.designation, 'Câble');
       },
     );
@@ -790,7 +828,7 @@ void main() {
         'enregistré', (tester) async {
       await open(tester);
       await setClient(tester, 'Étoile ONG');
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await fillLine(tester, 0, '1', 'Spot', '280000');
       expect(find.text('Prix unitaire (CDF)'), findsOneWidget);
       await save(tester);
@@ -809,7 +847,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(textOf(tester, 'total-total'), formatMoney(2000, Currency.usd));
       expect(find.text('Prix unitaire (USD)'), findsOneWidget);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await save(tester);
       expect((await stored()).single.currency, Currency.usd);
     });
@@ -883,7 +921,7 @@ void main() {
       final stub = _StubDocs(db, AuditLog(db), directory, now: () => _noon);
       await open(tester, repo: stub);
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tester.pump();
       await tester.tap(find.byKey(const Key('doc-save')));
       await settleSoft(tester);
@@ -898,7 +936,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('doc-number')), findsNothing);
       expect(closed, isTrue);
-      expect(find.text('Facture n° 1/DR/2026 enregistrée.'), findsOneWidget);
+      expect(
+        find.text('Facture n° 0001/DR-RTC-MALI/2026 enregistrée.'),
+        findsOneWidget,
+      );
 
       stub.created.completeError(const DocumentException('Le serveur refuse.'));
       await tester.pumpAndSettle();
@@ -909,7 +950,7 @@ void main() {
       final stub = _StubDocs(db, AuditLog(db), directory, now: () => _noon);
       await open(tester, repo: stub);
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tester.pump();
       await tester.tap(find.byKey(const Key('doc-save')));
       await tester.tap(find.byKey(const Key('doc-save')));
@@ -920,7 +961,7 @@ void main() {
     testWidgets('l\'identifiant créé est rendu', (tester) async {
       await open(tester);
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await save(tester);
       expect(closed, isTrue);
       expect(result, (await stored()).single.id);
@@ -934,7 +975,7 @@ void main() {
         Future<String>? written;
         await open(tester, repo: stub, onWritten: (f) => written = f);
         await fillValidInvoice(tester);
-        await tester.enterText(field('doc-number'), '1/DR/2026');
+        await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
         await tester.pump();
         await tester.tap(find.byKey(const Key('doc-save')));
         await settleSoft(tester);
@@ -961,7 +1002,7 @@ void main() {
       final stub = _StubDocs(db, AuditLog(db), directory, now: () => _noon);
       await open(tester, repo: stub);
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tester.pump();
       expect(
         tester
@@ -985,7 +1026,7 @@ void main() {
       final stub = _StubDocs(db, AuditLog(db), directory, now: () => _noon);
       await open(tester, repo: stub);
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tester.pump();
       await tester.tap(find.byKey(const Key('doc-save')));
       await settleSoft(tester);
@@ -1012,7 +1053,7 @@ void main() {
       final stub = _StubDocs(db, AuditLog(db), directory, now: () => _noon);
       await open(tester, repo: stub);
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tester.pump();
       await tester.tap(find.byKey(const Key('doc-save')));
       await settleSoft(tester);
@@ -1154,7 +1195,7 @@ void main() {
 
     Future<void> fill(WidgetTester tester) async {
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tester.pump();
     }
 
@@ -1301,7 +1342,7 @@ void main() {
           template: doc(
             id: '',
             type: type,
-            number: '1/DR/2026',
+            number: '0001/DR-RTC-MALI/2026',
             clientName: 'Étoile ONG',
             sections: [
               if (type == DocType.quote)
@@ -1322,7 +1363,7 @@ void main() {
     ) async {
       final copy = duplicateOf(
         doc(clientName: 'Étoile ONG', dueMs: day(2026, 12, 31)),
-        number: '146/DR/2026',
+        number: '0146/DR-RTC-MALI/2026',
         dateMs: day(2026, 12, 22),
       );
       await open(tester, template: copy);
@@ -1413,6 +1454,27 @@ void main() {
       expect(find.text('Facture n° 145/DR/2026 modifiée.'), findsOneWidget);
     });
 
+    testWidgets('ancien numéro : gardé sans erreur, changé vers le modèle '
+        'seulement', (tester) async {
+      final d = doc(id: 'e1', number: '145/DR-RTCMALI/2026');
+      await seed(d);
+      await open(tester, editing: d);
+      expect(find.text(_model), findsNothing);
+      await tester.enterText(field('line-qty-0'), '3');
+      await tester.pump();
+      expect(canSave(tester), isTrue);
+      await tester.enterText(field('doc-number'), '147/DR-RTCMALI/2026');
+      await tester.pump();
+      expect(find.text(_model), findsWidgets);
+      expect(canSave(tester), isFalse);
+      // Remis comme il était : de nouveau accepté.
+      await tester.enterText(field('doc-number'), '145/DR-RTCMALI/2026');
+      await tester.pump();
+      await save(tester);
+      final saved = (await stored()).single;
+      expect((saved.number, saved.rev), ('145/DR-RTCMALI/2026', 2));
+    });
+
     testWidgets('sans changement : rien n\'est écrit ni annoncé', (
       tester,
     ) async {
@@ -1478,7 +1540,7 @@ void main() {
         'transformation', (tester) async {
       final t = doc(
         id: '',
-        number: '9/DR/2026',
+        number: '0009/DR-RTC-MALI/2026',
         clientName: 'Étoile ONG',
         status: DocStatus.cancelled,
       );
@@ -1492,13 +1554,13 @@ void main() {
       final t = doc(
         id: '',
         type: DocType.invoice,
-        number: '9/DR/2026',
+        number: '0009/DR-RTC-MALI/2026',
         clientName: '',
         lines: [line(100, 5000, 'Micro')],
         sourceDocId: 'q1',
       );
       await open(tester, template: t);
-      expect(fieldText(tester, 'doc-number'), '9/DR/2026');
+      expect(fieldText(tester, 'doc-number'), '0009/DR-RTC-MALI/2026');
       expect(canSave(tester), isFalse);
       expect(find.textContaining('Indiquez le client.'), findsWidgets);
       await setClient(tester, 'Étoile ONG');
@@ -1506,8 +1568,21 @@ void main() {
       await save(tester);
       final saved = (await stored()).single;
       expect(saved.sourceDocId, 'q1');
-      expect(saved.number, '9/DR/2026');
+      expect(saved.number, '0009/DR-RTC-MALI/2026');
       expect(saved.clientName, 'Étoile ONG');
+    });
+
+    testWidgets('une création refusée, rouverte à l\'ancien numéro : à '
+        'corriger', (tester) async {
+      await open(
+        tester,
+        template: doc(id: '', number: '146/DR-RTCMALI/2026'),
+      );
+      expect(find.text(_model), findsWidgets);
+      expect(canSave(tester), isFalse);
+      await tester.enterText(field('doc-number'), '0146/DR-RTC-MALI/2026');
+      await tester.pump();
+      expect(canSave(tester), isTrue);
     });
 
     testWidgets('un modèle garde sa date et son numéro, sans proposition', (
@@ -1516,12 +1591,12 @@ void main() {
       await seed(doc(id: 'p1', number: '145/DR/2026'));
       final t = doc(
         id: '',
-        number: '150/DR/2026',
+        number: '0150/DR-RTC-MALI/2026',
         clientName: 'Étoile ONG',
         dateMs: day(2026, 11, 3),
       );
       await open(tester, template: t);
-      expect(fieldText(tester, 'doc-number'), '150/DR/2026');
+      expect(fieldText(tester, 'doc-number'), '0150/DR-RTC-MALI/2026');
       expect(find.text('Date : 03/11/2026'), findsOneWidget);
     });
   });
@@ -1682,7 +1757,7 @@ void main() {
           template: doc(
             id: '',
             type: type,
-            number: '1/DR/2026',
+            number: '0001/DR-RTC-MALI/2026',
             sections: type == DocType.quote
                 ? [
                     QuoteSection(name: 'A', items: [line(100, 1000)]),
@@ -1722,7 +1797,7 @@ void main() {
     ) async {
       await open(tester, scale: 1.6);
       await fillValidInvoice(tester);
-      await tester.enterText(field('doc-number'), '1/DR/2026');
+      await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
       await tapVisible(tester, 'doc-conditions');
       expect(canSave(tester), isTrue);
       for (final (f, message) in [
@@ -1796,7 +1871,7 @@ void main() {
 
     Document many() => doc(
       id: '',
-      number: '1/DR/2026',
+      number: '0001/DR-RTC-MALI/2026',
       clientName: longClient.substring(0, 120),
       lines: [
         for (var i = 0; i < 100; i++)
@@ -1832,7 +1907,7 @@ void main() {
           final q = doc(
             id: '',
             type: DocType.quote,
-            number: '1/DR/2026',
+            number: '0001/DR-RTC-MALI/2026',
             clientName: longClient.substring(0, 120),
             title: 'T' * 120,
             subject: 'S' * 300,
@@ -1870,6 +1945,22 @@ void main() {
           await tester.enterText(field('doc-number'), 'x' * 80);
           await tester.pump();
           expect(tester.takeException(), isNull);
+        });
+
+        testWidgets('$name : le message du modèle tient sous le champ', (
+          tester,
+        ) async {
+          await open(tester, size: size, scale: scale);
+          await tester.enterText(field('doc-number'), '145/DR-RTCMALI/2026');
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expectWhole(
+            tester,
+            find.descendant(
+              of: find.byKey(const Key('doc-number')),
+              matching: find.text(_model),
+            ),
+          );
         });
 
         testWidgets('$name : échéance refusée', (tester) async {

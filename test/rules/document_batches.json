@@ -222,7 +222,7 @@
       "path": "workspaces/wsA/documents/documents2",
       "data": {
         "type": "invoice",
-        "number": "146/DR/2026",
+        "number": "0147/DR-RTC-MALI/2026",
         "dateMs": 1797897600000,
         "currency": "USD",
         "clientId": "client1",
@@ -277,7 +277,7 @@
       "data": {
         "ws": "wsA",
         "kind": "invoice",
-        "number": "146/DR/2026",
+        "number": "0147/DR-RTC-MALI/2026",
         "dateMs": 1797897600000,
         "currency": "USD",
         "amountCents": 7300,
@@ -330,7 +330,7 @@
         "action": "documentCreated",
         "bookId": null,
         "targetId": "documents2",
-        "detail": "Facture n° 146/DR/2026 — Étoile ONG — 73,00 $ (depuis Devis n° 2/Q/2026)"
+        "detail": "Facture n° 0147/DR-RTC-MALI/2026 — Étoile ONG — 73,00 $ (depuis Devis n° 2/Q/2026)"
       }
     },
     {
@@ -405,7 +405,7 @@
         "action": "documentEdited",
         "bookId": null,
         "targetId": "documents1",
-        "detail": "Statut : Accepté (transformation : Facture n° 146/DR/2026)"
+        "detail": "Statut : Accepté (transformation : Facture n° 0147/DR-RTC-MALI/2026)"
       }
     }
   ],
@@ -630,7 +630,7 @@
       "path": "workspaces/wsA/documents/documents4",
       "data": {
         "type": "invoice",
-        "number": "0001/DR/2027",
+        "number": "0001/DR-RTC-MALI/2027",
         "dateMs": 1800576000000,
         "currency": "USD",
         "clientId": "client1",
@@ -685,7 +685,7 @@
       "data": {
         "ws": "wsA",
         "kind": "invoice",
-        "number": "0001/DR/2027",
+        "number": "0001/DR-RTC-MALI/2027",
         "dateMs": 1800576000000,
         "currency": "USD",
         "amountCents": 7300,
@@ -738,7 +738,7 @@
         "action": "documentCreated",
         "bookId": null,
         "targetId": "documents4",
-        "detail": "Facture n° 0001/DR/2027 — Étoile ONG — 73,00 $"
+        "detail": "Facture n° 0001/DR-RTC-MALI/2027 — Étoile ONG — 73,00 $"
       }
     }
   ],
@@ -757,7 +757,7 @@
       "op": "update",
       "path": "verifications/documents4",
       "data": {
-        "number": "0001/DR/2027",
+        "number": "0001/DR-RTC-MALI/2027",
         "dateMs": 1800576000000,
         "currency": "USD",
         "amountCents": 7300,
@@ -805,7 +805,7 @@
         "action": "documentCancelled",
         "bookId": null,
         "targetId": "documents4",
-        "detail": "Facture n° 0001/DR/2027 — Étoile ONG — 73,00 $"
+        "detail": "Facture n° 0001/DR-RTC-MALI/2027 — Étoile ONG — 73,00 $"
       }
     }
   ]

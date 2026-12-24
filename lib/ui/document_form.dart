@@ -13,6 +13,7 @@ import '../domain/document.dart';
 import '../domain/document_math.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
+import '../domain/numbering.dart';
 import '../domain/operation.dart';
 import '../domain/permission.dart';
 import '../domain/settlement.dart' show defaultDueDays;
@@ -600,7 +601,12 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
     if (t.length > maxNumberLength) {
       return 'Le numéro ne peut pas dépasser $maxNumberLength caractères.';
     }
-    return null;
+    // Un ancien numéro reste valable tant qu'on ne le change pas.
+    if (!usesOfficialNumber(widget.type) ||
+        t == widget.editing?.number.trim()) {
+      return null;
+    }
+    return officialNumberProblem(t, _dateMs);
   }
 
   /// L'échéance peut précéder la facture parce qu'on l'a choisie ainsi, ou
@@ -1008,13 +1014,16 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
                 textInputAction: TextInputAction.next,
                 decoration: InputDecoration(
                   labelText: 'Numéro',
+                  hintText: usesOfficialNumber(widget.type)
+                      ? officialNumberExample(_dateMs)
+                      : null,
                   helperText: _numberLoading
                       ? 'Recherche du numéro…'
                       : _suggestionFailed && !_isEditing
                       ? 'Aucun numéro précédent trouvé : saisissez-le.'
                       : null,
                   errorText: numberError,
-                  errorMaxLines: 3,
+                  errorMaxLines: 10,
                   border: const OutlineInputBorder(),
                 ),
               ),

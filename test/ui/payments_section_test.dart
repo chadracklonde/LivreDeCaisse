@@ -1115,13 +1115,13 @@ void main() {
       await pump(tester, size: const Size(400, 900));
       await collect(tester);
       expect(k('receipt-offer-issue'), findsOneWidget);
-      expect(typed(tester, 'receipt-offer-number'), '0152/DR/RTC-MALI/2026');
+      expect(typed(tester, 'receipt-offer-number'), '0152/DR-RTC-MALI/2026');
       await tapKey(tester, 'receipt-offer-issue');
       await settle(tester);
       expect(k('receipt-offer-issue'), findsNothing);
       final p = (await db.collection('$_root/payments').get()).docs.single;
       expect(p.data()['receiptId'], '${p.id}-1');
-      expect(find.text('Reçu n° 0152/DR/RTC-MALI/2026'), findsOneWidget);
+      expect(find.text('Reçu n° 0152/DR-RTC-MALI/2026'), findsOneWidget);
       expect(k('payment-issue-receipt-${p.id}'), findsNothing);
       await tapKey(tester, 'payment-receipt-${p.id}');
       expect(opened, ['${p.id}-1']);
@@ -1148,11 +1148,11 @@ void main() {
       await tapKey(tester, 'payment-issue-receipt-p1');
       await settle(tester);
       expect(typed(tester, 'receipt-payer'), 'Client');
-      await tester.enterText(k('receipt-number'), '1/2026');
+      await tester.enterText(k('receipt-number'), '0001/DR-RTC-MALI/2026');
       await tapKey(tester, 'receipt-submit');
       await settle(tester);
-      expect((await storedReceipt('p1-1'))!.number, '1/2026');
-      expect(find.text('Reçu n° 1/2026'), findsOneWidget);
+      expect((await storedReceipt('p1-1'))!.number, '0001/DR-RTC-MALI/2026');
+      expect(find.text('Reçu n° 0001/DR-RTC-MALI/2026'), findsOneWidget);
     });
 
     for (final (name, member, visible) in [
@@ -1239,11 +1239,11 @@ void main() {
           );
       await tapKey(tester, 'payment-issue-receipt-p1');
       await settle(tester);
-      expect(typed(tester, 'receipt-number'), '0152/DR/RTC-MALI/2026');
+      expect(typed(tester, 'receipt-number'), '0152/DR-RTC-MALI/2026');
       await tapKey(tester, 'receipt-submit');
       await settle(tester);
       expect((await storedReceipt('p1-2'))!.issue, 2);
-      expect(find.text('Reçu n° 0152/DR/RTC-MALI/2026'), findsOneWidget);
+      expect(find.text('Reçu n° 0152/DR-RTC-MALI/2026'), findsOneWidget);
     });
   });
 

@@ -16,9 +16,6 @@ import 'team_page.dart' show PickDate;
 
 const _msgDateTooLate = 'La date ne peut pas dépasser demain.';
 const _msgSearching = 'Recherche du dernier numéro…';
-const _msgNoSeries =
-    'Dernier numéro inconnu : saisissez celui de ce reçu, par exemple '
-    '0150/DR/RTC-MALI/2026.';
 
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
@@ -307,7 +304,11 @@ class _ReceiptFormState extends State<_ReceiptForm> {
       (_Field.purpose, d.purpose, maxPurposeLength),
       (_Field.words, d.amountWords, maxAmountWordsLength),
     ]) {
-      if (value.isEmpty || value.length > max) return (field, text);
+      if (value.isEmpty ||
+          value.length > max ||
+          field == _Field.number && !isOfficialNumber(value)) {
+        return (field, text);
+      }
     }
     return (_Field.date, text);
   }
@@ -398,10 +399,13 @@ class _ReceiptFormState extends State<_ReceiptForm> {
           : TextCapitalization.sentences,
       decoration: InputDecoration(
         labelText: label,
+        hintText: field == _Field.number
+            ? officialNumberExample(_dateMs)
+            : null,
         helperText: helper,
         helperMaxLines: 4,
         errorText: _problem?.$1 == field ? _problem!.$2 : null,
-        errorMaxLines: 3,
+        errorMaxLines: 10,
         border: const OutlineInputBorder(),
       ),
       onChanged: (_) => setState(() {
@@ -430,7 +434,8 @@ class _ReceiptFormState extends State<_ReceiptForm> {
         helper: _searching
             ? _msgSearching
             : _noSeries
-            ? _msgNoSeries
+            ? 'Dernier numéro inconnu : saisissez celui de ce reçu, par '
+                  'exemple ${officialNumberExample(_dateMs)}.'
             : null,
       ),
       NumberYearHint(number: _text(_Field.number), dateMs: _dateMs),

@@ -688,7 +688,7 @@ void main() {
               .docs;
       expect(invoices, hasLength(1));
       final inv = invoices.single.data();
-      expect(inv['number'], '146/DR-RTCMALI/2026');
+      expect(inv['number'], '0146/DR-RTC-MALI/2026');
       expect(inv['sourceDocId'], 'q');
       expect(inv['clientName'], 'WCS/PNKB');
       expect((await raw('q'))['status'], 'accepted');
@@ -698,7 +698,7 @@ void main() {
       );
       expect(form.editing?.id, invoices.single.id);
       expect(form.editing?.type, DocType.invoice);
-      expect(form.editing?.number, '146/DR-RTCMALI/2026');
+      expect(form.editing?.number, '0146/DR-RTC-MALI/2026');
       expect(
         find.textContaining('Facture créée à partir du devis n° 1/D'),
         findsOneWidget,
@@ -721,7 +721,7 @@ void main() {
           .collection('workspaces/$_ws/documents')
           .where('type', isEqualTo: 'invoice')
           .get();
-      expect(invoices.docs.single.data()['number'], '6');
+      expect(invoices.docs.single.data()['number'], '0006/DR-RTC-MALI/2026');
     });
 
     testWidgets('sans numéro de départ : on le demande, puis on continue', (
@@ -759,7 +759,7 @@ void main() {
     ) async {
       // Le dernier facture créée porte « 9 » : la suite proposée, « 10 »,
       // est déjà celle d'une autre facture.
-      await put(doc(id: 'e1', number: '10/X/2026'));
+      await put(doc(id: 'e1', number: '0010/DR-RTC-MALI/2026'));
       await put(doc(id: 'e2', number: '9/X/2026'));
       final d = await put(
         doc(
@@ -777,18 +777,32 @@ void main() {
         find.text('Ce numéro est déjà utilisé pour une facture.'),
         findsOneWidget,
       );
+      // Hors du modèle : refusé dans la fenêtre.
       await tester.enterText(key('number-dialog-field'), '10/X/2026');
+      await tester.tap(key('number-dialog-ok'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('doit suivre le modèle 0146/DR-RTC-MALI/2026'),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        key('number-dialog-field'),
+        '0010/DR-RTC-MALI/2026',
+      );
       await tester.tap(key('number-dialog-ok'));
       await tester.pumpAndSettle();
       // Toujours pris : le même message, la fenêtre reste.
       expect(key('number-dialog'), findsOneWidget);
-      await tester.enterText(key('number-dialog-field'), '20/X/2026');
+      await tester.enterText(
+        key('number-dialog-field'),
+        '0020/DR-RTC-MALI/2026',
+      );
       await tester.tap(key('number-dialog-ok'));
       await tester.pumpAndSettle();
       expect(key('number-dialog'), findsNothing);
       final invoices = await db
           .collection('workspaces/$_ws/documents')
-          .where('number', isEqualTo: '20/X/2026')
+          .where('number', isEqualTo: '0020/DR-RTC-MALI/2026')
           .get();
       expect(invoices.docs.single.data()['sourceDocId'], 'q');
       expect((await raw('q'))['status'], 'accepted');

@@ -80,6 +80,63 @@ String? nextNumber(String? previous, int dateMs) {
   return out.toString();
 }
 
+/// Modèle des factures et des reçus : `0146/DR-RTC-MALI/2026`. La suite passe à
+/// cinq chiffres après 9999.
+final _official = RegExp(r'^(\d{4}|[1-9]\d{4,})/DR-RTC-MALI/20\d{2}$');
+
+String _officialNumber(BigInt sequence, int year) =>
+    '${'$sequence'.padLeft(yearStartWidth, '0')}/DR-RTC-MALI/$year';
+
+int _yearOf(int dateMs) =>
+    DateTime.fromMillisecondsSinceEpoch(dateMs, isUtc: true).year;
+
+/// Seule la facture suit le modèle, comme le reçu : il ne dit pas le type, et
+/// une pro forma ou un devis porterait le numéro d'une facture.
+bool usesOfficialNumber(DocType type) => type == DocType.invoice;
+
+/// Vrai si [number], sans espace autour, suit exactement le modèle.
+bool isOfficialNumber(String number) =>
+    _official.hasMatch(number) && !number.startsWith('0000/');
+
+/// Exemple du modèle, à l'année de [dateMs].
+String officialNumberExample(int dateMs) =>
+    _officialNumber(BigInt.from(146), _yearOf(dateMs));
+
+/// Message à afficher, ou `null` si [number] suit le modèle ; [dateMs] donne
+/// l'année de l'exemple.
+String? officialNumberProblem(String number, int dateMs) =>
+    isOfficialNumber(number)
+    ? null
+    : 'Le numéro doit suivre le modèle ${officialNumberExample(dateMs)} : '
+          "quatre chiffres, /DR-RTC-MALI/, puis l'année.";
+
+/// Suite de [previous] au modèle, même s'il est à un ancien format : séquence
+/// et année s'y lisent comme dans [nextNumber]. `null` si rien n'est
+/// exploitable : un numéro de départ se saisit, il ne s'invente pas.
+String? nextOfficialNumber(String? previous, int dateMs) {
+  if (previous == null) return null;
+  final sequence = _digitRun.firstMatch(previous);
+  if (sequence == null) return null;
+  final dateYear = _yearOf(dateMs);
+  final int? year;
+  try {
+    year = switch (_yearRun(_digitRun.allMatches(previous).toList())) {
+      final m? => int.parse(m.group(0)!),
+      null => null,
+    };
+  } on FormatException catch (_) {
+    // Suite de chiffres démesurée.
+    return null;
+  }
+  final next = _officialNumber(
+    year != null && year != dateYear
+        ? BigInt.one
+        : BigInt.parse(sequence.group(0)!) + BigInt.one,
+    dateYear,
+  );
+  return isOfficialNumber(next) ? next : null;
+}
+
 /// Forme comparable d'un numéro : espaces réduits, sans majuscules.
 String normalizeNumber(String s) =>
     s.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();

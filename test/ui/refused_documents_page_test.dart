@@ -318,7 +318,7 @@ void main() {
       // Le numéro refusé a été pris entre-temps par un collègue.
       await db
           .doc('workspaces/$ws/documents/autre')
-          .set(doc(id: 'autre', number: '146/DR/2026').toMap());
+          .set(doc(id: 'autre', number: '0146/DR-RTC-MALI/2026').toMap());
       await restarted(refused: [entry(lost)]);
       await pump(tester);
       await open(tester, 'Facture n° 146/DR/2026');
@@ -334,7 +334,7 @@ void main() {
           matching: find.byType(EditableText),
         ),
       );
-      expect(number.controller.text, '147/DR/2026');
+      expect(number.controller.text, '0147/DR-RTC-MALI/2026');
 
       Future<void> save() async {
         await tester.ensureVisible(key('doc-save'));
@@ -344,13 +344,13 @@ void main() {
         await settle(tester);
       }
 
-      await tester.enterText(key('doc-number'), '146/DR/2026');
+      await tester.enterText(key('doc-number'), '0146/DR-RTC-MALI/2026');
       await tester.pumpAndSettle();
       await save();
       expect(find.byType(DocumentFormPage), findsOneWidget);
       expect(find.textContaining('déjà utilisé'), findsWidgets);
 
-      await tester.enterText(key('doc-number'), '147/DR/2026');
+      await tester.enterText(key('doc-number'), '0147/DR-RTC-MALI/2026');
       await tester.pumpAndSettle();
       await save();
       expect(find.byType(DocumentFormPage), findsNothing);
@@ -358,7 +358,7 @@ void main() {
       final docs = await db.collection('workspaces/$ws/documents').get();
       final made = docs.docs.singleWhere((d) => d.id != 'autre');
       expect(made.id, isNot('a'));
-      expect(made.data()['number'], '147/DR/2026');
+      expect(made.data()['number'], '0147/DR-RTC-MALI/2026');
       expect(made.data()['dueMs'], lost.dueMs);
       expect(made.data()['dateMs'], lost.dateMs);
       expect(made.data()['lines'], lost.toMap()['lines']);
@@ -595,14 +595,26 @@ void main() {
           DirectoryRepository(db),
           now: () => _noon,
           outbox: box,
-        ).transform(ws, _dir, quote, DocType.invoice, number: '4/X'),
+        ).transform(
+          ws,
+          _dir,
+          quote,
+          DocType.invoice,
+          number: '0004/DR-RTC-MALI/2026',
+        ),
         throwsA(isA<FirebaseException>()),
       );
       box = DocumentOutbox(prefs);
       await pump(tester);
-      expect(find.text('Refusé avec la facture n° 4/X'), findsOneWidget);
+      expect(
+        find.text('Refusé avec la facture n° 0004/DR-RTC-MALI/2026'),
+        findsOneWidget,
+      );
       await open(tester, 'Devis n° 9/Q/2026');
-      expect(find.text('Refusé avec la facture n° 4/X'), findsOneWidget);
+      expect(
+        find.text('Refusé avec la facture n° 0004/DR-RTC-MALI/2026'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('copie hors ligne : « en file d\'envoi », puis enregistrée ou '
@@ -615,7 +627,7 @@ void main() {
         await tester.tap(key('refused-copy'));
         await tester.pumpAndSettle();
         await settle(tester);
-        await tester.enterText(key('doc-number'), '147/DR/2026');
+        await tester.enterText(key('doc-number'), '0147/DR-RTC-MALI/2026');
         await tester.pumpAndSettle();
         await tester.ensureVisible(key('doc-save'));
         await tester.pumpAndSettle();
@@ -920,7 +932,11 @@ void main() {
         final gate = db.gate = Completer<void>();
         unawaited(
           cash.documents
-              .create(ws, _dir, lost.copyWith(number: '$id/N'))
+              .create(
+                ws,
+                _dir,
+                lost.copyWith(number: '000$id/DR-RTC-MALI/2026'),
+              )
               .then<void>((_) {}, onError: (Object _) {}),
         );
         await tester.pump(const Duration(seconds: 2));
@@ -1012,7 +1028,7 @@ void main() {
       db.gate = Completer<void>();
       unawaited(
         cash.documents
-            .create(ws, _dir, lost)
+            .create(ws, _dir, lost.copyWith(number: '0146/DR-RTC-MALI/2026'))
             .then<void>((_) {}, onError: (Object _) {}),
       );
       await tester.pump(const Duration(seconds: 2));
@@ -1128,7 +1144,7 @@ void main() {
       await pumpApp(tester);
       final gate = db.gate = Completer<void>();
       final write = cash.documents
-          .create(ws, _dir, lost)
+          .create(ws, _dir, lost.copyWith(number: '0146/DR-RTC-MALI/2026'))
           .then<void>((_) {}, onError: (Object _) {});
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
@@ -1346,7 +1362,7 @@ void main() {
         await pumpDetail(tester, make());
         await press(tester, 'detail-edit');
         await settle(tester);
-        await tester.enterText(key('doc-number'), '200/DR/2026');
+        await tester.enterText(key('doc-number'), '0200/DR-RTC-MALI/2026');
         await tester.pumpAndSettle();
         await press(tester, 'doc-save');
         expect(find.byType(DocumentFormPage), findsNothing);

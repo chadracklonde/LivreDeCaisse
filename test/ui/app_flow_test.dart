@@ -612,7 +612,7 @@ void main() {
       await tap(k('menu-receipts'));
       expect(find.byType(ReceiptsPage), findsOneWidget);
       await tap(k('receipts-first-number'));
-      await tester.enterText(k('seed-receipt'), '0150/DR/RTC-MALI/$year');
+      await tester.enterText(k('seed-receipt'), '0150/DR-RTC-MALI/$year');
       await tap(k('numbering-save'));
 
       // Le Chargé des finances crée la facture : sa fiche publique part avec elle.
@@ -620,7 +620,7 @@ void main() {
       await go('Documents');
       await tap(k('new-document'));
       await tap(k('new-invoice'));
-      await tester.enterText(k('doc-number'), '145/DR-RTCMALI/$year');
+      await tester.enterText(k('doc-number'), '0145/DR-RTC-MALI/$year');
       await tester.enterText(k('doc-client'), 'WCS/PNKB');
       await tap(
         find.descendant(of: k('doc-currency'), matching: find.text('USD')),
@@ -642,7 +642,7 @@ void main() {
       expect(await balance(), 10000 + 18000);
       await tap(k('receipt-offer-issue'));
 
-      final number = '0151/DR/RTC-MALI/$year';
+      final number = '0151/DR-RTC-MALI/$year';
       final paid = (await all('payments')).single;
       final payId = paid['id'] as String, receiptId = '$payId-1';
       final receiptPath = 'workspaces/$ws/receipts/$receiptId';

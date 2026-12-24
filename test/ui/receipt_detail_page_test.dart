@@ -25,6 +25,7 @@ import 'package:livre_de_caisse/ui/receipt_detail_page.dart';
 
 import '../domain/receipt_fixtures.dart';
 import '../helpers/receipt_screens.dart';
+import '../helpers/whole_text.dart';
 
 /// Lectures dictées par le test : chaque abonnement en ouvre une neuve, qui
 /// commence par [first].
@@ -460,9 +461,22 @@ void main() {
     await tester.enterText(k('receipt-renumber-field'), '');
     await tapKey(tester, 'receipt-renumber-yes');
     expect(find.text('Saisissez le numéro du reçu.'), findsOneWidget);
-    await tester.enterText(k('receipt-renumber-field'), ' 0160/DR ');
+    await tester.enterText(
+      k('receipt-renumber-field'),
+      '0160/DR/RTC-MALI/2026',
+    );
     await tapKey(tester, 'receipt-renumber-yes');
-    expect(receipts.calls, [('renumber p1-1', '0160/DR')]);
+    expect(
+      saying('doit suivre le modèle 0146/DR-RTC-MALI/2026'),
+      findsOneWidget,
+    );
+    expect(receipts.calls, isEmpty);
+    await tester.enterText(
+      k('receipt-renumber-field'),
+      ' 0160/DR-RTC-MALI/2026 ',
+    );
+    await tapKey(tester, 'receipt-renumber-yes');
+    expect(receipts.calls, [('renumber p1-1', '0160/DR-RTC-MALI/2026')]);
     expect(saying('pas encore confirmée par le serveur'), findsOneWidget);
     receipts.answer!.complete();
     await frames(tester);
@@ -807,6 +821,13 @@ void main() {
     await tapKey(tester, 'receipt-cancel-no');
     await tapKey(tester, 'receipt-renumber');
     await expectUsable(tester, ['receipt-renumber-no', 'receipt-renumber-yes']);
+    await tester.enterText(k('receipt-renumber-field'), '0160/X');
+    await tapKey(tester, 'receipt-renumber-yes');
+    expectWhole(tester, saying('doit suivre le modèle'));
+    await tester.enterText(
+      k('receipt-renumber-field'),
+      '0160/DR-RTC-MALI/2026',
+    );
     await tapKey(tester, 'receipt-renumber-yes');
     confirmed(receipt(cancelled: true));
     await frames(tester);

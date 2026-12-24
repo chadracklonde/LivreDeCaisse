@@ -16,6 +16,8 @@ import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/doc_settings_sheet.dart';
 import 'package:livre_de_caisse/ui/numbering_sheet.dart';
 
+import '../helpers/whole_text.dart';
+
 const _ws = 'w1';
 
 Member _m(String uid, Role role, {MemberStatus? status}) => Member(
@@ -181,7 +183,7 @@ void main() {
       expect(find.textContaining('Hors ligne'), findsOneWidget);
     });
 
-    testWidgets('145/DR-RTCMALI/2026 fait proposer 146/DR-RTCMALI/2026', (
+    testWidgets('0145/DR-RTC-MALI/2026 fait proposer 0146/DR-RTC-MALI/2026', (
       tester,
     ) async {
       final docs = DocumentRepository(db, AuditLog(db), dir, now: () => _noon);
@@ -203,7 +205,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const Key('seed-invoice')),
-        '  145/DR-RTCMALI/2026 ',
+        '  0145/DR-RTC-MALI/2026 ',
       );
       await tester.ensureVisible(find.byKey(const Key('numbering-save')));
       await tester.tap(find.byKey(const Key('numbering-save')));
@@ -212,7 +214,7 @@ void main() {
       expect(find.byType(NumberingSheet), findsNothing);
       final raw = (await db.doc('workspaces/$_ws/numbering/invoice').get())
           .data()!;
-      expect(raw['lastNumber'], '145/DR-RTCMALI/2026');
+      expect(raw['lastNumber'], '0145/DR-RTC-MALI/2026');
       // Les deux autres types n'ont rien reçu.
       expect(
         (await db.doc('workspaces/$_ws/numbering/quote').get()).exists,
@@ -225,7 +227,7 @@ void main() {
           _noon.millisecondsSinceEpoch,
         ),
       );
-      expect(next, '146/DR-RTCMALI/2026');
+      expect(next, '0146/DR-RTC-MALI/2026');
     });
 
     testWidgets('reçus : champ vide, aide, aperçu en direct, enregistré', (
@@ -242,10 +244,7 @@ void main() {
       expect(tester.widget<TextField>(field).controller!.text, isEmpty);
       expect(find.text('Dernier numéro de reçu utilisé'), findsOneWidget);
       expect(
-        find.text(
-          'Le prochain reçu prendra le numéro suivant. '
-          'Ex. 0150/DR/RTC-MALI/2026',
-        ),
+        find.text('Le prochain reçu prendra le numéro suivant.'),
         findsOneWidget,
       );
       expect(next, findsNothing);
@@ -255,34 +254,37 @@ void main() {
         expect(tester.takeException(), isNull);
       }
 
-      await type(' 0150/DR/RTC-MALI/2026');
+      await type(' 0150/DR-RTC-MALI/2026');
       expect(
         tester.widget<Text>(next).data,
-        'Prochain : 0151/DR/RTC-MALI/2026',
+        'Prochain : 0151/DR-RTC-MALI/2026',
       );
-      await type('0150/DR/RTC-MALI/2025');
+      await type('0150/DR-RTC-MALI/2025');
       expect(
         tester.widget<Text>(next).data,
-        'Prochain : 0001/DR/RTC-MALI/2026',
+        'Prochain : 0001/DR-RTC-MALI/2026',
       );
+      // Hors du modèle, il sera refusé : pas d'aperçu.
+      await type('0150/DR/RTC-MALI/2026');
+      expect(next, findsNothing);
       // Sans chiffre, ou suite démesurée : pas d'aperçu, pas de plantage.
       await type('DR');
       expect(next, findsNothing);
       await type('1/${'9' * 40}');
-      await type(' 0150/DR/RTC-MALI/2026');
+      await type(' 0150/DR-RTC-MALI/2026');
       await tester.ensureVisible(find.byKey(const Key('numbering-save')));
       await tester.tap(find.byKey(const Key('numbering-save')));
       await tester.pumpAndSettle();
       final all = await db.collection('workspaces/$_ws/numbering').get();
       expect(all.docs.single.id, 'receipt');
-      expect(all.docs.single.data()['lastNumber'], '0150/DR/RTC-MALI/2026');
+      expect(all.docs.single.data()['lastNumber'], '0150/DR-RTC-MALI/2026');
     });
 
     testWidgets('un numéro sans chiffre ou trop long est refusé sur place', (
       tester,
     ) async {
       await pumpApp(tester, (_) => numbering(_m('dir', Role.directeur)));
-      await tester.enterText(find.byKey(const Key('seed-invoice')), 'FACTURE');
+      await tester.enterText(find.byKey(const Key('seed-proforma')), 'DEVIS');
       await tester.enterText(
         find.byKey(const Key('seed-quote')),
         '1${'x' * 60}',
@@ -294,6 +296,57 @@ void main() {
       expect(find.textContaining('60 caractères'), findsOneWidget);
       expect(find.byType(NumberingSheet), findsOneWidget);
       expect((await db.collection('workspaces/$_ws/numbering').get()).size, 0);
+    });
+
+    testWidgets('factures et reçus au modèle, pro forma et devis libres', (
+      tester,
+    ) async {
+      const model =
+          'Le numéro doit suivre le modèle 0146/DR-RTC-MALI/2026 : quatre '
+          'chiffres, /DR-RTC-MALI/, puis l\'année.';
+      await pumpApp(
+        tester,
+        (_) => numbering(_m('dir', Role.directeur)),
+        scale: 1.6,
+      );
+      Finder seed(String series) => find.byKey(Key('seed-$series'));
+      Finder message(String series) =>
+          find.descendant(of: seed(series), matching: find.text(model));
+      String? hint(String series) =>
+          tester.widget<TextField>(seed(series)).decoration!.hintText;
+      expect(hint('invoice'), '0146/DR-RTC-MALI/2026');
+      expect(hint('receipt'), '0146/DR-RTC-MALI/2026');
+      Future<void> save() async {
+        await tester.ensureVisible(find.byKey(const Key('numbering-save')));
+        await tester.tap(find.byKey(const Key('numbering-save')));
+        await tester.pumpAndSettle();
+      }
+
+      for (final series in ['invoice', 'proforma', 'quote', 'receipt']) {
+        await tester.enterText(seed(series), '145/DR-RTCMALI/2026');
+      }
+      await save();
+      expect(tester.takeException(), isNull);
+      expectWhole(tester, message('invoice'));
+      expectWhole(tester, message('receipt'));
+      expect(message('proforma'), findsNothing);
+      expect(message('quote'), findsNothing);
+      expect((await db.collection('workspaces/$_ws/numbering').get()).size, 0);
+
+      for (final series in ['invoice', 'receipt']) {
+        await tester.enterText(seed(series), '0145/DR-RTC-MALI/2026');
+      }
+      await save();
+      final all = await db.collection('workspaces/$_ws/numbering').get();
+      expect(
+        {for (final d in all.docs) d.id: d.data()['lastNumber']},
+        {
+          'invoice': '0145/DR-RTC-MALI/2026',
+          'proforma': '145/DR-RTCMALI/2026',
+          'quote': '145/DR-RTCMALI/2026',
+          'receipt': '0145/DR-RTC-MALI/2026',
+        },
+      );
     });
 
     testWidgets('rien à enregistrer : message, la feuille reste', (

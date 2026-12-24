@@ -89,7 +89,7 @@ Operation entry({
 );
 
 void main() {
-  const n = '0151/DR/RTC-MALI/2026';
+  const n = '0151/DR-RTC-MALI/2026';
   final t = day(2026, 12, 20);
 
   group('Receipt', () {
@@ -287,7 +287,7 @@ void main() {
       expect(
         problem(
           draft(
-            number: 'n' * 60,
+            number: '${'1' * 43}/DR-RTC-MALI/2026',
             payer: 'p' * 120,
             purpose: 'm' * 200,
             amountWords: 's' * 300,
@@ -295,6 +295,17 @@ void main() {
         ),
         isNull,
       );
+    });
+
+    test('refuse un numéro hors du modèle, avant les autres champs', () {
+      for (final bad in ['0151/DR/RTC-MALI/2026', '151']) {
+        expect(
+          problem(draft(number: bad, payer: '')),
+          contains('suivre le modèle 0146/DR-RTC-MALI/2026'),
+          reason: bad,
+        );
+      }
+      expect(problem(draft(number: '')), 'Saisissez le numéro du reçu.');
     });
 
     test('refuse un champ vide', () {

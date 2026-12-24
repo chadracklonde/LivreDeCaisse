@@ -7,6 +7,7 @@ import '../domain/book.dart';
 import '../domain/document.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
+import '../domain/numbering.dart';
 import '../domain/operation.dart' show dayStart;
 import '../domain/payment.dart';
 import '../domain/permission.dart';
@@ -153,7 +154,10 @@ class _OfferSheetState extends State<_OfferSheet> {
     final draft = widget.draft(number);
     if (!_known ||
         // Tout sauf le numéro ne se corrige que dans le formulaire.
-        receiptProblem(widget.draft('1'), sourceDateMs: widget.sourceDateMs) !=
+        receiptProblem(
+              widget.draft(officialNumberExample(draft.dateMs)),
+              sourceDateMs: widget.sourceDateMs,
+            ) !=
             null) {
       return _edit();
     }
@@ -201,8 +205,9 @@ class _OfferSheetState extends State<_OfferSheet> {
                 enabled: !_busy,
                 decoration: InputDecoration(
                   labelText: 'Numéro du reçu',
+                  hintText: officialNumberExample(widget.draft('').dateMs),
                   errorText: _error,
-                  errorMaxLines: 5,
+                  errorMaxLines: 10,
                   border: const OutlineInputBorder(),
                 ),
                 onChanged: (_) => setState(() => _error = null),

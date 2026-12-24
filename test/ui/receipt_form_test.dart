@@ -10,8 +10,12 @@ import 'package:livre_de_caisse/ui/receipt_form.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../helpers/receipt_screens.dart';
+import '../helpers/whole_text.dart';
 
-const _number = '0151/DR/RTC-MALI/2026';
+const _number = '0151/DR-RTC-MALI/2026';
+const _model =
+    'Le numéro doit suivre le modèle 0146/DR-RTC-MALI/2026 : quatre chiffres, '
+    '/DR-RTC-MALI/, puis l\'année.';
 const _words = 'Cent quatre-vingts dollars américains.';
 
 void main() {
@@ -152,9 +156,27 @@ void main() {
     expect(find.text('Saisissez le numéro du reçu.'), findsOneWidget);
     expect(find.text('Saisissez le nom du payeur.'), findsNothing);
     expect(sent, isEmpty);
-    await tester.enterText(k('receipt-number'), ' 7/2026 ');
+    await tester.enterText(k('receipt-number'), ' 0007/DR-RTC-MALI/2026 ');
     await tapKey(tester, 'receipt-submit');
-    expect(sent.single.number, '7/2026');
+    expect(sent.single.number, '0007/DR-RTC-MALI/2026');
+  });
+
+  testWidgets('numéro hors du modèle : dit sous le numéro, avant les autres '
+      'champs', (tester) async {
+    await open(tester, payer: '', scale: 1.6);
+    InputDecoration decoration(String key) =>
+        tester.widget<TextField>(k(key)).decoration!;
+    expect(decoration('receipt-number').hintText, '0146/DR-RTC-MALI/2026');
+    await tester.enterText(k('receipt-number'), '0151/DR/RTC-MALI/2026');
+    await tapKey(tester, 'receipt-submit');
+    expect(decoration('receipt-number').errorText, _model);
+    expect(decoration('receipt-payer').errorText, isNull);
+    expect(tester.takeException(), isNull);
+    expectWhole(tester, find.text(_model));
+    expect(sent, isEmpty);
+    await tester.enterText(k('receipt-number'), _number);
+    await tapKey(tester, 'receipt-submit');
+    expect(find.text('Saisissez le nom du payeur.'), findsOneWidget);
   });
 
   testWidgets('somme en lettres : gardée telle quelle, recalculée si vidée', (
@@ -190,7 +212,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    await tester.enterText(k('receipt-number'), '0900/DR/RTC-MALI/2025');
+    await tester.enterText(k('receipt-number'), '0900/DR-RTC-MALI/2025');
     await tester.pump();
     expect(k('receipt-year-hint'), findsNothing);
 

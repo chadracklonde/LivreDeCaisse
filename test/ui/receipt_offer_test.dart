@@ -14,8 +14,9 @@ import '../domain/payment_fixtures.dart';
 import '../domain/receipt_fixtures.dart';
 import '../helpers/gated_firestore.dart';
 import '../helpers/receipt_screens.dart';
+import '../helpers/whole_text.dart';
 
-const _next = '0152/DR/RTC-MALI/2026';
+const _next = '0152/DR-RTC-MALI/2026';
 
 void main() {
   late GatedFirestore db;
@@ -72,11 +73,14 @@ void main() {
   testWidgets('le numéro se corrige sur place', (tester) async {
     await series();
     await open(tester);
-    await tester.enterText(k('receipt-offer-number'), ' 0200/DR/2025 ');
+    await tester.enterText(
+      k('receipt-offer-number'),
+      ' 0200/DR-RTC-MALI/2025 ',
+    );
     await tester.pump();
     expect(k('receipt-year-hint'), findsOneWidget);
     await tapKey(tester, 'receipt-offer-issue');
-    expect((await stored())!['number'], '0200/DR/2025');
+    expect((await stored())!['number'], '0200/DR-RTC-MALI/2025');
   });
 
   testWidgets('double appui : un seul lot, et rien d\'annoncé avant', (
@@ -116,9 +120,9 @@ void main() {
   ) async {
     await series();
     await open(tester);
-    await tester.enterText(k('receipt-offer-number'), '0300/DR/2026');
+    await tester.enterText(k('receipt-offer-number'), '0300/DR-RTC-MALI/2026');
     await tapKey(tester, 'receipt-offer-edit');
-    expect(typed(tester, 'receipt-number'), '0300/DR/2026');
+    expect(typed(tester, 'receipt-number'), '0300/DR-RTC-MALI/2026');
     expect(typed(tester, 'receipt-payer'), 'Mme Y');
     await tester.enterText(k('receipt-payer'), 'M. Z');
     await tapKey(tester, 'receipt-submit');
@@ -133,17 +137,38 @@ void main() {
     await tapKey(tester, 'receipt-offer-issue');
     expect(await stored(), isNull);
     expect(typed(tester, 'receipt-number'), '');
-    await tester.enterText(k('receipt-number'), '0150/DR/RTC-MALI/2026');
+    await tester.enterText(k('receipt-number'), '0150/DR-RTC-MALI/2026');
     await tapKey(tester, 'receipt-submit');
-    expect((await stored())!['number'], '0150/DR/RTC-MALI/2026');
+    expect((await stored())!['number'], '0150/DR-RTC-MALI/2026');
   });
 
   testWidgets('numéro déjà pris : dit sur place', (tester) async {
-    await series();
+    await db
+        .doc('$root/receipts/x-1')
+        .set(
+          receipt(
+            id: 'x-1',
+            sourceId: 'x',
+            number: '0151/DR-RTC-MALI/2026',
+          ).toMap(),
+        );
     await open(tester);
-    await tester.enterText(k('receipt-offer-number'), '0151/DR/RTC-MALI/2026');
+    await tester.enterText(k('receipt-offer-number'), '0151/DR-RTC-MALI/2026');
     await tapKey(tester, 'receipt-offer-issue');
     expect(saying('déjà utilisé'), findsOneWidget);
+    expect(find.text('Paiement enregistré'), findsOneWidget);
+    expect(await stored(), isNull);
+  });
+
+  testWidgets('numéro hors du modèle : dit sur place, rien d\'émis', (
+    tester,
+  ) async {
+    await series();
+    await open(tester, scale: 1.6);
+    await tester.enterText(k('receipt-offer-number'), '0152/DR/RTC-MALI/2026');
+    await tapKey(tester, 'receipt-offer-issue');
+    expect(tester.takeException(), isNull);
+    expectWhole(tester, saying('doit suivre le modèle 0146/DR-RTC-MALI/2026'));
     expect(find.text('Paiement enregistré'), findsOneWidget);
     expect(await stored(), isNull);
   });

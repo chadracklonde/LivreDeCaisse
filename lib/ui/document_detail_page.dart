@@ -23,6 +23,7 @@ import '../domain/document_ops.dart';
 import '../domain/link_state.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
+import '../domain/numbering.dart';
 import '../domain/operation.dart' show dayStart, formatDay;
 import '../domain/organization.dart';
 import '../domain/payment.dart';
@@ -768,6 +769,12 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
       maxLength: maxNumberLength,
       required: 'Saisissez le numéro.',
       confirm: 'Créer',
+      check: usesOfficialNumber(target)
+          ? (text) => officialNumberProblem(
+              text,
+              dayStart(widget.now().toLocal()).millisecondsSinceEpoch,
+            )
+          : null,
     ),
   );
 

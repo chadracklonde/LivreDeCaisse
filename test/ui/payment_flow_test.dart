@@ -396,7 +396,7 @@ void main() {
       await go(tester, 'Documents');
       await tap(tester, k('new-document'));
       await tap(tester, k('new-invoice'));
-      await tester.enterText(k('doc-number'), '145/DR/2026');
+      await tester.enterText(k('doc-number'), '0145/DR-RTC-MALI/2026');
       await tester.enterText(k('doc-client'), 'WCS/PNKB');
       await tap(
         tester,
@@ -457,7 +457,7 @@ void main() {
       expect(
         texts(tester, k('op-${op['id']}')),
         allOf(
-          contains('Paiement facture 145/DR/2026'),
+          contains('Paiement facture 0145/DR-RTC-MALI/2026'),
           contains('+ 512 190 FC'),
         ),
       );
@@ -482,11 +482,11 @@ void main() {
 
     // Le reçu, d'abord : aucune série connue, le formulaire demande le numéro.
     await tap(tester, k('receipt-offer-issue'));
-    await tester.enterText(k('receipt-number'), '1/2026');
+    await tester.enterText(k('receipt-number'), '0001/DR-RTC-MALI/2026');
     await tap(tester, k('receipt-submit'));
     expect((await one('receipts/$id-1'))['status'], 'active');
     expect((await one('payments/$id'))['receiptId'], '$id-1');
-    expect(find.text('Reçu n° 1/2026'), findsOneWidget);
+    expect(find.text('Reçu n° 0001/DR-RTC-MALI/2026'), findsOneWidget);
     // Sans motif, rien ne part.
     await cancelPayment(tester, id, '  ');
     expect(find.text('Indiquez le motif.'), findsOneWidget);
@@ -500,7 +500,7 @@ void main() {
     expect(p['cancelStampedAt'], isNotNull);
     // Le reçu est annulé avec lui, et le dit.
     expect((await one('receipts/$id-1'))['status'], 'cancelled');
-    expect(find.text('Reçu n° 1/2026 (annulé)'), findsOneWidget);
+    expect(find.text('Reçu n° 0001/DR-RTC-MALI/2026 (annulé)'), findsOneWidget);
     expect(await balance(), (10000, 1000000));
     final ops = await stored('books/b1/operations');
     expect(

@@ -116,6 +116,7 @@ class TextDialog extends StatefulWidget {
     this.problem,
     this.initial = '',
     this.hint,
+    this.check,
     super.key,
   });
 
@@ -129,6 +130,10 @@ class TextDialog extends StatefulWidget {
 
   /// Avis, non bloquant, sur le texte saisi.
   final String? Function(String text)? hint;
+
+  /// Contrôle du texte rogné à la validation : le message qui l'arrête, ou
+  /// `null`.
+  final String? Function(String text)? check;
 
   @override
   State<TextDialog> createState() => _TextDialogState();
@@ -152,6 +157,10 @@ class _TextDialogState extends State<TextDialog> {
     }
     if (text.length > widget.maxLength) {
       setState(() => _error = 'Au plus ${widget.maxLength} caractères.');
+      return;
+    }
+    if (widget.check?.call(text) case final problem?) {
+      setState(() => _error = problem);
       return;
     }
     answerDialog(context, text);
@@ -182,7 +191,7 @@ class _TextDialogState extends State<TextDialog> {
           decoration: InputDecoration(
             labelText: widget.label,
             errorText: _error,
-            errorMaxLines: 3,
+            errorMaxLines: 10,
             helperText: widget.hint?.call(_controller.text.trim()),
             helperMaxLines: 5,
             border: const OutlineInputBorder(),

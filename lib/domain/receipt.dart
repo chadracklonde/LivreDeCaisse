@@ -8,6 +8,7 @@ import 'document.dart';
 import 'document_math.dart';
 import 'member.dart';
 import 'money.dart';
+import 'numbering.dart';
 import 'operation.dart';
 import 'payment.dart';
 import 'strict_reader.dart';
@@ -258,6 +259,7 @@ String? receiptProblem(ReceiptDraft d, {required int sourceDateMs}) {
         'Saisissez le numéro du reçu.',
         'Le numéro du reçu',
       ) ??
+      officialNumberProblem(d.number.trim(), d.dateMs) ??
       text(
         d.payer,
         maxPayerLength,

@@ -170,6 +170,86 @@ void main() {
     });
   });
 
+  group('modèle officiel', () {
+    final d2026 = day(2026, 12, 28), d2027 = day(2027, 1, 2);
+
+    test('la suite est toujours au modèle, quel que soit le précédent', () {
+      const next = {
+        '145/DR-RTCMALI/2026': '0146/DR-RTC-MALI/2026',
+        '0150/DR/RTC-MALI/2026': '0151/DR-RTC-MALI/2026',
+        '9999/DR-RTC-MALI/2026': '10000/DR-RTC-MALI/2026',
+        '10000/DR-RTC-MALI/2026': '10001/DR-RTC-MALI/2026',
+        '00145/X/2026': '0146/DR-RTC-MALI/2026',
+        '145': '0146/DR-RTC-MALI/2026',
+      };
+      next.forEach((previous, wanted) {
+        expect(nextOfficialNumber(previous, d2026), wanted, reason: previous);
+        expect(isOfficialNumber(wanted), isTrue, reason: wanted);
+      });
+    });
+
+    test('le compteur repart à 0001 avec l\'année', () {
+      for (final previous in [
+        '0151/DR-RTC-MALI/2026',
+        '10000/DR-RTC-MALI/2026',
+        '145/DR-RTCMALI/2026',
+      ]) {
+        expect(
+          nextOfficialNumber(previous, d2027),
+          '0001/DR-RTC-MALI/2027',
+          reason: previous,
+        );
+      }
+    });
+
+    test('rien à suivre : aucun numéro inventé', () {
+      for (final previous in [null, '', 'sans chiffre', '1/${'9' * 40}']) {
+        expect(nextOfficialNumber(previous, d2026), isNull, reason: previous);
+      }
+      // Hors des années 2000, le modèle ne peut pas être suivi.
+      expect(nextOfficialNumber('145', day(1999, 1, 1)), isNull);
+    });
+
+    test('acceptés et refusés', () {
+      for (final n in ['0001/DR-RTC-MALI/2027', '10000/DR-RTC-MALI/2026']) {
+        expect(isOfficialNumber(n), isTrue, reason: n);
+        expect(officialNumberProblem(n, d2026), isNull, reason: n);
+      }
+      for (final n in [
+        '145/DR-RTC-MALI/2026',
+        '0145/DR-RTCMALI/2026',
+        '0145/DR/RTC-MALI/2026',
+        'N°0145/DR-RTC-MALI/2026',
+        '0145/dr-rtc-mali/2026',
+        '0145/DR-RTC-MALI/26',
+        '0000/DR-RTC-MALI/2026',
+        '00145/DR-RTC-MALI/2026',
+        '0145/DR-RTC-MALI/2026 ',
+        '0145/DR-RTC-MALI/2026\n',
+        '',
+      ]) {
+        expect(isOfficialNumber(n), isFalse, reason: n);
+        expect(officialNumberProblem(n, d2026), isNotNull, reason: n);
+      }
+    });
+
+    test('le message donne un exemple de l\'année du document', () {
+      expect(
+        officialNumberProblem('145', d2026),
+        'Le numéro doit suivre le modèle 0146/DR-RTC-MALI/2026 : quatre '
+        'chiffres, /DR-RTC-MALI/, puis l\'année.',
+      );
+      expect(
+        officialNumberProblem('145', d2027),
+        contains(' 0146/DR-RTC-MALI/2027 '),
+      );
+    });
+
+    test('la facture seulement : pro forma et devis gardent leur suite', () {
+      expect(DocType.values.where(usesOfficialNumber), [DocType.invoice]);
+    });
+  });
+
   test('yearOfNumber : l\'année, jamais la séquence', () {
     expect(yearOfNumber('0150/DR/RTC-MALI/2026'), 2026);
     expect(yearOfNumber('2026/DR'), isNull);

@@ -41,6 +41,9 @@ Member _m(String uid, Role role, {String? name}) => Member(
 final _dir = _m('dir', Role.directeur);
 final _fin = _m('fin', Role.chargeFinances);
 
+/// Un numéro au modèle, autre que celui de [_draft].
+const _other = '0147/DR-RTC-MALI/2026';
+
 /// Midi, heure de l'appareil : le jour est le même dans tous les fuseaux.
 final _noon = DateTime(2026, 12, 22, 12);
 
@@ -48,7 +51,7 @@ final _noon = DateTime(2026, 12, 22, 12);
 /// et la révision y sont faux exprès.
 Document _draft({
   DocType type = DocType.invoice,
-  String number = '146/DR/2026',
+  String number = '0146/DR-RTC-MALI/2026',
   String client = 'Étoile ONG',
   int? dateMs,
 }) => doc(
@@ -67,6 +70,14 @@ Document _draft({
         ]
       : const [],
 ).copyWith(rev: 7, lastAuditId: 'faux');
+
+final _malformed = throwsA(
+  isA<NumberMalformed>().having(
+    (e) => e.messageFr,
+    'message',
+    contains('0146/DR-RTC-MALI/2026'),
+  ),
+);
 
 Matcher _invalid(DocumentIssue issue) =>
     throwsA(isA<DocumentInvalid>().having((e) => e.issue, 'issue', issue));
@@ -179,7 +190,10 @@ void main() {
       expect(entry['action'], 'documentCreated');
       expect(entry['uid'], 'fin');
       expect(entry['bookId'], isNull);
-      expect(entry['detail'], startsWith('Facture n° 146/DR/2026 — Étoile'));
+      expect(
+        entry['detail'],
+        startsWith('Facture n° 0146/DR-RTC-MALI/2026 — Étoile'),
+      );
       expect(await count('audit'), 1);
     });
 
@@ -190,7 +204,7 @@ void main() {
         _ws,
         _dir,
         _draft(
-          number: ' 9/X ',
+          number: ' 0009/DR-RTC-MALI/2026 ',
           client: ' Radio ',
           dateMs: noon,
         ).copyWith(validUntilMs: noon),
@@ -198,12 +212,14 @@ void main() {
       final d = await read(id);
       expect(d.dateMs, day(2026, 12, 15));
       expect(d.validUntilMs, day(2026, 12, 15));
-      expect((d.number, d.clientName), ('9/X', 'Radio'));
+      expect((d.number, d.clientName), ('0009/DR-RTC-MALI/2026', 'Radio'));
     });
 
     test('le client est mémorisé une seule fois', () async {
-      final a = await make(_draft(number: '1'));
-      final b = await make(_draft(number: '2', client: 'etoile ong'));
+      final a = await make(_draft(number: '0001/DR-RTC-MALI/2026'));
+      final b = await make(
+        _draft(number: '0002/DR-RTC-MALI/2026', client: 'etoile ong'),
+      );
       expect(await count('clients'), 1);
       expect(b.clientId, a.clientId);
       expect(b.clientName, 'etoile ong');
@@ -232,13 +248,13 @@ void main() {
     test(
       'même numéro : refusé pour le type, permis pour un autre (n° 1)',
       () async {
-        await make(_draft(number: '146/DR/2026'));
+        await make(_draft());
         var sent = 0;
         await expectLater(
           repo.create(
             _ws,
             _dir,
-            _draft(number: ' 146/dr/2026', client: 'Nouveau'),
+            _draft(number: ' 0146/DR-RTC-MALI/2026', client: 'Nouveau'),
             onSent: () => sent++,
           ),
           throwsA(
@@ -253,10 +269,23 @@ void main() {
         expect(await count('documents'), 1);
         expect(await count('audit'), 1);
         expect(await count('clients'), 1, reason: 'aucun client orphelin');
-        await make(_draft(type: DocType.proforma, number: '146/DR/2026'));
+        await make(_draft(type: DocType.proforma));
         expect(await count('documents'), 2);
       },
     );
+
+    test('facture hors du modèle : refusée, rien n\'est écrit', () async {
+      for (final bad in ['146', '146/DR-RTCMALI/2026']) {
+        await expectLater(
+          repo.create(_ws, _fin, _draft(number: bad)),
+          _malformed,
+          reason: bad,
+        );
+      }
+      for (final c in ['documents', 'audit', 'clients']) {
+        expect(await count(c), 0, reason: c);
+      }
+    });
 
     test('invalide, déjà annulé, sans numéro ou hors dates : rien n\'est '
         'écrit', () async {
@@ -289,7 +318,9 @@ void main() {
     });
 
     test('le détail d\'audit ne dépasse pas 300 caractères', () async {
-      final d = await make(_draft(number: '9' * 60, client: 'C' * 120));
+      final d = await make(
+        _draft(type: DocType.proforma, number: '9' * 60, client: 'C' * 120),
+      );
       await repo.update(
         _ws,
         _fin,
@@ -372,8 +403,19 @@ void main() {
       _m('int', Role.caissierInterim),
     ]) {
       final refused = throwsA(isA<DocumentException>());
-      expect(() => repo.create(_ws, by, _draft(number: '2')), refused);
-      expect(() => repo.update(_ws, by, d, d.copyWith(number: '3')), refused);
+      expect(
+        () => repo.create(_ws, by, _draft(number: '0002/DR-RTC-MALI/2026')),
+        refused,
+      );
+      expect(
+        () => repo.update(
+          _ws,
+          by,
+          d,
+          d.copyWith(number: '0003/DR-RTC-MALI/2026'),
+        ),
+        refused,
+      );
       expect(() => repo.setStatus(_ws, by, q, DocStatus.accepted), refused);
       expect(() => repo.cancel(_ws, by, d), refused);
       expect(() => repo.transform(_ws, by, q, DocType.invoice), refused);
@@ -409,7 +451,7 @@ void main() {
       );
       expect(
         await repo.suggestNumber(_ws, DocType.invoice, today),
-        '146/DR-RTCMALI/2026',
+        '0146/DR-RTC-MALI/2026',
       );
       expect(await repo.suggestNumber(_ws, DocType.quote, today), isNull);
     });
@@ -418,36 +460,62 @@ void main() {
         'an', () async {
       await directory.setSeed(_ws, DocType.invoice, '9/X/2026', _dir);
       await make(
-        _draft(number: '0149/DR/RTC-MALI/2026', dateMs: day(2026, 12, 30)),
+        _draft(number: '0149/DR-RTC-MALI/2026', dateMs: day(2026, 12, 30)),
       );
       await make(
-        _draft(number: '0150/DR/RTC-MALI/2026', dateMs: day(2026, 12, 2)),
+        _draft(number: '0150/DR-RTC-MALI/2026', dateMs: day(2026, 12, 2)),
       );
       await make(_draft(type: DocType.quote, number: '77/Q/2026'));
       expect(
         await repo.suggestNumber(_ws, DocType.invoice, today),
-        '0151/DR/RTC-MALI/2026',
+        '0151/DR-RTC-MALI/2026',
       );
       expect(
         await repo.suggestNumber(_ws, DocType.invoice, day(2027, 1, 2)),
-        '0001/DR/RTC-MALI/2027',
+        '0001/DR-RTC-MALI/2027',
       );
     });
 
-    test('un document annulé reste le « dernier » (n° 6)', () async {
-      await make(_draft(number: '1/X/2026'));
-      final d = await make(_draft(number: '2/X/2026'));
-      await repo.cancel(_ws, _fin, d);
-      expect(await repo.suggestNumber(_ws, DocType.invoice, today), '3/X/2026');
+    test('facture à l\'ancien numéro : la suite est au modèle', () async {
+      await put(doc(id: 'old', number: '145/DR-RTCMALI/2026'));
       expect(
-        await repo.isNumberTaken(_ws, DocType.invoice, '2/X/2026'),
+        await repo.suggestNumber(_ws, DocType.invoice, today),
+        '0146/DR-RTC-MALI/2026',
+      );
+      expect(
+        await repo.suggestNumber(_ws, DocType.invoice, day(2027, 1, 2)),
+        '0001/DR-RTC-MALI/2027',
+      );
+    });
+
+    test('pro forma et devis gardent le format du précédent', () async {
+      await directory.setSeed(_ws, DocType.proforma, '12/PF/2026', _dir);
+      await make(_draft(type: DocType.quote, number: '77/Q/2026'));
+      expect(
+        await repo.suggestNumber(_ws, DocType.proforma, today),
+        '13/PF/2026',
+      );
+      expect(await repo.suggestNumber(_ws, DocType.quote, today), '78/Q/2026');
+    });
+
+    test('un document annulé reste le « dernier » (n° 6)', () async {
+      await make(_draft(number: '0001/DR-RTC-MALI/2026'));
+      final d = await make(_draft(number: '0002/DR-RTC-MALI/2026'));
+      await repo.cancel(_ws, _fin, d);
+      expect(
+        await repo.suggestNumber(_ws, DocType.invoice, today),
+        '0003/DR-RTC-MALI/2026',
+      );
+      expect(
+        await repo.isNumberTaken(_ws, DocType.invoice, '0002/DR-RTC-MALI/2026'),
         isTrue,
       );
     });
   });
 
   test('isNumberTaken ignore la casse, les espaces et exceptId', () async {
-    final d = await make(_draft(number: '1/DR A/2026'));
+    final d = doc(number: '1/DR A/2026');
+    await put(d);
     Future<bool> taken(String n, {DocType t = DocType.invoice, String? but}) =>
         repo.isNumberTaken(_ws, t, n, exceptId: but);
     expect(await taken(' 1/dr   a/2026 '), isTrue);
@@ -464,7 +532,7 @@ void main() {
       var sent = 0;
       final forged = Document.fromMap(d.id, {
         ...d.toMap(),
-        'number': '200/DR/2026',
+        'number': '0200/DR-RTC-MALI/2026',
         'subject': 'Diffusion',
         'lines': [line(300, 10000).toMap()],
         'totalCents': 30000,
@@ -480,7 +548,7 @@ void main() {
       final entry = entries.singleWhere((a) => a['action'] == 'documentEdited');
       expect(await raw(d.id), {
         ...before,
-        'number': '200/DR/2026',
+        'number': '0200/DR-RTC-MALI/2026',
         'subject': 'Diffusion',
         'lines': [line(300, 10000).toMap()],
         'totalCents': 30000,
@@ -489,7 +557,10 @@ void main() {
         'rev': 2,
       });
       expect(entry['uid'], 'dir');
-      expect(entry['detail'], contains('146/DR/2026 → 200/DR/2026'));
+      expect(
+        entry['detail'],
+        contains('0146/DR-RTC-MALI/2026 → 0200/DR-RTC-MALI/2026'),
+      );
       expect(sent, 1);
     });
 
@@ -580,16 +651,73 @@ void main() {
 
     test('nouveau numéro déjà pris : refusé ; un doublon hérité reste '
         'modifiable', () async {
-      await make(_draft(number: '1'));
-      final d = await make(_draft(number: '2'));
+      const one = '0001/DR-RTC-MALI/2026';
+      await make(_draft(number: one));
+      final d = await make(_draft(number: '0002/DR-RTC-MALI/2026'));
       await expectLater(
-        repo.update(_ws, _fin, d, d.copyWith(number: '1')),
+        repo.update(_ws, _fin, d, d.copyWith(number: one)),
         throwsA(isA<NumberTaken>()),
       );
-      final twin = doc(id: 'twin', number: '1');
+      final twin = doc(id: 'twin', number: one);
       await put(twin);
       await repo.update(_ws, _fin, twin, twin.copyWith(subject: 'Vu'));
       expect((await read('twin')).subject, 'Vu');
+    });
+
+    test('facture à l\'ancien numéro : modifiable tant qu\'il ne change pas, '
+        'puis au modèle seulement', () async {
+      const old = '145/DR-RTCMALI/2026';
+      await put(doc(id: 'old', number: old));
+      await repo.update(
+        _ws,
+        _fin,
+        await read('old'),
+        (await read('old')).copyWith(subject: 'Vu', number: ' $old '),
+      );
+      final d = await read('old');
+      expect((d.subject, d.number), ('Vu', old));
+      for (final bad in ['146/DR-RTCMALI/2026', '145/dr-rtcmali/2026']) {
+        await expectLater(
+          repo.update(_ws, _fin, d, d.copyWith(number: bad)),
+          _malformed,
+          reason: bad,
+        );
+      }
+      expect((await read('old')).rev, d.rev);
+      await repo.update(
+        _ws,
+        _fin,
+        d,
+        d.copyWith(number: '0145/DR-RTC-MALI/2026'),
+      );
+      expect((await read('old')).number, '0145/DR-RTC-MALI/2026');
+    });
+
+    test('une facture au modèle n\'en sort pas, même par la casse', () async {
+      final d = await make(_draft());
+      await expectLater(
+        repo.update(_ws, _fin, d, d.copyWith(number: '0146/dr-rtc-mali/2026')),
+        _malformed,
+      );
+      expect((await read(d.id)).rev, 1);
+    });
+
+    test('annuler une facture à l\'ancien numéro : accepté', () async {
+      await put(doc(id: 'old', number: '145/DR-RTCMALI/2026'));
+      await repo.cancel(_ws, _fin, await read('old'));
+      final d = await read('old');
+      expect(
+        (d.status, d.number),
+        (DocStatus.cancelled, '145/DR-RTCMALI/2026'),
+      );
+    });
+
+    test('pro forma et devis : numéro libre', () async {
+      for (final type in [DocType.proforma, DocType.quote]) {
+        final d = await make(_draft(type: type, number: '7/X/2026'));
+        await repo.update(_ws, _fin, d, d.copyWith(number: '8/Y'));
+        expect((await read(d.id)).number, '8/Y');
+      }
     });
   });
 
@@ -683,7 +811,7 @@ void main() {
         _fin,
         q,
         DocType.invoice,
-        number: '9',
+        number: _other,
       );
       expect(paths(), [
         'set documents',
@@ -700,15 +828,15 @@ void main() {
 
     test('profil absent ou illisible : signataire vide à la création, '
         'inchangé ensuite', () async {
-      for (final error in [null, StateError('illisible')]) {
+      for (final (i, error) in [null, StateError('illisible')].indexed) {
         orgs
           ..org = _org('Awa')
           ..error = null;
-        final known = await make(_draft(number: 'a$error'));
+        final known = await make(_draft(number: '010$i/DR-RTC-MALI/2026'));
         orgs
           ..org = null
           ..error = error;
-        final d = await make(_draft(number: 'b$error'));
+        final d = await make(_draft(number: '020$i/DR-RTC-MALI/2026'));
         expect((await fiche(d.id))['signer'], '');
         await repo.update(_ws, _fin, known, known.copyWith(subject: 'S'));
         final f = await fiche(known.id);
@@ -879,7 +1007,7 @@ void main() {
 
         final f = await read(id);
         expect(f.type, DocType.invoice);
-        expect(f.number, '146/X/2026');
+        expect(f.number, '0146/DR-RTC-MALI/2026');
         expect(f.sourceDocId, q.id);
         expect(f.status, DocStatus.pending);
         expect(f.dateMs, day(2026, 12, 22));
@@ -925,7 +1053,7 @@ void main() {
     test(
       'seulement devis → pro forma ou facture, pro forma → facture',
       () async {
-        final f = await make(_draft(number: '1'));
+        final f = await make(_draft());
         final p = await make(_draft(type: DocType.proforma, number: '1'));
         final q = await make(_draft(type: DocType.quote, number: '1'));
         for (final (d, t) in [
@@ -964,6 +1092,16 @@ void main() {
         number: '12/P/2026',
       );
       expect((await read(id)).number, '12/P/2026');
+    });
+
+    test('vers une facture, un numéro hors du modèle est refusé', () async {
+      final p = await make(_draft(type: DocType.proforma, number: '7/P/2026'));
+      await expectLater(
+        repo.transform(_ws, _fin, p, DocType.invoice, number: '146/X/2026'),
+        _malformed,
+      );
+      expect((await read(p.id)).status, DocStatus.sent);
+      expect(await count('documents'), 1);
     });
 
     test('pro forma avec remise : la facture garde remise et total', () async {
@@ -1011,28 +1149,29 @@ void main() {
         'an', () async {
       final d = await make(
         _draft(
-          number: '0150/X/2026',
+          number: '0150/DR-RTC-MALI/2026',
           dateMs: day(2026, 12, 15),
         ).copyWith(lines: [line(100, 10000, 'Diffusion décembre 2026')]),
       );
       final id = await repo.duplicateForNextMonth(_ws, _fin, d);
       final c = await read(id);
       expect(c.dateMs, day(2027, 1, 15));
-      expect(c.number, '0001/X/2027');
+      expect(c.number, '0001/DR-RTC-MALI/2027');
       expect(c.lines.single.designation, 'Diffusion janvier 2027');
       expect((await read(d.id)).rev, 1);
       expect((await audits(id)).single['action'], 'documentCreated');
     });
 
     test('numéro proposé déjà pris : NumberTaken, un autre passe', () async {
-      await make(_draft(number: '8'));
-      final d = await make(_draft(number: '7'));
+      await make(_draft(number: '0008/DR-RTC-MALI/2026'));
+      final d = await make(_draft(number: '0007/DR-RTC-MALI/2026'));
       await expectLater(
         repo.duplicate(_ws, _fin, d),
         throwsA(isA<NumberTaken>()),
       );
-      final id = await repo.duplicate(_ws, _fin, d, number: '20');
-      expect((await read(id)).number, '20');
+      const free = '0020/DR-RTC-MALI/2026';
+      final id = await repo.duplicate(_ws, _fin, d, number: free);
+      expect((await read(id)).number, free);
     });
   });
 
@@ -1105,7 +1244,7 @@ void main() {
                   r.setStatus(_ws, _fin, quote, DocStatus.accepted, onSent: s),
             ),
             (d, 3, (s) => r.cancel(_ws, _fin, d, onSent: s)),
-            (d, 3, (s) => r.duplicate(_ws, _fin, d, number: '2', onSent: s)),
+            (d, 3, (s) => r.duplicate(_ws, _fin, d, number: _other, onSent: s)),
             (
               quote,
               6,
@@ -1114,7 +1253,7 @@ void main() {
                 _fin,
                 quote,
                 DocType.invoice,
-                number: '2',
+                number: _other,
                 onSent: s,
               ),
             ),
@@ -1153,7 +1292,7 @@ void main() {
           ),
         );
         unawaited(
-          r.duplicate(_ws, _fin, src, number: '2', onCreated: created.add),
+          r.duplicate(_ws, _fin, src, number: _other, onCreated: created.add),
         );
         await Future<void>.delayed(const Duration(milliseconds: 50));
         expect(log, [
@@ -1178,20 +1317,20 @@ void main() {
         _ws,
         _dir,
         (await repo.watch(_ws).first).value.single,
-        number: '147/DR/2026',
+        number: _other,
         onCreated: seen.add,
       );
       expect(seen, [id, copy]);
     });
 
     test('onCreated : jamais appelé sur un refus', () async {
-      await make(_draft(number: '146/DR/2026'));
+      await make(_draft());
       var created = 0;
       await expectLater(
         repo.create(
           _ws,
           _dir,
-          _draft(number: '146/DR/2026', client: 'Nouveau'),
+          _draft(client: 'Nouveau'),
           onCreated: (_) => created++,
         ),
         throwsA(isA<NumberTaken>()),
@@ -1237,7 +1376,7 @@ void main() {
       );
       expect(
         await r.suggestNumber(_ws, DocType.invoice, day(2026, 1, 1)),
-        '147',
+        '0147/DR-RTC-MALI/2026',
       );
     });
 
@@ -1325,7 +1464,7 @@ void main() {
         DocType.invoice,
         day(2026, 12, 22),
       ),
-      '2/X/2026',
+      '0002/DR-RTC-MALI/2026',
     );
   });
 
@@ -1357,7 +1496,7 @@ void main() {
       me,
       await read(q.id),
       DocType.invoice,
-      number: '146/DR/2026',
+      number: _other,
     );
     final second = await repo.create(
       _ws,

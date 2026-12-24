@@ -2650,7 +2650,7 @@ void main() {
     await tester.tap(find.byKey(const Key('new-invoice')));
     await flow();
     Finder field(String k) => find.byKey(Key(k));
-    await tester.enterText(field('doc-number'), '1/DR/2026');
+    await tester.enterText(field('doc-number'), '0001/DR-RTC-MALI/2026');
     await tester.enterText(field('doc-client'), 'WCS/PNKB');
     await tester.enterText(field('line-qty-0'), '3');
     await tester.enterText(field('line-designation-0'), 'Spot radio');
@@ -2666,12 +2666,12 @@ void main() {
     await flow();
 
     // Dans la liste : numéro, client, total.
-    expect(find.text('Facture n° 1/DR/2026'), findsOneWidget);
+    expect(find.text('Facture n° 0001/DR-RTC-MALI/2026'), findsOneWidget);
     expect(find.text('WCS/PNKB'), findsOneWidget);
     // Devise par défaut : le franc congolais.
     expect(find.textContaining(formatMoney(18000, Currency.cdf)), findsWidgets);
 
-    await tester.tap(find.text('Facture n° 1/DR/2026'));
+    await tester.tap(find.text('Facture n° 0001/DR-RTC-MALI/2026'));
     await flow();
     expect(find.byType(DocumentDetailPage), findsOneWidget);
     // La liste ne construit que ce qui est proche de l'écran : selon ce que la
