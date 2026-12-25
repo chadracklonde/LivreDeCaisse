@@ -38,11 +38,13 @@ import 'invoices_to_review_page.dart';
 import 'no_book_notice.dart';
 import 'operation_form.dart' show discardOperationBars;
 import 'organization_page.dart';
+import 'pilotage_panel.dart';
 import 'rate_sheet.dart';
 import 'receipt_detail_page.dart';
 import 'receivables_page.dart';
 import 'refused_documents_page.dart';
 import 'refused_entries_page.dart';
+import 'report_page.dart';
 import 'sign_out_question.dart';
 import 'team_page.dart';
 
@@ -488,6 +490,27 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  void _openReports() {
+    if (!(_route?.isCurrent ?? true)) return;
+    unawaited(
+      _navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => ValueListenableBuilder<Member>(
+            valueListenable: _me,
+            builder: (_, me, _) => ReportPage(
+              me: me,
+              workspaceId: widget.workspaceId,
+              cash: widget.cash,
+              organizations: widget.organizations,
+              pickDate: widget.pickDate,
+              now: widget.now,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openRefused(Outbox outbox) {
     if (!(_route?.isCurrent ?? true)) return;
     unawaited(
@@ -717,6 +740,7 @@ class _HomeShellState extends State<HomeShell> {
           cancellationsCapped: cancellationsCapped(_cancelled.value),
           seenRateGaps: _seenRateGaps,
           onOpenCancellations: _openCancellations,
+          onOpenReports: _openReports,
           onOpenDocuments: () => setState(() => _selected = _Dest.documents),
           onOpenInvoice: _openDocument,
           onPushInvoice: _pushDocument,
@@ -908,6 +932,7 @@ class _Home extends StatelessWidget {
     required this.cancellationsCapped,
     required this.seenRateGaps,
     required this.onOpenCancellations,
+    required this.onOpenReports,
     required this.onOpenDocuments,
     required this.onOpenInvoice,
     required this.onPushInvoice,
@@ -924,7 +949,7 @@ class _Home extends StatelessWidget {
   final int unseenCancellations;
   final bool cancellationsUnavailable, cancellationsCapped;
   final SeenRateGaps seenRateGaps;
-  final VoidCallback onOpenCancellations, onOpenDocuments;
+  final VoidCallback onOpenCancellations, onOpenReports, onOpenDocuments;
 
   /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
   final void Function(Document) onOpenInvoice, onPushInvoice;
@@ -995,6 +1020,7 @@ class _Home extends StatelessWidget {
                   cancellationsCapped: cancellationsCapped,
                   seenRateGaps: seenRateGaps,
                   onOpenCancellations: onOpenCancellations,
+                  onOpenReports: onOpenReports,
                   onOpenDocuments: onOpenDocuments,
                   onOpenInvoice: onOpenInvoice,
                   onPushInvoice: onPushInvoice,
@@ -1023,6 +1049,7 @@ class _HomeBooks extends StatefulWidget {
     required this.cancellationsCapped,
     required this.seenRateGaps,
     required this.onOpenCancellations,
+    required this.onOpenReports,
     required this.onOpenDocuments,
     required this.onOpenInvoice,
     required this.onPushInvoice,
@@ -1039,7 +1066,7 @@ class _HomeBooks extends StatefulWidget {
   final int unseenCancellations;
   final bool cancellationsUnavailable, cancellationsCapped;
   final SeenRateGaps seenRateGaps;
-  final VoidCallback onOpenCancellations, onOpenDocuments;
+  final VoidCallback onOpenCancellations, onOpenReports, onOpenDocuments;
 
   /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
   final void Function(Document) onOpenInvoice, onPushInvoice;
@@ -1147,22 +1174,38 @@ class _HomeBooksState extends State<_HomeBooks> {
       rates: cash.rates,
       onOpenBook: widget.onOpenBook,
       now: now,
-      summary: DashboardPanel(
-        invoices: _invoices,
-        me: me,
-        workspaceId: workspaceId,
-        cash: cash,
-        unseenCancellations: widget.unseenCancellations,
-        cancellationsUnavailable: widget.cancellationsUnavailable,
-        cancellationsCapped: widget.cancellationsCapped,
-        seenRateGaps: widget.seenRateGaps,
-        onOpenCancellations: widget.onOpenCancellations,
-        onOpenReceivables: _openReceivables,
-        onOpenDocuments: widget.onOpenDocuments,
-        onOpenReview: _openReview,
-        onOpenInvoice: widget.onOpenInvoice,
-        onOpenBook: widget.onOpenBook,
-        now: now,
+      summary: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DashboardPanel(
+            invoices: _invoices,
+            me: me,
+            workspaceId: workspaceId,
+            cash: cash,
+            unseenCancellations: widget.unseenCancellations,
+            cancellationsUnavailable: widget.cancellationsUnavailable,
+            cancellationsCapped: widget.cancellationsCapped,
+            seenRateGaps: widget.seenRateGaps,
+            onOpenCancellations: widget.onOpenCancellations,
+            onOpenReceivables: _openReceivables,
+            onOpenDocuments: widget.onOpenDocuments,
+            onOpenReview: _openReview,
+            onOpenInvoice: widget.onOpenInvoice,
+            onOpenBook: widget.onOpenBook,
+            now: now,
+          ),
+          PilotagePanel(
+            entries: [
+              if (me.can(Permission.exportReports, now()))
+                PilotageEntry(
+                  keyName: 'pilotage-reports',
+                  icon: Icons.summarize_outlined,
+                  label: 'Rapports',
+                  onOpen: widget.onOpenReports,
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

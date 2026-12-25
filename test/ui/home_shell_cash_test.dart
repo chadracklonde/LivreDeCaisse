@@ -55,6 +55,7 @@ import 'package:livre_de_caisse/ui/rate_sheet.dart';
 import 'package:livre_de_caisse/ui/receivables_page.dart';
 import 'package:livre_de_caisse/ui/refused_documents_page.dart';
 import 'package:livre_de_caisse/ui/refused_entries_page.dart';
+import 'package:livre_de_caisse/ui/report_page.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
@@ -556,6 +557,76 @@ void main() {
       expect(find.byType(BooksPage), findsOneWidget);
       expect(destinations(tester), ['Accueil', 'Documents']);
     });
+  });
+
+  group('rapports', () {
+    final entry = find.byKey(const Key('pilotage-reports'));
+
+    Future<void> openReports(WidgetTester tester) async {
+      await tester.ensureVisible(entry);
+      await tester.pumpAndSettle();
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.byType(ReportPage), findsOneWidget);
+    }
+
+    setUp(() => putBook('b1', 'Caisse principale', usd: 123400));
+
+    testWidgets('Directeur et Chargé avec un livre : entrée à l’accueil', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      expect(entry, findsOneWidget);
+      expect(find.text('Rapports'), findsOneWidget);
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await pumpApp(tester, user: _cai);
+      await openReports(tester);
+    });
+
+    for (final (label, role, bookIds) in [
+      ('Caissier', Role.caissier, ['b1']),
+      ('Intérim en période', Role.caissierInterim, ['b1']),
+      ('Chargé sans livre', Role.chargeFinances, <String>[]),
+    ]) {
+      testWidgets('$label : pas d’entrée', (tester) async {
+        await putMember(
+          role,
+          bookIds: bookIds,
+          from: yesterday,
+          until: tomorrow,
+        );
+        await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+        expect(entry, findsNothing);
+        expect(find.text('Pilotage'), findsNothing);
+      });
+    }
+
+    for (final (name, role, bookIds) in [
+      ('dernier livre retiré', Role.chargeFinances, <String>[]),
+      ('devenu caissier', Role.caissier, ['b1']),
+    ]) {
+      testWidgets('$name, rapport affiché : page fermée, aucun montant', (
+        tester,
+      ) async {
+        await putMember(Role.chargeFinances, bookIds: ['b1']);
+        await pumpApp(tester, user: _cai);
+        await openReports(tester);
+        await tester.tap(find.byKey(const Key('report-show')));
+        await tester.pumpAndSettle();
+        final page = find.byType(ReportPage);
+        expect(
+          find.descendant(of: page, matching: find.textContaining('234,00')),
+          findsWidgets,
+        );
+        await putMember(role, bookIds: bookIds);
+        await tester.pumpAndSettle();
+        expect(page, findsNothing);
+        if (bookIds.isEmpty) {
+          expect(find.textContaining('234,00'), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 
   group('saisie selon les droits', () {

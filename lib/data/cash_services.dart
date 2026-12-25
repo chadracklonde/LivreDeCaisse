@@ -14,13 +14,14 @@ import 'pending_writes.dart';
 import 'public_profile_repository.dart';
 import 'rate_repository.dart';
 import 'receipt_repository.dart';
+import 'report_source.dart';
 import 'transfer_repository.dart';
 import 'verification_repository.dart';
 
 /// Les dépôts de la caisse, partageant le même journal d'audit et le
 /// même compteur d'écritures en attente.
 class CashServices {
-  const CashServices({
+  CashServices({
     required this.books,
     required this.operations,
     required this.transfers,
@@ -35,7 +36,16 @@ class CashServices {
     required this.audit,
     required this.pendingWrites,
     this.outbox,
-  });
+    ReportSource? reports,
+  }) : reports =
+           reports ??
+           ReportSource(
+             operations,
+             books,
+             documents: documents,
+             payments: payments,
+             receipts: receipts,
+           );
 
   factory CashServices.fromFirestore(
     FirebaseFirestore db, {
@@ -114,6 +124,9 @@ class CashServices {
   /// Contacts de la radio montrés avec ces fiches.
   final PublicProfileRepository publicProfiles;
   final AuditLog audit;
+
+  /// Lectures ponctuelles des rapports ; par défaut, dans les mêmes dépôts.
+  final ReportSource reports;
   final PendingWrites pendingWrites;
 
   /// Saisies en attente ou refusées (celles des documents sont dans

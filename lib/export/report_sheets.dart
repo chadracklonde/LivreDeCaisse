@@ -28,6 +28,15 @@ List<Sheet> documentReportSheets(DocumentReport report) => [
   Sheet('Reçus', _receiptRows(report)),
 ];
 
+/// Toutes les feuilles à la suite, pour un CSV, qui n'en a qu'une : une ligne
+/// vide les sépare. Un seul genre de rapport par fichier.
+List<List<Cell>> chainSheets(List<Sheet> sheets) => [
+  for (final (i, sheet) in sheets.indexed) ...[
+    if (i > 0) const <Cell>[],
+    ...sheet.rows,
+  ],
+];
+
 List<Cell> _line(String text, {bool bold = false}) => [
   TextCell(text, bold: bold),
 ];
