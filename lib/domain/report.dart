@@ -69,8 +69,8 @@ class ReportPeriod {
   static String _slug(DateTime d) => d.toIso8601String().substring(0, 10);
 }
 
-/// Totaux d'une devise sur une période, en centimes. Seule l'ouverture peut
-/// être négative : les mouvements sont sans signe.
+/// Totaux d'une devise sur une période, en centimes. L'ouverture et la clôture
+/// peuvent être négatives ; les mouvements sont sans signe.
 class CurrencyTotals {
   const CurrencyTotals({
     this.openingCents = 0,

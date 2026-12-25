@@ -181,6 +181,23 @@ void main() {
       expect(r.deletedCount, 0);
     });
 
+    test('une opération supprimée datée après la période est sans effet', () {
+      final r = buildBookReport(book(), [
+        ...ops,
+        op(
+          'supprimee-avril',
+          OpKind.sortie,
+          77700,
+          DateTime.utc(2026, 4, 9),
+          status: OpStatus.deleted,
+        ),
+      ], mars);
+      expect(r.deletedCount, 1); // celle de mars seulement
+      expect(r.rows, hasLength(4));
+      expect(r.totals[usd]!.openingCents, 10500);
+      expect(r.totals[usd]!.closingCents, 13000);
+    });
+
     test('même jour : ordre de saisie, puis identifiant', () {
       final day = DateTime.utc(2026, 3, 5);
       final late = day.add(const Duration(hours: 9));
