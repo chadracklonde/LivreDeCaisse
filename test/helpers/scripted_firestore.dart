@@ -32,6 +32,9 @@ class ScriptedFirestore implements FirebaseFirestore {
   /// d'une collection (`Map<String, JsonMap>`), ou lève une erreur.
   FutureOr<Object?> Function(String path, Source? source)? onGet;
 
+  /// Les lectures simples de collection comptent une écriture en attente.
+  bool queryPending = false;
+
   /// Documents rendus par les lectures simples de collection.
   Map<String, JsonMap> queryDocs = {};
 
@@ -130,7 +133,7 @@ class _Col implements CollectionReference<JsonMap> {
     };
     return _QuerySnap([
       for (final e in docs.entries) _QueryDoc(e.key, e.value, cache),
-    ], _Meta(cache));
+    ], _Meta(cache, hasPendingWrites: _db.queryPending));
   }
 
   @override

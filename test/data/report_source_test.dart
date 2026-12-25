@@ -133,6 +133,24 @@ void main() {
       expect(reads(), [...once, ...once]);
     });
 
+    test('solde égal mais autre dernière opération : tout est relu', () async {
+      // +50 puis suppression, autour de la lecture des opérations.
+      for (final (ids, partial) in [
+        (['o1', 'o2', 'o2', 'o2'], false),
+        (['o1', 'o2', 'o2', 'o3'], true),
+        ([null, 'o1', 'o1', 'o2'], true),
+      ]) {
+        db.gets.clear();
+        var i = 0;
+        db.onGet = (path, _) => path == _opsPath
+            ? {'o1': _op(20, day)}
+            : {..._book(100), 'lastOpId': ?ids[i++]};
+        final r = await _source(db).load(_ws, fin, 'b1', mars);
+        expect(r.partial, partial, reason: '$ids');
+        expect(reads(), [...once, ...once], reason: '$ids');
+      }
+    });
+
     test('hors ligne : d\'après le cache, partiel', () async {
       db.onGet = (path, source) {
         if (source == Source.server) throw _error('unavailable');
@@ -205,6 +223,47 @@ void main() {
       expect(r.totals[_usd]!.closingCents, 100);
       // Le serveur répond : ses opérations sont plus complètes que le cache.
       expect(reads(), ['livre serveur', 'opérations serveur', 'livre cache']);
+    });
+
+    test('opérations en attente d\'envoi : partiel', () async {
+      db.queryPending = true;
+      db.onGet = (path, _) =>
+          path == _opsPath ? {'o1': _op(20, day)} : _book(100);
+      final l = await OperationRepository(
+        db,
+        AuditLog(db),
+      ).readSince(_ws, 'b1', mars.from);
+      expect(l.fromCache, isTrue);
+      db.gets.clear();
+      final r = await _source(db).load(_ws, fin, 'b1', mars);
+      expect(r.partial, isTrue);
+      // Le livre du cache compte aussi l'écriture en attente.
+      expect(reads(), ['livre serveur', 'opérations serveur', 'livre cache']);
+    });
+
+    test('livre illisible : refus expliqué', () async {
+      for (final bad in [
+        {..._book(100), 'type': 'zzz'},
+        {..._book(100)}..remove('name'),
+      ]) {
+        for (final offline in [false, true]) {
+          db.onGet = (path, source) {
+            if (offline && source == Source.server) throw _error('unavailable');
+            return path == _opsPath ? <String, JsonMap>{} : bad;
+          };
+          await expectLater(
+            _source(db).load(_ws, fin, 'b1', mars),
+            throwsA(
+              isA<OperationException>().having(
+                (e) => e.messageFr,
+                'messageFr',
+                'Ce livre n\'a pas pu être lu. Mettez l\'application à jour, '
+                    'puis réessayez.',
+              ),
+            ),
+          );
+        }
+      }
     });
 
     test('opération illisible : partiel', () async {

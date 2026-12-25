@@ -62,9 +62,11 @@ class ReportSource {
         final book = await _cached(ws, bookId);
         return buildBookReport(book, ops.value, period, partial: true);
       }
-      final moved = Currency.values.any(
-        (c) => before.balanceIn(c) != after.balanceIn(c),
-      );
+      // Deux mouvements qui s'annulent laissent le solde égal, mais pas la
+      // dernière opération.
+      final moved =
+          before.lastOpId != after.lastOpId ||
+          Currency.values.any((c) => before.balanceIn(c) != after.balanceIn(c));
       if (moved && !retried) continue;
       return buildBookReport(
         after,
@@ -79,7 +81,9 @@ class ReportSource {
   Future<(Book?, _Answer)> _read(String ws, String bookId) async {
     final Book? book;
     try {
-      book = await _books.fromServer(ws, bookId).timeout(serverReadLimit);
+      book = await _decoded(
+        _books.fromServer(ws, bookId).timeout(serverReadLimit),
+      );
     } on StateError catch (_) {
       return (null, _Answer.pending);
     } catch (e) {
@@ -93,8 +97,26 @@ class ReportSource {
   }
 
   Future<Book> _cached(String ws, String bookId) async =>
-      await _books.fromCache(ws, bookId) ??
+      await _decoded(_books.fromCache(ws, bookId)) ??
       (throw const OperationException(
         'Ce rapport demande une connexion : cet appareil n\'a pas ce livre.',
       ));
+
+  /// Un livre illisible (donnée corrompue ou d'une version future) devient un
+  /// refus que l'écran sait dire ; toute autre erreur ressort.
+  static Future<Book?> _decoded(Future<Book?> read) async {
+    const unreadable = OperationException(
+      'Ce livre n\'a pas pu être lu. Mettez l\'application à jour, puis '
+      'réessayez.',
+    );
+    try {
+      return await read;
+    } on ArgumentError catch (_) {
+      throw unreadable;
+    } on TypeError catch (_) {
+      throw unreadable;
+    } on FormatException catch (_) {
+      throw unreadable;
+    }
+  }
 }
