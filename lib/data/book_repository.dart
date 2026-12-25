@@ -155,6 +155,22 @@ class BookRepository {
     return data == null ? null : _book(id, data);
   }
 
+  /// Livre [id] d'après cet appareil, écritures en attente comprises ; `null`
+  /// s'il ne l'a jamais reçu.
+  Future<Book?> fromCache(String ws, String id) async {
+    try {
+      final snap = await _books(ws)
+          .doc(id)
+          .get(const GetOptions(source: Source.cache));
+      final data = snap.data();
+      return data == null ? null : _book(id, data);
+    } on FirebaseException catch (e) {
+      // Réponse de Firestore pour un document absent du cache.
+      if (e.code == 'unavailable') return null;
+      rethrow;
+    }
+  }
+
   /// Crée un livre et l'audit `bookCreated` dans un lot. Renvoie son id.
   Future<String> createBook(
     String ws,

@@ -46,6 +46,16 @@ class OperationUnconfirmedException implements Exception {
 /// Codes d'échec sans réponse du serveur : inutile de l'interroger aussitôt.
 const _undecided = {'unavailable', 'deadline-exceeded', 'cancelled'};
 
+/// Au-delà, une lecture ponctuelle du serveur est tenue pour sans réponse.
+const serverReadLimit = Duration(seconds: 15);
+
+/// Vrai si [error] dit que le serveur n'a pas répondu. Un refus est une réponse :
+/// il ne se remplace jamais par le cache.
+bool isServerUnreachable(Object error) =>
+    error is TimeoutException ||
+    error is FirebaseException &&
+        const {'unavailable', 'deadline-exceeded'}.contains(error.code);
+
 /// Envoie par [commit] la création [id], déjà en file dans [outbox], et règle
 /// son sort après un échec : si [existsOnServer] la trouve, elle est
 /// enregistrée ; s'il ne la trouve pas, elle est rangée dans les refus et
@@ -166,6 +176,45 @@ class OperationRepository {
             skipped: snap.docs.length - list.length,
           );
         });
+  }
+
+  /// Opérations datées de [from] ou après, lues une fois, par date.
+  ///
+  /// Sans borne haute et suppressions comprises : un solde passé se calcule en
+  /// retirant du solde actuel tout ce qui a suivi (`buildBookReport`).
+  ///
+  /// Sans réponse du serveur, le cache répond, avec [Loaded.fromCache] ; un
+  /// refus ressort. [cacheOnly] n'essaie pas le serveur.
+  Future<Loaded<List<Operation>>> readSince(
+    String ws,
+    String bookId,
+    DateTime from, {
+    bool cacheOnly = false,
+  }) async {
+    final query = _operations(
+      ws,
+      bookId,
+    ).where('date', isGreaterThanOrEqualTo: dateToMs(from)).orderBy('date');
+    QuerySnapshot<Map<String, dynamic>>? snap;
+    if (!cacheOnly) {
+      try {
+        snap = await query
+            .get(const GetOptions(source: Source.server))
+            .timeout(serverReadLimit);
+      } catch (e) {
+        if (!isServerUnreachable(e)) rethrow;
+      }
+    }
+    final confirmed = snap != null && !snap.metadata.hasPendingWrites;
+    snap ??= await query.get(const GetOptions(source: Source.cache));
+    final list = [
+      for (final d in snap.docs) ?_readable(bookId, d.id, d.data()),
+    ];
+    return Loaded(
+      list,
+      fromCache: !confirmed,
+      skipped: snap.docs.length - list.length,
+    );
   }
 
   /// Une seule opération, suivie en direct. `null` avec `fromCache` : pas encore

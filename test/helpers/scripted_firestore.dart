@@ -27,6 +27,11 @@ class ScriptedFirestore implements FirebaseFirestore {
   /// Provenances dont les lectures simples ne répondent jamais.
   final hangingSources = <Source>{};
 
+  /// Dicte chaque lecture simple, à la place de [getData], [getError] et
+  /// [queryDocs] : rend le contenu d'un document (`JsonMap?`) ou les documents
+  /// d'une collection (`Map<String, JsonMap>`), ou lève une erreur.
+  FutureOr<Object?> Function(String path, Source? source)? onGet;
+
   /// Documents rendus par les lectures simples de collection.
   Map<String, JsonMap> queryDocs = {};
 
@@ -119,7 +124,10 @@ class _Col implements CollectionReference<JsonMap> {
       await Completer<void>().future;
     }
     final cache = source == Source.cache;
-    final docs = cache ? _db.cacheDocs ?? _db.queryDocs : _db.queryDocs;
+    final docs = switch (_db.onGet) {
+      final onGet? => await onGet(_path, source) as Map<String, JsonMap>,
+      null => cache ? _db.cacheDocs ?? _db.queryDocs : _db.queryDocs,
+    };
     return _QuerySnap([
       for (final e in docs.entries) _QueryDoc(e.key, e.value, cache),
     ], _Meta(cache));
@@ -162,7 +170,10 @@ class _Doc implements DocumentReference<JsonMap> {
     if (_db.getError case final error?) throw error;
     return _DocSnap(
       _path.split('/').last,
-      _db.getData,
+      switch (_db.onGet) {
+        final onGet? => await onGet(_path, options?.source) as JsonMap?,
+        null => _db.getData,
+      },
       false,
       pending: _db.getPending,
     );
