@@ -34,6 +34,9 @@ const _minButton = ButtonStyle(
 
 const _msgClosed = 'Les rapports ne vous sont plus accessibles.';
 const _msgReadFailed = "Le rapport n'a pas pu être lu. Réessayez.";
+const _msgNoBooks =
+    "La liste de vos livres est vide pour le moment : le rapport n'a pas été "
+    'lu. Réessayez.';
 const _msgFileFailed = "Le fichier n'a pas pu être préparé. Réessayez.";
 const _msgDownloaded =
     "Le partage n'est pas possible ici : le fichier a été téléchargé.";
@@ -160,7 +163,6 @@ class _ReportPageState extends State<ReportPage> {
         listEquals(old.me.bookIds, widget.me.bookIds);
     if (same) return;
     _drop();
-    _work = _Work.none;
     unawaited(_booksSub?.cancel());
     _booksSub = null;
     if (!_allowed) {
@@ -210,9 +212,11 @@ class _ReportPageState extends State<ReportPage> {
         );
   }
 
-  /// Retire le résultat : on n'exporte jamais un choix en montrant l'autre.
+  /// Retire le résultat : on n'exporte jamais un choix en montrant l'autre. Ce
+  /// qui était en cours n'aboutira plus : l'écran redevient libre.
   void _drop() {
     _generation++;
+    _work = _Work.none;
     _result = null;
     _error = null;
   }
@@ -357,6 +361,8 @@ class _ReportPageState extends State<ReportPage> {
     final ids = [
       if (_bookId case final id?) id else for (final b in _books!.value) b.id,
     ];
+    // La liste a pu se vider pendant la question.
+    if (ids.isEmpty) throw const OperationException(_msgNoBooks);
     final all = _bookId == null;
     final reports = await Future.wait([
       for (final id in ids)

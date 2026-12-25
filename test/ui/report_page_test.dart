@@ -655,6 +655,65 @@ void main() {
       expect(find.byType(ReportPage), findsOneWidget);
     });
 
+    testWidgets('livre choisi retiré de la liste pendant la lecture ou le '
+        'partage : rien ne reste bloqué', (tester) async {
+      Future<void> choose() async {
+        books.put(Loaded([_book('b1', 'Caisse'), _book('b2', 'Banque')]));
+        await tester.pumpAndSettle();
+        await openBooks(tester);
+        await tester.tap(find.text('Banque').last);
+        await tester.pumpAndSettle();
+      }
+
+      await open(tester);
+      await choose();
+      final reading = Completer<void>();
+      reports.gate = reading.future;
+      await tester.tap(key('report-show'));
+      await tester.pump();
+      expect(enabled(tester, 'report-show'), isFalse);
+      books.put(Loaded([_book('b1', 'Caisse')]));
+      await tester.pumpAndSettle();
+      expect(key('report-loading'), findsNothing);
+      expect(enabled(tester, 'report-show'), isTrue);
+      reading.complete();
+      await tester.pumpAndSettle();
+      expect(result, findsNothing);
+
+      reports.gate = null;
+      await choose();
+      await tap(tester, 'report-show');
+      final sharing = Completer<void>();
+      files.gate = sharing.future;
+      await tester.tap(key('report-share'));
+      await tester.pump();
+      await tester.pump();
+      expect(enabled(tester, 'report-show'), isFalse);
+      books.put(Loaded([_book('b1', 'Caisse')]));
+      await tester.pumpAndSettle();
+      expect(result, findsNothing);
+      expect(enabled(tester, 'report-show'), isTrue);
+      sharing.complete();
+      await tester.pumpAndSettle();
+      await tap(tester, 'report-show');
+      expect(result, findsOneWidget);
+    });
+
+    testWidgets('liste vidée pendant la question des 12 mois : refus dit', (
+      tester,
+    ) async {
+      await open(tester);
+      await pick(tester, 'report-date', DateTime(2025, 1, 1));
+      await tap(tester, 'report-show');
+      books.put(const Loaded([]));
+      await tester.pumpAndSettle();
+      await tap(tester, 'report-old-yes');
+      expect(tester.takeException(), isNull);
+      expect(reports.asked, isEmpty);
+      expect(result, findsNothing);
+      expect(text(tester, 'report-error'), contains('liste de vos livres'));
+    });
+
     testWidgets('question ouverte par-dessus : fermée aussi', (tester) async {
       me.value = _member(Role.chargeFinances);
       await open(tester);
