@@ -26,6 +26,7 @@ const {
 } = require('@firebase/rules-unit-testing');
 const firebase = require('firebase/compat/app').default;
 require('firebase/compat/firestore');
+const { getCountFromServer } = require('firebase/firestore');
 const { DAY, INTERIM_CASES, interimCase } = require('./interim_cases.js');
 
 const PROJECT_ID = 'demo-livre-de-caisse';
@@ -3458,6 +3459,21 @@ describe('13. Opérations', () => {
         await assertSucceeds(db.doc(opPath('op1', 'b2')).get());
       }
       await assertSucceeds(as('dir').doc(opPath('op1', 'b3')).get());
+    });
+
+    it('rapport : le compte des opérations suit le droit de lecture', async () => {
+      // Même requête que OperationRepository.countSince.
+      const count = (uid, b) =>
+        getCountFromServer(
+          as(uid).collection(`${bookPath(b)}/operations`)
+            .where('date', '>=', 1).orderBy('date')._delegate,
+        );
+      for (const uid of ['dir', 'fin']) {
+        const snap = await assertSucceeds(count(uid, 'b1'));
+        assert.ok(snap.data().count > 0);
+      }
+      await assertFails(count('fin', 'b3'));
+      await assertFails(count('rev', 'b1'));
     });
 
     it('livre non ouvert : ni opération ni photo', async () => {

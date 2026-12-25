@@ -101,8 +101,25 @@ class _Reports extends ReportSource {
   Future<void>? gate;
   Object? error;
   bool partial = false;
+
+  /// Livres dont les opérations ont été comptées.
+  final counted = <List<String>>[];
+  int count = 0;
+  Object? countError;
+  String? name;
   List<Operation> ops = [];
   DocumentReport Function(ReportPeriod)? documentReport;
+
+  @override
+  Future<int> countOperations(
+    String ws,
+    List<String> bookIds,
+    ReportPeriod period,
+  ) async {
+    counted.add(bookIds);
+    if (countError case final e?) throw e;
+    return count;
+  }
 
   @override
   Future<BookReport> load(
@@ -115,7 +132,7 @@ class _Reports extends ReportSource {
     await gate;
     if (error case final e?) throw e;
     return buildBookReport(
-      _book(bookId, 'Livre $bookId', usd: 10000),
+      _book(bookId, name ?? 'Livre $bookId', usd: 10000),
       ops,
       period,
       partial: partial,
@@ -364,6 +381,92 @@ void main() {
     expect(reports.asked.last, 'pièces 2025-11');
   });
 
+  group('coût de la lecture', () {
+    final question = find.textContaining('opérations à lire');
+    FirebaseException failure(String code) =>
+        FirebaseException(plugin: 'x', code: code);
+
+    testWidgets('au-delà de 3000 opérations : question avec le nombre', (
+      tester,
+    ) async {
+      reports.count = 3000;
+      await open(tester);
+      await tap(tester, 'report-show');
+      expect(question, findsNothing);
+      expect(reports.counted.single, ['b1', 'b2']);
+      expect(reports.asked, hasLength(2));
+
+      reports
+        ..asked.clear()
+        ..count = 12345;
+      await tap(tester, 'report-show');
+      expect(_norm(tester.widget<Text>(question).data!), contains('12 345'));
+      await tap(tester, 'report-many-no');
+      expect(reports.asked, isEmpty);
+      expect(result, findsNothing);
+      expect(key('report-error'), findsNothing);
+      expect(enabled(tester, 'report-show'), isTrue);
+      await tap(tester, 'report-show');
+      await tap(tester, 'report-many-yes');
+      expect(reports.asked, hasLength(2));
+      expect(result, findsOneWidget);
+    });
+
+    testWidgets('factures et reçus : rien à compter', (tester) async {
+      reports.count = 5000;
+      await open(tester);
+      await tap(tester, 'report-content-documents');
+      await tap(tester, 'report-show');
+      expect(reports.counted, isEmpty);
+      expect(result, findsOneWidget);
+    });
+
+    testWidgets('compte impossible : le rapport est lu sans question', (
+      tester,
+    ) async {
+      await open(tester);
+      for (final e in [
+        failure('unavailable'),
+        TimeoutException('x'),
+        StateError('x'),
+      ]) {
+        reports
+          ..asked.clear()
+          ..countError = e;
+        await tap(tester, 'report-show');
+        expect(question, findsNothing);
+        expect(reports.asked, hasLength(2));
+        expect(result, findsOneWidget);
+      }
+    });
+
+    testWidgets('limite du jour atteinte : dite, sans « Réessayez »', (
+      tester,
+    ) async {
+      await open(tester);
+      // Au compte : rien d'autre n'est lu.
+      reports.countError = failure('resource-exhausted');
+      await tap(tester, 'report-show');
+      expect(text(tester, 'report-error'), contains('Limite gratuite du jour'));
+      expect(text(tester, 'report-error'), isNot(contains('Réessayez')));
+      expect(reports.asked, isEmpty);
+      // À la lecture, de la caisse comme des pièces.
+      reports
+        ..countError = null
+        ..error = failure('resource-exhausted');
+      for (final content in ['cash', 'documents']) {
+        await tap(tester, 'report-content-$content');
+        await tap(tester, 'report-show');
+        expect(
+          text(tester, 'report-error'),
+          contains('Limite gratuite du jour'),
+        );
+        expect(text(tester, 'report-error'), isNot(contains('Réessayez')));
+        expect(result, findsNothing);
+      }
+    });
+  });
+
   group('lecture', () {
     testWidgets('progression, et aucun second lancement', (tester) async {
       final gate = Completer<void>();
@@ -421,7 +524,7 @@ void main() {
       reports.partial = true;
       await open(tester);
       await tap(tester, 'report-show');
-      expect(find.text(reportPartialNotice), findsOneWidget);
+      expect(find.text(cashPartialNotice), findsOneWidget);
       expect(
         tester.getTopLeft(key('report-partial')).dy,
         lessThan(tester.getTopLeft(key('report-share')).dy),
@@ -461,7 +564,7 @@ void main() {
         expect(key('report-partial'), findsOneWidget);
         await tap(tester, 'report-format-csv');
         await tap(tester, 'report-save');
-        expect(utf8.decode(files.done.last.$2), contains(reportPartialNotice));
+        expect(utf8.decode(files.done.last.$2), contains(cashPartialNotice));
         await tester.pageBack();
         await tester.pumpAndSettle();
       }
@@ -518,9 +621,26 @@ void main() {
       await tap(tester, 'report-share');
       final (how, bytes, name) = files.done.single;
       expect(how, 'partage');
-      expect(name, 'Rapport-caisse-2026-12-sorti-le-2026-12-26.xlsx');
+      expect(name, 'Rapport-caisse-tous-2026-12-sorti-le-2026-12-26.xlsx');
       expect(String.fromCharCodes(bytes.take(2)), 'PK');
       expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('nom du fichier : livre nettoyé, et « incomplet »', (
+      tester,
+    ) async {
+      reports
+        ..partial = true
+        ..name = 'Caisse n° 1 : "été" / <siège>';
+      books.last = Loaded([_book('b1', 'Caisse')]);
+      await open(tester);
+      await tap(tester, 'report-show');
+      await tap(tester, 'report-save');
+      expect(
+        files.done.single.$3,
+        'Rapport-caisse-Caisse-n-1-été-siège-2026-12-incomplet'
+        '-sorti-le-2026-12-26.xlsx',
+      );
     });
 
     testWidgets('CSV : une feuille par livre à la suite', (tester) async {
@@ -533,6 +653,7 @@ void main() {
       expect(name, endsWith('.csv'));
       final csv = utf8.decode(bytes);
       expect(cashReportTitle.allMatches(csv), hasLength(3));
+      expect('Lu le 26/12/2026 à 14:05'.allMatches(csv), hasLength(3));
       expect(csv, contains('\r\n\r\n$cashReportTitle'));
       expect(csv, isNot(contains(documentReportTitle)));
       expect(find.textContaining(name), findsOneWidget);
@@ -556,7 +677,7 @@ void main() {
       });
       await tester.pumpAndSettle();
       final (_, bytes, name) = files.done.single;
-      expect(name, 'Rapport-factures-2026-12-sorti-le-2026-12-26.pdf');
+      expect(name, 'Rapport-factures-tous-2026-12-sorti-le-2026-12-26.pdf');
       expect(String.fromCharCodes(bytes.take(4)), '%PDF');
     });
 

@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:share_plus/share_plus.dart';
 
+import '../domain/truncate.dart';
 import '../pdf/pdf_actions.dart' show PdfActionException;
 
 /// Format d'un fichier exporté.
@@ -20,6 +21,17 @@ enum ExportFormat {
   const ExportFormat(this.label, this.extension, this.mimeType);
 
   final String label, extension, mimeType;
+}
+
+/// [name] pour un nom de fichier : lettres, chiffres et tirets, 40 unités au
+/// plus, donc accepté par tous les systèmes. `livre` s'il n'en reste rien.
+String fileNamePart(String name) {
+  final clean = name
+      .replaceAll(RegExp(r'\p{Cf}', unicode: true), '')
+      .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}]+', unicode: true), '-')
+      .replaceFirst(RegExp('^-'), '');
+  final short = truncate(clean, 40).replaceFirst(RegExp(r'-$'), '');
+  return short.isEmpty ? 'livre' : short;
 }
 
 /// Ce que l'appareil sait faire d'un fichier gardé en mémoire.

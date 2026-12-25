@@ -7,25 +7,34 @@ import '../domain/report_wording.dart';
 import 'xlsx.dart';
 
 // Une colonne de montants n'a jamais qu'une devise : en additionner une dans le
-// tableur ne mélange pas USD et CDF.
+// tableur ne mélange pas USD et CDF. Une pièce annulée a ses propres colonnes,
+// pour que cette addition donne le total écrit au-dessus.
 
 /// Feuilles du rapport de caisse : « Synthèse », puis une par livre. Mêmes
 /// chiffres et mêmes phrases que le PDF. Tous les livres ont la même période.
+/// [readAt] : heure de lecture, écrite telle quelle (heure de l'appareil).
 /// Lève [ArgumentError] sans aucun livre.
-List<Sheet> bookReportSheets(List<BookReport> books) {
+List<Sheet> bookReportSheets(
+  List<BookReport> books, {
+  required DateTime readAt,
+}) {
   if (books.isEmpty) {
     throw ArgumentError.value(books, 'books', 'Aucun livre');
   }
   return [
-    Sheet('Synthèse', _summary(books)),
-    for (final b in books) Sheet(b.book.name, _bookRows(b)),
+    Sheet('Synthèse', _summary(books, readAt)),
+    for (final b in books) Sheet(b.book.name, _bookRows(b, readAt)),
   ];
 }
 
-/// Feuilles « Factures » et « Reçus », pour toute la radio.
-List<Sheet> documentReportSheets(DocumentReport report) => [
-  Sheet('Factures', _invoiceRows(report)),
-  Sheet('Reçus', _receiptRows(report)),
+/// Feuilles « Factures » et « Reçus », pour toute la radio. Voir
+/// [bookReportSheets] pour [readAt].
+List<Sheet> documentReportSheets(
+  DocumentReport report, {
+  required DateTime readAt,
+}) => [
+  Sheet('Factures', _invoiceRows(report, readAt)),
+  Sheet('Reçus', _receiptRows(report, readAt)),
 ];
 
 /// Toutes les feuilles à la suite, pour un CSV, qui n'en a qu'une : une ligne
@@ -48,13 +57,15 @@ List<Cell> _titles(List<String> titles) => [
 List<List<Cell>> _heading(
   String title,
   String scope,
-  ReportPeriod period, {
-  required bool partial,
+  ReportPeriod period,
+  DateTime readAt, {
+  required String? partialNotice,
 }) => [
-  if (partial) _line(reportPartialNotice, bold: true),
+  if (partialNotice != null) _line(partialNotice, bold: true),
   _line(title, bold: true),
   _line(scope, bold: true),
   _line('Période : ${period.label}'),
+  _line(readAtNotice(readAt)),
   const [],
 ];
 
@@ -72,7 +83,7 @@ List<List<Cell>> _totals<T>(
     ],
 ];
 
-List<List<Cell>> _summary(List<BookReport> books) {
+List<List<Cell>> _summary(List<BookReport> books, DateTime readAt) {
   final several = books.length > 1;
   final partial = books.any((b) => b.partial);
   // Les mêmes colonnes pour tous les livres.
@@ -91,7 +102,8 @@ List<List<Cell>> _summary(List<BookReport> books) {
       cashReportTitle,
       several ? '${books.length} livres' : books.single.book.name,
       books.first.period,
-      partial: partial,
+      readAt,
+      partialNotice: partial ? cashPartialNotice : null,
     ),
     for (final b in books) ...[
       if (several) _line('Livre : ${b.book.name}', bold: true),
@@ -102,7 +114,7 @@ List<List<Cell>> _summary(List<BookReport> books) {
       const [],
     ],
     if (several) ...[
-      _line('TOUS LES LIVRES', bold: true),
+      _line(booksTotalTitle(books.length), bold: true),
       if (partial) _line(totalPartialNotice, bold: true),
       ...totals(consolidate(books), partial: partial),
     ],
@@ -110,7 +122,7 @@ List<List<Cell>> _summary(List<BookReport> books) {
 }
 
 /// Une ligne par opération ; un change remplit les colonnes des deux devises.
-List<List<Cell>> _bookRows(BookReport report) {
+List<List<Cell>> _bookRows(BookReport report, DateTime readAt) {
   final rows = [for (final r in report.rows) (r, movesOf(r))];
   final shown = [
     for (final c in Currency.values)
@@ -121,7 +133,8 @@ List<List<Cell>> _bookRows(BookReport report) {
       cashReportTitle,
       report.book.name,
       report.period,
-      partial: report.partial,
+      readAt,
+      partialNotice: report.partial ? cashPartialNotice : null,
     ),
     if (report.deletedCount > 0) _line(deletedNotice(report.deletedCount)),
     if (rows.isEmpty)
@@ -157,7 +170,7 @@ List<List<Cell>> _bookRows(BookReport report) {
   ];
 }
 
-List<List<Cell>> _invoiceRows(DocumentReport report) {
+List<List<Cell>> _invoiceRows(DocumentReport report, DateTime readAt) {
   final invoices = report.invoices, totals = report.invoiceTotals;
   final counted = [
     for (final c in Currency.values)
@@ -168,12 +181,17 @@ List<List<Cell>> _invoiceRows(DocumentReport report) {
     for (final c in Currency.values)
       if (invoices.any((r) => r.invoice.currency == c)) c,
   ];
+  final cancelled = {
+    for (final r in invoices)
+      if (r.invoice.status == DocStatus.cancelled) r.invoice.currency,
+  };
   return [
     ..._heading(
       documentReportTitle,
       'Tous les livres',
       report.period,
-      partial: report.partial,
+      readAt,
+      partialNotice: report.partial ? reportPartialNotice : null,
     ),
     _line('Factures', bold: true),
     if (invoices.isEmpty)
@@ -191,6 +209,10 @@ List<List<Cell>> _invoiceRows(DocumentReport report) {
           'Total ${c.code}',
           'Payé ${c.code}',
           'Reste ${c.code}',
+          if (cancelled.contains(c)) ...[
+            'Total annulé ${c.code}',
+            'Payé annulé ${c.code}',
+          ],
         ],
         'État',
       ]),
@@ -200,23 +222,39 @@ List<List<Cell>> _invoiceRows(DocumentReport report) {
           TextCell(r.invoice.number),
           TextCell(r.invoice.clientName),
           for (final c in shown)
-            ...c == r.invoice.currency
-                ? [
-                    MoneyCell(r.invoice.totalCents),
-                    MoneyCell(r.settlement.creditedCents),
-                    // Une facture annulée ne se règle plus.
-                    r.invoice.status == DocStatus.cancelled
-                        ? const TextCell('–')
-                        : MoneyCell(r.settlement.remainingCents),
-                  ]
-                : const [EmptyCell(), EmptyCell(), EmptyCell()],
+            ..._invoiceAmounts(r, c, cancelledColumns: cancelled.contains(c)),
           TextCell(invoiceState(r).label, bold: invoiceState(r).alert),
         ],
     ],
   ];
 }
 
-List<List<Cell>> _receiptRows(DocumentReport report) {
+/// Cases de [row] dans les colonnes de [currency] : total, payé, reste, puis
+/// total et payé annulés si [cancelledColumns].
+List<Cell> _invoiceAmounts(
+  InvoiceRow row,
+  Currency currency, {
+  required bool cancelledColumns,
+}) {
+  const empty = EmptyCell();
+  final InvoiceRow(:invoice, :settlement) = row;
+  final here = invoice.currency == currency;
+  final cancelled = invoice.status == DocStatus.cancelled;
+  final amounts = here
+      ? [MoneyCell(invoice.totalCents), MoneyCell(settlement.creditedCents)]
+      : const [empty, empty];
+  return [
+    ...cancelled ? const [empty, empty] : amounts,
+    if (!here)
+      empty
+    else
+      // Une facture annulée ne se règle plus.
+      cancelled ? const TextCell('–') : MoneyCell(settlement.remainingCents),
+    if (cancelledColumns) ...cancelled ? amounts : const [empty, empty],
+  ];
+}
+
+List<List<Cell>> _receiptRows(DocumentReport report, DateTime readAt) {
   final receipts = report.receipts, totals = report.receiptTotals;
   final counted = [
     for (final c in Currency.values)
@@ -226,12 +264,17 @@ List<List<Cell>> _receiptRows(DocumentReport report) {
     for (final c in Currency.values)
       if (receipts.any((r) => r.currency == c)) c,
   ];
+  final cancelled = {
+    for (final r in receipts)
+      if (!r.isActive) r.currency,
+  };
   return [
     ..._heading(
       documentReportTitle,
       'Tous les livres',
       report.period,
-      partial: report.partial,
+      readAt,
+      partialNotice: report.partial ? reportPartialNotice : null,
     ),
     _line('Reçus', bold: true),
     if (receipts.isEmpty)
@@ -250,7 +293,10 @@ List<List<Cell>> _receiptRows(DocumentReport report) {
         'N°',
         'Payeur',
         'Motif',
-        for (final c in shown) 'Montant ${c.code}',
+        for (final c in shown) ...[
+          'Montant ${c.code}',
+          if (cancelled.contains(c)) 'Montant annulé ${c.code}',
+        ],
         'État',
       ]),
       for (final r in receipts)
@@ -260,7 +306,10 @@ List<List<Cell>> _receiptRows(DocumentReport report) {
           TextCell(r.payer),
           TextCell(r.purpose),
           for (final c in shown)
-            c == r.currency ? MoneyCell(r.amountCents) : const EmptyCell(),
+            for (final active in [true, if (cancelled.contains(c)) false])
+              c == r.currency && active == r.isActive
+                  ? MoneyCell(r.amountCents)
+                  : const EmptyCell(),
           TextCell(r.isActive ? 'Actif' : 'Annulé', bold: !r.isActive),
         ],
     ],

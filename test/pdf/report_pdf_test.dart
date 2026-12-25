@@ -35,6 +35,9 @@ final december = ReportPeriod.month(2026, 12);
 const incomplete =
     "Rapport incomplet : certaines données n'étaient pas confirmées par le "
     'serveur.';
+const cashIncomplete =
+    "Rapport incomplet : certaines données n'étaient pas confirmées par le "
+    'serveur et les soldes peuvent être faux.';
 const columns = 'Date Libellé et catégorie Entrée Sortie Solde';
 
 Book book({
@@ -185,7 +188,7 @@ void main() {
         expect(t, contains(s));
       }
       expect(t, isNot(contains('incomplet')));
-      expect(t, isNot(contains('TOUS LES LIVRES')));
+      expect(t, isNot(contains('TOTAL DES')));
       expect(t, isNot(contains('supprimée')));
       expectInside(b);
     });
@@ -251,7 +254,7 @@ void main() {
           ),
         ]),
       );
-      expect(full.first, contains(incomplete));
+      expect(full.first, contains(cashIncomplete));
 
       for (final cents in [0, 1000]) {
         final empty = pageTexts(
@@ -264,9 +267,37 @@ void main() {
             ),
           ]),
         ).single;
-        expect(empty, contains(incomplete));
+        expect(empty, contains(cashIncomplete));
         expect(empty, contains('des opérations peuvent manquer'));
         expect(empty.toLowerCase(), isNot(contains('aucun')));
+      }
+    });
+
+    test('incomplet : rappelé au bas de chaque page', () async {
+      for (final partial in [false, true]) {
+        final files = [
+          await cash([
+            buildBookReport(
+              book(usdCents: 15000),
+              [for (var i = 0; i < 150; i++) op('N$i', OpKind.entree, 100)],
+              december,
+              partial: partial,
+            ),
+          ]),
+          await papers([
+            for (var i = 0; i < 100; i++) doc(id: 'd$i'),
+          ], partial: partial),
+        ];
+        for (final b in files) {
+          final pages = pageTexts(b);
+          expect(pages.length, greaterThan(2));
+          for (final (i, p) in pages.indexed) {
+            final number = 'Page ${i + 1} / ${pages.length}';
+            expect(p, contains(number));
+            expect(p.contains('$number (incomplet)'), partial);
+          }
+          expectInside(b);
+        }
       }
     });
 
@@ -312,13 +343,13 @@ void main() {
       final t = pageTexts(b).join(' ');
       final at = [
         for (final s in [
-          incomplete,
+          cashIncomplete,
           'Livre : Caisse A',
           'Vers B',
           'Livre : Caisse B',
           'Livre incomplet',
           'De A',
-          'TOUS LES LIVRES',
+          'TOTAL DES 2 LIVRES',
           'Total incomplet',
           "Solde d'ouverture 100 USD",
           'Transferts reçus 25 USD',
@@ -342,7 +373,7 @@ void main() {
       ]);
       final pages = pageTexts(b);
       expect(pages[1], contains('Caisse A (suite)'));
-      expect(pages.last, contains('TOUS LES LIVRES'));
+      expect(pages.last, contains('TOTAL DES 2 LIVRES'));
       expectInside(b);
     });
 
@@ -483,6 +514,7 @@ void main() {
       expect(sure, contains('Aucun reçu sur cette période.'));
       final unsure = pageTexts(await papers(const [], partial: true)).single;
       expect(unsure, contains(incomplete));
+      expect(unsure, isNot(contains('soldes')));
       expect(unsure, contains('des factures peuvent manquer'));
       expect(unsure, contains('des reçus peuvent manquer'));
       expect(unsure.toLowerCase(), isNot(contains('aucun')));

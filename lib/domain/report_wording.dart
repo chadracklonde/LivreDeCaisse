@@ -7,10 +7,26 @@ import 'report.dart';
 
 // Phrases et lignes d'un rapport, communes au PDF, à Excel et au CSV.
 
-/// Phrase en tête d'un rapport dont les lectures ne sont pas sûres.
+/// Phrase en tête d'un rapport de pièces dont les lectures ne sont pas sûres.
 const reportPartialNotice =
     "Rapport incomplet : certaines données n'étaient pas confirmées par le "
     'serveur.';
+
+/// La même pour la caisse : l'ouverture se déduit de tout ce qui a suivi, une
+/// opération manquante fausse donc tous les soldes.
+const cashPartialNotice =
+    "Rapport incomplet : certaines données n'étaient pas confirmées par le "
+    'serveur et les soldes peuvent être faux.';
+
+/// Heure de la lecture ; [at] est déjà à l'heure de l'appareil.
+String readAtNotice(DateTime at) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  return 'Lu le ${formatDay(at)} à ${two(at.hour)}:${two(at.minute)}';
+}
+
+/// Titre du total de [count] livres : ceux du rapport, pas forcément tous ceux
+/// de la radio.
+String booksTotalTitle(int count) => 'TOTAL DES $count LIVRES';
 
 const cashReportTitle = 'RAPPORT DE CAISSE';
 const documentReportTitle = 'RAPPORT DES FACTURES ET DES REÇUS';

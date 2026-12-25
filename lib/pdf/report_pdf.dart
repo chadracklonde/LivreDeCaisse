@@ -237,8 +237,10 @@ class _Pages {
   }
 
   /// Numérote les pages et fabrique le fichier. [title] rappelle le rapport en
-  /// bas des pages sans en-tête.
-  Future<Uint8List> save(String title) {
+  /// bas des pages sans en-tête ; [partial] marque chaque page, qui peut être
+  /// imprimée ou transmise seule.
+  Future<Uint8List> save(String title, {required bool partial}) {
+    final mark = partial ? ' (incomplet)' : '';
     final pdf = pw.Document(
       title: title,
       author: _org.legalName,
@@ -249,7 +251,7 @@ class _Pages {
       if (i > 0) widgets.add(textAt(title, pageLeft, top, _fonts.italic, 9));
       widgets.add(
         textRight(
-          'Page ${i + 1} / ${_pages.length}',
+          'Page ${i + 1} / ${_pages.length}$mark',
           pageRight,
           top,
           _fonts.italic,
@@ -277,7 +279,7 @@ Future<_Pages> _open({
   required String title,
   required String scope,
   required ReportPeriod period,
-  required bool partial,
+  required String? partialNotice,
   required Organization org,
   required Branding branding,
   required DateTime printedAt,
@@ -297,9 +299,9 @@ Future<_Pages> _open({
       9,
     )
     ..gap(10);
-  if (partial) {
+  if (partialNotice != null) {
     pages
-      ..note(reportPartialNotice, warning: true)
+      ..note(partialNotice, warning: true)
       ..gap(6);
   }
   return pages;
@@ -327,7 +329,7 @@ Future<Uint8List> buildReportPdf({
     title: cashReportTitle,
     scope: several ? '${books.length} livres' : books.single.book.name,
     period: period,
-    partial: partial,
+    partialNotice: partial ? cashPartialNotice : null,
     org: org,
     branding: branding,
     printedAt: printedAt,
@@ -359,13 +361,13 @@ Future<Uint8List> buildReportPdf({
   if (several) {
     pages
       ..keep(180)
-      ..heading('TOUS LES LIVRES');
+      ..heading(booksTotalTitle(books.length));
     if (partial) {
       pages.note(totalPartialNotice, warning: true);
     }
     _cashTotals(pages, consolidate(books), partial: partial);
   }
-  return pages.save('Rapport de caisse, ${period.label}');
+  return pages.save('Rapport de caisse, ${period.label}', partial: partial);
 }
 
 /// Colonnes de montants, après un intitulé.
@@ -435,7 +437,7 @@ Future<Uint8List> buildDocumentReportPdf({
     title: documentReportTitle,
     scope: 'Tous les livres',
     period: report.period,
-    partial: partial,
+    partialNotice: partial ? reportPartialNotice : null,
     org: org,
     branding: branding,
     printedAt: printedAt,
@@ -489,6 +491,7 @@ Future<Uint8List> buildDocumentReportPdf({
   }
   return pages.save(
     'Rapport des factures et des reçus, ${report.period.label}',
+    partial: partial,
   );
 }
 

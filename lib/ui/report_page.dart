@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
 import 'package:flutter/foundation.dart' show listEquals, setEquals;
+import 'package:intl/intl.dart' show NumberFormat;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/cash_services.dart';
@@ -34,6 +35,8 @@ const _minButton = ButtonStyle(
 
 const _msgClosed = 'Les rapports ne vous sont plus accessibles.';
 const _msgReadFailed = "Le rapport n'a pas pu être lu. Réessayez.";
+const _msgQuota =
+    'Limite gratuite du jour atteinte. Le rapport pourra être lu demain.';
 const _msgNoBooks =
     "La liste de vos livres est vide pour le moment : le rapport n'a pas été "
     'lu. Réessayez.';
@@ -43,6 +46,10 @@ const _msgDownloaded =
 
 /// Au-delà, la lecture de la caisse demande une confirmation (décision D7).
 const _monthsWithoutWarning = 12;
+
+/// Au-delà, la lecture de la caisse demande une confirmation : la limite
+/// gratuite du jour est commune à toute la radio.
+const _operationsWithoutWarning = 3000;
 
 enum _Kind {
   day('Jour'),
@@ -76,8 +83,13 @@ class _Result {
 
   String fileName(ExportFormat format) {
     final kind = documents == null ? 'caisse' : 'factures';
+    final scope = books.length == 1
+        ? fileNamePart(books.single.book.name)
+        : 'tous';
+    final state = partial ? '-incomplet' : '';
     final day = dayStart(readAt).toIso8601String().substring(0, 10);
-    return 'Rapport-$kind-${period.fileSlug}-sorti-le-$day.${format.extension}';
+    return 'Rapport-$kind-$scope-${period.fileSlug}$state-sorti-le-$day'
+        '.${format.extension}';
   }
 }
 
@@ -284,23 +296,58 @@ class _ReportPageState extends State<ReportPage> {
     DateTime.utc(_today.year, _today.month - _monthsWithoutWarning, _today.day),
   );
 
-  Future<bool> _confirmOld() async =>
+  Future<bool> _confirmOld() => _confirm(
+    'report-old',
+    "Ce rapport relit tout l'historique depuis cette date. Continuer ?",
+  );
+
+  /// Compte d'abord les opérations de [ids] et demande si elles sont trop
+  /// nombreuses. Sans réponse du serveur, on lit sans demander ; la limite du
+  /// jour, elle, ressort.
+  Future<bool> _confirmMany(
+    List<String> ids,
+    ReportPeriod period,
+    bool Function() current,
+  ) async {
+    final int count;
+    try {
+      count = await widget.cash.reports.countOperations(
+        widget.workspaceId,
+        ids,
+        period,
+      );
+    } on Object catch (e) {
+      if (_isQuota(e)) rethrow;
+      return true;
+    }
+    if (count <= _operationsWithoutWarning || !current()) return true;
+    setState(() => _work = _Work.asking);
+    final shown = NumberFormat('#,##0', 'fr').format(count);
+    return _confirm(
+      'report-many',
+      'Ce rapport a $shown opérations à lire. Elles comptent dans la limite '
+          'gratuite du jour, commune à toute la radio. Continuer ?',
+    );
+  }
+
+  static bool _isQuota(Object e) =>
+      e is FirebaseException && e.code == 'resource-exhausted';
+
+  Future<bool> _confirm(String keyPrefix, String question) async =>
       await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           scrollable: true,
-          content: const Text(
-            "Ce rapport relit tout l'historique depuis cette date. Continuer ?",
-          ),
+          content: Text(question),
           actions: [
             TextButton(
-              key: const Key('report-old-no'),
+              key: Key('$keyPrefix-no'),
               style: _minButton,
               onPressed: () => Navigator.of(context).pop(false),
               child: const Text('Annuler'),
             ),
             FilledButton(
-              key: const Key('report-old-yes'),
+              key: Key('$keyPrefix-yes'),
               style: _minButton,
               onPressed: () => Navigator.of(context).pop(true),
               child: const Text('Continuer'),
@@ -327,6 +374,12 @@ class _ReportPageState extends State<ReportPage> {
       if (!_documents && _isOld(period) && !await _confirmOld()) return;
       if (!current()) return;
       setState(() => _work = _Work.reading);
+      final ids = _documents ? const <String>[] : _chosenBooks();
+      if (!_documents) {
+        if (!await _confirmMany(ids, period, current)) return;
+        if (!current()) return;
+        setState(() => _work = _Work.reading);
+      }
       _inputs.start();
       result = _documents
           ? _Result.documents(
@@ -337,11 +390,13 @@ class _ReportPageState extends State<ReportPage> {
               ),
               widget.now().toLocal(),
             )
-          : _Result.cash(await _readBooks(period), widget.now().toLocal());
+          : _Result.cash(await _readBooks(ids, period), widget.now().toLocal());
     } on OperationException catch (e) {
       error = e.messageFr;
     } on FirebaseException catch (e) {
-      error = e.code == 'permission-denied'
+      error = _isQuota(e)
+          ? _msgQuota
+          : e.code == 'permission-denied'
           ? 'Accès refusé par le serveur. Vérifiez vos droits sur ces livres.'
           : _msgReadFailed;
     } on Object {
@@ -357,12 +412,19 @@ class _ReportPageState extends State<ReportPage> {
     }
   }
 
-  Future<List<BookReport>> _readBooks(ReportPeriod period) async {
+  List<String> _chosenBooks() {
     final ids = [
       if (_bookId case final id?) id else for (final b in _books!.value) b.id,
     ];
     // La liste a pu se vider pendant la question.
     if (ids.isEmpty) throw const OperationException(_msgNoBooks);
+    return ids;
+  }
+
+  Future<List<BookReport>> _readBooks(
+    List<String> ids,
+    ReportPeriod period,
+  ) async {
     final all = _bookId == null;
     final reports = await Future.wait([
       for (final id in ids)
@@ -422,8 +484,8 @@ class _ReportPageState extends State<ReportPage> {
       };
     }
     final sheets = switch (result.documents) {
-      final report? => documentReportSheets(report),
-      null => bookReportSheets(result.books),
+      final report? => documentReportSheets(report, readAt: result.readAt),
+      null => bookReportSheets(result.books, readAt: result.readAt),
     };
     return format == ExportFormat.xlsx
         ? buildXlsx(sheets)
@@ -788,8 +850,6 @@ class _ResultView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final at = result.readAt;
-    String two(int n) => n.toString().padLeft(2, '0');
     final scope = result.documents != null
         ? 'Factures et reçus'
         : result.books.length == 1
@@ -800,10 +860,7 @@ class _ResultView extends StatelessWidget {
       children: [
         Text(scope, style: theme.textTheme.titleLarge),
         Text(result.period.label, style: theme.textTheme.titleMedium),
-        Text(
-          'Lu le ${formatDay(at)} à ${two(at.hour)}:${two(at.minute)}',
-          style: theme.textTheme.bodySmall,
-        ),
+        Text(readAtNotice(result.readAt), style: theme.textTheme.bodySmall),
         const SizedBox(height: 8),
         if (result.partial)
           DecoratedBox(
@@ -815,7 +872,9 @@ class _ResultView extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Text(
-                reportPartialNotice,
+                result.documents == null
+                    ? cashPartialNotice
+                    : reportPartialNotice,
                 style: TextStyle(color: theme.colorScheme.onErrorContainer),
               ),
             ),

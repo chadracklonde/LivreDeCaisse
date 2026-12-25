@@ -188,12 +188,13 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - Partage par les moyens de l'appareil, ou enregistrement. Si le navigateur ne sait pas partager, le fichier est téléchargé, et l'écran le dit.
 - **Rapport de caisse** : solde d'ouverture, entrées, sorties, transferts, changes, solde de clôture, puis les opérations. **Factures et reçus** : rapport séparé, pour toute la radio, car la série est commune (I7, D9).
 - **Décisions du plan 6a — [PROPOSITION]** :
-  - **D1** : le solde d'ouverture se calcule depuis le solde actuel, en retirant les opérations datées du début de la période ou d'après. Aucun solde passé n'est stocké : un ancien rapport relit tout ce qui suit, et au-delà de 12 mois l'écran le demande d'abord (**D7**).
-  - **D2** : une opération corrigée ou supprimée après coup change un rapport déjà sorti ; le PDF et le nom du fichier portent la date de lecture.
+  - **D1** : le solde d'ouverture se calcule depuis le solde actuel, en retirant les opérations datées du début de la période ou d'après. Aucun solde passé n'est stocké : un ancien rapport relit tout ce qui suit, et au-delà de 12 mois l'écran le demande d'abord (**D7**). Avant de lire, le serveur compte les opérations : au-delà de 3 000, l'écran demande aussi une confirmation, avec leur nombre, car la limite gratuite du jour est commune à toute la radio. Limite atteinte : l'écran le dit et renvoie au lendemain.
+  - **D2** : une opération corrigée ou supprimée après coup change un rapport déjà sorti ; le PDF, les feuilles Excel, le CSV et le nom du fichier portent la date de lecture. Le nom dit aussi le livre (ou `tous`) et `incomplet` s'il y a lieu.
   - **D3, D4** : transferts et changes à part, jamais dans « Entrées » ni « Sorties » ; USD et CDF côte à côte, sans total converti.
   - **D5, D6** : les opérations supprimées sont absentes, leur nombre est dit en note ; un remboursement de facture est une sortie.
   - **D10** : le droit d'exporter est appliqué par l'application, pas par le serveur : un caissier peut déjà lire son livre.
-- **Rapport incomplet** : hors ligne, ou si le livre change pendant la lecture, le rapport le dit à l'écran et dans le fichier ; il n'écrit jamais « aucune » quand il ne sait pas.
+- **Rapport incomplet** : hors ligne, ou si le livre change pendant la lecture, le rapport le dit à l'écran et dans le fichier, au bas de chaque page du PDF compris, et prévient que les soldes de caisse peuvent être faux ; il n'écrit jamais « aucune » quand il ne sait pas.
+- **Total de plusieurs livres** : titré « TOTAL DES N LIVRES », car un membre n'a pas toujours tous les livres. Dans Excel et le CSV, les pièces annulées ont leurs propres colonnes de montants : additionner une colonne redonne le total écrit.
 - **Limite connue** : avec plusieurs livres, un transfert fait pendant la lecture peut n'apparaître que d'un côté.
 
 ### 4.14 Assistant financier (IA)

@@ -49,4 +49,27 @@ void main() {
     // Un signe invisible ne cache pas la formule.
     expect(text('\u0001=1'), "'=1\r\n");
   });
+
+  test('formule cachée derrière des espaces, ou en pleine chasse', () {
+    for (final before in [
+      ' ',
+      '   ',
+      '\u00A0',
+      '\u202F',
+      '\u200B',
+      '\u2060',
+      '\uFEFF',
+      ' \uFEFF\u00A0',
+    ]) {
+      for (final sign in ['=', '+', '-', '@']) {
+        expect(text('$before${sign}A1'), "'$before${sign}A1\r\n");
+      }
+    }
+    for (final sign in ['＝', '＋', '－', '＠']) {
+      expect(text('${sign}A1'), "'${sign}A1\r\n");
+      expect(text(' ${sign}A1'), "' ${sign}A1\r\n");
+    }
+    expect(text(' a=1'), ' a=1\r\n');
+    expect(text('\u00A0Fête - midi'), '\u00A0Fête - midi\r\n');
+  });
 }

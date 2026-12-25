@@ -91,6 +91,19 @@ class ReportSource {
     }
   }
 
+  /// Opérations que [load] lirait pour tous les livres [bookIds] : elles
+  /// comptent dans la limite gratuite du jour. Toute erreur ressort.
+  Future<int> countOperations(
+    String ws,
+    List<String> bookIds,
+    ReportPeriod period,
+  ) async {
+    final counts = await Future.wait([
+      for (final id in bookIds) _operations.countSince(ws, id, period.from),
+    ]);
+    return counts.fold<int>(0, (a, b) => a + b);
+  }
+
   /// Factures et reçus de toute la radio datés de [period]. Dès qu'une des trois
   /// lectures n'est pas confirmée par le serveur, ou qu'une pièce est illisible,
   /// il est [DocumentReport.partial].

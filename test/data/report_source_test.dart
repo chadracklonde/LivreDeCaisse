@@ -522,6 +522,12 @@ void main() {
       ).readSince(_ws, 'b1', mars.from);
       expect(l.value.map((o) => o.id), ['premier', 'supprimee', 'futur']);
       expect(l.fromCache, isFalse);
+      // Le compte demandé avant de lire porte sur les mêmes opérations.
+      await fake
+          .doc('workspaces/w1/books/b2/operations/autre')
+          .set(_op(5, day));
+      expect(await _source(fake).countOperations(_ws, ['b1'], mars), 3);
+      expect(await _source(fake).countOperations(_ws, ['b1', 'b2'], mars), 4);
 
       final r = await _source(fake)
           .load(_ws, _m(Role.directeur, []), 'b1', mars);

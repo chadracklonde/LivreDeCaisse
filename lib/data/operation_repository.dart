@@ -212,11 +212,10 @@ class OperationRepository {
     DateTime from, {
     bool cacheOnly = false,
   }) async {
-    final query = _operations(
-      ws,
-      bookId,
-    ).where('date', isGreaterThanOrEqualTo: dateToMs(from)).orderBy('date');
-    final (:snap, :confirmed) = await readOnce(query, cacheOnly: cacheOnly);
+    final (:snap, :confirmed) = await readOnce(
+      _since(ws, bookId, from),
+      cacheOnly: cacheOnly,
+    );
     final list = [
       for (final d in snap.docs) ?_readable(bookId, d.id, d.data()),
     ];
@@ -226,6 +225,24 @@ class OperationRepository {
       skipped: snap.docs.length - list.length,
     );
   }
+
+  /// Nombre d'opérations que [readSince] lirait, compté par le serveur : une
+  /// lecture facturée par millier d'opérations. Toute erreur ressort, hors ligne
+  /// compris ; sans réponse après [serverReadLimit], [TimeoutException].
+  Future<int> countSince(String ws, String bookId, DateTime from) async {
+    final snap = await _since(
+      ws,
+      bookId,
+      from,
+    ).count().get().timeout(serverReadLimit);
+    return snap.count ?? (throw StateError('Compte absent'));
+  }
+
+  Query<Map<String, dynamic>> _since(String ws, String bookId, DateTime from) =>
+      _operations(
+        ws,
+        bookId,
+      ).where('date', isGreaterThanOrEqualTo: dateToMs(from)).orderBy('date');
 
   /// Une seule opération, suivie en direct. `null` avec `fromCache` : pas encore
   /// reçue ; `null` sans `fromCache` : le serveur confirme son absence ;

@@ -28,10 +28,18 @@ String _date(int dayMs) {
   return '${two(d.day)}/${two(d.month)}/${d.year}';
 }
 
+/// Début lu comme une formule : un signe `=`, `+`, `-` ou `@`, même en pleine
+/// chasse ou caché derrière des espaces et des signes invisibles, que certains
+/// tableurs retirent.
+final _formula = RegExp(
+  r'^(?:[\t\r\n]|[\s\p{Cc}\p{Cf}]*[=+\-@＝＋－＠])',
+  unicode: true,
+);
+
 /// Une apostrophe empêche le tableur de lire le texte comme une formule.
 String _text(String text) {
   final clean = withoutControls(text);
-  final safe = clean.startsWith(RegExp(r'[=+\-@\t\r\n]')) ? "'$clean" : clean;
+  final safe = clean.startsWith(_formula) ? "'$clean" : clean;
   return safe.contains(RegExp('[;"\r\n]'))
       ? '"${safe.replaceAll('"', '""')}"'
       : safe;

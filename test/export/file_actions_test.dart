@@ -42,6 +42,24 @@ class _FakeShare extends SharePlatform {
 }
 
 void main() {
+  test('nom de fichier : signes sûrs partout, longueur bornée', () {
+    for (final (name, slug) in [
+      ('Caisse centrale', 'Caisse-centrale'),
+      (r'a\b/c:d*e?f"g<h>i|j', 'a-b-c-d-e-f-g-h-i-j'),
+      ('..secret. ', 'secret'),
+      ('Dépôt\u200B\n\u0001 n° 2', 'Dépôt-n-2'),
+      ('🎉', 'livre'),
+      ('  ', 'livre'),
+    ]) {
+      expect(fileNamePart(name), slug);
+    }
+    expect(fileNamePart('é' * 300), 'é' * 40);
+    // Coupé sur un tiret : il ne reste pas au bout.
+    expect(fileNamePart('${'a' * 39} bcd'), 'a' * 39);
+    // Un caractère écrit sur deux unités n'est pas coupé en deux.
+    expect(fileNamePart('a${'𝐀' * 40}'), 'a${'𝐀' * 19}');
+  });
+
   final bytes = Uint8List.fromList([1, 2, 3]);
   const name = 'Rapport.csv', mime = 'text/csv';
 

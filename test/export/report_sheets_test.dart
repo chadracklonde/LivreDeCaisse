@@ -15,10 +15,17 @@ import 'package:livre_de_caisse/export/xlsx.dart';
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
 import '../domain/receipt_fixtures.dart';
-import '../pdf/report_pdf_test.dart' show book, incomplete, month, op;
+import '../pdf/report_pdf_test.dart'
+    show book, cashIncomplete, incomplete, month, op;
 
 const usd = Currency.usd, cdf = Currency.cdf;
 final december = ReportPeriod.month(2026, 12);
+final readAt = DateTime(2026, 12, 26, 9, 5);
+
+List<Sheet> cashSheets(List<BookReport> books) =>
+    bookReportSheets(books, readAt: readAt);
+List<Sheet> paperSheets(DocumentReport report) =>
+    documentReportSheets(report, readAt: readAt);
 
 /// Une feuille lisible : montants en centimes, dates en jours, vide en `''`.
 List<List<Object>> values(Sheet sheet) => [
@@ -61,7 +68,7 @@ void main() {
         month,
         december,
       );
-      final sheets = bookReportSheets([report]);
+      final sheets = cashSheets([report]);
       expect(sheets.map((s) => s.name), ['Synthèse', 'Caisse centrale']);
       final summary = sheets.first;
       expect(values(summary).first, ['RAPPORT DE CAISSE']);
@@ -79,7 +86,7 @@ void main() {
         report.totals[usd]!.closingCents,
         report.totals[cdf]!.closingCents,
       ]);
-      expect(all(sheets), isNot(contains('TOUS LES LIVRES')));
+      expect(all(sheets), isNot(contains('TOTAL DES')));
       expect(all(sheets), isNot(contains('incomplet')));
       expect(all(sheets), isNot(contains('supprimée')));
 
@@ -117,7 +124,7 @@ void main() {
     });
 
     test('une devise à zéro n\'a pas de colonne', () {
-      final sheets = bookReportSheets([
+      final sheets = cashSheets([
         buildBookReport(book(usdCents: 45000), [month.first], december),
       ]);
       expect(all(sheets), isNot(contains('CDF')));
@@ -125,7 +132,7 @@ void main() {
 
     test('incomplet : dit en première ligne, jamais « aucune »', () {
       for (final cents in [0, 1000]) {
-        final sheets = bookReportSheets([
+        final sheets = cashSheets([
           buildBookReport(
             book(usdCents: cents),
             const [],
@@ -134,7 +141,7 @@ void main() {
           ),
         ]);
         for (final s in sheets) {
-          expect(values(s).first, [incomplete]);
+          expect(values(s).first, [cashIncomplete]);
         }
         expect(all(sheets), contains('des opérations peuvent manquer'));
         expect(all(sheets).toLowerCase(), isNot(contains('aucun')));
@@ -143,15 +150,13 @@ void main() {
     });
 
     test('aucune opération, lecture confirmée : on le dit', () {
-      final t = all(
-        bookReportSheets([buildBookReport(book(), const [], december)]),
-      );
+      final t = all(cashSheets([buildBookReport(book(), const [], december)]));
       expect(t, contains('Aucune opération sur cette période.'));
       expect(t, contains('Solde nul, sans mouvement.'));
     });
 
     test('opérations supprimées ou déplacées : leur nombre', () {
-      List<Sheet> withDeleted(int n) => bookReportSheets([
+      List<Sheet> withDeleted(int n) => cashSheets([
         buildBookReport(book(usdCents: 45000), [
           month.first,
           for (var i = 0; i < n; i++)
@@ -173,7 +178,7 @@ void main() {
     });
 
     test('deux livres : une feuille chacun, puis le total', () {
-      final sheets = bookReportSheets([
+      final sheets = cashSheets([
         buildBookReport(book(name: 'Caisse A', usdCents: 7500), [
           op('Vers B', OpKind.sortie, 2500, transferId: 't'),
         ], december),
@@ -186,7 +191,7 @@ void main() {
       ]);
       expect(sheets.map((s) => s.name), ['Synthèse', 'Caisse A', 'Caisse B']);
       final summary = sheets.first;
-      expect(values(summary).first, [incomplete]);
+      expect(values(summary).first, [cashIncomplete]);
       final firsts = [
         for (final r in values(summary))
           if (r.isNotEmpty) r.first,
@@ -197,7 +202,7 @@ void main() {
           'Livre : Caisse A',
           'Livre : Caisse B',
           'Livre incomplet : des opérations peuvent manquer.',
-          'TOUS LES LIVRES',
+          'TOTAL DES 2 LIVRES',
           'Total incomplet : des opérations peuvent manquer.',
         ])
           firsts.indexOf(s),
@@ -209,11 +214,11 @@ void main() {
         [7500, 2500, 10000],
       );
       expect(all([sheets[1]]), isNot(contains('incomplet')));
-      expect(values(sheets[2]).first, [incomplete]);
+      expect(values(sheets[2]).first, [cashIncomplete]);
     });
 
     test('devises différentes : une colonne garde la même devise', () {
-      final summary = bookReportSheets([
+      final summary = cashSheets([
         buildBookReport(book(name: 'A', usdCents: 100), const [], december),
         buildBookReport(book(name: 'B', cdfCents: 700), const [], december),
       ]).first;
@@ -229,7 +234,7 @@ void main() {
 
     test('titre intact, catégorie inconnue acceptée', () {
       final t = all(
-        bookReportSheets([
+        cashSheets([
           buildBookReport(book(usdCents: 100), [
             op('=SUM(A1)${'W' * 120}', OpKind.entree, 100, categoryId: 'x'),
           ], december),
@@ -239,13 +244,13 @@ void main() {
     });
 
     test('sans livre : refusé', () {
-      expect(() => bookReportSheets(const []), throwsArgumentError);
+      expect(() => cashSheets(const []), throwsArgumentError);
     });
   });
 
   group('factures et reçus', () {
     test('listes, totaux et annulés', () {
-      final sheets = documentReportSheets(
+      final sheets = paperSheets(
         papers(
           [
             doc(id: 'a', number: '10/2026', clientName: 'ONG Exemple'),
@@ -270,6 +275,8 @@ void main() {
         'Total USD',
         'Payé USD',
         'Reste USD',
+        'Total annulé USD',
+        'Payé annulé USD',
         'État',
       ]);
       expect(named(invoices, 15), [
@@ -280,9 +287,11 @@ void main() {
           10000,
           4000,
           6000,
+          '',
+          '',
           'Partiellement payée',
         ],
-        [15, '11/2026', 'Client', 10000, 0, '–', 'Annulée'],
+        [15, '11/2026', 'Client', '', '', '–', 10000, 0, 'Annulée'],
       ]);
       expect(
         all([invoices]),
@@ -295,16 +304,82 @@ void main() {
         contains('Les reçus annulés ne sont pas dans le total.'),
       );
       expect(named(receipts, 15), [
-        [15, '0001/2026', 'Fondation X', 'Diffusion de spots', 4000, 'Actif'],
-        [15, '0002/2026', 'Fondation X', 'Diffusion de spots', 5000, 'Annulé'],
+        [
+          15,
+          '0001/2026',
+          'Fondation X',
+          'Diffusion de spots',
+          4000,
+          '',
+          'Actif',
+        ],
+        [
+          15,
+          '0002/2026',
+          'Fondation X',
+          'Diffusion de spots',
+          '',
+          5000,
+          'Annulé',
+        ],
       ]);
       expect(all(sheets), isNot(contains('CDF')));
       expect(all(sheets), isNot(contains('incomplet')));
     });
 
+    test('additionner une colonne donne le total écrit au-dessus', () {
+      final [invoices, receipts] = paperSheets(
+        papers(
+          [
+            doc(id: 'a'),
+            doc(id: 'b', status: DocStatus.cancelled),
+            doc(id: 'c', currency: cdf, status: DocStatus.cancelled),
+          ],
+          payments: [
+            pay(docId: 'a', amountCents: 4000),
+            pay(id: 'p2', docId: 'b', amountCents: 700),
+          ],
+          receipts: [
+            receipt(id: 'r1', amountCents: 4000),
+            receipt(id: 'r2', cancelled: true),
+          ],
+        ),
+      );
+      int sum(Sheet s, String title) {
+        final at = named(s, 'Date').single.indexOf(title);
+        return [
+          for (final r in named(s, 15)) ?(r[at] is int ? r[at] as int : null),
+        ].fold(0, (a, b) => a + b);
+      }
+
+      expect(sum(invoices, 'Total USD'), 10000);
+      expect(sum(invoices, 'Payé USD'), 4000);
+      expect(sum(invoices, 'Reste USD'), 6000);
+      expect(sum(invoices, 'Total CDF'), 0);
+      expect(sum(invoices, 'Total annulé USD'), 10000);
+      expect(sum(invoices, 'Payé annulé USD'), 700);
+      expect(sum(receipts, 'Montant USD'), 4000);
+      expect(sum(receipts, 'Montant annulé USD'), 5000);
+    });
+
+    test('heure de lecture près du haut, après la phrase « incomplet »', () {
+      for (final partial in [false, true]) {
+        for (final s in [
+          ...cashSheets([
+            buildBookReport(book(), const [], december, partial: partial),
+          ]),
+          ...paperSheets(papers(const [], partial: partial)),
+        ]) {
+          final top = [for (final r in values(s).take(6)) ?r.firstOrNull];
+          expect(top, contains('Lu le 26/12/2026 à 09:05'));
+          expect('${top.first}'.startsWith('Rapport incomplet'), partial);
+        }
+      }
+    });
+
     test('paiement dans une autre devise et trop-perçu : dits', () {
       final other = all(
-        documentReportSheets(
+        paperSheets(
           papers(
             [doc(id: 'a')],
             payments: [pay(docId: 'a', creditCurrency: cdf)],
@@ -320,17 +395,13 @@ void main() {
       );
       expect(other, contains('À vérifier'));
       expect(
-        all(
-          documentReportSheets(
-            papers([doc()], payments: [pay(amountCents: 15000)]),
-          ),
-        ),
+        all(paperSheets(papers([doc()], payments: [pay(amountCents: 15000)]))),
         contains('« Payé » comprend un trop-perçu'),
       );
     });
 
     test('chaque devise dans ses colonnes', () {
-      final [invoices, receipts] = documentReportSheets(
+      final [invoices, receipts] = paperSheets(
         papers(
           [doc(id: 'a'), doc(id: 'b', currency: cdf)],
           receipts: [
@@ -350,10 +421,10 @@ void main() {
     });
 
     test('vide : « aucune » seulement si c\'est confirmé', () {
-      final sure = all(documentReportSheets(papers(const [])));
+      final sure = all(paperSheets(papers(const [])));
       expect(sure, contains('Aucune facture sur cette période.'));
       expect(sure, contains('Aucun reçu sur cette période.'));
-      final unsure = documentReportSheets(papers(const [], partial: true));
+      final unsure = paperSheets(papers(const [], partial: true));
       for (final s in unsure) {
         expect(values(s).first, [incomplete]);
       }
@@ -366,7 +437,7 @@ void main() {
   // À ouvrir dans un vrai tableur.
   test('échantillons dans build/', () {
     Directory('build').createSync();
-    final cash = bookReportSheets([
+    final cash = cashSheets([
       buildBookReport(
         book(name: 'Caisse / Banque [1]', usdCents: 57450, cdfCents: 5600000),
         [
@@ -395,7 +466,7 @@ void main() {
         .writeAsBytesSync(buildCsv([for (final s in cash) ...s.rows]));
     File('build/sample_rapport_factures.xlsx').writeAsBytesSync(
       buildXlsx(
-        documentReportSheets(
+        paperSheets(
           papers(
             [
               doc(id: 'a', clientName: 'ONG Exemple'),
