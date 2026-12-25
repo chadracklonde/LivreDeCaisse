@@ -58,6 +58,8 @@ void main() {
       'receiptCancelled',
       'receiptRenumbered',
       'operationsImported',
+      'debtEdited',
+      'debtCancelled',
     ]);
   });
 

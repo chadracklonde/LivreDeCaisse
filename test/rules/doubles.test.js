@@ -121,6 +121,14 @@ const payDoc = (over = {}) => ({
 const payOp = (paymentId, over = {}) => opDoc('cai', {
   title: 'Paiement facture 1/2026', paymentId, ...over,
 });
+/** Dette ouverte de 100,00 $ à encaisser, avec échéance. */
+const debt = (id) => `${book('b1')}/debts/${id}`;
+const debtDoc = (over = {}) => ({
+  side: 'receivable', party: 'Tiers', clientId: null, phone: '',
+  description: '', currency: 'USD', amountCents: 10000, dateMs: 19700 * DAY,
+  dueMs: 19730 * DAY, status: 'open', createdByUid: 'fin', createdByName: 'Nom',
+  createdAt: 1700000000000, lastAuditId: null, rev: 1, ...over,
+});
 const receiptPath = (id) => `${WS}/receipts/${id}`;
 /** Un reçu et sa fiche publique. */
 const withReceiptFiche = (id, data) => ({
@@ -174,6 +182,7 @@ const SEED = {
   [payment('p1')]: payDoc(ACCEPTED),
   [payment('p2')]: payDoc(),
   [op('b1', 'opPaid')]: payOp('p1'),
+  [debt('debt1')]: debtDoc(),
   // `p3` a un reçu actif ; celui de `p4` a été annulé seul.
   [payment('p3')]: payDoc({ receiptId: 'p3-1' }),
   ...withReceiptFiche('p3-1', receiptDoc('p3')),
@@ -324,6 +333,27 @@ const STEPS = [
     [audit]: entry('fin', 'receiptRenumbered', 'p3-1'),
   }],
   ['fiche de reçu : retrait', 'fin', toggleOf('p3-1', true)],
+  ['dette : création', 'fin', { [debt('dNew')]: debtDoc() }],
+  ['dette : correction', 'fin', {
+    [debt('debt1')]: debtDoc({ party: 'Autre', lastAuditId: 'aNew', rev: 2 }),
+    [audit]: entry('fin', 'debtEdited', 'debt1'),
+  }],
+  ['dette : annulation', 'fin', {
+    [debt('debt1')]: debtDoc({
+      status: 'cancelled', lastAuditId: 'aNew', rev: 2,
+    }),
+    [audit]: entry('fin', 'debtCancelled', 'debt1'),
+  }],
+  ['dette : classement', 'fin', {
+    [debt('debt1')]: debtDoc({ status: 'closed', rev: 2 }),
+  }],
+  ['dette : remboursement', 'cai', {
+    [op('b1', 'opNew')]: opDoc('cai'),
+    [book('b1')]: moved('opNew', 1000),
+    [`${book('b1')}/debtPayments/opNew`]: {
+      debtId: 'debt1', createdByUid: 'cai', createdAt: 1700000000000,
+    },
+  }],
   ['taux : ajout', 'fin', {
     [`${WS}/rates/r1`]: {
       rateX100: 284550, setByUid: 'fin', setByName: 'Nom', note: '',

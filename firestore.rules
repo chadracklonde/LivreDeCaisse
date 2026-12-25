@@ -23,6 +23,11 @@ rules_version = '2';
 //     l'émission (sans paiement pour une entrée de caisse), plus la fiche du
 //     reçu annulé qu'il remplace ; annulé dans le lot de son paiement, ou seul
 //     par le Directeur avec audit/{id} ; numéro corrigé avec audit/{id}
+//   - dette sans facture : books/{b}/debts/{id} seule à la création, au
+//     classement et à la réouverture, avec audit/{id} à la correction et à
+//     l'annulation ; jamais de mouvement de solde
+//   - remboursement d'une dette : une opération sans photo, plus
+//     books/{b}/debtPayments/{op} qui la rattache, sans audit
 //   - clôture : books/{b}/closures/{id} seule à la soumission, avec audit/{id}
 //     à la validation et à la suppression ; jamais de mouvement de solde
 //   - document (facture, pro forma, devis) : lot {documents/{id},
@@ -37,8 +42,8 @@ rules_version = '2';
 // interimUntil en millisecondes UTC (entiers) ; adresses en minuscules.
 //
 // Tests : test/rules/ (rules, transfers, closures, documents, verifications,
-// payments, receipts, public_profiles, doubles, cashbook_import et budget ;
-// émulateur Firestore).
+// payments, receipts, debts, public_profiles, doubles, cashbook_import et
+// budget ; émulateur Firestore).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -496,7 +501,7 @@ service cloud.firestore {
     // celles des livres, l'annulation d'un reçu seul et l'import d'un historique
     // CashBook, au Directeur seul.
     // Marge mesurée d'une entrée seule (import CashBook), comme dans canRecordIn :
-    // 98 conditions simples.
+    // 97 conditions simples (98 avant les deux actions des dettes).
     function isAuditCreate(ws) {
       let d = request.resource.data;
       return isFinanceManager(ws)
@@ -512,7 +517,8 @@ service cloud.firestore {
                          'closureDeleted', 'documentCreated',
                          'documentEdited', 'documentCancelled',
                          'verificationWithdrawn', 'verificationRestored',
-                         'receiptRenumbered']
+                         'receiptRenumbered', 'debtEdited',
+                         'debtCancelled']
             || (d.action in ['bookCreated', 'bookUpdated', 'bookAccessChanged',
                              'receiptCancelled', 'operationsImported']
                 && isDirector(ws)))
@@ -544,6 +550,8 @@ service cloud.firestore {
     // Émettre un reçu : reçu 5, paiement 2, fiche 1, soit 8 ; 9 s'il en
     // remplace un ; 6 pour une entrée de caisse. Annuler un reçu seul ou
     // corriger son numéro : reçu 5, fiche 1, audit 2, soit 8.
+    // Rembourser une dette : opération 6, livre 4, rattachement 5, soit 15.
+    // Corriger ou annuler une dette : dette 4, audit 2, soit 6 ; la créer : 3.
     // L'émulateur, plus indulgent, ne le prouve pas : test/rules/budget.test.js
     // refait ce compte, mais seulement pour les lots de sa liste BATCHES. Tout
     // nouveau genre de lot s'y ajoute.
@@ -1117,6 +1125,143 @@ service cloud.firestore {
         && d.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'lastAuditId', 'rev'])
         && isClosureStep(ws, b, id, 'closureDeleted');
+    }
+
+    // ------------------------------------- Dettes et créances sans facture
+    //
+    // Une dette appartient à un livre : seuls ceux qui ont ce livre la voient.
+    // Elle ne touche jamais au solde, et ce qui en est remboursé n'y est pas
+    // écrit : l'application additionne les opérations rattachées, encore actives.
+    // Tenue par le Directeur et le Chargé des finances ; corriger et annuler se
+    // tracent au journal, classer et rouvrir non.
+    //
+    // Limite connue : rien ici ne plafonne les remboursements au montant dû
+    // (l'application le fait), ni n'empêche d'annuler une dette déjà remboursée
+    // en partie : une règle ne peut pas parcourir debtPayments.
+    //
+    // Marge mesurée (voir canRecordIn), plus grands documents : création 61
+    // conditions simples, correction 49, annulation 47, classement 61,
+    // rattachement 96 par un intérimaire en période.
+
+    function debtPath(ws, b, id) {
+      return /databases/$(database)/documents/workspaces/$(ws)/books/$(b)/debts/$(id);
+    }
+
+    // Clés de Debt.toMap (test/rules_parity_test.dart).
+    function debtKeys() {
+      return ['side', 'party', 'clientId', 'phone', 'description', 'currency',
+              'amountCents', 'dateMs', 'dueMs', 'status', 'createdByUid',
+              'createdByName', 'createdAt', 'lastAuditId', 'rev'];
+    }
+
+    // Un jour du calendrier, à minuit UTC (dayStart en Dart).
+    function isDayMs(v) {
+      return isDateMs(v) && v % 86400000 == 0;
+    }
+
+    // Tous les nombres y sont vérifiés, même inchangés (voir isInterimInt). Pas
+    // le statut : chaque étape fixe le sien.
+    function isDebtShape(d) {
+      return d.keys().hasAll(debtKeys())
+        && d.keys().hasOnly(debtKeys())
+        && d.side in ['receivable', 'payable']
+        && isText(d.party, 1, 120)
+        && (d.clientId == null || isDocId(d.clientId))
+        && isText(d.phone, 0, 32)
+        && isText(d.description, 0, 300)
+        && d.currency in ['USD', 'CDF']
+        && isPaidCents(d.amountCents)
+        && isDayMs(d.dateMs)
+        && (d.dueMs == null || (isDayMs(d.dueMs) && d.dueMs >= d.dateMs))
+        && isDateMs(d.createdAt)
+        && d.rev is int;
+    }
+
+    // `id` sans rien qui change un chemin : un remboursement le citera.
+    function isDebtCreate(ws, b, id) {
+      let d = request.resource.data;
+      return isFinanceManager(ws)
+        && hasBook(ws, b)
+        && get(bookPath(ws, b)).data.archived == false
+        && isDocId(id)
+        && isDebtShape(d)
+        && d.status == 'open'
+        && d.createdByUid == request.auth.uid
+        && isMyName(ws, d.createdByName)
+        && d.lastAuditId == null
+        && d.rev == 1;
+    }
+
+    // Correction, qui garde le statut, ou annulation, qui ne réécrit rien
+    // d'autre. Un livre archivé depuis n'empêche ni l'une ni l'autre. L'audit
+    // doit viser ce livre aussi : un identifiant de dette n'est unique que dans
+    // son livre. Un classement sort d'ici sur les statuts, sans rien lire.
+    function isDebtEdit(ws, b, id) {
+      let d = request.resource.data;
+      let old = resource.data;
+      return old.status != 'cancelled'
+        && (d.status == old.status
+            || (d.status == 'cancelled'
+                && d.diff(old).affectedKeys()
+                     .hasOnly(['status', 'lastAuditId', 'rev'])))
+        && !d.diff(old).affectedKeys().hasAny(
+             ['side', 'currency', 'createdByUid', 'createdByName', 'createdAt'])
+        && isDebtShape(d)
+        && d.rev == old.rev + 1
+        && isFinanceManager(ws)
+        && hasBook(ws, b)
+        && auditCreatedWith(ws, d.lastAuditId, id)
+        && auditActionIs(ws, d.lastAuditId,
+             d.status == 'cancelled' ? 'debtCancelled' : 'debtEdited')
+        && getAfter(auditPath(ws, d.lastAuditId)).data.bookId == b;
+    }
+
+    // Classer (open -> closed) ou rouvrir, sans journal.
+    function isDebtStatusMove(ws, b) {
+      let d = request.resource.data;
+      let old = resource.data;
+      return old.status in ['open', 'closed']
+        && d.status in ['open', 'closed']
+        && d.status != old.status
+        && d.diff(old).affectedKeys().hasOnly(['status', 'rev'])
+        && isDebtShape(d)
+        && d.rev == old.rev + 1
+        && isFinanceManager(ws)
+        && hasBook(ws, b);
+    }
+
+    // Clés de DebtPayment.toMap (test/rules_parity_test.dart).
+    function debtPaymentKeys() {
+      return ['debtId', 'createdByUid', 'createdAt'];
+    }
+
+    // L'opération `o` rembourse la dette `t` : ouverte, bon sens, même devise.
+    function repaysDebt(o, t) {
+      return t.status == 'open'
+        && o.currency == t.currency
+        && ((t.side == 'receivable' && o.kind == 'in')
+            || (t.side == 'payable' && o.kind == 'out'));
+    }
+
+    // Rattache l'opération `op`, créée par ce lot même, à une dette ouverte de
+    // ce livre. L'opération a passé isOperationCreate, livre non archivé compris.
+    // Un remboursement ne se modifie ni ne se supprime : c'est l'opération qu'on
+    // corrige.
+    function isDebtPaymentCreate(ws, b, op) {
+      let d = request.resource.data;
+      let o = getAfter(opPath(ws, b, op)).data;
+      return d.keys().hasAll(debtPaymentKeys())
+        && d.keys().hasOnly(debtPaymentKeys())
+        && isDocId(d.debtId)
+        && d.createdByUid == request.auth.uid
+        && d.createdAt is int
+        && canRecordIn(ws, b, d.createdAt)
+        && !exists(opPath(ws, b, op))
+        && o.createdAt == d.createdAt
+        && o.status == 'active'
+        && o.transferId == null
+        && o.paymentId == null
+        && repaysDebt(o, get(debtPath(ws, b, d.debtId)).data);
     }
 
     // ------------------------------ Documents (factures, pro forma, devis)
@@ -2050,6 +2195,21 @@ service cloud.firestore {
           allow update: if isClosureValidate(ws, b, id)
             || isClosureDelete(ws, b, id);
           allow delete: if false;
+        }
+
+        // Dette sans facture : jamais de suppression, status passe à 'cancelled'.
+        match /debts/{id} {
+          allow read: if canReadBook(ws, b);
+          allow create: if isDebtCreate(ws, b, id);
+          allow update: if isDebtEdit(ws, b, id) || isDebtStatusMove(ws, b);
+          allow delete: if false;
+        }
+
+        // Remboursement, au même identifiant que son opération.
+        match /debtPayments/{op} {
+          allow read: if canReadBook(ws, b);
+          allow create: if isDebtPaymentCreate(ws, b, op);
+          allow update, delete: if false;
         }
       }
 

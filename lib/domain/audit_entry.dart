@@ -22,6 +22,8 @@ enum AuditAction {
   receiptCancelled,
   receiptRenumbered,
   operationsImported,
+  debtEdited,
+  debtCancelled,
 }
 
 /// Lit un horodatage serveur : `Timestamp`, millisecondes entières, ou `null`

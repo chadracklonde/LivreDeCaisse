@@ -585,6 +585,38 @@ const acceptExcess = (uid) => (db) =>
     excessAcceptedByName: 'Nom', excessAcceptedAtMs: 1700000000002,
   });
 
+/** Dette `debt1` du livre b1, à encaisser. */
+const debt = (uid) => ({
+  side: 'receivable', party: 'Tiers', clientId: 'c1', phone: '',
+  description: '', currency: 'USD', amountCents: 10000,
+  dateMs: 1700006400000, dueMs: null, status: 'open', createdByUid: uid,
+  createdByName: 'Nom', createdAt: 1700000000000, lastAuditId: null, rev: 1,
+});
+const createDebt = (uid) => (db) =>
+  db.batch().set(db.doc(`${BOOK}/debts/debtNew`), debt(uid));
+const debtStep = (action, change) => (uid, role) => traced(
+  (batch, db) => batch.update(db.doc(`${BOOK}/debts/debt1`), {
+    ...change, lastAuditId: 'aNew', rev: 2,
+  }),
+  { ...directorAudit(action, 'debt1'), uid, role },
+);
+const editDebt = debtStep('debtEdited', { amountCents: 12000 });
+const cancelDebt = debtStep('debtCancelled', { status: 'cancelled' });
+const closeDebt = (db) =>
+  db.batch().update(db.doc(`${BOOK}/debts/debt1`), { status: 'closed', rev: 2 });
+const repayDebt = (uid) => (db) =>
+  db
+    .batch()
+    .set(db.doc(`${BOOK}/operations/opNew`), paymentOp(uid, {
+      title: 'Remboursement — Tiers',
+    }))
+    .update(db.doc(BOOK), {
+      balanceUsdCents: FieldValue.increment(500), lastOpId: 'opNew',
+    })
+    .set(db.doc(`${BOOK}/debtPayments/opNew`), {
+      debtId: 'debt1', createdByUid: uid, createdAt: 1700000000000,
+    });
+
 /** Coordonnées publiques déjà en ligne, corrigées. */
 const publicProfile = (over = {}) => ({
   name: 'Radio', phone: '+243812345678', whatsapp: '243812345678',
@@ -660,6 +692,23 @@ const CANCEL_PAYMENT_WRITES = [
   paymentUpdate('isPaymentCancel(ws, id)'),
   { match: 'operations', operation: 'create' },
   BALANCE_MOVE,
+];
+
+// Une correction s'arrête à la première branche ; un classement en sort sur les
+// statuts, sans rien lire.
+const debtUpdate = (evaluated) => ({
+  match: 'debts',
+  operation: 'update',
+  allow: 'isDebtEdit(ws, b, id) || isDebtStatusMove(ws, b)',
+  evaluated,
+});
+const DEBT_STEP_WRITES = [
+  debtUpdate('isDebtEdit(ws, b, id)'), { match: 'audit', operation: 'create' },
+];
+const REPAY_DEBT_WRITES = [
+  { match: 'operations', operation: 'create' },
+  BALANCE_MOVE,
+  { match: 'debtPayments', operation: 'create' },
 ];
 
 const SUBMIT_CLOSURE_WRITES = [{ match: 'closures', operation: 'create' }];
@@ -1009,6 +1058,29 @@ const BATCHES = [
       writes: receiptStepWrites('isReceiptRenumber(ws, id)'),
       reads: 8,
     })),
+  ...[['cai', 'le caissier'], ['dir', 'le Directeur']].map(([uid, who]) => ({
+    name: `${who} rembourse une dette`, uid, batch: repayDebt(uid),
+    writes: REPAY_DEBT_WRITES, reads: 15,
+  })),
+  ...[['fin', 'chargeFinances', 'le Chargé'], ['dir', 'directeur', 'le Directeur']]
+    .flatMap(([uid, role, who]) => [
+      {
+        name: `${who} crée une dette`, uid, batch: createDebt(uid),
+        writes: [{ match: 'debts', operation: 'create' }], reads: 3,
+      },
+      {
+        name: `${who} corrige une dette, avec audit`, uid,
+        batch: editDebt(uid, role), writes: DEBT_STEP_WRITES, reads: 6,
+      },
+      {
+        name: `${who} annule une dette, avec audit`, uid,
+        batch: cancelDebt(uid, role), writes: DEBT_STEP_WRITES, reads: 6,
+      },
+      {
+        name: `${who} classe une dette`, uid, batch: closeDebt,
+        writes: [debtUpdate('isDebtStatusMove(ws, b)')], reads: 2,
+      },
+    ]),
   {
     name: 'le Directeur corrige les coordonnées publiques',
     uid: 'dir',
@@ -1108,6 +1180,7 @@ for (const [title, rules] of Object.entries(RULESETS)) {
           await db.doc(`${WS}/receipts/${pid}-1`).set(receipt);
           await db.doc(fichePath(`${pid}-1`)).set(receiptFicheOf(receipt));
         }
+        await db.doc(`${BOOK}/debts/debt1`).set(debt('fin'));
         await db.doc(`${BOOK}/operations/op1`).set(operation('cai'));
         await db.doc(`${BOOK}/operations/opBare`)
           .set({ ...operation('cai'), hasAttachment: false });

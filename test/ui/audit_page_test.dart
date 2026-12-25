@@ -145,6 +145,8 @@ void main() {
       AuditAction.receiptCancelled: 'Reçu annulé',
       AuditAction.receiptRenumbered: 'Numéro de reçu corrigé',
       AuditAction.operationsImported: 'a importé un historique CashBook',
+      AuditAction.debtEdited: 'Dette modifiée',
+      AuditAction.debtCancelled: 'Dette annulée',
     };
     expect(expected.values.toSet().length, AuditAction.values.length);
     await _pump(

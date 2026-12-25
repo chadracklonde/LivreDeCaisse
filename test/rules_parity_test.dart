@@ -7,6 +7,7 @@ import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/categories.dart';
 import 'package:livre_de_caisse/domain/client.dart';
 import 'package:livre_de_caisse/domain/closure.dart';
+import 'package:livre_de_caisse/domain/debt.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/document_math.dart';
 import 'package:livre_de_caisse/domain/member.dart';
@@ -66,8 +67,8 @@ void main() {
     });
   });
 
-  test('les 17 actions d\'audit sont celles des règles', () {
-    expect(AuditAction.values, hasLength(17));
+  test('les 19 actions d\'audit sont celles des règles', () {
+    expect(AuditAction.values, hasLength(19));
     expect(_allowed('isAuditCreate', 'd.action'), {
       for (final a in AuditAction.values) a.name,
     });
@@ -249,6 +250,71 @@ void main() {
         ' + p.docNumber';
     expect(_body('isCollectLeg'), contains(prefix(payment.title)));
     expect(_body('isRefundLeg'), contains(prefix(payment.cancelTitle)));
+  });
+
+  test('Debt : clés, sens, devises, états et plafonds des règles', () {
+    const debt = Debt(
+      id: 'd',
+      bookId: 'b',
+      side: DebtSide.receivable,
+      party: 'Tiers',
+      clientId: null,
+      phone: '',
+      description: '',
+      currency: Currency.usd,
+      amountCents: 1,
+      dateMs: 0,
+      dueMs: null,
+      status: DebtStatus.open,
+      createdByUid: 'uid',
+      createdByName: 'Nom',
+      createdAt: 1,
+      lastAuditId: null,
+      rev: 1,
+    );
+    expect(debt.toMap().keys.toSet(), _strings(_body('debtKeys')));
+    expect(_allowed('isDebtShape', 'd.side'), {
+      for (final s in DebtSide.values) s.name,
+    });
+    expect(_allowed('isDebtShape', 'd.currency'), {
+      for (final c in Currency.values) c.code,
+    });
+    expect(DebtStatus.values, hasLength(3));
+    expect(
+      _body('isDebtCreate'),
+      contains("d.status == '${DebtStatus.open.name}'"),
+    );
+    expect(
+      _body('isDebtEdit'),
+      contains("d.status == '${DebtStatus.cancelled.name}'"),
+    );
+    expect(_allowed('isDebtStatusMove', 'd.status'), {
+      DebtStatus.open.name,
+      DebtStatus.closed.name,
+    });
+    final shape = _body('isDebtShape');
+    // Montant : isPaidCents passe par isCents, borné par maxAmountCents.
+    expect(shape, contains('isPaidCents(d.amountCents)'));
+    expect(shape, contains('isText(d.party, 1, $maxDebtPartyLength)'));
+    expect(shape, contains('isText(d.phone, 0, $maxClientPhoneLength)'));
+    expect(
+      shape,
+      contains('isText(d.description, 0, $maxDebtDescriptionLength)'),
+    );
+
+    const payment = DebtPayment(
+      opId: 'op',
+      debtId: 'd',
+      createdByUid: 'uid',
+      createdAt: 1,
+    );
+    expect(payment.toMap().keys.toSet(), _strings(_body('debtPaymentKeys')));
+    for (final s in DebtSide.values) {
+      expect(
+        _body('repaysDebt'),
+        contains("t.side == '${s.name}' && o.kind == '${s.paymentKind.code}'"),
+      );
+    }
   });
 
   test('Closure : clés, coupures, états et plafonds des règles', () {
