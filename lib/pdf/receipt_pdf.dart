@@ -27,6 +27,12 @@ const _dateHeight = 26.0;
 /// Ordonnée du jour quand les textes sont courts, comme sur le modèle.
 const _dateTop = 458.0;
 
+/// Bas du cadre de la signature sur le modèle : le pied de page reste dessous.
+const _modelBottom = _dateTop + _dateHeight + _frameHeight;
+
+/// Écart au moins entre ce cadre et le pied de page.
+const _footerSpace = 8.0;
+
 /// Réductions essayées, dans l'ordre, pour des textes très longs.
 const _scales = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5];
 
@@ -282,11 +288,11 @@ List<pw.Widget> _signature(
   required QrState qr,
 }) {
   final header = buildHeader(org, fonts, images.logo);
-  final footer = buildFooter(org, fonts);
+  final footer = buildFooter(org, fonts, minTop: _modelBottom + _footerSpace);
   late ({List<pw.Widget> widgets, double bottom}) body;
   for (final k in _scales) {
     body = _body(receipt, org, fonts, images, qr, header.bottom, k);
-    if (body.bottom <= footer.top - 8) break;
+    if (body.bottom <= footer.top - _footerSpace) break;
   }
   return (
     widgets: [

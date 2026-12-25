@@ -184,6 +184,9 @@ String _provinceLine(String province) {
 }
 
 const _footerSize = 9.5;
+
+/// Taille en dessous de laquelle le pied de page n'est plus réduit, mais coupé.
+const _footerMinSize = 6.0;
 const _footerLine = 12.0;
 const _footerBottom = pageHeight - 40;
 
@@ -196,18 +199,59 @@ const _seatWidth = 180.0, _contactWidth = 290.0;
 /// Bleu des liens du modèle.
 const _linkColor = PdfColor.fromInt(0xff0000f5);
 
+/// [lines] réduites aux [count] premières ; la dernière finit alors par « … »
+/// et tient dans [width].
+List<String> _cut(
+  List<String> lines,
+  int count,
+  PdfFace face,
+  double size,
+  double width,
+) {
+  if (lines.length <= count) return lines;
+  if (count <= 0) return const [];
+  final runes = lines[count - 1].runes.toList();
+  String last() => '${String.fromCharCodes(runes).trimRight()}…';
+  while (runes.isNotEmpty && face.width(last(), size) > width) {
+    runes.removeLast();
+  }
+  return [...lines.take(count - 1), last()];
+}
+
 /// Pied de page, posé en bas : siège à gauche, contacts à droite. `top` :
 /// ordonnée du filet.
+///
+/// [minTop] : `top` ne passe jamais au-dessus. Un pied trop haut est réduit
+/// jusqu'à [_footerMinSize], puis coupé.
 ({List<pw.Widget> widgets, double top}) buildFooter(
   Organization org,
-  PdfFonts fonts,
-) {
-  final face = fonts.regular;
-  List<String> wrap(String text, double width) =>
-      text.trim().isEmpty ? const [] : wrapText(text, face, _footerSize, width);
+  PdfFonts fonts, {
+  double minTop = 0,
+}) {
+  for (var size = _footerSize; ; size -= 0.5) {
+    final last = size <= _footerMinSize;
+    final footer = _footerAt(org, fonts, size, cutAt: last ? minTop : null);
+    if (last || footer.top >= minTop) return footer;
+  }
+}
 
-  final indent = face.width('Siège : ', _footerSize);
-  final address = wrap(org.address, _seatWidth - indent);
+/// Le pied de page écrit en [size] points ; [cutAt] : ordonnée au-dessus de
+/// laquelle ses lignes en trop sont retirées.
+({List<pw.Widget> widgets, double top}) _footerAt(
+  Organization org,
+  PdfFonts fonts,
+  double size, {
+  double? cutAt,
+}) {
+  final face = fonts.regular;
+  final lineHeight = _footerLine * size / _footerSize;
+  final noteSize = math.max(_footerMinSize, 8.5 * size / _footerSize);
+  final noteLine = 10.5 * noteSize / 8.5;
+  List<String> wrap(String text, double width) =>
+      text.trim().isEmpty ? const [] : wrapText(text, face, size, width);
+
+  final indent = face.width('Siège : ', size);
+  var address = wrap(org.address, _seatWidth - indent);
   final linkPattern = RegExp(r'@|^www\.|^https?://');
   const labels = {'Contact', 'E-mail', ':', '–'};
   final reach = [
@@ -220,7 +264,7 @@ const _linkColor = PdfColor.fromInt(0xff0000f5);
   ];
   // `links` : tout y est lien, sauf les intitulés et les tirets. Le nom du site
   // n'a pas toujours « www. », et une adresse très longue peut être coupée.
-  final contacts = [
+  var contacts = [
     for (final (i, c) in reach.indexed)
       for (final line in wrap(
         '${i == 0 ? 'Contact : ' : ''}${c.text}',
@@ -230,47 +274,72 @@ const _linkColor = PdfColor.fromInt(0xff0000f5);
     for (final line in wrap(org.website, _contactWidth))
       (text: line, links: true),
   ];
-  final note = org.footerNote.trim().isEmpty
+  var note = org.footerNote.trim().isEmpty
       ? const <String>[]
-      : wrapText(org.footerNote, fonts.italic, 8.5, pageRight - pageLeft);
+      : wrapText(org.footerNote, fonts.italic, noteSize, pageRight - pageLeft);
+
+  if (cutAt != null) {
+    // La mention garde au plus la moitié de la place, ou ce que les deux blocs
+    // laissent.
+    final room = _footerBottom - _footerGap - cutAt;
+    final rows = math.max(address.length, contacts.length);
+    note = _cut(
+      note,
+      math.max(room / 2, room - rows * lineHeight) ~/ noteLine,
+      fonts.italic,
+      noteSize,
+      pageRight - pageLeft,
+    );
+    final kept = (room - note.length * noteLine) ~/ lineHeight;
+    address = _cut(address, kept, face, size, _seatWidth - indent);
+    final shown = _cut(
+      [for (final c in contacts) c.text],
+      kept,
+      face,
+      size,
+      _contactWidth,
+    );
+    contacts = [
+      for (final (i, text) in shown.indexed)
+        (text: text, links: contacts[i].links),
+    ];
+  }
 
   final rows = math.max(address.length, contacts.length);
   final top =
-      _footerBottom - note.length * 10.5 - rows * _footerLine - _footerGap;
+      _footerBottom - note.length * noteLine - rows * lineHeight - _footerGap;
   final widgets = _doubleRule(top);
   var y = top + _footerGap;
   for (final (i, line) in address.indexed) {
     if (i == 0) {
-      widgets.add(textAt('Siège :', pageLeft, y, face, _footerSize));
+      widgets.add(textAt('Siège :', pageLeft, y, face, size));
     }
     widgets.add(
-      textAt(line, pageLeft + indent, y + i * _footerLine, face, _footerSize),
+      textAt(line, pageLeft + indent, y + i * lineHeight, face, size),
     );
   }
-  final space = face.width(' ', _footerSize);
+  final space = face.width(' ', size);
   for (final (i, line) in contacts.indexed) {
-    final top = y + i * _footerLine;
-    var x = pageRight - face.width(line.text, _footerSize);
+    final top = y + i * lineHeight;
+    var x = pageRight - face.width(line.text, size);
     for (final word in line.text.split(' ')) {
-      final width = face.width(word, _footerSize);
+      final width = face.width(word, size);
       final link = line.links
           ? !labels.contains(word)
           : linkPattern.hasMatch(word);
       final color = link ? _linkColor : PdfColors.black;
-      widgets.add(textAt(word, x, top, face, _footerSize, color: color));
+      widgets.add(textAt(word, x, top, face, size, color: color));
       if (link) {
         // Juste sous la ligne de base.
-        widgets.add(
-          boxAt(x, top + _footerSize * 1.02, width, 0.6, color: color),
-        );
+        widgets.add(boxAt(x, top + size * 1.02, width, 0.6, color: color));
       }
       x += width + space;
     }
   }
-  y += rows * _footerLine;
+  y += rows * lineHeight;
   for (final (i, line) in note.indexed) {
     widgets.add(
-      textCenter(line, pageWidth / 2, y + i * 10.5, fonts.italic, 8.5),
+      textCenter(line, pageWidth / 2, y + i * noteLine, fonts.italic, noteSize),
     );
   }
   return (widgets: widgets, top: top);

@@ -1008,6 +1008,7 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
           value: _seals,
           onChanged: _pdfBusy ? null : _choose,
           why: null,
+          logoMissing: _source.snapshot.logoMissing,
         ),
   ];
 

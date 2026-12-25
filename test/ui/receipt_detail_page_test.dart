@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
+import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/receipt_repository.dart';
 import 'package:livre_de_caisse/data/verification_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
@@ -112,6 +114,19 @@ class _Verifications implements VerificationRepository {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// Images du profil dictées par le test.
+class _Images extends OrganizationRepository {
+  _Images(super.db, this.answer);
+
+  final Stream<Loaded<Branding>> Function() answer;
+
+  @override
+  Stream<Loaded<Branding>> watchBrandingLoaded(
+    String ws, {
+    required bool includeSeals,
+  }) => answer();
+}
+
 class _Platform implements PdfPlatform {
   final done = <String>[];
 
@@ -173,6 +188,7 @@ Operation _op({int amountCents = 5000, OpStatus status = OpStatus.active}) =>
 void main() {
   late FakeFirebaseFirestore db;
   late ReceiptRepos repos;
+  OrganizationRepository? images;
   late _Receipts receipts;
   late _Verifications fiches;
   late _Platform platform;
@@ -184,6 +200,7 @@ void main() {
   setUp(() async {
     db = FakeFirebaseFirestore();
     repos = ReceiptRepos(db);
+    images = null;
     receipts = _Receipts();
     fiches = _Verifications();
     platform = _Platform();
@@ -231,7 +248,7 @@ void main() {
         workspaceId: ws,
         receipts: receipts,
         verifications: fiches,
-        organizations: repos.organizations,
+        organizations: images ?? repos.organizations,
         directory: repos.directory,
         books: repos.books,
         operations: repos.operations,
@@ -792,6 +809,84 @@ void main() {
         await tapKey(tester, 'pdf-anyway');
       }
       expect(sealed.single, SealChoice.none);
+    });
+  });
+
+  group('images du PDF', () {
+    const denied =
+        'Vos droits ne permettent pas de lire le logo, le cachet et les '
+        'signatures : ce PDF sort sans eux.';
+    const missing =
+        "Aucun logo n'est enregistré : celui de l'application sera imprimé.";
+
+    testWidgets('lecture refusée : dit, sans bloquer', (tester) async {
+      images = _Images(
+        db,
+        () => Stream.error(
+          FirebaseException(plugin: 'x', code: 'permission-denied'),
+        ),
+      );
+      me.value = member(Role.caissierInterim, over: true);
+      await profile();
+      confirmed(receipt());
+      await pump(tester);
+      expect(k('receipt-branding-denied'), findsOneWidget);
+      expect(find.text(denied), findsOneWidget);
+      expect(k('logo-missing'), findsNothing);
+      await tapKey(tester, 'receipt-share');
+      expect(built, hasLength(1));
+    });
+
+    testWidgets('aucun logo, une case cochée : dit ; sans case, rien', (
+      tester,
+    ) async {
+      await profile();
+      confirmed(receipt());
+      await pump(tester);
+      expect(k('receipt-branding-denied'), findsNothing);
+      expect(k('logo-missing'), findsOneWidget);
+      expect(find.text(missing), findsOneWidget);
+      await tapKey(tester, 'seal-stamp');
+      expect(k('logo-missing'), findsOneWidget);
+      await tapKey(tester, 'seal-signatures');
+      await settle(tester);
+      expect(k('logo-missing'), findsNothing);
+    });
+
+    testWidgets('logo enregistré : rien', (tester) async {
+      await profile();
+      await repos.organizations.saveBranding(ws, Branding(logo: Uint8List(3)));
+      confirmed(receipt());
+      await pump(tester);
+      expect(k('seal-stamp'), findsOneWidget);
+      expect(k('logo-missing'), findsNothing);
+    });
+
+    testWidgets('profil ou images non confirmés : on ne sait pas', (
+      tester,
+    ) async {
+      repos = ReceiptRepos(db, profileFromCache: true);
+      confirmed(receipt());
+      await pump(tester);
+      expect(k('seal-stamp'), findsOneWidget);
+      expect(k('logo-missing'), findsNothing);
+
+      // Le cachet et les signatures sont dans le cache, le logo n'y est pas.
+      repos = ReceiptRepos(db);
+      await profile();
+      images = _Images(
+        db,
+        () => Stream.value(
+          Loaded(
+            Branding(stamp: Uint8List(3), signatures: [Uint8List(3)]),
+            fromCache: true,
+          ),
+        ),
+      );
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester);
+      expect(k('seal-stamp'), findsOneWidget);
+      expect(k('logo-missing'), findsNothing);
     });
   });
 

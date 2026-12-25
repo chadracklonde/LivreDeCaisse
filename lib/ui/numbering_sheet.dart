@@ -17,7 +17,7 @@ const _msgNoAccess =
     'La numérotation est réservée au Directeur et au Chargé des finances.';
 const _msgNeedDigit =
     'Le numéro doit contenir au moins un chiffre, par exemple '
-    '145/DR-RTCMALI/2026.';
+    '0145/DR-RTC-MALI/2026.';
 const _msgTooLong = 'Le numéro ne peut pas dépasser 60 caractères.';
 const _msgNothing =
     'Aucun numéro à enregistrer. Saisissez un numéro ou fermez cette fenêtre.';
@@ -311,7 +311,7 @@ class _NumberingSheetState extends State<NumberingSheet> {
                       : null,
                   hintText: t.official
                       ? officialNumberExample(_todayMs)
-                      : '145/DR-RTCMALI/2026',
+                      : '0145/DR-RTC-MALI/2026',
                   helperText: t == _Series.receipt
                       ? 'Le prochain reçu prendra le numéro suivant.'
                       : null,

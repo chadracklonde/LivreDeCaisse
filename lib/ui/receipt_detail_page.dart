@@ -63,6 +63,10 @@ const _msgProfileMissing =
 const _msgSealsProvisional =
     'Le reçu sera « PROVISOIRE », sans cachet ni signature.';
 
+const _msgBrandingDenied =
+    'Vos droits ne permettent pas de lire le logo, le cachet et les '
+    'signatures : ce PDF sort sans eux.';
+
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
 );
@@ -736,6 +740,8 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
           'receipt-withdrawn',
           'Reçu retiré de la vérification : son PDF sort sans code QR.',
         ),
+      if (_source.snapshot.brandingDenied)
+        const NoteBox('receipt-branding-denied', _msgBrandingDenied),
       if (_maySeal)
         if (!r.isActive)
           const NoteBox('seal-cancelled', msgCancelledNoSeals)
@@ -744,6 +750,7 @@ class _ReceiptDetailPageState extends State<ReceiptDetailPage>
             value: _provisional ? SealChoice.none : _seals,
             onChanged: _provisional || _pdfBusy ? null : _choose,
             why: _provisional ? _msgSealsProvisional : null,
+            logoMissing: _source.snapshot.logoMissing,
           ),
       Wrap(
         spacing: 8,

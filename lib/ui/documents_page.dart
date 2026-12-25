@@ -989,7 +989,7 @@ class MismatchedBadge extends StatelessWidget {
   }
 }
 
-/// Titre d'un document : `Facture n° 145/DR-RTCMALI/2026`.
+/// Titre d'un document : `Facture n° 0145/DR-RTC-MALI/2026`.
 String documentTitle(Document d) => '${d.type.label} n° ${d.number}';
 
 class _DocumentTile extends StatelessWidget {

@@ -2623,6 +2623,58 @@ void main() {
       expect(platform.shared, hasLength(1));
     });
 
+    testWidgets('aucun logo enregistré : dit si une case est cochée', (
+      tester,
+    ) async {
+      await orgs.save(_ws, Organization.initial());
+      await directory.saveSettings(_ws, DocSettings.defaults);
+      final d = await put(doc(id: 'a', number: '7/X'));
+      await pump(tester, d, buildPdf: record);
+      await settleStreams(tester);
+      expect(key('logo-missing'), findsOneWidget);
+      expect(
+        find.text(
+          "Aucun logo n'est enregistré : celui de l'application sera imprimé.",
+        ),
+        findsOneWidget,
+      );
+      await tapAction(tester, 'seal-stamp');
+      expect(key('logo-missing'), findsOneWidget);
+      await tapAction(tester, 'seal-signatures');
+      await settleStreams(tester);
+      expect(key('logo-missing'), findsNothing);
+      await tapAction(tester, 'seal-stamp');
+      await settleStreams(tester);
+      expect(key('logo-missing'), findsOneWidget);
+      await images();
+      await settleStreams(tester);
+      expect(key('logo-missing'), findsNothing);
+    });
+
+    testWidgets('logo peut-être seulement absent du cache : rien n\'est dit', (
+      tester,
+    ) async {
+      final sealsOnly = Branding(
+        stamp: Uint8List(3),
+        signatures: [Uint8List(3), Uint8List(3)],
+      );
+      orgs.brandingFactory = () =>
+          Stream.value(Loaded(sealsOnly, fromCache: true));
+      final d = await put(doc(id: 'a', number: '7/X'));
+      await pump(tester, d, buildPdf: record);
+      await settleStreams(tester);
+      expect(ticked(tester, 'seal-stamp'), isTrue);
+      expect(key('logo-missing'), findsNothing);
+      orgs
+        ..brandingFactory = null
+        ..orgFactory = () => Stream.value(const Loaded(null, fromCache: true));
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, d, buildPdf: record);
+      await settleStreams(tester);
+      expect(ticked(tester, 'seal-stamp'), isTrue);
+      expect(key('logo-missing'), findsNothing);
+    });
+
     testWidgets('400 px, texte à 1,6 : l\'une sous l\'autre, 48 px', (
       tester,
     ) async {

@@ -1,24 +1,31 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../pdf/seal_choice.dart';
+import 'server_request.dart' show NoteBox;
 
 /// Dit à la place des cases quand le papier est annulé.
 const msgCancelledNoSeals =
     'Un document annulé sort sans cachet ni signatures.';
 
+const _msgLogoMissing =
+    "Aucun logo n'est enregistré : celui de l'application sera imprimé.";
+
 /// Les deux cases du cachet et des signatures. [onChanged] nul : cases
-/// désactivées ; [why] dit pourquoi, s'il y a lieu.
+/// désactivées ; [why] dit pourquoi, s'il y a lieu. [logoMissing] : il est sûr
+/// qu'aucun logo n'est enregistré ; c'est dit dès qu'une case est cochée.
 class SealOptions extends StatelessWidget {
   const SealOptions({
     required this.value,
     required this.onChanged,
     required this.why,
+    required this.logoMissing,
     super.key,
   });
 
   final SealChoice value;
   final ValueChanged<SealChoice>? onChanged;
   final String? why;
+  final bool logoMissing;
 
   @override
   Widget build(BuildContext context) {
@@ -61,6 +68,8 @@ class SealOptions extends StatelessWidget {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
+        if (logoMissing && value.any)
+          const NoteBox('logo-missing', _msgLogoMissing),
       ],
     );
   }

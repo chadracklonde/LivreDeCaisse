@@ -96,7 +96,7 @@ class DocumentOutboxEntry {
   /// Le document complet envoyé (`Document.toMap`).
   final Map<String, Object?> snapshot;
 
-  /// `Facture 146/DR-RTCMALI/2026`.
+  /// `Facture 0146/DR-RTC-MALI/2026`.
   final String label;
 
   /// Moment de l'envoi, en millisecondes.

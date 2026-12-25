@@ -34,8 +34,10 @@ import 'invoice_pdf_test.dart'
         org,
         pageCount,
         pageTexts,
+        placedTexts,
         sealsDrawn,
-        skipText;
+        skipText,
+        solidBoxes;
 
 const _provisional =
     'Reçu non confirmé par le serveur : à remplacer par le reçu définitif.';
@@ -430,6 +432,85 @@ void main() {
       );
       expect(frame.top! + 132, lessThan(top));
     }
+  });
+
+  group('siège long', () {
+    Organization seat(int lines, {String word = 'Avenue', String note = ''}) =>
+        Organization.fromMap({
+          ...org.toMap(),
+          'address': [for (var i = 1; i <= lines; i++) '$word $i'].join('\n'),
+          'footerNote': note,
+        });
+
+    /// Haut du cadre de la signature et du double filet du pied de page.
+    Future<(double, double)> places(Receipt r, Organization o) async {
+      final widgets = await widgetsOf(r, o: o);
+      final frame = widgets.whereType<pw.Positioned>().singleWhere(
+        (w) => switch (w.child) {
+          pw.Container(:final constraints?) => constraints.maxHeight == 132,
+          _ => false,
+        },
+      );
+      final rule = solidBoxes(widgets).where((b) => b.h == 2.6).last;
+      return (frame.top!, rule.y - 2.6);
+    }
+
+    test('4 lignes : positions inchangées', () async {
+      final o = seat(4);
+      final (frame, footer) = await places(model(), o);
+      expect(frame, 484);
+      expect(footer, closeTo(pageHeight - 40 - 4 * 12 - 7, 0.001));
+      final seats = placedTexts(await widgetsOf(model(), o: o))
+          .where((t) => t.text.startsWith('Avenue'))
+          .toList();
+      for (final (i, t) in seats.indexed) {
+        expect(t.y, closeTo(footer + 7 + i * 12, 0.001));
+      }
+      expect(seats, hasLength(4));
+    });
+
+    test('20 lignes : toutes écrites, sous la signature, qui ne bouge '
+        'pas', () async {
+      final o = seat(20);
+      final (frame, footer) = await places(model(), o);
+      expect(frame, 484);
+      expect(footer, greaterThan(frame + 132));
+      final texts = placedTexts(await widgetsOf(model(), o: o));
+      expect(texts.where((t) => t.text.startsWith('Avenue')), hasLength(20));
+      expect(texts.where((t) => t.text.contains('…')), isEmpty);
+      expect(pageCount(await build(model(), o: o)), 1);
+    });
+
+    test('plus long encore : coupé avec « … », sans toucher la signature '
+        'ni sortir de la page', () async {
+      final fonts = await loadPdfFonts();
+      for (final o in [
+        seat(60),
+        seat(60, word: 'W' * 40),
+        seat(60, note: 'Mention de pied de page. ' * 60),
+        seat(2, note: 'Mention de pied de page. ' * 400),
+      ]) {
+        for (final r in [model(), longest(), longest(wide: true)]) {
+          final (frame, footer) = await places(r, o);
+          expect(footer, greaterThan(frame + 132));
+          final low = placedTexts(await widgetsOf(r, o: o))
+              .where((t) => t.y > footer)
+              .toList();
+          expect(low.where((t) => t.text.endsWith('…')), isNotEmpty);
+          for (final t in low) {
+            expect(t.y, lessThan(pageHeight - 40));
+          }
+          expect(pageCount(await build(r, o: o)), 1);
+          // La colonne du siège ne déborde pas sur les contacts.
+          for (final t in low.where((t) => t.text.startsWith('W'))) {
+            expect(
+              t.x + fonts.regular.width(t.text, 6),
+              lessThanOrEqualTo(pageLeft + 180.001),
+            );
+          }
+        }
+      }
+    });
   });
 
   test('une seule page, même avec les textes les plus longs', () async {

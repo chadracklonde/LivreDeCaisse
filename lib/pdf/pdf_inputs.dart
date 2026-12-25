@@ -26,6 +26,7 @@ class PdfInputs {
     required this.settings,
     required this.profileComplete,
     required this.brandingDenied,
+    this.logoMissing = false,
     this.payments = const [],
     this.paymentsConfirmed = true,
     this.unreadablePayments = 0,
@@ -74,6 +75,10 @@ class PdfInputs {
   /// (le logo, et le cachet et les signatures avec [seals]) : le PDF sort sans
   /// elles, c'est normal et sans remède.
   final bool brandingDenied;
+
+  /// Le serveur confirme qu'aucun logo n'est enregistré : celui de
+  /// l'application sera imprimé. Faux dès qu'on n'en est pas sûr.
+  final bool logoMissing;
 }
 
 class _Slot<T> {
@@ -382,6 +387,11 @@ class PdfInputsSource extends ChangeNotifier {
       settings: settings,
       profileComplete: complete,
       brandingDenied: brandingDenied,
+      logoMissing:
+          complete &&
+          !brandingDenied &&
+          !_branding.last!.fromCache &&
+          branding.logo == null,
       seals: _seals,
       payments: paid?.value ?? const [],
       unreadablePayments: paid?.skipped ?? 0,

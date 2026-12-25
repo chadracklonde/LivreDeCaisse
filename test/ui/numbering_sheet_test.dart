@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -132,6 +133,35 @@ void main() {
       );
       expect(find.text('Factures pro forma'), findsOneWidget);
       expect(find.text('Devis'), findsOneWidget);
+    });
+
+    testWidgets('pro forma et devis : exemple au format de la radio', (
+      tester,
+    ) async {
+      await pumpApp(tester, (_) => numbering(_m('dir', Role.directeur)));
+      for (final series in ['proforma', 'quote']) {
+        final field = tester.widget<TextField>(find.byKey(Key('seed-$series')));
+        expect(field.decoration!.hintText, '0145/DR-RTC-MALI/2026');
+      }
+      await tester.enterText(find.byKey(const Key('seed-proforma')), 'sans');
+      await tester.ensureVisible(find.byKey(const Key('numbering-save')));
+      await tester.tap(find.byKey(const Key('numbering-save')));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('par exemple 0145/DR-RTC-MALI/2026.'),
+        findsOneWidget,
+      );
+    });
+
+    test('l\'ancien format n\'est plus écrit nulle part dans lib/', () {
+      final old = [
+        for (final f in Directory('lib').listSync(recursive: true))
+          if (f is File &&
+              f.path.endsWith('.dart') &&
+              f.readAsStringSync().contains('RTCMALI'))
+            f.path,
+      ];
+      expect(old, isEmpty);
     });
 
     testWidgets('en cours de lecture : ni « aucun » ni numéro', (tester) async {

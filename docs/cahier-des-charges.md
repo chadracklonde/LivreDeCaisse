@@ -66,7 +66,7 @@ Structure de la radio : **Directeur · Chargé des finances · Caissier · Caiss
 
 Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : il contient les titres, montants et noms de tous les livres, ce que le Chargé des finances ne doit pas voir sans accès (§4.4).
 
-**Droits sur les documents — [PROPOSITION, D1 du plan 3], en place** : tout membre non révoqué **à qui un livre au moins est attribué** **lit** les documents, anciens compris, et sort leur PDF (le caissier doit retrouver une facture pour l'encaisser) ; seuls le Directeur et le Chargé des finances les créent, les modifient et les annulent. Personne ne les supprime. Un intérimaire hors période ne peut lire ni le logo, ni le cachet, ni les signatures : son PDF sort sans cachet ni signatures, avec le logo de l'application, et l'écran d'une facture, d'une pro forma ou d'un devis le dit. La ligne « Exports » du tableau concerne les rapports, pas le PDF d'un document.
+**Droits sur les documents — [PROPOSITION, D1 du plan 3], en place** : tout membre non révoqué **à qui un livre au moins est attribué** **lit** les documents, anciens compris, et sort leur PDF (le caissier doit retrouver une facture pour l'encaisser) ; seuls le Directeur et le Chargé des finances les créent, les modifient et les annulent. Personne ne les supprime. Un intérimaire hors période ne peut lire ni le logo, ni le cachet, ni les signatures : son PDF sort sans cachet ni signatures, avec le logo de l'application, et l'écran d'une facture, d'une pro forma, d'un devis ou d'un reçu le dit. La ligne « Exports » du tableau concerne les rapports, pas le PDF d'un document.
 
 **Cachet et signatures — [D6 à D8 du plan 5d]**, en place : deux cases, « Mettre le cachet » et « Mettre les signatures », sur l'écran de la facture, de la pro forma, du devis et du reçu. Elles valent pour l'écran ouvert et ne sont pas mémorisées.
 - **Factures, pro forma, devis** : le Directeur et le Chargé des finances. Le Caissier, titulaire ou par intérim, n'a pas de case : son PDF sort sans cachet ni signatures.
@@ -181,10 +181,20 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - **Exception — [PROPOSITION, D12 du plan 4]** : les **paiements de factures** n'écrivent rien dans le journal, quel que soit le rôle, car un Caissier ne peut pas y écrire. Le paiement porte lui-même, sans changement possible, qui l'a encaissé, qui l'a annulé, quand, pourquoi, et si c'était en intérim ; un excédent accepté garde qui l'a accepté et quand. La fiche de la facture montre tout cela.
 - **Même exception pour les reçus — [PROPOSITION, D9 du plan 5]** : émettre un reçu, ou l'annuler avec son paiement, n'écrit rien dans le journal ; le reçu garde lui-même ces traces. Annuler un reçu seul, corriger son numéro, retirer une fiche de la vérification ou l'y rétablir s'écrivent dans le journal (I8).
 
-### 4.13 Rapports et exports
+### 4.13 Rapports et exports — **fait (plan 6a)**, sauf la création en ligne d'une feuille Google Sheets
+- Depuis l'accueil, « Pilotage », « Rapports » : pour un livre ou pour « Tous mes livres » (archivés compris). Réservé au Directeur et au Chargé des finances, dans les livres qui leur sont ouverts.
 - Périodes : jour, mois, année, personnalisée.
-- Formats : **PDF** (avec en-tête de la radio), **Excel (.xlsx)**, **Google Sheets** (CSV et création en ligne).
-- Partage par les moyens du téléphone.
+- Formats : **PDF** (avec en-tête de la radio), **Excel (.xlsx)**, proposé d'abord et conseillé aussi pour **Google Sheets**, et **CSV** (point-virgule et virgule décimale, pour Excel en français). *La création en ligne d'une feuille Google Sheets n'est pas faite.* Les trois formats portent les mêmes chiffres.
+- Partage par les moyens de l'appareil, ou enregistrement. Si le navigateur ne sait pas partager, le fichier est téléchargé, et l'écran le dit.
+- **Rapport de caisse** : solde d'ouverture, entrées, sorties, transferts, changes, solde de clôture, puis les opérations. **Factures et reçus** : rapport séparé, pour toute la radio, car la série est commune (I7, D9).
+- **Décisions du plan 6a — [PROPOSITION]** :
+  - **D1** : le solde d'ouverture se calcule depuis le solde actuel, en retirant les opérations datées du début de la période ou d'après. Aucun solde passé n'est stocké : un ancien rapport relit tout ce qui suit, et au-delà de 12 mois l'écran le demande d'abord (**D7**).
+  - **D2** : une opération corrigée ou supprimée après coup change un rapport déjà sorti ; le PDF et le nom du fichier portent la date de lecture.
+  - **D3, D4** : transferts et changes à part, jamais dans « Entrées » ni « Sorties » ; USD et CDF côte à côte, sans total converti.
+  - **D5, D6** : les opérations supprimées sont absentes, leur nombre est dit en note ; un remboursement de facture est une sortie.
+  - **D10** : le droit d'exporter est appliqué par l'application, pas par le serveur : un caissier peut déjà lire son livre.
+- **Rapport incomplet** : hors ligne, ou si le livre change pendant la lecture, le rapport le dit à l'écran et dans le fichier ; il n'écrit jamais « aucune » quand il ne sait pas.
+- **Limite connue** : avec plusieurs livres, un transfert fait pendant la lecture peut n'apparaître que d'un côté.
 
 ### 4.14 Assistant financier (IA)
 - Analyse des finances du tableau de bord par Gemini, réponse en flux, avec modèle de secours en cas d'échec ou de lenteur.
@@ -197,7 +207,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 
 ## 5. Fonctions reprises de MPS Invoices (toutes conservées)
 
-> **État au 24 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique ; le plan 5, les reçus, le code QR et la page publique de vérification. Aucun des trois n'est **publié** (seul le plan 1 est en ligne). Restent : assistant de saisie, exports, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles des plans 4 et 5, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`, `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md` et `docs/superpowers/plans/2026-12-24-05b-bilan-decisions.md`.
+> **État au 24 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique ; le plan 5, les reçus, le code QR et la page publique de vérification. Aucun des trois n'est **publié** (seul le plan 1 est en ligne). Le plan 6a a ensuite construit les rapports et leurs exports (§4.13). Restent : assistant de saisie, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles des plans 4 et 5, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`, `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md` et `docs/superpowers/plans/2026-12-24-05b-bilan-decisions.md`.
 
 ### 5.1 Documents — **fait (plans 3, 4 et 5)**
 - Trois types : **Facture**, **Facture pro forma**, **Devis / État de besoin**.
@@ -227,6 +237,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - **Paiements sur la facture (plan 4)** : après le total, les **5 derniers paiements** (date, mode, et montant reçu s'il est dans l'autre devise), les précédents réunis en une ligne, puis le **reste à payer**. L'échéance est imprimée si la facture en porte une. Une facture sans paiement garde la présentation du modèle.
   - **Jamais imprimés** : les paiements annulés (D14 du plan 4) et un excédent encore à examiner. Un excédent accepté s'imprime « Trop-perçu (avoir) ». Un paiement imputé dans une autre devise que la facture s'imprime sur une ligne à part, « non déduit du reste » ; que la radio doive le vérifier est une question interne, qui n'est pas imprimée.
   - **Paiements non confirmés** : le PDF sort sans les paiements ni le reste à payer, et l'application le dit avant l'export. La facture porte alors « Paiements non joints à cette copie. », comme un brouillon ou la copie d'une facture refusée. Un paiement que le serveur n'a pas encore accepté compte comme non confirmé : il n'est jamais imprimé.
+- **Logo manquant (plan 6a)** : quand une case est cochée et que le serveur confirme qu'aucun logo n'est enregistré, l'écran dit que celui de l'application sera imprimé.
 - **PDF incomplet** : si le profil, une image cochée (cachet, signatures) ou les réglages n'ont pas pu être lus, l'application le dit avant l'export et propose « Réessayer » ou « Exporter quand même ».
 
 ### 5.3 Cycle de vie et paiements — **fait (plans 3 et 4)**
@@ -289,7 +300,7 @@ Modèle fourni : `assets/source/modele_recu.pdf` (reçu n° 0150/DR/RTC-MALI/202
 - Titre souligné « RECU N°… ».
 - Lignes à compléter : **« Reçu de : »**, **« La somme de : (en toutes lettres) »**, **« Pour : »** (motif, sur deux lignes).
 - Date (« Kindu, le jj / mm / aaaa »), puis **signature et cachet** dans un cadre.
-- Pied de page : **le même que celui des factures** (§6.2), avec les mêmes coordonnées.
+- Pied de page : **le même que celui des factures** (§6.2), avec les mêmes coordonnées. **Siège long (plan 6a)** : la signature ne bouge pas ; le texte du pied de page est réduit jusqu'à 6 points, puis coupé avec « … ».
 
 Règles :
 - Un reçu est émis depuis : un paiement sur une facture, une entrée de caisse, un paiement de créance *(plan 6)*. Une entrée qui vient d'un transfert ou d'un change n'en a pas.
@@ -351,7 +362,7 @@ Une seule base de données, un seul tableau de bord.
 | I4 | **Chaque paiement = un reçu** proposé automatiquement, lié au paiement et à la facture. **Fait (plan 5)** : proposé, jamais imposé ; le serveur refuse un second reçu actif pour le même paiement. |
 | I5 | **Chaîne commerciale** : devis → pro forma → facture → paiement(s) → reçu(s), chaque étape gardant sa référence à la précédente. **Fait (plans 3 à 5).** |
 | I6 | **Tableau de bord unique** : soldes des caisses, encaissé et à encaisser des factures, budgets, alertes (factures impayées, devis expirés). **Fait (plan 4)**, sauf les budgets (plan 6). |
-| I7 | **Rapports et exports** incluant factures et reçus. *Reste à faire (plan 6)* ; la liste des reçus, annulés compris, est en place. |
+| I7 | **Rapports et exports** incluant factures et reçus. **Fait (plan 6a)** : rapport séparé de celui de la caisse, pour toute la radio (§4.13). |
 | I8 | **Journal d'audit unique** : création, modification, annulation de documents et de reçus tracées au même titre que la caisse. **Fait, avec un écart assumé (D9 du plan 5)** : émettre un reçu et l'annuler avec son paiement ne s'écrivent pas dans le journal, car un Caissier ne peut pas y écrire et un journal partiel tromperait. Le reçu garde, sans changement possible, qui l'a émis ou annulé, quand, en intérim ou non, et le motif ; la liste des reçus en est le registre. S'écrivent dans le journal : l'annulation d'un reçu seul, la correction d'un numéro, le retrait et le rétablissement d'une fiche publique. |
 | I9 | **Annulation** : annuler un paiement annule le reçu (conservé, marqué annulé) et passe une **contre-écriture** en caisse ; rien ne disparaît. **Fait (plans 4 et 5)** : le paiement, la contre-écriture, le solde, le reçu et sa fiche publique changent **ensemble**, ou pas du tout. |
 | I10 | **Clients et tiers unifiés** : les clients mémorisés des factures et les tiers des créances forment un seul répertoire. **Répertoire fait (plan 4)**, avec téléphone et sorte ; les créances et dettes libres et l'historique d'un tiers viennent au plan 6. |
@@ -415,5 +426,5 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 3. **Documents** : factures, pro forma, devis, PDF aux modèles de la radio, clients et articles. **Construit (plan 3), pas encore publié.**
 4. **Liens** : paiements, créances automatiques, écritures de caisse liées, tableau de bord unique. **Construit (plan 4), pas encore publié.**
 5. **Reçus** : modèles, numérotation, annulation, QR, page publique de vérification. **Construit (plan 5), pas encore publié.**
-6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde.
+6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde. **Rapports construits (plan 6a), pas encore publiés** ; version `0.2.0+2`. La dernière tâche de chaque phase du plan 6 monte la version d'un cran (`0.3.0+3`, `0.4.0+4`…).
 7. **Diffusion** : installateurs Android, Windows, Mac, mises à jour, accès web par lien.
