@@ -43,6 +43,7 @@ dependencies:
   pdf: ^3.13.1
   printing: ^5.15.1
   crypto: ^3.0.7
+  archive: ^4.7.1
 
 dev_dependencies:
   flutter_test:
@@ -57,6 +58,8 @@ dev_dependencies:
   fake_cloud_firestore: ^4.5.0
   firebase_auth_mocks: ^0.16.0
   flutter_launcher_icons: ^0.14.4
+  # Vérifie le contenu des fichiers Excel dans les tests.
+  xml: ^7.2.0
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

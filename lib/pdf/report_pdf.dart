@@ -3,23 +3,18 @@ import 'dart:typed_data';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
-import '../domain/categories.dart';
 import '../domain/document.dart';
 import '../domain/document_report.dart';
 import '../domain/member.dart' show dateToMs;
 import '../domain/money.dart';
-import '../domain/operation.dart';
+import '../domain/operation.dart' show formatDay;
 import '../domain/organization.dart';
 import '../domain/report.dart';
+import '../domain/report_wording.dart';
 import 'doc_table.dart' show pdfDate, pdfMoney;
 import 'fonts.dart';
 import 'letterhead.dart';
 import 'seal_choice.dart';
-
-/// Phrase de première page d'un rapport dont les lectures ne sont pas sûres.
-const reportPartialNotice =
-    "Rapport incomplet : certaines données n'étaient pas confirmées par le "
-    'serveur.';
 
 const _rowHeight = 16.0;
 const _pad = 4.0;
@@ -329,7 +324,7 @@ Future<Uint8List> buildReportPdf({
   final period = books.first.period;
   final partial = books.any((b) => b.partial);
   final pages = await _open(
-    title: 'RAPPORT DE CAISSE',
+    title: cashReportTitle,
     scope: several ? '${books.length} livres' : books.single.book.name,
     period: period,
     partial: partial,
@@ -346,28 +341,18 @@ Future<Uint8List> buildReportPdf({
         ..heading('Livre : $name');
     }
     if (report.partial && (several || report.rows.isEmpty)) {
-      pages.note(
-        'Livre incomplet : des opérations peuvent manquer.',
-        warning: true,
-      );
+      pages.note(bookPartialNotice, warning: true);
     }
     _cashTotals(pages, report.totals, partial: report.partial);
-    if (report.deletedCount case final n when n > 0) {
-      // Déplacer une opération la supprime ici et la recrée dans l'autre livre.
-      pages.note(
-        n == 1
-            ? '1 opération supprimée ou déplacée dans un autre livre n\'est '
-                  'pas comptée ici.'
-            : '$n opérations supprimées ou déplacées dans un autre livre ne '
-                  'sont pas comptées ici.',
-      );
+    if (report.deletedCount > 0) {
+      pages.note(deletedNotice(report.deletedCount));
     }
     if (report.rows.isNotEmpty) {
       pages.table(_cashColumns, [
         for (final r in report.rows) ..._cashRows(r),
       ], name: name);
     } else if (!report.partial) {
-      pages.note('Aucune opération sur cette période.');
+      pages.note(noOperationNotice);
     }
     pages.gap(8);
   }
@@ -376,10 +361,7 @@ Future<Uint8List> buildReportPdf({
       ..keep(180)
       ..heading('TOUS LES LIVRES');
     if (partial) {
-      pages.note(
-        'Total incomplet : des opérations peuvent manquer.',
-        warning: true,
-      );
+      pages.note(totalPartialNotice, warning: true);
     }
     _cashTotals(pages, consolidate(books), partial: partial);
   }
@@ -404,27 +386,18 @@ void _cashTotals(
       if (!totals[c]!.isEmpty) c,
   ];
   if (shown.isEmpty) {
-    if (!partial) pages.note('Solde nul, sans mouvement.');
+    if (!partial) pages.note(zeroBalanceNotice);
     return;
   }
-  List<_Cell> row(
-    String label,
-    int Function(CurrencyTotals) cents, {
-    bool bold = false,
-  }) => [
-    _cell(label, bold: bold),
-    for (final c in shown) _cell(pdfMoney(cents(totals[c]!), c), bold: bold),
-  ];
   pages
     ..keep(8 * _rowHeight)
     ..table(_totalColumns(shown), [
-      row("Solde d'ouverture", (t) => t.openingCents, bold: true),
-      row('Entrées', (t) => t.incomeCents),
-      row('Sorties', (t) => -t.expenseCents),
-      row('Transferts reçus', (t) => t.transferInCents),
-      row('Transferts envoyés', (t) => -t.transferOutCents),
-      row('Changes', (t) => t.changeInCents - t.changeOutCents),
-      row('Solde de clôture', (t) => t.closingCents, bold: true),
+      for (final line in cashTotalLines)
+        [
+          _cell(line.label, bold: line.bold),
+          for (final c in shown)
+            _cell(pdfMoney(line.cents(totals[c]!), c), bold: line.bold),
+        ],
     ]);
 }
 
@@ -437,36 +410,16 @@ const _cashColumns = [
 ];
 
 /// Une ligne par devise touchée : un change en a deux.
-Iterable<List<_Cell>> _cashRows(ReportRow row) sync* {
-  final op = row.op;
-  final tag = op.transferId != null
-      ? 'Transfert'
-      : op.kind == OpKind.change
-      ? 'Change'
-      : _categoryLabel(op.categoryId);
-  for (final c in [op.currency, ?op.toCurrency]) {
-    final effect = op.effectCents(c);
-    final amount = pdfMoney(effect.abs(), c);
-    final entry = effect > 0 || effect == 0 && op.kind == OpKind.entree;
-    yield [
-      _cell(pdfDate(dateToMs(op.date)!)),
-      _cell(op.title, tag: tag),
-      _cell(entry ? amount : ''),
-      _cell(entry ? '' : amount),
-      _cell(
-        pdfMoney(
-          c == Currency.usd ? row.balanceUsdCents : row.balanceCdfCents,
-          c,
-        ),
-      ),
-    ];
-  }
-}
-
-/// Une catégorie inconnue (d'une version future) ne bloque pas le rapport.
-String _categoryLabel(String id) => categories
-    .firstWhere((c) => c.id == id, orElse: () => categoryById('autre'))
-    .labelFr;
+Iterable<List<_Cell>> _cashRows(ReportRow row) => [
+  for (final move in movesOf(row))
+    [
+      _cell(pdfDate(dateToMs(row.op.date)!)),
+      _cell(row.op.title, tag: operationTag(row.op)),
+      _cell(move.isEntry ? pdfMoney(move.cents, move.currency) : ''),
+      _cell(move.isEntry ? '' : pdfMoney(move.cents, move.currency)),
+      _cell(pdfMoney(move.balanceCents, move.currency)),
+    ],
+];
 
 /// PDF A4 des factures et des reçus datés d'une période, pour toute la radio.
 /// Voir [buildReportPdf] pour [printedAt] ; jamais de cachet ni de signature.
@@ -479,7 +432,7 @@ Future<Uint8List> buildDocumentReportPdf({
 }) async {
   final partial = report.partial;
   final pages = await _open(
-    title: 'RAPPORT DES FACTURES ET DES REÇUS',
+    title: documentReportTitle,
     scope: 'Tous les livres',
     period: report.period,
     partial: partial,
@@ -491,12 +444,7 @@ Future<Uint8List> buildDocumentReportPdf({
 
   pages.heading('Factures');
   if (report.invoices.isEmpty) {
-    pages.note(
-      partial
-          ? 'Rapport incomplet : des factures peuvent manquer.'
-          : 'Aucune facture sur cette période.',
-      warning: partial,
-    );
+    pages.note(noInvoiceNotice(partial: partial), warning: partial);
   } else {
     _invoiceTotals(pages, report);
     pages.table(_invoiceColumns, [
@@ -509,12 +457,7 @@ Future<Uint8List> buildDocumentReportPdf({
     ..keep(112)
     ..heading('Reçus');
   if (report.receipts.isEmpty) {
-    pages.note(
-      partial
-          ? 'Rapport incomplet : des reçus peuvent manquer.'
-          : 'Aucun reçu sur cette période.',
-      warning: partial,
-    );
+    pages.note(noReceiptNotice(partial: partial), warning: partial);
   } else {
     final totals = report.receiptTotals;
     final shown = [
@@ -530,7 +473,7 @@ Future<Uint8List> buildDocumentReportPdf({
       ]);
     }
     if (report.receipts.any((r) => !r.isActive)) {
-      pages.note('Les reçus annulés ne sont pas dans le total.');
+      pages.note(cancelledReceiptsNotice);
     }
     pages.table(_receiptColumns, [
       for (final r in report.receipts)
@@ -558,50 +501,17 @@ void _invoiceTotals(_Pages pages, DocumentReport report) {
   ];
   if (shown.isNotEmpty) {
     pages.table(_totalColumns(shown), [
-      [
-        _cell('Facturé'),
-        for (final c in shown) _cell(pdfMoney(totals[c]!.invoiced, c)),
-      ],
-      [
-        _cell('Payé'),
-        for (final c in shown) _cell(pdfMoney(totals[c]!.paid, c)),
-      ],
-      [
-        _cell('Reste à payer', bold: true),
-        for (final c in shown) _cell(pdfMoney(totals[c]!.due, c), bold: true),
-      ],
+      for (final line in invoiceTotalLines)
+        [
+          _cell(line.label, bold: line.bold),
+          for (final c in shown)
+            _cell(pdfMoney(line.cents(totals[c]!), c), bold: line.bold),
+        ],
     ]);
   }
-  final counted = [
-    for (final r in report.invoices)
-      if (r.invoice.status != DocStatus.cancelled) r.settlement,
-  ];
-  final toCheck = counted
-      .where((s) => s.mismatched && s.remainingCents > 0)
-      .length;
-  if (toCheck > 0) {
-    // Même phrase que sur l'accueil et « À encaisser ».
-    pages.note(
-      toCheck == 1
-          ? '1 facture à vérifier est comptée pour tout son reste : un '
-                "paiement n'y est pas imputé."
-          : '$toCheck factures à vérifier sont comptées pour tout leur reste : '
-                "un paiement n'y est pas imputé.",
-      warning: true,
-    );
+  for (final (:text, :warning) in invoiceNotices(report)) {
+    pages.note(text, warning: warning);
   }
-  if (counted.any((s) => s.overpaidCents > 0)) {
-    pages.note(
-      '« Payé » comprend un trop-perçu, qui ne réduit pas le reste des autres '
-      'factures.',
-    );
-  }
-  if (counted.length < report.invoices.length) {
-    pages.note('Les factures annulées ne sont pas dans les totaux.');
-  }
-  pages.note(
-    'Paiements connus à la sortie du rapport, même encaissés après la période.',
-  );
 }
 
 const _invoiceColumns = [
@@ -617,6 +527,7 @@ const _invoiceColumns = [
 List<_Cell> _invoiceRow(InvoiceRow row) {
   final InvoiceRow(:invoice, :settlement) = row;
   final cancelled = invoice.status == DocStatus.cancelled;
+  final state = invoiceState(row);
   String money(int cents) => pdfMoney(cents, invoice.currency);
   return [
     _cell(pdfDate(invoice.dateMs)),
@@ -626,14 +537,7 @@ List<_Cell> _invoiceRow(InvoiceRow row) {
     _cell(money(settlement.creditedCents)),
     // Une facture annulée ne se règle plus.
     _cell(cancelled ? '–' : money(settlement.remainingCents)),
-    _cell(
-      cancelled
-          ? invoice.status.labelFor(invoice.type)
-          : settlement.mismatched
-          ? 'À vérifier'
-          : settlement.status.labelFr,
-      bold: cancelled || settlement.mismatched,
-    ),
+    _cell(state.label, bold: state.alert),
   ];
 }
 
