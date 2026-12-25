@@ -193,6 +193,28 @@ class DocumentRepository {
             );
           });
 
+  /// Documents datés de [from] compris à [end] exclu, lus une fois, par date,
+  /// tous types et annulés compris, sans plafond. Sans réponse du serveur, le
+  /// cache répond, avec [Loaded.fromCache] ; un refus ressort.
+  Future<Loaded<List<Document>>> readPeriod(
+    String ws,
+    DateTime from,
+    DateTime end,
+  ) async {
+    final (:snap, :confirmed) = await readOnce(
+      _documents(ws)
+          .where('dateMs', isGreaterThanOrEqualTo: dateToMs(from))
+          .where('dateMs', isLessThan: dateToMs(end))
+          .orderBy('dateMs'),
+    );
+    final list = [for (final d in snap.docs) ?_readable(d.id, d.data())];
+    return Loaded(
+      list,
+      fromCache: !confirmed,
+      skipped: snap.docs.length - list.length,
+    );
+  }
+
   /// Un seul document, suivi en direct, avec sa provenance. `fromCache` est vrai
   /// aussi tant qu'une écriture de cet appareil attend : le serveur peut encore
   /// la refuser, et aucun code QR ne s'imprime sur une telle lecture. `null` avec

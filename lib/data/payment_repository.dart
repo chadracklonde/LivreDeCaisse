@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
@@ -208,6 +209,30 @@ class PaymentRepository {
             skipped: page.skipped,
           );
         });
+  }
+
+  /// Paiements des factures [docIds], sans limite de nombre, annulés compris,
+  /// lus une fois, du plus ancien au plus récent. Sans réponse du serveur, le
+  /// cache répond, avec [Loaded.fromCache] ; un refus ressort.
+  Future<Loaded<List<Payment>>> readForDocs(
+    String ws,
+    List<String> docIds,
+  ) async {
+    final reads = await Future.wait([
+      for (var i = 0; i < docIds.length; i += maxDocIds)
+        readOnce(
+          _payments(ws).where(
+            'docId',
+            whereIn: docIds.sublist(i, math.min(i + maxDocIds, docIds.length)),
+          ),
+        ),
+    ]);
+    final pages = [for (final r in reads) _page(r.snap)];
+    return Loaded(
+      [for (final p in pages) ...p.list]..sort(_byDate),
+      fromCache: reads.any((r) => !r.confirmed),
+      skipped: pages.fold(0, (n, p) => n + p.skipped),
+    );
   }
 
   /// Par jour de paiement, puis par heure de saisie.

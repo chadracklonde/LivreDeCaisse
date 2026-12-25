@@ -6,8 +6,15 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/book_repository.dart';
+import 'package:livre_de_caisse/data/directory_repository.dart';
+import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
+import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/data/payment_repository.dart';
+import 'package:livre_de_caisse/data/pending_writes.dart';
+import 'package:livre_de_caisse/data/receipt_repository.dart';
 import 'package:livre_de_caisse/data/report_source.dart';
+import 'package:livre_de_caisse/data/verification_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
@@ -15,11 +22,17 @@ import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/report.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 
+import '../domain/doc_fixtures.dart' as docs;
+import '../domain/payment_fixtures.dart';
+import '../domain/receipt_fixtures.dart';
 import '../helpers/scripted_firestore.dart';
 
 const _ws = 'w1';
 const _bookPath = 'workspaces/w1/books/b1';
 const _opsPath = '$_bookPath/operations';
+const _docsPath = 'workspaces/w1/documents';
+const _paysPath = 'workspaces/w1/payments';
+const _receiptsPath = 'workspaces/w1/receipts';
 const _usd = Currency.usd;
 
 Member _m(Role role, [List<String> bookIds = const ['b1']]) => Member(
@@ -75,11 +88,30 @@ JsonMap _op(int amount, DateTime date, {OpStatus status = OpStatus.active}) =>
 FirebaseException _error(String code) =>
     FirebaseException(plugin: 'cloud_firestore', code: code);
 
+PaymentRepository _payments(FirebaseFirestore db) => PaymentRepository(
+  db,
+  PendingWrites(),
+  operations: OperationRepository(db, AuditLog(db)),
+  verifications: VerificationRepository(db, AuditLog(db), PendingWrites()),
+);
+
 ReportSource _source(FirebaseFirestore db) {
   final audit = AuditLog(db);
+  final directory = DirectoryRepository(db);
   return ReportSource(
     OperationRepository(db, audit),
     BookRepository(db, audit),
+    documents: DocumentRepository(db, audit, directory),
+    payments: _payments(db),
+    receipts: ReceiptRepository(
+      db,
+      audit,
+      PendingWrites(),
+      null,
+      directory: directory,
+      verifications: VerificationRepository(db, audit, PendingWrites()),
+      organizations: OrganizationRepository(db),
+    ),
   );
 }
 
@@ -329,6 +361,145 @@ void main() {
         throwsA(isA<OperationException>()),
       );
       expect(db.gets, isEmpty);
+    });
+  });
+
+  group('loadDocuments', () {
+    final december = ReportPeriod.month(2026, 12);
+    const paths = [_docsPath, _paysPath, _receiptsPath];
+
+    /// Une facture, son paiement et son reçu.
+    Map<String, JsonMap> one(String path) => switch (path) {
+      _docsPath => {'d1': docs.doc().toMap()},
+      _paysPath => {'p1': pay().toMap()},
+      _ => {'p1-1': receipt().toMap()},
+    };
+
+    test('tout vient du serveur : rapport sûr', () async {
+      db.onGet = (path, _) => one(path);
+      final r = await _source(db).loadDocuments(_ws, fin, december);
+      expect(r.partial, isFalse);
+      expect(r.invoiceTotals[_usd], (invoiced: 10000, paid: 5000, due: 5000));
+      expect(r.receiptTotals[_usd], 5000);
+      expect(
+        db.gets,
+        unorderedEquals([for (final p in paths) (p, Source.server)]),
+      );
+    });
+
+    test('une des trois lectures vient du cache : partiel', () async {
+      for (final lost in paths) {
+        db.gets.clear();
+        db.onGet = (path, source) => path == lost && source == Source.server
+            ? throw _error('unavailable')
+            : one(path);
+        final r = await _source(db).loadDocuments(_ws, fin, december);
+        expect(r.partial, isTrue, reason: lost);
+        expect(r.invoices, hasLength(1), reason: lost);
+        expect(r.receipts, hasLength(1), reason: lost);
+        expect(db.gets, contains((lost, Source.cache)));
+      }
+    });
+
+    test('écriture en attente ou pièce illisible : partiel', () async {
+      db.queryPending = true;
+      db.onGet = (path, _) => one(path);
+      expect(
+        (await _source(db).loadDocuments(_ws, fin, december)).partial,
+        isTrue,
+      );
+      db.queryPending = false;
+      for (final bad in paths) {
+        db.onGet = (path, _) => {
+          ...one(path),
+          if (path == bad) 'x': <String, dynamic>{'zzz': 1},
+        };
+        final r = await _source(db).loadDocuments(_ws, fin, december);
+        expect(r.partial, isTrue, reason: bad);
+      }
+    });
+
+    test('refus du serveur : jamais remplacé par le cache', () async {
+      for (final refused in paths) {
+        db.gets.clear();
+        db.onGet = (path, _) =>
+            path == refused ? throw _error('permission-denied') : one(path);
+        await expectLater(
+          _source(db).loadDocuments(_ws, fin, december),
+          throwsA(isA<FirebaseException>()),
+        );
+        expect(db.gets.where((g) => g.$2 == Source.cache), isEmpty);
+      }
+    });
+
+    test('sans livre ou sans droit : aucune lecture', () async {
+      for (final (me, message) in [
+        (_m(Role.chargeFinances, []), 'Aucun livre ne vous est attribué.'),
+        (
+          _m(Role.caissier),
+          'Les rapports sont réservés au Directeur et au Chargé des finances.',
+        ),
+      ]) {
+        await expectLater(
+          _source(db).loadDocuments(_ws, me, december),
+          throwsA(
+            isA<OperationException>().having(
+              (e) => e.messageFr,
+              'messageFr',
+              message,
+            ),
+          ),
+        );
+      }
+      expect(db.gets, isEmpty);
+    });
+
+    test('readForDocs : 30 factures par requête au plus', () async {
+      db.onGet = (_, _) => <String, JsonMap>{};
+      final repo = _payments(db);
+      final ids = [for (var i = 0; i < 65; i++) 'd$i'];
+      expect((await repo.readForDocs(_ws, ids)).fromCache, isFalse);
+      expect(db.gets, hasLength(3));
+      expect(db.whereIns.map((l) => l.length), [30, 30, 5]);
+      expect(db.whereIns.expand((l) => l), ids);
+
+      db.gets.clear();
+      final none = await repo.readForDocs(_ws, []);
+      expect(none.value, isEmpty);
+      expect(none.fromCache, isFalse);
+      expect(db.gets, isEmpty);
+    });
+
+    test('bornes de la période, et 151 reçus sans plafond', () async {
+      final fake = FakeFirebaseFirestore();
+      for (var i = 0; i < 151; i++) {
+        await fake.doc('$_receiptsPath/r$i-1').set(receipt().toMap());
+      }
+      for (final (id, date) in [
+        ('novembre', docs.day(2026, 11, 30)),
+        ('premier', docs.day(2026, 12, 1)),
+        ('dernier', docs.day(2026, 12, 31)),
+        ('janvier', docs.day(2027, 1, 1)),
+      ]) {
+        await fake.doc('$_docsPath/$id').set(docs.doc(dateMs: date).toMap());
+        await fake.doc('$_receiptsPath/$id').set(receipt(dateMs: date).toMap());
+      }
+      // Encaissé après la période : la facture est payée quand même.
+      await fake
+          .doc('$_paysPath/p1')
+          .set(pay(docId: 'premier', dateMs: docs.day(2027, 2, 1)).toMap());
+      final invoices = await DocumentRepository(
+        fake,
+        AuditLog(fake),
+        DirectoryRepository(fake),
+      ).readPeriod(_ws, december.from, december.end);
+      expect(invoices.value.map((d) => d.id), ['premier', 'dernier']);
+
+      final r = await _source(fake)
+          .loadDocuments(_ws, _m(Role.directeur, []), december);
+      expect(r.receipts, hasLength(153));
+      expect(r.invoices.map((i) => i.settlement.creditedCents), [5000, 0]);
+      expect(r.partial, isFalse);
     });
   });
 

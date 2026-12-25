@@ -56,6 +56,27 @@ bool isServerUnreachable(Object error) =>
     error is FirebaseException &&
         const {'unavailable', 'deadline-exceeded'}.contains(error.code);
 
+/// Lit [query] une fois. Sans réponse du serveur, le cache répond ; un refus
+/// ressort. `confirmed` est faux pour le cache et tant qu'une écriture de cet
+/// appareil attend. [cacheOnly] n'essaie pas le serveur.
+Future<({QuerySnapshot<Map<String, dynamic>> snap, bool confirmed})> readOnce(
+  Query<Map<String, dynamic>> query, {
+  bool cacheOnly = false,
+}) async {
+  if (!cacheOnly) {
+    try {
+      final snap = await query
+          .get(const GetOptions(source: Source.server))
+          .timeout(serverReadLimit);
+      return (snap: snap, confirmed: !snap.metadata.hasPendingWrites);
+    } catch (e) {
+      if (!isServerUnreachable(e)) rethrow;
+    }
+  }
+  final snap = await query.get(const GetOptions(source: Source.cache));
+  return (snap: snap, confirmed: false);
+}
+
 /// Envoie par [commit] la création [id], déjà en file dans [outbox], et règle
 /// son sort après un échec : si [existsOnServer] la trouve, elle est
 /// enregistrée ; s'il ne la trouve pas, elle est rangée dans les refus et
@@ -195,18 +216,7 @@ class OperationRepository {
       ws,
       bookId,
     ).where('date', isGreaterThanOrEqualTo: dateToMs(from)).orderBy('date');
-    QuerySnapshot<Map<String, dynamic>>? snap;
-    if (!cacheOnly) {
-      try {
-        snap = await query
-            .get(const GetOptions(source: Source.server))
-            .timeout(serverReadLimit);
-      } catch (e) {
-        if (!isServerUnreachable(e)) rethrow;
-      }
-    }
-    final confirmed = snap != null && !snap.metadata.hasPendingWrites;
-    snap ??= await query.get(const GetOptions(source: Source.cache));
+    final (:snap, :confirmed) = await readOnce(query, cacheOnly: cacheOnly);
     final list = [
       for (final d in snap.docs) ?_readable(bookId, d.id, d.data()),
     ];

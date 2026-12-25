@@ -1,11 +1,19 @@
 import '../domain/book.dart';
+import '../domain/document.dart';
+import '../domain/document_report.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
+import '../domain/payment.dart';
 import '../domain/permission.dart';
+import '../domain/receipt.dart';
 import '../domain/report.dart';
 import '../domain/role.dart';
 import 'book_repository.dart';
+import 'document_repository.dart';
+import 'loaded.dart';
 import 'operation_repository.dart';
+import 'payment_repository.dart';
+import 'receipt_repository.dart';
 
 /// Ce que le serveur a dit d'un livre.
 enum _Answer {
@@ -21,10 +29,20 @@ enum _Answer {
 /// Le livre et ses opérations se lisent en deux requêtes : une opération saisie
 /// entre les deux fausserait l'ouverture. Le livre est donc relu après.
 class ReportSource {
-  ReportSource(this._operations, this._books);
+  /// Les trois derniers dépôts ne servent qu'à [loadDocuments].
+  ReportSource(
+    this._operations,
+    this._books, {
+    this.documents,
+    this.payments,
+    this.receipts,
+  });
 
   final OperationRepository _operations;
   final BookRepository _books;
+  final DocumentRepository? documents;
+  final PaymentRepository? payments;
+  final ReceiptRepository? receipts;
 
   /// Rapport du livre [bookId] sur [period]. Sans certitude (hors ligne, solde
   /// qui bouge, opération illisible), il est [BookReport.partial].
@@ -37,11 +55,7 @@ class ReportSource {
     String bookId,
     ReportPeriod period,
   ) async {
-    if (!me.can(Permission.exportReports, DateTime.now())) {
-      throw const OperationException(
-        'Les rapports sont réservés au Directeur et au Chargé des finances.',
-      );
-    }
+    _checkRight(me);
     // Hors ligne, les règles ne protègent pas un livre resté dans le cache.
     if (me.role != Role.directeur && !me.bookIds.contains(bookId)) {
       throw const OperationException('Vous n\'avez pas accès à ce livre.');
@@ -75,6 +89,59 @@ class ReportSource {
         partial: moved || ops.skipped > 0,
       );
     }
+  }
+
+  /// Factures et reçus de toute la radio datés de [period]. Dès qu'une des trois
+  /// lectures n'est pas confirmée par le serveur, ou qu'une pièce est illisible,
+  /// il est [DocumentReport.partial].
+  ///
+  /// Lève [OperationException] si [me] n'y a pas droit ou n'a aucun livre ; un
+  /// refus du serveur ressort tel quel.
+  Future<DocumentReport> loadDocuments(
+    String ws,
+    Member me,
+    ReportPeriod period,
+  ) async {
+    _checkRight(me);
+    // Hors ligne, les règles ne protègent pas ce qui est resté dans le cache.
+    if (!me.hasAnyBook) {
+      throw const OperationException('Aucun livre ne vous est attribué.');
+    }
+    final (documents, payments, receipts) = (
+      this.documents!,
+      this.payments!,
+      this.receipts!,
+    );
+
+    late Loaded<List<Document>> docs;
+    late Loaded<List<Payment>> paid;
+    late Loaded<List<Receipt>> given;
+    Future<void> readInvoices() async {
+      docs = await documents.readPeriod(ws, period.from, period.end);
+      paid = await payments.readForDocs(ws, [
+        for (final d in docs.value)
+          if (d.type == DocType.invoice) d.id,
+      ]);
+    }
+
+    Future<void> readReceipts() async =>
+        given = await receipts.readPeriod(ws, period.from, period.end);
+
+    await Future.wait([readInvoices(), readReceipts()]);
+    return buildDocumentReport(
+      period,
+      docs.value,
+      paid.value,
+      given.value,
+      partial: [docs, paid, given].any((l) => l.fromCache || l.skipped > 0),
+    );
+  }
+
+  static void _checkRight(Member me) {
+    if (me.can(Permission.exportReports, DateTime.now())) return;
+    throw const OperationException(
+      'Les rapports sont réservés au Directeur et au Chargé des finances.',
+    );
   }
 
   /// Livre lu sur le serveur ; `null` s'il n'est pas confirmé.

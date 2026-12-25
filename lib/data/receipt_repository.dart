@@ -96,6 +96,24 @@ class ReceiptRepository {
           .snapshots(includeMetadataChanges: true)
           .map(_page);
 
+  /// Reçus datés de [from] compris à [end] exclu, lus une fois, par date,
+  /// annulés compris, sans plafond. Sans réponse du serveur, le cache répond,
+  /// avec [Loaded.fromCache] ; un refus ressort.
+  Future<Loaded<List<Receipt>>> readPeriod(
+    String ws,
+    DateTime from,
+    DateTime end,
+  ) async {
+    final (:snap, :confirmed) = await readOnce(
+      _receipts(ws)
+          .where('dateMs', isGreaterThanOrEqualTo: dateToMs(from))
+          .where('dateMs', isLessThan: dateToMs(end))
+          .orderBy('dateMs'),
+    );
+    final page = _page(snap);
+    return Loaded(page.value, fromCache: !confirmed, skipped: page.skipped);
+  }
+
   /// Un seul reçu, suivi en direct. `null` avec `fromCache` : pas encore reçu ;
   /// `null` sans `fromCache` : le serveur confirme qu'il n'existe pas ;
   /// illisible ou refusé, `null` avec [Loaded.incomplete]. `fromCache` est vrai

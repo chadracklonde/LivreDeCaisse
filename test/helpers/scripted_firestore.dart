@@ -44,6 +44,9 @@ class ScriptedFirestore implements FirebaseFirestore {
   /// Filtres d'égalité demandés, dans l'ordre, jamais appliqués.
   final filters = <(Object field, Object? value)>[];
 
+  /// Listes demandées par `whereIn`, dans l'ordre, jamais appliquées.
+  final whereIns = <List<Object?>>[];
+
   /// Comme sous Windows : suivre le cache seul lève une [UnimplementedError].
   bool cacheListenUnsupported = false;
 
@@ -145,6 +148,10 @@ class _Col implements CollectionReference<JsonMap> {
           invocation.positionalArguments.first as Object,
           value,
         ));
+      }
+      if (invocation.namedArguments[#whereIn]
+          case final Iterable<Object?> ids) {
+        _db.whereIns.add([...ids]);
       }
     }
     return const {#where, #orderBy, #limit}.contains(invocation.memberName)
