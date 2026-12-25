@@ -3,12 +3,15 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
 import 'data/auth_service.dart';
 import 'data/cash_services.dart';
 import 'data/member_session.dart';
 import 'data/organization_repository.dart';
+import 'data/document_outbox.dart';
+import 'data/outbox.dart';
 import 'data/team_repository.dart';
 import 'data/workspace_repository.dart';
 import 'firebase_options.dart';
@@ -46,7 +49,22 @@ Future<void> main() async {
     webPersistentTabManager: kIsWeb ? WebPersistentMultipleTabManager() : null,
   );
 
-  final cash = CashServices.fromFirestore(db);
+  Outbox? outbox;
+  DocumentOutbox? documentOutbox;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    outbox = Outbox(prefs);
+    documentOutbox = DocumentOutbox(prefs);
+  } catch (_) {
+    // Appareil sans mémoire durable : la caisse marche, sans suivi des refus
+    // après un redémarrage. Pour les documents, l'écran avertit.
+  }
+
+  final cash = CashServices.fromFirestore(
+    db,
+    outbox: outbox,
+    documentOutbox: documentOutbox,
+  );
   runApp(
     LivreDeCaisseApp(
       home: AppRoot(
@@ -54,7 +72,7 @@ Future<void> main() async {
           auth: FirebaseAuthService(),
           workspaces: WorkspaceRepository(db),
           session: FirestoreMemberSession(db),
-          wipe: FirestoreLocalWipe(db),
+          wipe: FirestoreLocalWipe(db, onWiped: cash.onWiped),
           organizations: OrganizationRepository(db),
           team: TeamRepository(db),
           cash: cash,

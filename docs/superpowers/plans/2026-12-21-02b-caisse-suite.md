@@ -20,6 +20,7 @@
 - Montants en entiers (centimes), `BigInt` pour les conversions (`lib/domain/money.dart`). Dates d'opération : **jour du calendrier à minuit UTC** (`dayStart`), jamais `.toLocal()` sur une date d'opération.
 - Devise par défaut d'une nouvelle opération : **CDF** (R19). La devise et le montant restent toujours visibles avant et après l'enregistrement.
 - Les règles de ce plan **ajoutent** des chemins ; elles ne publient rien : le déploiement (règles d'abord, puis hébergement) exige l'accord du propriétaire. Le plan 2 n'est pas encore déployé : les formes de document peuvent donc changer sans migration.
+- **Chaque tâche qui touche aux règles relance `test/rules/budget.test.js` (marge de deux lectures) et toute la suite de règles** ; une nouvelle action d'audit s'ajoute à la fois à l'énumération Dart, à `isAuditCreate`, à `audit_page.dart` et au test de parité.
 - Dépôt de référence LivrePME et MPS Invoices : jamais modifiés.
 
 ## Review Focus
@@ -111,8 +112,8 @@ Entrées et conditions que les spécifications supposent mais qu'aucun test des 
 ### Task 5: Modèle étendu des opérations (change, lien de transfert)
 
 **Files:**
-- Modify: `lib/domain/operation.dart`, `firestore.rules`, `test/rules_parity_test.dart`
-- Test: `test/domain/operation_test.dart`, `test/rules/rules.test.js`
+- Modify: `lib/domain/operation.dart`, `firestore.rules`, `test/rules_parity_test.dart`, et tout fichier qui contient un `switch` exhaustif sur `OpKind` (le compilateur les signale : `grep -rn "OpKind" lib`, par exemple `lib/data/operation_repository.dart` `_kindFr`, `lib/ui/book_page.dart`, `lib/ui/operation_form.dart`) pour y traiter `change` (libellé « Change », icône, couleur neutre)
+- Test: `test/domain/operation_test.dart`, `test/rules/rules.test.js`, `test/rules/budget.test.js` (les fiches de test des règles reçoivent les trois nouvelles clés, à `null`)
 
 **Interfaces:**
 - Produces : `enum OpKind { entree('in'), sortie('out'), change('exchange') }`.
@@ -147,7 +148,7 @@ Entrées et conditions que les spécifications supposent mais qu'aucun test des 
 
 **Files:**
 - Create: `lib/domain/transfer.dart`, `lib/data/transfer_repository.dart`, `lib/ui/transfer_form.dart`, `lib/ui/transfers_sheet.dart`
-- Modify: `firestore.rules`, `lib/domain/audit_entry.dart`, `lib/data/cash_services.dart`, `lib/ui/book_page.dart`, `lib/ui/books_page.dart`, `lib/data/audit_log.dart`
+- Modify: `firestore.rules` (dont la liste des actions de `isAuditCreate`, groupe Directeur-ou-Chargé), `lib/domain/audit_entry.dart`, `lib/ui/audit_page.dart` (phrase française de la nouvelle action : le `switch` est exhaustif), `lib/data/cash_services.dart`, `lib/ui/book_page.dart`, `lib/ui/books_page.dart`, `lib/data/audit_log.dart`, `test/rules_parity_test.dart`
 - Test: `test/rules/transfers.test.js`, `test/domain/transfer_test.dart`, `test/data/transfer_repository_test.dart`, `test/ui/transfer_form_test.dart`, `test/ui/transfers_sheet_test.dart`
 
 **Interfaces:**
@@ -184,14 +185,14 @@ Entrées et conditions que les spécifications supposent mais qu'aucun test des 
 
 **Files:**
 - Create: `lib/domain/closure.dart`, `lib/data/closure_repository.dart`, `lib/ui/closure_form.dart`, `lib/ui/closures_page.dart`
-- Modify: `firestore.rules`, `lib/domain/audit_entry.dart`, `lib/data/cash_services.dart`, `lib/ui/book_page.dart`
+- Modify: `firestore.rules` (liste des actions de `isAuditCreate`, groupe Directeur-ou-Chargé), `lib/domain/audit_entry.dart`, `lib/ui/audit_page.dart` (phrases françaises : `switch` exhaustif), `lib/data/cash_services.dart`, `lib/ui/book_page.dart`, `test/rules_parity_test.dart`
 - Test: `test/rules/closures.test.js`, `test/domain/closure_test.dart`, `test/data/closure_repository_test.dart`, `test/ui/closure_form_test.dart`, `test/ui/closures_page_test.dart`
 
 **Interfaces:**
 - Produces : `enum ClosureStatus { submitted, validated, deleted }`.
 - Produces : `class Closure { String id; String bookId; int expectedUsdCents; int expectedCdfCents; int countedUsdCents; int countedCdfCents; Map<int,int> billsUsd; Map<int,int> billsCdf; /* coupure → nombre */ String note; ClosureStatus status; String submittedByUid; String submittedByName; bool submittedAsInterim; int submittedAtMs; String? validatedByUid; String? validatedByName; int? validatedAtMs; int? validatedBalanceUsdCents; int? validatedBalanceCdfCents; int rev; int get gapUsdCents; int get gapCdfCents; /* compté − attendu */ }`.
 - Produces : `class ClosureRepository { ClosureRepository(FirebaseFirestore db, AuditLog audit, PendingWrites pending); Stream<Loaded<List<Closure>>> watchForBook(String ws, String bookId); Future<String> submit(String ws, Member by, {required Book book, required int countedUsdCents, required int countedCdfCents, Map<int,int> billsUsd = const {}, Map<int,int> billsCdf = const {}, String note = ''}); Future<void> validate(String ws, Member by, Closure c, {required Book book}); Future<void> delete(String ws, Member by, Closure c); }`.
-- Produces (règles) : chemin `books/{b}/closures/{id}` ; création par un membre actif du livre avec `Permission.closingSubmit` (statut `submitted`, `rev` 1, `validated*` nuls) ; validation par Directeur ou Chargé ayant accès au livre, **autre que celui qui a soumis sauf le Directeur**, qui enregistre `validatedBalance*` égal aux soldes réels du livre (une lecture) et une entrée d'audit `closureValidated` ; suppression logique d'une clôture **non validée** par Directeur ou Chargé avec audit `closureDeleted` ; lecture par tout membre ayant accès au livre. `AuditAction` gagne `closureSubmitted`, `closureValidated`, `closureDeleted` (la soumission est tracée, comme le demande le cahier §4.12).
+- Produces (règles) : chemin `books/{b}/closures/{id}` ; création par un membre actif du livre avec `Permission.closingSubmit` (statut `submitted`, `rev` 1, `validated*` nuls) ; validation par Directeur ou Chargé ayant accès au livre, **autre que celui qui a soumis sauf le Directeur**, qui enregistre `validatedBalance*` égal aux soldes réels du livre (une lecture) et une entrée d'audit `closureValidated` ; suppression logique d'une clôture **non validée** par Directeur ou Chargé avec audit `closureDeleted` ; lecture par tout membre ayant accès au livre. `AuditAction` gagne `closureValidated` et `closureDeleted`. **La soumission n'a pas d'entrée d'audit** : `isAuditCreate` réserve la création d'une entrée au Directeur et au Chargé, et un Caissier doit pouvoir soumettre ; le document de clôture porte lui-même qui, quand et en intérim ou non (`submittedBy*`, `submittedAtMs`, `submittedAsInterim`), et il est inaltérable à ces champs.
 
 - [ ] **Step 1: Écrire les tests.** Règles : la soumission valide passe ; montants négatifs ou énormes, coupures négatives, statut ou `rev` forgés, livre archivé, membre sans accès (refusés) ; la validation par le soumetteur Chargé est refusée, par le Directeur ou un autre Chargé passe ; `validatedBalance*` différent du solde réel refusé ; validation d'une clôture déjà validée refusée ; suppression d'une clôture validée refusée ; un Caissier ne valide ni ne supprime ; **pire lot ≤ 18**. Dépôt : écart = compté − attendu, calculé dans les deux devises ; le solde du livre ne change pas. Écran : saisie du compté et du détail des billets avec total recalculé et écart affiché en couleur ; liste des clôtures du livre avec statut ; « Valider » seulement pour qui en a le droit ; aucun débordement.
 - [ ] **Step 2: Lancer** ; attendu : échec.

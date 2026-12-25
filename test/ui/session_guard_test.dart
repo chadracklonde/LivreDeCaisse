@@ -87,6 +87,7 @@ void main() {
           workspaceId: 'w1',
           user: u,
           retryDelay: const Duration(seconds: 1),
+          onSignOut: () => log.add('demande'),
           child: (m) {
             childBuilt++;
             if (m.status != MemberStatus.active) childBuiltForNonActive++;
@@ -189,10 +190,10 @@ void main() {
     expect(childBuilt, 0);
     expect(wipe.calls, 0);
 
+    // Comme partout : l'application efface d'abord, puis déconnecte.
     await tester.tap(find.text('Se déconnecter'));
     await tester.pumpAndSettle();
-    expect(auth.signOutCalls, 1);
-    expect(wipe.calls, 0);
+    expect(log, ['demande']);
   });
 
   testWidgets('erreur du flux : écran neutre, ni contenu ni effacement', (
@@ -281,6 +282,7 @@ void main() {
               wipe: wipe,
               workspaceId: workspace,
               user: user,
+              onSignOut: () {},
               child: (m) => const Text('contenu'),
             );
           },

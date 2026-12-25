@@ -5,25 +5,31 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/book_repository.dart';
 import '../data/loaded.dart';
 import '../data/rate_repository.dart';
+import '../data/transfer_repository.dart';
 import '../domain/book.dart';
 import '../domain/exchange_rate.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/permission.dart';
 import '../domain/role.dart';
+import '../domain/transfer.dart';
 import 'book_form.dart';
 import 'offline_notice.dart';
+import 'transfers_sheet.dart' show partialTransfersNotice;
 
 /// Clé de `shared_preferences` pour la devise d'affichage du consolidé.
 const String displayCurrencyKey = 'displayCurrency';
 
 const _msgNoBook =
-    'Aucun livre ne vous est ouvert. Demandez au Directeur de vous en ouvrir un.';
+    'Aucun livre ne vous est attribué. Demandez au Directeur de vous en '
+    'attribuer un.';
+const _msgNoActiveBook = 'Aucun livre actif ne vous est attribué.';
 const _msgNoBookDirector =
     'Aucun livre pour le moment. Créez le premier avec « Nouveau livre ».';
 const _msgNoRate = 'Taux du jour non fixé';
 const _msgRateError = 'Taux indisponible';
 const _msgLoadError = 'Impossible de charger les livres. Réessayez.';
+const _msgTransfersError = 'Argent en transit : total indisponible.';
 
 /// Accueil : livres visibles du membre et solde consolidé.
 class BooksPage extends StatefulWidget {
@@ -31,18 +37,25 @@ class BooksPage extends StatefulWidget {
     required this.me,
     required this.workspaceId,
     required this.books,
+    required this.transfers,
     required this.rates,
     required this.onOpenBook,
     this.now = DateTime.now,
+    this.summary,
     super.key,
   });
 
   final Member me;
   final String workspaceId;
   final BookRepository books;
+  final TransferRepository transfers;
   final RateRepository rates;
   final void Function(Book) onOpenBook;
   final DateTime Function() now;
+
+  /// Chiffres et alertes des factures, sous l'argent en transit. Ils ne
+  /// dépendent pas des livres : une lecture impossible ne les cache pas.
+  final Widget? summary;
 
   @override
   State<BooksPage> createState() => _BooksPageState();
@@ -51,6 +64,7 @@ class BooksPage extends StatefulWidget {
 class _BooksPageState extends State<BooksPage> {
   late Stream<Loaded<List<Book>>> _books;
   late Stream<Loaded<ExchangeRate?>> _rate;
+  late Stream<Loaded<List<Transfer>>> _inTransit;
   Currency _display = Currency.cdf;
   bool _showArchived = false;
 
@@ -58,6 +72,10 @@ class _BooksPageState extends State<BooksPage> {
 
   void _subscribeBooks() {
     _books = widget.books.watchBooksLoaded(widget.workspaceId, widget.me);
+  }
+
+  void _subscribeTransfers() {
+    _inTransit = widget.transfers.watchInTransit(widget.workspaceId, widget.me);
   }
 
   void _subscribeRate() {
@@ -68,6 +86,7 @@ class _BooksPageState extends State<BooksPage> {
   void initState() {
     super.initState();
     _subscribeBooks();
+    _subscribeTransfers();
     _subscribeRate();
     _loadCurrency();
   }
@@ -99,19 +118,27 @@ class _BooksPageState extends State<BooksPage> {
   @override
   void didUpdateWidget(BooksPage old) {
     super.didUpdateWidget(old);
-    // `watchBooks` prend un instantané du membre : on se réabonne dès que
-    // son rôle ou ses livres changent.
-    if (old.books != widget.books ||
+    // Livres et transferts prennent un instantané du membre : on se réabonne
+    // dès que son rôle ou ses livres changent.
+    final otherMember =
         old.workspaceId != widget.workspaceId ||
         old.me.uid != widget.me.uid ||
         old.me.role != widget.me.role ||
-        !listEquals(old.me.bookIds, widget.me.bookIds)) {
-      _subscribeBooks();
+        !listEquals(old.me.bookIds, widget.me.bookIds);
+    if (otherMember || old.books != widget.books) _subscribeBooks();
+    if (otherMember || old.transfers != widget.transfers) {
+      _subscribeTransfers();
     }
     if (old.rates != widget.rates || old.workspaceId != widget.workspaceId) {
       _subscribeRate();
     }
   }
+
+  /// La clé garde le résumé quand une ligne apparaît ou part au-dessus de lui.
+  Widget? get _summary => switch (widget.summary) {
+    final s? => KeyedSubtree(key: const Key('books-summary'), child: s),
+    null => null,
+  };
 
   bool get _canManage => widget.me.can(Permission.manageBooks, widget.now());
 
@@ -124,7 +151,10 @@ class _BooksPageState extends State<BooksPage> {
           stream: _books,
           builder: (context, snap) {
             if (snap.hasError) {
-              return const _Message(_msgLoadError);
+              return ListView(
+                padding: const EdgeInsets.all(16),
+                children: [const _Message(_msgLoadError), ?_summary],
+              );
             }
             final loaded = snap.data;
             if (loaded == null) {
@@ -134,7 +164,17 @@ class _BooksPageState extends State<BooksPage> {
               for (final b in loaded.value)
                 if (!b.archived || (_isDirector && _showArchived)) b,
             ];
-            return _content(context, shown, loaded);
+            // Au-dessus de la liste : celle-ci jette ce qui sort de l'écran,
+            // et recrée ce qui change de place quand un bandeau apparaît ou
+            // part. Un flux de Firestore ne redonne pas sa dernière valeur.
+            return StreamBuilder<Loaded<ExchangeRate?>>(
+              stream: _rate,
+              builder: (context, rate) => StreamBuilder<Loaded<List<Transfer>>>(
+                stream: _inTransit,
+                builder: (context, transit) =>
+                    _content(context, shown, loaded, rate, transit),
+              ),
+            );
           },
         ),
       ),
@@ -145,6 +185,8 @@ class _BooksPageState extends State<BooksPage> {
     BuildContext context,
     List<Book> shown,
     Loaded<List<Book>> loaded,
+    AsyncSnapshot<Loaded<ExchangeRate?>> rate,
+    AsyncSnapshot<Loaded<List<Transfer>>> transit,
   ) {
     final canManage = _canManage;
     // Rien dans le cache ne veut pas dire « aucun livre », ni un solde nul.
@@ -155,12 +197,44 @@ class _BooksPageState extends State<BooksPage> {
         if (loaded.fromCache) const OfflineNotice(),
         if (!unknown)
           _Consolidated(
-            rate: _rate,
+            rate: rate,
             books: shown,
-            partial: loaded.incomplete,
+            partial: loaded.incomplete || loaded.skipped > 0,
             display: _display,
             onCurrency: _setCurrency,
           ),
+        const SizedBox(height: 8),
+        if (unknown)
+          const _Message(msgNotReceived)
+        else if (shown.isEmpty)
+          _Message(
+            _isDirector
+                ? _msgNoBookDirector
+                // Des livres reçus mais aucun montré : ils sont tous archivés.
+                : loaded.value.isNotEmpty
+                ? _msgNoActiveBook
+                : _msgNoBook,
+          )
+        else
+          for (final b in shown)
+            _BookTile(
+              book: b,
+              onTap: () => widget.onOpenBook(b),
+              onEdit: canManage
+                  ? () => showBookForm(
+                      context,
+                      existing: b,
+                      hasOutgoingTransfers:
+                          transit.data?.value.any(
+                            (t) => t.fromBookId == b.id,
+                          ) ??
+                          false,
+                      books: widget.books,
+                      workspaceId: widget.workspaceId,
+                      me: widget.me,
+                    )
+                  : null,
+            ),
         const SizedBox(height: 8),
         if (_isDirector)
           SwitchListTile(
@@ -188,26 +262,8 @@ class _BooksPageState extends State<BooksPage> {
               label: const Text('Nouveau livre'),
             ),
           ),
-        const SizedBox(height: 8),
-        if (unknown)
-          const _Message(msgNotReceived)
-        else if (shown.isEmpty)
-          _Message(_isDirector ? _msgNoBookDirector : _msgNoBook)
-        else
-          for (final b in shown)
-            _BookTile(
-              book: b,
-              onTap: () => widget.onOpenBook(b),
-              onEdit: canManage
-                  ? () => showBookForm(
-                      context,
-                      existing: b,
-                      books: widget.books,
-                      workspaceId: widget.workspaceId,
-                      me: widget.me,
-                    )
-                  : null,
-            ),
+        _InTransit(snap: transit),
+        ?_summary,
       ],
     );
   }
@@ -241,7 +297,7 @@ class _Consolidated extends StatelessWidget {
     required this.onCurrency,
   });
 
-  final Stream<Loaded<ExchangeRate?>> rate;
+  final AsyncSnapshot<Loaded<ExchangeRate?>> rate;
   final List<Book> books;
 
   /// Un livre au moins n'a pas encore été reçu.
@@ -257,92 +313,152 @@ class _Consolidated extends StatelessWidget {
       usd += b.balanceUsdCents;
       cdf += b.balanceCdfCents;
     }
+    final snap = rate;
+    final waiting =
+        snap.connectionState == ConnectionState.waiting &&
+        !snap.hasData &&
+        !snap.hasError;
+    final r = snap.data?.value;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: StreamBuilder<Loaded<ExchangeRate?>>(
-          stream: rate,
-          builder: (context, snap) {
-            final waiting =
-                snap.connectionState == ConnectionState.waiting &&
-                !snap.hasData &&
-                !snap.hasError;
-            final r = snap.data?.value;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              partial ? 'Solde consolidé (total partiel)' : 'Solde consolidé',
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            if (waiting)
+              const SizedBox(height: 40)
+            else if (r != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  formatMoney(
+                    consolidateCents(
+                      usdCents: usd,
+                      cdfCents: cdf,
+                      into: display,
+                      rateX100: r.rateX100,
+                    ),
+                    display,
+                  ),
+                  key: const Key('consolidated-total'),
+                  style: theme.textTheme.headlineMedium,
+                ),
+              )
+            else ...[
+              Text(
+                formatMoney(usd, Currency.usd),
+                key: const Key('consolidated-usd'),
+                style: theme.textTheme.headlineSmall,
+              ),
+              Text(
+                formatMoney(cdf, Currency.cdf),
+                key: const Key('consolidated-cdf'),
+                style: theme.textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                snap.hasError
+                    ? _msgRateError
+                    : snap.data?.fromCache ?? false
+                    ? msgRateNotReceived
+                    : _msgNoRate,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text(
-                  partial
-                      ? 'Solde consolidé (total partiel)'
-                      : 'Solde consolidé',
-                  style: theme.textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                if (waiting)
-                  const SizedBox(height: 40)
-                else if (r != null)
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      formatMoney(
-                        consolidateCents(
-                          usdCents: usd,
-                          cdfCents: cdf,
-                          into: display,
-                          rateX100: r.rateX100,
-                        ),
-                        display,
+                Text('Afficher en', style: theme.textTheme.bodyMedium),
+                for (final c in Currency.values)
+                  SizedBox(
+                    key: Key('currency-${c.name}'),
+                    height: 48,
+                    child: Center(
+                      child: ChoiceChip(
+                        label: Text(c.code),
+                        selected: display == c,
+                        onSelected: (_) => onCurrency(c),
                       ),
-                      key: const Key('consolidated-total'),
-                      style: theme.textTheme.headlineMedium,
-                    ),
-                  )
-                else ...[
-                  Text(
-                    formatMoney(usd, Currency.usd),
-                    key: const Key('consolidated-usd'),
-                    style: theme.textTheme.headlineSmall,
-                  ),
-                  Text(
-                    formatMoney(cdf, Currency.cdf),
-                    key: const Key('consolidated-cdf'),
-                    style: theme.textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    snap.hasError
-                        ? _msgRateError
-                        : snap.data?.fromCache ?? false
-                        ? msgRateNotReceived
-                        : _msgNoRate,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.error,
                     ),
                   ),
-                ],
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text('Afficher en', style: theme.textTheme.bodyMedium),
-                    for (final c in Currency.values)
-                      SizedBox(
-                        key: Key('currency-${c.name}'),
-                        height: 48,
-                        child: Center(
-                          child: ChoiceChip(
-                            label: Text(c.code),
-                            selected: display == c,
-                            onSelected: (_) => onCurrency(c),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
               ],
-            );
-          },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Argent en transit entre deux livres, par devise : il n'est dans aucun
+/// solde. Rien ne s'affiche s'il n'y en a pas.
+class _InTransit extends StatelessWidget {
+  const _InTransit({required this.snap});
+
+  final AsyncSnapshot<Loaded<List<Transfer>>> snap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final error = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.error,
+    );
+    if (snap.hasError) {
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          _msgTransfersError,
+          key: const Key('in-transit-error'),
+          style: error,
+        ),
+      );
+    }
+    final loaded = snap.data;
+    // En attente, `snap` porte encore ce que voyait un autre membre.
+    if (loaded == null || snap.connectionState == ConnectionState.waiting) {
+      return const SizedBox.shrink();
+    }
+    final partial = partialTransfersNotice(loaded);
+    // Rien dans le cache ne veut pas dire « aucun transfert ».
+    final unknown = loaded.value.isEmpty && partial == null;
+    if (unknown && !loaded.fromCache) return const SizedBox.shrink();
+    return Card(
+      key: const Key('in-transit-card'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              partial == null ? 'En transit' : 'En transit (total partiel)',
+              style: theme.textTheme.titleMedium,
+            ),
+            for (final c in Currency.values)
+              if (loaded.value.any((t) => t.currency == c))
+                Text(
+                  formatMoney(inTransitCents(loaded.value, c), c),
+                  key: Key('in-transit-${c.name}'),
+                  style: theme.textTheme.titleLarge,
+                ),
+            Text(
+              unknown
+                  ? msgNotReceived
+                  : 'Envoyé, pas encore reçu : non compté dans les soldes.',
+              key: unknown ? const Key('in-transit-unknown') : null,
+              style: theme.textTheme.bodySmall,
+            ),
+            if (partial != null)
+              Text(partial, key: const Key('in-transit-partial'), style: error),
+          ],
         ),
       ),
     );

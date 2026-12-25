@@ -6,9 +6,12 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/organization_repository.dart';
+import '../data/public_profile_repository.dart';
 import '../domain/member.dart';
 import '../domain/organization.dart';
 import '../domain/permission.dart';
+import 'public_profile_page.dart';
+import 'text_dialog.dart';
 
 const _msgTooLarge = 'Image trop lourde (250 Ko maximum).';
 const _msgSaved = 'Profil enregistré.';
@@ -33,6 +36,7 @@ class OrganizationPage extends StatefulWidget {
   const OrganizationPage({
     required this.me,
     required this.repo,
+    required this.publicProfiles,
     required this.workspaceId,
     this.pickImage,
     super.key,
@@ -40,6 +44,7 @@ class OrganizationPage extends StatefulWidget {
 
   final Member me;
   final OrganizationRepository repo;
+  final PublicProfileRepository publicProfiles;
   final String workspaceId;
   final PickImage? pickImage;
 
@@ -55,6 +60,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
     ('province', 'Province'),
     ('city', 'Ville'),
     ('address', 'Adresse'),
+    ('postalBox', 'Boîte postale'),
     ('frequency', 'Fréquence'),
     ('website', 'Site web'),
     ('rccm', 'RCCM'),
@@ -70,7 +76,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
   final _signTitles = <TextEditingController>[];
 
   Uint8List? _logo, _stamp;
-  final _signatures = <Uint8List>[];
+  final _signatures = <Uint8List?>[];
 
   StreamSubscription<Organization>? _orgSub;
   StreamSubscription<Branding>? _brandSub;
@@ -78,7 +84,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
   bool _orgError = false, _brandError = false;
   bool _dirty = false;
   Uint8List? _origLogo, _origStamp;
-  List<Uint8List> _origSigs = const [];
+  List<Uint8List?> _origSigs = const [];
   bool _busy = false;
   String? _error, _info;
 
@@ -86,6 +92,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
       widget.me.can(Permission.editOrganization, DateTime.now());
 
   bool get _fieldsOn => _editable && !_orgError;
+  bool get _modelOn => _fieldsOn && _orgLoaded && !_busy;
   bool get _imagesOn => _editable && _brandLoaded && !_brandError;
 
   /// Emplacements réellement modifiés depuis le dernier état chargé.
@@ -112,7 +119,13 @@ class _OrganizationPageState extends State<OrganizationPage> {
         .watch(widget.workspaceId)
         .listen(_onOrg, onError: (_) => _onOrgError());
     _brandSub = widget.repo
-        .watchBranding(widget.workspaceId)
+        .watchBranding(
+          widget.workspaceId,
+          // L'écran de saisie doit lire le cachet et les signatures pour que le
+          // Directeur les gère, sur le web aussi. Sur un PDF, ils suivent les
+          // cases de l'écran (voir `SealChoice`).
+          includeSeals: true,
+        )
         .listen(_onBrand, onError: (_) => _onBrandError());
   }
 
@@ -189,11 +202,62 @@ class _OrganizationPageState extends State<OrganizationPage> {
     });
   }
 
+  /// Première case de signature libre, sinon une nouvelle case.
+  void _addSignature(Uint8List bytes) {
+    final free = _signatures.indexOf(null);
+    if (free >= 0) {
+      _signatures[free] = bytes;
+    } else {
+      _signatures.add(bytes);
+    }
+  }
+
   Future<void> _choose(void Function(Uint8List) assign) async {
     final bytes = await _pick();
     if (bytes == null || !mounted) return;
     setState(() {
       assign(bytes);
+    });
+  }
+
+  /// Valeurs saisies, sans les cases vides.
+  List<String> _filled(List<TextEditingController> list) => [
+    for (final c in list)
+      if (c.text.trim().isNotEmpty) c.text.trim(),
+  ];
+
+  /// Remplit les coordonnées du pied de page, sans rien enregistrer.
+  Future<void> _useFooterModel() async {
+    final texts = {
+      'address': footerModel.address,
+      'postalBox': footerModel.postalBox,
+      'website': footerModel.website,
+    };
+    bool otherList(List<TextEditingController> list, List<String> model) {
+      final values = _filled(list);
+      return values.isNotEmpty && !listEquals(values, model);
+    }
+
+    final other =
+        texts.entries.any((e) {
+          final value = _ctrl[e.key]!.text.trim();
+          return value.isNotEmpty && value != e.value;
+        }) ||
+        otherList(_phones, footerModel.phones) ||
+        otherList(_emails, footerModel.emails);
+    if (other) {
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (_) => const _ReplaceDialog(),
+      );
+      if (yes != true || !mounted || !_modelOn) return;
+    }
+    setState(() {
+      _dirty = true;
+      _info = null;
+      texts.forEach((key, value) => _ctrl[key]!.text = value);
+      _resetList(_phones, footerModel.phones);
+      _resetList(_emails, footerModel.emails);
     });
   }
 
@@ -220,10 +284,6 @@ class _OrganizationPageState extends State<OrganizationPage> {
             ),
       ];
       String t(String k) => _ctrl[k]!.text.trim();
-      List<String> filled(List<TextEditingController> l) => [
-        for (final c in l)
-          if (c.text.trim().isNotEmpty) c.text.trim(),
-      ];
       await widget.repo.save(
         widget.workspaceId,
         Organization(
@@ -234,13 +294,14 @@ class _OrganizationPageState extends State<OrganizationPage> {
           frequency: t('frequency'),
           slogan: t('slogan'),
           address: t('address'),
+          postalBox: t('postalBox'),
           website: t('website'),
           rccm: t('rccm'),
           taxId: t('taxId'),
           idNat: t('idNat'),
           footerNote: t('footerNote'),
-          phones: filled(_phones),
-          emails: filled(_emails),
+          phones: _filled(_phones),
+          emails: _filled(_emails),
           signatories: signatories,
         ),
       );
@@ -264,14 +325,27 @@ class _OrganizationPageState extends State<OrganizationPage> {
 
   Widget _gap() => const SizedBox(height: 12);
 
-  Widget _field(String label, TextEditingController c, {Key? key}) => Padding(
+  /// [help] : le champ garde les retours à la ligne, sur quatre lignes au moins.
+  Widget _field(
+    String label,
+    TextEditingController c, {
+    Key? key,
+    String? help,
+  }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: TextField(
       key: key,
       controller: c,
       enabled: _fieldsOn,
       onChanged: (_) => _dirty = true,
-      decoration: InputDecoration(labelText: label),
+      minLines: help == null ? null : 4,
+      maxLines: help == null ? 1 : null,
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: help,
+        helperMaxLines: 3,
+        alignLabelWithHint: help != null,
+      ),
     ),
   );
 
@@ -395,36 +469,51 @@ class _OrganizationPageState extends State<OrganizationPage> {
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
+      // Sur un écran étroit ou en grands caractères, les boutons passent
+      // dessous.
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
         children: [
-          SizedBox(
-            width: 96,
-            height: 64,
-            child: bytes == null
-                ? const Icon(Icons.image_outlined)
-                : Image.memory(
-                    bytes,
-                    key: Key('preview-$keyName'),
-                    fit: BoxFit.contain,
-                    gaplessPlayback: true,
-                    errorBuilder: (_, _, _) => const Icon(Icons.image),
-                  ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(child: Text(label)),
-          if (_editable) ...[
-            TextButton(
-              key: Key('pick-$keyName'),
-              onPressed: _imagesOn ? onPick : null,
-              child: Text(bytes == null ? 'Choisir une image' : 'Remplacer'),
-            ),
-            if (bytes != null)
-              TextButton(
-                key: Key('remove-$keyName'),
-                onPressed: _imagesOn ? onRemove : null,
-                child: const Text('Retirer'),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 96,
+                height: 64,
+                child: bytes == null
+                    ? const Icon(Icons.image_outlined)
+                    : Image.memory(
+                        bytes,
+                        key: Key('preview-$keyName'),
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, _, _) => const Icon(Icons.image),
+                      ),
               ),
-          ],
+              const SizedBox(width: 12),
+              Flexible(child: Text(label)),
+            ],
+          ),
+          if (_editable)
+            Wrap(
+              children: [
+                TextButton(
+                  key: Key('pick-$keyName'),
+                  onPressed: _imagesOn ? onPick : null,
+                  child: Text(
+                    bytes == null ? 'Choisir une image' : 'Remplacer',
+                  ),
+                ),
+                if (bytes != null)
+                  TextButton(
+                    key: Key('remove-$keyName'),
+                    onPressed: _imagesOn ? onRemove : null,
+                    child: const Text('Retirer'),
+                  ),
+              ],
+            ),
         ],
       ),
     );
@@ -455,7 +544,15 @@ class _OrganizationPageState extends State<OrganizationPage> {
             label: 'Signature ${i + 1}',
             bytes: _signatures[i],
             onPick: () => _choose((b) => _signatures[i] = b),
-            onRemove: () => clear(() => _signatures.removeAt(i)),
+            // La case garde sa place : retirer la première ne fait pas
+            // passer la seconde à sa position (elle s'imprime contre le
+            // signataire de même rang).
+            onRemove: () => clear(() {
+              _signatures[i] = null;
+              while (_signatures.isNotEmpty && _signatures.last == null) {
+                _signatures.removeLast();
+              }
+            }),
           ),
         if (_brandError) const Text(_msgImagesUnavailable),
         if (_editable && _signatures.length < maxSignatories)
@@ -465,12 +562,25 @@ class _OrganizationPageState extends State<OrganizationPage> {
               key: const Key('pick-signature-new'),
               icon: const Icon(Icons.add),
               label: const Text('Ajouter une signature'),
-              onPressed: _imagesOn ? () => _choose(_signatures.add) : null,
+              onPressed: _imagesOn ? () => _choose(_addSignature) : null,
             ),
           ),
       ],
     );
   }
+
+  void _openPublicProfile() => unawaited(
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PublicProfilePage(
+          me: widget.me,
+          workspaceId: widget.workspaceId,
+          repo: widget.publicProfiles,
+          organizations: widget.repo,
+        ),
+      ),
+    ),
+  );
 
   Widget _title(String text) => Padding(
     padding: const EdgeInsets.only(top: 8, bottom: 12),
@@ -493,8 +603,40 @@ class _OrganizationPageState extends State<OrganizationPage> {
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               _gap(),
+              // Directeur seul : publier un contact est un geste à part.
+              if (_editable) ...[
+                OutlinedButton.icon(
+                  key: const Key('public-profile-open'),
+                  style: const ButtonStyle(
+                    minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+                  ),
+                  icon: const Icon(Icons.public),
+                  label: const Text('Coordonnées publiques'),
+                  onPressed: _openPublicProfile,
+                ),
+                _gap(),
+              ],
+              if (_editable) ...[
+                OutlinedButton.icon(
+                  key: const Key('footer-model'),
+                  style: const ButtonStyle(
+                    minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+                  ),
+                  icon: const Icon(Icons.short_text),
+                  label: const Text('Reprendre le modèle de la radio'),
+                  onPressed: _modelOn ? _useFooterModel : null,
+                ),
+                _gap(),
+              ],
               for (final f in _textFields)
-                _field(f.$2, _ctrl[f.$1]!, key: Key(f.$1)),
+                _field(
+                  f.$2,
+                  _ctrl[f.$1]!,
+                  key: Key(f.$1),
+                  help: f.$1 == 'address'
+                      ? 'Siège, une ligne par ligne du pied de page'
+                      : null,
+                ),
               _title('Téléphones'),
               _repeating(
                 keyPrefix: 'phone',
@@ -537,4 +679,36 @@ class _OrganizationPageState extends State<OrganizationPage> {
       ),
     );
   }
+}
+
+class _ReplaceDialog extends StatelessWidget {
+  const _ReplaceDialog();
+
+  static const _minButton = ButtonStyle(
+    minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+  );
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Remplacer les coordonnées saisies ?'),
+    content: const Text(
+      'Adresse, boîte postale, téléphones, e-mails et site prendront les '
+      'valeurs du modèle. Rien n\'est enregistré avant « Enregistrer ».',
+    ),
+    actions: [
+      TextButton(
+        key: const Key('footer-model-no'),
+        style: _minButton,
+        onPressed: () => answerDialog(context, false),
+        child: const Text('Annuler'),
+      ),
+      FilledButton(
+        key: const Key('footer-model-yes'),
+        style: _minButton,
+        onPressed: () => answerDialog(context, true),
+        child: const Text('Remplacer'),
+      ),
+    ],
+  );
 }

@@ -71,6 +71,20 @@ void main() {
     expect((e['detail'] as String).length, 300);
   });
 
+  test('entryMap ne coupe pas un émoji en deux', () {
+    String detail(String text) =>
+        audit.entryMap(
+              by: _m('dir', Role.directeur),
+              action: AuditAction.bookUpdated,
+              detail: text,
+            )['detail']
+            as String;
+    // L'émoji occupe les unités 300 et 301 : il est retiré entier.
+    expect(detail('${'x' * 299}📻 fin'), 'x' * 299);
+    // Ici il finit juste à la limite : il reste.
+    expect(detail('${'x' * 298}📻 fin'), '${'x' * 298}📻');
+  });
+
   test(
     'addTo + watchRecent : du plus récent au plus ancien, avec limite',
     () async {

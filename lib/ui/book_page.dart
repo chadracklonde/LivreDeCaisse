@@ -1,10 +1,16 @@
-import 'dart:typed_data';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../data/book_repository.dart';
+import '../data/closure_repository.dart';
 import '../data/loaded.dart';
 import '../data/operation_repository.dart';
 import '../data/rate_repository.dart';
+import '../data/receipt_repository.dart';
+import '../data/transfer_repository.dart';
 import '../domain/book.dart';
 import '../domain/categories.dart';
 import '../domain/exchange_rate.dart';
@@ -12,12 +18,25 @@ import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart';
 import '../domain/permission.dart';
+import '../domain/receipt.dart';
+import '../domain/transfer.dart';
+import 'cashbook_import_page.dart';
+import 'closures_page.dart';
 import 'offline_notice.dart';
+import 'exchange_form.dart';
+import 'move_copy_sheet.dart';
 import 'operation_form.dart';
 import 'organization_page.dart' show PickImage;
+import 'receipt_form.dart';
+import 'receipt_offer.dart' show mayIssueReceipt;
 import 'team_page.dart' show PickDate;
+import 'text_dialog.dart' show answerDialog;
+import 'transfer_form.dart';
+import 'transfers_sheet.dart';
 
 const _msgEmpty = 'Aucune opération ce mois-ci.';
+const _msgPaymentLinked =
+    'Lié à une facture : annulez le paiement depuis la facture.';
 const _msgNoMatch = 'Aucune opération ne correspond à la recherche.';
 const _msgLoadError = 'Impossible de charger les opérations.';
 const _msgNoRate = "Fixez d'abord le taux du jour";
@@ -25,6 +44,12 @@ const _msgAskRate =
     "Aucun taux du jour n'est fixé. Demandez au Directeur ou au Chargé des "
     'finances de le fixer.';
 const _msgRateError = 'Taux du jour indisponible.';
+const _msgReceiptIssued =
+    "Un reçu a été émis pour cette entrée. Le Directeur doit d'abord "
+    "l'annuler.";
+const _msgReceiptCancelPending =
+    "L'annulation du reçu de cette entrée n'est pas encore confirmée par le "
+    "serveur. L'entrée reste bloquée jusque-là.";
 const _msgArchived = 'Livre archivé : lecture seule.';
 
 const _months = [
@@ -127,8 +152,13 @@ class BookPage extends StatefulWidget {
     required this.book,
     required this.me,
     required this.workspaceId,
+    required this.books,
     required this.operations,
+    required this.transfers,
+    required this.closures,
     required this.rates,
+    required this.receipts,
+    required this.onOpenReceipt,
     this.pickImage,
     this.pickDate,
     this.now = DateTime.now,
@@ -138,8 +168,15 @@ class BookPage extends StatefulWidget {
   final Book book;
   final Member me;
   final String workspaceId;
+  final BookRepository books;
   final OperationRepository operations;
+  final TransferRepository transfers;
+  final ClosureRepository closures;
   final RateRepository rates;
+  final ReceiptRepository receipts;
+
+  /// Ouvre la fiche d'un reçu, par son id.
+  final void Function(String receiptId) onOpenReceipt;
   final PickImage? pickImage;
   final PickDate? pickDate;
   final DateTime Function() now;
@@ -155,6 +192,10 @@ class _BookPageState extends State<BookPage> {
   late DateTime _month = _currentMonth;
   late Stream<Loaded<List<Operation>>> _operations;
   late Stream<Loaded<ExchangeRate?>> _rate;
+  late Stream<Loaded<List<Transfer>>> _transfers;
+
+  /// Dernier taux reçu, figé dans les opérations d'un transfert ; 0 sans taux.
+  int _rateX100 = 0;
 
   /// Un formulaire ou une boîte de dialogue est ouvert : un double appui n'en
   /// ouvre pas un second.
@@ -165,17 +206,77 @@ class _BookPageState extends State<BookPage> {
     return DateTime(n.year, n.month);
   }
 
+  /// Reçus des entrées du mois affiché ; `null` : pas encore lus.
+  StreamSubscription<Loaded<List<Receipt>>>? _receiptsSub;
+  Loaded<List<Receipt>>? _receipts;
+  List<String> _receiptSources = const [];
+
   void _subscribeOperations() {
-    _operations = widget.operations.watchMonthLoaded(
-      widget.workspaceId,
-      widget.book.id,
-      _month.year,
-      _month.month,
-    );
+    _operations = widget.operations
+        .watchMonthLoaded(
+          widget.workspaceId,
+          widget.book.id,
+          _month.year,
+          _month.month,
+        )
+        .map((l) {
+          _followReceipts(l.value);
+          return l;
+        });
+  }
+
+  /// Une entrée d'argent qui n'est ni un paiement ni un transfert.
+  static bool _mayHaveReceipt(Operation op) =>
+      op.kind == OpKind.entree && op.paymentId == null && op.transferId == null;
+
+  /// Suit les seuls reçus des entrées affichées, et non toute la série.
+  void _followReceipts(List<Operation> operations) {
+    final ids = [
+      for (final op in operations)
+        if (_mayHaveReceipt(op)) op.id,
+    ]..sort();
+    if (_receiptsSub != null && listEquals(ids, _receiptSources)) return;
+    // Les entrées déjà suivies gardent ce qu'on en sait jusqu'à la réponse,
+    // sans que cela confirme quoi que ce soit.
+    final known = _receipts;
+    if (known != null) _receipts = Loaded(known.value, fromCache: true);
+    _receiptSources = ids;
+    unawaited(_receiptsSub?.cancel());
+    _receiptsSub = widget.receipts
+        .watchForSources(widget.workspaceId, ids)
+        .listen(
+          (l) {
+            if (mounted) setState(() => _receipts = l);
+          },
+          onError: (Object _) {
+            // Rien n'est su : le dépôt contrôlera avant d'émettre ou de changer.
+            if (!mounted) return;
+            setState(() => _receipts ??= const Loaded([], incomplete: true));
+          },
+        );
+  }
+
+  /// Dernier reçu émis pour l'entrée [opId], même annulé.
+  Receipt? _receiptOf(String opId) {
+    Receipt? last;
+    for (final r in _receipts?.value ?? const <Receipt>[]) {
+      if (r.sourceId == opId && r.issue > (last?.issue ?? 0)) last = r;
+    }
+    return last;
   }
 
   void _subscribeRate() {
-    _rate = widget.rates.watchCurrentLoaded(widget.workspaceId);
+    _rate = widget.rates.watchCurrentLoaded(widget.workspaceId).map((l) {
+      _rateX100 = l.value?.rateX100 ?? 0;
+      return l;
+    });
+  }
+
+  void _subscribeTransfers() {
+    _transfers = widget.transfers.watchForBook(
+      widget.workspaceId,
+      widget.book.id,
+    );
   }
 
   @override
@@ -183,6 +284,7 @@ class _BookPageState extends State<BookPage> {
     super.initState();
     _subscribeOperations();
     _subscribeRate();
+    _subscribeTransfers();
   }
 
   @override
@@ -195,10 +297,16 @@ class _BookPageState extends State<BookPage> {
       _subscribeOperations();
     }
     if (otherWorkspace || old.rates != widget.rates) _subscribeRate();
+    if (otherWorkspace ||
+        old.book.id != widget.book.id ||
+        old.transfers != widget.transfers) {
+      _subscribeTransfers();
+    }
   }
 
   @override
   void dispose() {
+    unawaited(_receiptsSub?.cancel());
     _search.dispose();
     super.dispose();
   }
@@ -247,25 +355,192 @@ class _BookPageState extends State<BookPage> {
     ),
   );
 
-  Future<void> _edit(Operation op) => _open(
-    Permission.editOrDeleteCash,
-    () => showOperationForm(
+  Future<void> _exchange(ExchangeRate? rate) => _open(
+    Permission.transfers,
+    () => showExchangeForm(
       context,
-      kind: op.kind,
-      existing: op,
       book: widget.book,
       me: widget.me,
       workspaceId: widget.workspaceId,
       operations: widget.operations,
-      rateX100: op.rateX100,
-      pickImage: widget.pickImage,
+      currentRate: Future.value(rate),
       pickDate: widget.pickDate,
       now: widget.now,
     ),
   );
 
+  Future<void> _transfer(int rateX100) => _open(
+    Permission.transfers,
+    () => showTransferForm(
+      context,
+      from: widget.book,
+      me: widget.me,
+      workspaceId: widget.workspaceId,
+      books: widget.books,
+      transfers: widget.transfers,
+      rateX100: rateX100,
+      pickDate: widget.pickDate,
+      now: widget.now,
+    ),
+  );
+
+  Future<void> _showTransfers() => _open(
+    null,
+    () => showTransfersSheet(
+      context,
+      book: widget.book,
+      me: widget.me,
+      workspaceId: widget.workspaceId,
+      transfers: widget.transfers,
+      rateX100: _rateX100,
+      now: widget.now,
+    ),
+  );
+
+  Future<void> _showClosures() => _open(
+    null,
+    () => showClosuresPage(
+      context,
+      book: widget.book,
+      me: widget.me,
+      workspaceId: widget.workspaceId,
+      books: widget.books,
+      closures: widget.closures,
+      now: widget.now,
+    ),
+  );
+
+  Future<void> _importCashbook() => _open(null, () async {
+    final bookId = widget.book.id, workspaceId = widget.workspaceId;
+    await showCashbookImportPage(
+      context,
+      // Suivi pendant tout l'import : un droit ou un livre retiré l'arrête.
+      current: () =>
+          mounted &&
+              widget.book.id == bookId &&
+              widget.workspaceId == workspaceId
+          ? (me: widget.me, book: widget.book)
+          : null,
+      workspaceId: workspaceId,
+      books: widget.books,
+      operations: widget.operations,
+      closures: widget.closures,
+      rates: widget.rates,
+      now: widget.now,
+    );
+  });
+
+  /// Pourquoi [op] ne peut être ni modifiée, ni déplacée, ni supprimée, ou
+  /// `null`. Sans réponse confirmée du serveur, le dépôt relit d'abord :
+  /// « je ne sais pas » n'est pas « aucun reçu ».
+  Future<String?> _receiptRefusal(Operation op) async {
+    if (!_mayHaveReceipt(op)) return null;
+    if (_knownRefusal(op) case final refusal?) return refusal;
+    final l = _receipts;
+    if (l != null && !l.fromCache && !l.incomplete && l.skipped == 0) {
+      return null;
+    }
+    try {
+      final r = await widget.receipts.activeForEntry(widget.workspaceId, op.id);
+      // Les reçus suivis ont pu arriver pendant cette lecture.
+      return r == null ? _knownRefusal(op) : _msgReceiptIssued;
+    } on OperationException catch (e) {
+      return e.messageFr;
+    }
+  }
+
+  /// Ce que disent les reçus suivis. Une annulation que le serveur n'a pas
+  /// datée peut encore être refusée : le reçu retient toujours l'entrée.
+  String? _knownRefusal(Operation op) {
+    final r = _receiptOf(op.id);
+    if (r == null || r.cancelStampedAt != null) return null;
+    return r.isActive ? _msgReceiptIssued : _msgReceiptCancelPending;
+  }
+
+  /// Vrai si un reçu retient [op] ; une fenêtre dit alors pourquoi.
+  Future<bool> _heldByReceipt(Operation op) async {
+    final refusal = await _receiptRefusal(op);
+    if (refusal == null) return !mounted;
+    if (!mounted) return true;
+    final receipt = _receiptOf(op.id);
+    final see = await showDialog<bool>(
+      context: context,
+      builder: (_) => _HeldDialog(text: refusal, canOpen: receipt != null),
+    );
+    if (see == true && mounted) widget.onOpenReceipt(receipt!.id);
+    return true;
+  }
+
+  Future<void> _issueReceipt(Operation op) => _open(null, () async {
+    if (!mayIssueReceipt(widget.me, widget.book.id, widget.now())) {
+      setState(() {});
+      return;
+    }
+    final receipts = widget.receipts, ws = widget.workspaceId;
+    final me = widget.me, book = widget.book;
+    final draft = draftForEntry(
+      op,
+      number: '',
+      todayMs: dayStart(widget.now().toLocal()).millisecondsSinceEpoch,
+    );
+    await showReceiptForm(
+      context,
+      draft: draft,
+      currency: op.currency,
+      amountCents: op.amountCents,
+      sourceDateMs: dateToMs(op.date)!,
+      suggestNumber: () => receipts.suggestNumber(ws, draft.dateMs),
+      issue: (d, {required onIssued}) => receipts.issueForEntry(
+        ws,
+        me,
+        op,
+        book: book,
+        draft: d,
+        onIssued: onIssued,
+      ),
+      pickDate: widget.pickDate,
+      now: widget.now,
+    );
+  });
+
+  Future<void> _edit(Operation op) =>
+      _open(Permission.editOrDeleteCash, () async {
+        if (await _heldByReceipt(op) || !mounted) return;
+        await showOperationForm(
+          context,
+          kind: op.kind,
+          existing: op,
+          book: widget.book,
+          me: widget.me,
+          workspaceId: widget.workspaceId,
+          operations: widget.operations,
+          rateX100: op.rateX100,
+          pickImage: widget.pickImage,
+          pickDate: widget.pickDate,
+          now: widget.now,
+        );
+      });
+
+  Future<void> _moveOrCopy(Operation op) =>
+      _open(Permission.editOrDeleteCash, () async {
+        // La copie, sans reçu, reste possible.
+        final refusal = await _receiptRefusal(op);
+        if (!mounted) return;
+        await showMoveCopySheet(
+          context,
+          moveRefusal: refusal,
+          op: op,
+          from: widget.book,
+          me: widget.me,
+          workspaceId: widget.workspaceId,
+          books: widget.books,
+          operations: widget.operations,
+        );
+      });
+
   Future<void> _delete(Operation op) =>
       _open(Permission.editOrDeleteCash, () async {
+        if (await _heldByReceipt(op) || !mounted) return;
         final messenger = ScaffoldMessenger.maybeOf(context);
         final repository = widget.operations;
         final workspaceId = widget.workspaceId;
@@ -278,7 +553,14 @@ class _BookPageState extends State<BookPage> {
         reportOperationFailure(
           repository.delete(workspaceId, me, op),
           messenger,
-          label: operationLabel(op.kind, op.title, op.amountCents, op.currency),
+          label: operationLabel(
+            op.kind,
+            op.title,
+            op.amountCents,
+            op.currency,
+            toCurrency: op.toCurrency,
+            toAmountCents: op.toAmountCents,
+          ),
           done: 'supprimée',
         );
       });
@@ -303,9 +585,13 @@ class _BookPageState extends State<BookPage> {
         child: Column(
           children: [
             Expanded(
-              child: StreamBuilder<Loaded<List<Operation>>>(
-                stream: _operations,
-                builder: _list,
+              // Au-dessus de la liste : celle-ci jette ce qui sort de l'écran.
+              child: StreamBuilder<Loaded<List<Transfer>>>(
+                stream: _transfers,
+                builder: (_, transit) => StreamBuilder<Loaded<List<Operation>>>(
+                  stream: _operations,
+                  builder: (context, snap) => _list(context, snap, transit),
+                ),
               ),
             ),
             SafeArea(top: false, child: _actions()),
@@ -342,27 +628,58 @@ class _BookPageState extends State<BookPage> {
         );
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: FilledButton.icon(
-                  key: const Key('add-in'),
-                  style: style,
-                  onPressed: () => _record(OpKind.entree, rateX100),
-                  icon: const Icon(Icons.arrow_downward),
-                  label: const Text('Entrée'),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      key: const Key('add-in'),
+                      style: style,
+                      onPressed: () => _record(OpKind.entree, rateX100),
+                      icon: const Icon(Icons.arrow_downward),
+                      label: const Text('Entrée'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      key: const Key('add-out'),
+                      style: style,
+                      onPressed: () => _record(OpKind.sortie, rateX100),
+                      icon: const Icon(Icons.arrow_upward),
+                      label: const Text('Sortie'),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton.tonalIcon(
-                  key: const Key('add-out'),
-                  style: style,
-                  onPressed: () => _record(OpKind.sortie, rateX100),
-                  icon: const Icon(Icons.arrow_upward),
-                  label: const Text('Sortie'),
+              if (_may(Permission.transfers)) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('add-exchange'),
+                        style: style,
+                        onPressed: () => _exchange(snap.data?.value),
+                        icon: const Icon(Icons.currency_exchange),
+                        label: const Text('Change'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('add-transfer'),
+                        style: style,
+                        onPressed: () => _transfer(rateX100),
+                        icon: const Icon(Icons.move_up),
+                        label: const Text('Transférer'),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
+              ],
             ],
           ),
         );
@@ -375,6 +692,7 @@ class _BookPageState extends State<BookPage> {
   Widget _list(
     BuildContext context,
     AsyncSnapshot<Loaded<List<Operation>>> snap,
+    AsyncSnapshot<Loaded<List<Transfer>>> transit,
   ) {
     // Au changement de mois, `snap` porte encore les données du mois quitté :
     // l'attente passe avant tout le reste.
@@ -411,22 +729,51 @@ class _BookPageState extends State<BookPage> {
           : _Message(all.isEmpty ? _msgEmpty : _msgNoMatch);
     }
 
+    // Paiements annulés dans le mois affiché, d'après leur contre-écriture ; la
+    // recherche n'y change rien. Annulé un autre mois, un paiement garde sa
+    // phrase : le savoir coûterait une lecture de plus.
+    final cancelledPayments = {
+      for (final op in all ?? const <Operation>[])
+        if (op.kind == OpKind.sortie) ?op.paymentId,
+    };
     final canChange = _may(Permission.editOrDeleteCash);
     return ListView.builder(
       padding: const EdgeInsets.all(16),
       itemCount: 1 + (message != null ? 1 : entries.length),
       itemBuilder: (context, i) {
-        if (i == 0) return _header(context, all, fromCache: fromCache);
+        if (i == 0) {
+          return _header(
+            context,
+            all,
+            transit,
+            fromCache: fromCache,
+            skipped: loaded?.skipped ?? 0,
+          );
+        }
         if (message != null) return message;
         final entry = entries[i - 1];
         if (entry is DateTime) return _DayHeader(entry);
         final op = entry as Operation;
-        final active = op.status == OpStatus.active;
+        final receipt = _mayHaveReceipt(op) ? _receiptOf(op.id) : null;
+        final canIssue =
+            _receipts != null &&
+            _mayHaveReceipt(op) &&
+            op.status == OpStatus.active &&
+            // Une annulation non confirmée peut encore être refusée.
+            (receipt == null || receipt.cancelStampedAt != null) &&
+            mayIssueReceipt(widget.me, widget.book.id, widget.now());
         return _OperationTile(
           op: op,
+          paymentCancelled: cancelledPayments.contains(op.paymentId),
+          receipt: receipt,
+          onReceipt: receipt == null
+              ? null
+              : () => widget.onOpenReceipt(receipt.id),
+          onIssue: canIssue ? () => unawaited(_issueReceipt(op)) : null,
           onPhoto: op.hasAttachment ? () => _showPhoto(op) : null,
-          onEdit: canChange && active ? () => _edit(op) : null,
-          onDelete: canChange && active ? () => _delete(op) : null,
+          onEdit: canChange && op.canEdit ? () => _edit(op) : null,
+          onMove: canChange && op.canMove ? () => _moveOrCopy(op) : null,
+          onDelete: canChange && op.canDelete ? () => _delete(op) : null,
         );
       },
     );
@@ -440,10 +787,17 @@ class _BookPageState extends State<BookPage> {
 
   Widget _header(
     BuildContext context,
-    List<Operation>? all, {
+    List<Operation>? all,
+    AsyncSnapshot<Loaded<List<Transfer>>> transit, {
     required bool fromCache,
+    int skipped = 0,
   }) {
     final theme = Theme.of(context);
+    final canClose = widget.me.can(Permission.closingSubmit, widget.now());
+    final canImport = mayImportCashbook(widget.me, widget.book);
+    const button = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -481,7 +835,35 @@ class _BookPageState extends State<BookPage> {
         ),
         if (fromCache) const OfflineNotice(),
         _BookBalance(book: widget.book),
-        if (all != null) _MonthTotal(operations: all),
+        _InTransitButton(snap: transit, onPressed: _showTransfers),
+        // Sur un livre archivé aussi : il peut y rester une clôture à valider.
+        if (canClose || canImport)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                if (canClose)
+                  OutlinedButton.icon(
+                    key: const Key('closures'),
+                    style: button,
+                    onPressed: _showClosures,
+                    icon: const Icon(Icons.calculate_outlined),
+                    label: const Text('Clôtures de caisse'),
+                  ),
+                if (canImport)
+                  OutlinedButton.icon(
+                    key: const Key('import-cashbook'),
+                    style: button,
+                    onPressed: _importCashbook,
+                    icon: const Icon(Icons.upload_file),
+                    label: const Text('Importer'),
+                  ),
+              ],
+            ),
+          ),
+        if (all != null) _MonthTotal(operations: all, skipped: skipped),
         const SizedBox(height: 8),
         TextField(
           key: const Key('op-search'),
@@ -532,11 +914,58 @@ class _BookBalance extends StatelessWidget {
   }
 }
 
+/// « En transit (2) » : ouvre les transferts en attente du livre. Absent s'il
+/// n'y en a aucun ; sans nombre si la liste n'a pas pu être lue ou reçue.
+class _InTransitButton extends StatelessWidget {
+  const _InTransitButton({required this.snap, required this.onPressed});
+
+  final AsyncSnapshot<Loaded<List<Transfer>>> snap;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final loaded = snap.data;
+    final String label;
+    if (snap.hasError) {
+      label = 'En transit : liste indisponible';
+    } else if (loaded == null ||
+        snap.connectionState == ConnectionState.waiting) {
+      return const SizedBox.shrink();
+    } else {
+      final n = loaded.value.length;
+      final partial = loaded.skipped > 0 || loaded.incomplete;
+      // Rien dans le cache ne veut pas dire « aucun transfert ».
+      final unknown = loaded.fromCache;
+      if (n == 0 && !partial && !unknown) return const SizedBox.shrink();
+      label = n == 0 && !partial
+          ? 'En transit : en attente du réseau…'
+          : partial
+          ? 'En transit ($n, liste partielle)'
+          : 'En transit ($n)';
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: OutlinedButton.icon(
+        key: const Key('in-transit'),
+        style: const ButtonStyle(
+          minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+        ),
+        onPressed: onPressed,
+        icon: const Icon(Icons.local_shipping_outlined),
+        label: Text(label),
+      ),
+    );
+  }
+}
+
 /// Total du mois entier (la recherche ne le change pas), par devise.
 class _MonthTotal extends StatelessWidget {
-  const _MonthTotal({required this.operations});
+  const _MonthTotal({required this.operations, this.skipped = 0});
 
   final List<Operation> operations;
+
+  /// Opérations illisibles ignorées : le total est alors incomplet.
+  final int skipped;
 
   @override
   Widget build(BuildContext context) {
@@ -549,7 +978,20 @@ class _MonthTotal extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Total du mois', style: theme.textTheme.titleSmall),
+              Text(
+                skipped > 0 ? 'Total du mois (total partiel)' : 'Total du mois',
+                style: theme.textTheme.titleSmall,
+              ),
+              if (skipped > 0)
+                Text(
+                  skipped == 1
+                      ? '1 opération illisible — total incomplet'
+                      : '$skipped opérations illisibles — total incomplet',
+                  key: const Key('skipped-notice'),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
               for (final c in Currency.values)
                 Text(
                   signedMoney(
@@ -563,6 +1005,42 @@ class _MonthTotal extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Dit pourquoi une entrée est retenue par son reçu ; rend vrai pour l'ouvrir.
+class _HeldDialog extends StatelessWidget {
+  const _HeldDialog({required this.text, required this.canOpen});
+
+  final String text;
+  final bool canOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    const minButton = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+    );
+    return AlertDialog(
+      key: const Key('op-held-dialog'),
+      scrollable: true,
+      title: const Text('Modification impossible'),
+      content: Text(text),
+      actions: [
+        if (canOpen)
+          TextButton(
+            key: const Key('op-held-receipt'),
+            style: minButton,
+            onPressed: () => answerDialog(context, true),
+            child: const Text('Voir le reçu'),
+          ),
+        FilledButton(
+          key: const Key('op-held-close'),
+          style: minButton,
+          onPressed: () => answerDialog(context),
+          child: const Text('Fermer'),
+        ),
+      ],
     );
   }
 }
@@ -588,39 +1066,61 @@ class _DayHeader extends StatelessWidget {
 class _OperationTile extends StatelessWidget {
   _OperationTile({
     required this.op,
+    required this.paymentCancelled,
+    required this.receipt,
+    required this.onReceipt,
+    required this.onIssue,
     required this.onPhoto,
     required this.onEdit,
+    required this.onMove,
     required this.onDelete,
   }) : super(key: Key('op-${op.id}'));
 
   final Operation op;
-  final VoidCallback? onPhoto, onEdit, onDelete;
+
+  /// Le paiement lié est déjà annulé : il n'y a plus rien à annuler.
+  final bool paymentCancelled;
+
+  /// Dernier reçu de l'entrée, même annulé.
+  final Receipt? receipt;
+  final VoidCallback? onReceipt, onIssue, onPhoto, onEdit, onMove, onDelete;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final deleted = op.status == OpStatus.deleted;
-    final isIn = op.kind == OpKind.entree;
-    final color = deleted
-        ? scheme.onSurfaceVariant
-        : isIn
-        ? (theme.brightness == Brightness.dark
-              ? const Color(0xFF81C784)
-              : const Color(0xFF1B5E20))
-        : scheme.error;
+    final (icon, kindLabel, kindColor) = switch (op.kind) {
+      OpKind.entree => (
+        Icons.arrow_downward,
+        'Entrée',
+        theme.brightness == Brightness.dark
+            ? const Color(0xFF81C784)
+            : const Color(0xFF1B5E20),
+      ),
+      OpKind.sortie => (Icons.arrow_upward, 'Sortie', scheme.error),
+      OpKind.change => (Icons.swap_horiz, 'Change', scheme.onSurface),
+    };
+    final color = deleted ? scheme.onSurfaceVariant : kindColor;
+    final to = op.toCurrency;
+    final amount = [
+      signedMoney(
+        op.kind == OpKind.entree ? op.amountCents : -op.amountCents,
+        op.currency,
+      ),
+      if (to != null) signedMoney(op.toAmountCents ?? 0, to),
+    ].join(' → ');
     final strike = deleted ? TextDecoration.lineThrough : null;
-    final edit = onEdit, delete = onDelete;
+    final edit = onEdit, move = onMove, delete = onDelete;
+    final r = receipt, see = onReceipt, issue = onIssue;
+    // Un seul des deux est là tant que le reçu est actif.
+    final seeKey = issue == null ? 'op-receipt' : 'op-receipt-cancelled';
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
         child: Row(
           children: [
-            Icon(
-              isIn ? Icons.arrow_downward : Icons.arrow_upward,
-              color: color,
-              semanticLabel: isIn ? 'Entrée' : 'Sortie',
-            ),
+            Icon(icon, color: color, semanticLabel: kindLabel),
             const SizedBox(width: 12),
             Expanded(
               child: Padding(
@@ -635,10 +1135,7 @@ class _OperationTile extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      signedMoney(
-                        isIn ? op.amountCents : -op.amountCents,
-                        op.currency,
-                      ),
+                      amount,
                       key: Key('amount-${op.id}'),
                       style: theme.textTheme.titleMedium!.copyWith(
                         color: color,
@@ -652,6 +1149,21 @@ class _OperationTile extends StatelessWidget {
                     ),
                     if (op.note.isNotEmpty)
                       Text(op.note, style: theme.textTheme.bodySmall),
+                    // Ni sur la contre-écriture, ni sur un paiement déjà annulé.
+                    if (op.paymentId != null &&
+                        op.kind == OpKind.entree &&
+                        !paymentCancelled)
+                      Text(_msgPaymentLinked, style: theme.textTheme.bodySmall),
+                    if (r != null)
+                      Text(
+                        'Reçu n° ${r.number}'
+                        '${r.isActive
+                            ? ''
+                            : r.cancelStampedAt == null
+                            ? ' (annulation en attente)'
+                            : ' (annulé)'}',
+                        style: theme.textTheme.bodySmall,
+                      ),
                     if (deleted)
                       Text(
                         'Supprimée, non comptée',
@@ -671,7 +1183,7 @@ class _OperationTile extends StatelessWidget {
                 icon: const Icon(Icons.attach_file),
                 onPressed: onPhoto,
               ),
-            if (edit != null && delete != null)
+            if ([edit, move, delete, see, issue].nonNulls.isNotEmpty)
               SizedBox(
                 key: Key('menu-${op.id}'),
                 width: 48,
@@ -680,11 +1192,34 @@ class _OperationTile extends StatelessWidget {
                   tooltip: 'Actions pour ${op.title}',
                   onSelected: (action) => action(),
                   itemBuilder: (_) => [
-                    PopupMenuItem(value: edit, child: const Text('Modifier')),
-                    PopupMenuItem(
-                      value: delete,
-                      child: const Text('Supprimer'),
-                    ),
+                    if (issue != null)
+                      PopupMenuItem(
+                        key: Key('op-receipt-${op.id}'),
+                        value: issue,
+                        child: const Text('Émettre un reçu'),
+                      ),
+                    if (see != null)
+                      PopupMenuItem(
+                        key: Key('$seeKey-${op.id}'),
+                        value: see,
+                        child: Text(
+                          issue == null
+                              ? 'Voir le reçu'
+                              : 'Voir le reçu annulé',
+                        ),
+                      ),
+                    if (edit != null)
+                      PopupMenuItem(value: edit, child: const Text('Modifier')),
+                    if (move != null)
+                      PopupMenuItem(
+                        value: move,
+                        child: const Text('Déplacer ou copier'),
+                      ),
+                    if (delete != null)
+                      PopupMenuItem(
+                        value: delete,
+                        child: const Text('Supprimer'),
+                      ),
                   ],
                 ),
               ),
@@ -778,7 +1313,7 @@ class _DeleteDialogState extends State<_DeleteDialog> {
       scrollable: true,
       title: const Text("Supprimer l'opération ?"),
       content: Text(
-        '« ${op.title} » (${formatMoney(op.amountCents, op.currency)}) ne '
+        '« ${op.title} » (${op.amountText}) ne '
         'comptera plus dans le solde du livre. Cette action est définitive.',
       ),
       actions: [

@@ -26,6 +26,8 @@ const {
 } = require('@firebase/rules-unit-testing');
 const firebase = require('firebase/compat/app').default;
 require('firebase/compat/firestore');
+const { getCountFromServer } = require('firebase/firestore');
+const { DAY, INTERIM_CASES, interimCase } = require('./interim_cases.js');
 
 const PROJECT_ID = 'demo-livre-de-caisse';
 const WS = 'wsA';
@@ -81,6 +83,10 @@ function invite({
     claimedByUid,
   };
 }
+
+/** Délais d'intérim permis et refusés (interimGraceDays). */
+const GRACE_OK = [0, 7, 30];
+const GRACE_BAD = [-1, 31, 2.5, '7', null, true];
 
 const ws = (id = WS) => `workspaces/${id}`;
 const memberPath = (uid, id = WS) => `${ws(id)}/members/${uid}`;
@@ -293,6 +299,27 @@ describe('2. Utilisateur connecté non membre', () => {
 
   it('ne peut pas écrire organization', async () => {
     await assertFails(as('stranger').doc(orgPath()).set({ legalName: 'x' }));
+  });
+
+  // Sans fiche, le get() de sa propre fiche échoue dans les règles : l'erreur
+  // ne doit ni ouvrir un accès, ni fermer celui qu'une autre branche de `||`
+  // accorde.
+  it('fiche absente : lit la sienne (vide), rien d\'autre ne s\'ouvre', async () => {
+    const db = as('stranger');
+    const own = await assertSucceeds(db.doc(memberPath('stranger')).get());
+    assert.equal(own.exists, false);
+    await assertFails(db.doc(memberPath('stranger')).update({ displayName: 'x' }));
+    await assertFails(db.doc(memberPath('cai')).update({ displayName: 'x' }));
+    await assertFails(db.doc(memberPath('cai')).delete());
+    await assertFails(db.doc(ws()).update({ name: 'x' }));
+    await assertFails(db.collection(`${ws()}/invites`).get());
+    await assertFails(db.doc(invitePath('CODECAISSE')).update({ bookIds: [] }));
+    await assertFails(db.doc(invitePath('CODECAISSE')).delete());
+    for (const name of ['books', 'rates', 'audit']) {
+      await assertFails(db.collection(`${ws()}/${name}`).get());
+      await assertFails(db.doc(`${ws()}/${name}/x`).get());
+      await assertFails(db.doc(`${ws()}/${name}/x`).set({ name: 'x' }));
+    }
   });
 });
 
@@ -585,6 +612,58 @@ describe('5. Modification des membres', () => {
     );
   });
 
+  describe('délai d\'envoi de l\'intérim (interimGraceDays)', () => {
+    const setGrace = (uid, n) =>
+      as(uid).doc(memberPath('intIn')).update({ interimGraceDays: n });
+
+    it('le Directeur le fixe de 0 à 30, en entier', async () => {
+      for (const n of GRACE_OK) await assertSucceeds(setGrace('dir', n));
+      for (const n of GRACE_BAD) await assertFails(setGrace('dir', n));
+    });
+
+    it('le Directeur le retire', async () => {
+      await assertSucceeds(setGrace('dir', 3));
+      await assertSucceeds(
+        setGrace('dir', firebase.firestore.FieldValue.delete()),
+      );
+    });
+
+    it('l\'intérimaire en période ne le change pas, seul ou avec son nom', async () => {
+      const mine = as('intIn').doc(memberPath('intIn'));
+      // Fiche sans le champ, puis avec un délai de 3 jours.
+      for (const n of [undefined, 3]) {
+        if (n !== undefined) await assertSucceeds(setGrace('dir', n));
+        await assertFails(mine.update({ interimGraceDays: 30 }));
+        await assertFails(
+          mine.update({ displayName: 'Autre', interimGraceDays: 30 }),
+        );
+      }
+      await assertFails(
+        mine.update({ interimGraceDays: firebase.firestore.FieldValue.delete() }),
+      );
+      await assertSucceeds(mine.update({ displayName: 'Autre' }));
+    });
+
+    it('l\'intérimaire hors période ne le change pas', () =>
+      assertFails(
+        as('intPast').doc(memberPath('intPast')).update({ interimGraceDays: 30 }),
+      ));
+
+    it('le Chargé des finances et le Caissier ne le changent pas', async () => {
+      await assertFails(setGrace('fin', 30));
+      await assertFails(setGrace('cai', 30));
+    });
+
+    it('fiche sans le champ : renommage et révocation acceptés', async () => {
+      await assertSucceeds(
+        as('intIn').doc(memberPath('intIn')).update({ displayName: 'Autre' }),
+      );
+      await assertSucceeds(
+        as('dir').doc(memberPath('intIn')).update({ status: 'revoked' }),
+      );
+    });
+  });
+
   it('le Directeur supprime la fiche d\'un autre membre, pas les autres', async () => {
     await assertFails(as('fin').doc(memberPath('cai')).delete());
     await assertSucceeds(as('dir').doc(memberPath('cai')).delete());
@@ -766,6 +845,50 @@ describe('7. Adhésion', () => {
         }),
       }).commit(),
     );
+  });
+
+  describe('délai d\'envoi : celui de l\'invitation', () => {
+    /** Adhésion à CODEINTERI ; `undefined` : sans le champ. */
+    async function claimWithGrace(invited, claimed) {
+      const field = (n) => (n === undefined ? {} : { interimGraceDays: n });
+      let data;
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const ref = ctx.firestore().doc(invitePath('CODEINTERI'));
+        await ref.update(field(invited));
+        data = (await ref.get()).data();
+      });
+      return claimBatch(as('u3', 'paul@radio.cd'), {
+        uid: 'u3',
+        code: 'CODEINTERI',
+        memberData: {
+          ...member({
+            displayName: 'Paul',
+            email: 'paul@radio.cd',
+            role: 'caissierInterim',
+            bookIds: data.bookIds,
+            interimFrom: data.interimFrom,
+            interimUntil: data.interimUntil,
+          }),
+          ...field(claimed),
+        },
+      }).commit();
+    }
+
+    it('invitation de 3 jours : 3 accepté, toute autre valeur refusée', async () => {
+      for (const n of [30, 7, undefined]) {
+        await assertFails(claimWithGrace(3, n));
+      }
+      await assertSucceeds(claimWithGrace(3, 3));
+    });
+
+    it('invitation sans le champ : 30 refusé, sans le champ accepté', async () => {
+      await assertFails(claimWithGrace(undefined, 30));
+      await assertSucceeds(claimWithGrace(undefined, undefined));
+    });
+
+    // Une application d'avant le champ recopie une fiche sans lui.
+    it('invitation à 7, fiche sans le champ : acceptée', () =>
+      assertSucceeds(claimWithGrace(7, undefined)));
   });
 
   it('refuse une autre adresse que celle de l\'invitation', async () => {
@@ -1167,6 +1290,32 @@ describe('8. Invitations', () => {
     );
   });
 
+  it('délai d\'envoi d\'une invitation : 0 à 30, en entier', async () => {
+    const now = Date.now();
+    const created = (n) =>
+      as('dir').doc(invitePath(`DELAI${String(n)}`)).set({
+        ...newInvite({
+          role: 'caissierInterim',
+          interimFrom: now,
+          interimUntil: now + 7 * 24 * HOUR,
+        }),
+        interimGraceDays: n,
+      });
+    const updated = (n) =>
+      as('dir').doc(invitePath('CODEINTERI')).update({ interimGraceDays: n });
+    for (const setGrace of [created, updated]) {
+      for (const n of GRACE_OK) await assertSucceeds(setGrace(n));
+      for (const n of GRACE_BAD) await assertFails(setGrace(n));
+    }
+  });
+
+  it('l\'invité ne change pas le délai de son invitation', () =>
+    assertFails(
+      as('stranger', 'paul@radio.cd')
+        .doc(invitePath('CODEINTERI'))
+        .update({ interimGraceDays: 30 }),
+    ));
+
   it('le Directeur ne peut pas créer d\'invitation Directeur', async () => {
     await assertFails(
       as('dir').doc(invitePath('NOUVEAU003')).set(newInvite({ role: 'directeur' })),
@@ -1403,6 +1552,26 @@ describe('11. Équipe : écritures du dépôt et invitations en attente', () => 
     );
   });
 
+  it('délai : fixé avec le rôle et la période, effacé avec eux', async () => {
+    const now = Date.now();
+    await assertSucceeds(
+      as('dir').doc(memberPath('cai')).update({
+        role: 'caissierInterim',
+        interimFrom: now,
+        interimUntil: now + HOUR,
+        interimGraceDays: 3,
+      }),
+    );
+    await assertSucceeds(
+      as('dir').doc(memberPath('cai')).update({
+        role: 'caissier',
+        interimFrom: null,
+        interimUntil: null,
+        interimGraceDays: firebase.firestore.FieldValue.delete(),
+      }),
+    );
+  });
+
   it('setInterimWindow : période seule', async () => {
     const now = Date.now();
     await assertSucceeds(
@@ -1485,6 +1654,9 @@ const ROLES = {
   intPast: 'caissierInterim',
 };
 const EVERYONE = Object.keys(ROLES);
+/** Heure de saisie : un intérimaire saisit dans sa période, donc maintenant. */
+const writtenAt = (uid) =>
+  ROLES[uid] === 'caissierInterim' ? Date.now() : 1700000000000;
 
 /** Même forme que Book.toCreateMap() en Dart. */
 const book = (over = {}) => ({
@@ -1701,6 +1873,13 @@ describe('12. Livres, taux, audit', () => {
       }
     });
 
+    it('refusé hors de l\'espace, même avec un lot bien formé', async () => {
+      for (const uid of ['stranger', 'dirB']) {
+        const entry = audit(uid, { role: 'directeur' });
+        await assertFails(createBook(uid, { entry }));
+      }
+    });
+
     it('refusé pour tous les autres que le Directeur', async () => {
       for (const uid of EVERYONE.filter((u) => u !== 'dir')) {
         await assertFails(createBook(uid));
@@ -1844,6 +2023,13 @@ describe('12. Livres, taux, audit', () => {
       );
     });
 
+    it('refusé hors de l\'espace, même avec un lot bien formé', async () => {
+      for (const uid of ['stranger', 'dirB']) {
+        const entry = rateAudit(uid, { role: 'directeur' });
+        await assertFails(setRate(uid, { entry }));
+      }
+    });
+
     it('refusé aux Caissiers, aux intérimaires et au révoqué', async () => {
       for (const uid of ['cai', 'cai2', 'intIn', 'intPast', 'rev']) {
         await assertFails(setRate(uid));
@@ -1871,9 +2057,11 @@ describe('12. Livres, taux, audit', () => {
     });
 
     it('refusé si setByName ou note est invalide', async () => {
-      await assertFails(
-        setRate('dir', { data: rate('dir', { setByName: '' }) }),
-      );
+      for (const setByName of ['', 'Autre']) {
+        await assertFails(
+          setRate('dir', { data: rate('dir', { setByName }) }),
+        );
+      }
       await assertFails(
         setRate('dir', { data: rate('dir', { note: 'a'.repeat(201) }) }),
       );
@@ -1976,7 +2164,10 @@ describe('12. Livres, taux, audit', () => {
     });
 
     const BOOK_ACTIONS = ['bookCreated', 'bookUpdated', 'bookAccessChanged'];
-    const MANAGER_ACTIONS = ['rateSet', 'operationEdited', 'operationDeleted'];
+    const MANAGER_ACTIONS = [
+      'rateSet', 'operationEdited', 'operationDeleted',
+      'documentCreated', 'documentEdited', 'documentCancelled',
+    ];
 
     it('le Directeur et le Chargé créent une entrée rateSet à leur nom', async () => {
       await assertSucceeds(addAudit('fin'));
@@ -2074,6 +2265,7 @@ describe('12. Livres, taux, audit', () => {
 
     it('refusé si name, bookId ou targetId est invalide', async () => {
       await assertFails(addAudit('fin', rateAudit('fin', { name: '' })));
+      await assertFails(addAudit('fin', rateAudit('fin', { name: 'Autre' })));
       await assertFails(addAudit('fin', rateAudit('fin', { bookId: 5 })));
       await assertFails(addAudit('fin', rateAudit('fin', { targetId: 5 })));
     });
@@ -2128,14 +2320,26 @@ describe('13. Opérations', () => {
     status: 'active',
     createdByUid: uid,
     createdByName: 'Nom',
-    createdAt: 1700000000000,
+    createdAt: writtenAt(uid),
     createdAsInterim: ROLES[uid] === 'caissierInterim',
     updatedAt: null,
     lastAuditId: null,
     hasAttachment: false,
     rev: 1,
+    transferId: null,
+    paymentId: null,
+    toCurrency: null,
+    toAmountCents: null,
     ...over,
   });
+
+  /** Change de 10,00 $ contre 28 000,00 FC. */
+  const exchange = (uid, over = {}) =>
+    operation(uid, {
+      kind: 'exchange', title: 'Change USD → CDF', currency: 'USD',
+      amountCents: 1000, toCurrency: 'CDF', toAmountCents: 2800000,
+      categoryId: 'autre', ...over,
+    });
 
   const photo = (size = 1000, over = {}) => ({
     bytes: Blob.fromUint8Array(new Uint8Array(size).fill(7)),
@@ -2145,9 +2349,13 @@ describe('13. Opérations', () => {
 
   /** Montant signé par devise, comme Operation.effectCents en Dart. */
   function effect(op) {
-    const signed = op.kind === 'out' ? -op.amountCents : op.amountCents;
+    const signed = op.kind === 'in' ? op.amountCents : -op.amountCents;
     const cents = op.status === 'deleted' ? 0 : signed;
-    return op.currency === 'CDF' ? { usd: 0, cdf: cents } : { usd: cents, cdf: 0 };
+    const other =
+      op.kind === 'exchange' && op.status !== 'deleted' ? op.toAmountCents : 0;
+    return op.currency === 'CDF'
+      ? { usd: other, cdf: cents }
+      : { usd: cents, cdf: other };
   }
 
   /** Mise à jour du livre avec `increment` ; une devise à 0 n'est pas écrite. */
@@ -2182,6 +2390,8 @@ describe('13. Opérations', () => {
     opGone: operation('cai', {
       status: 'deleted', rev: 2, updatedAt: 1700000000001, lastAuditId: 'aGone',
     }),
+    opEx: exchange('cai'),
+    opLinked: operation('cai', { transferId: 't1' }),
   };
 
   /**
@@ -2339,6 +2549,21 @@ describe('13. Opérations', () => {
       );
     });
 
+    it('nom d\'un autre refusé, le sien accepté', async () => {
+      for (const uid of ['cai', 'fin', 'dir']) {
+        await assertFails(recordWith({ createdByName: 'Autre' }, uid));
+      }
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(memberPath('cai')).update({ displayName: 'Jean' }),
+      );
+      await assertFails(recordWith({}));
+      await assertSucceeds(recordWith({ createdByName: 'Jean' }));
+      // Qui corrige ensuite laisse le nom de l'auteur.
+      await assertSucceeds(change('fin', { amountCents: 800 }, {
+        id: 'opNew', from: operation('cai', { createdByName: 'Jean' }),
+      }));
+    });
+
     it('refusé si lastOpId manque ou nomme une autre opération', async () => {
       const { lastOpId, ...move } = moveOf({ usd: 500, cdf: 0 }, 'opNew');
       await assertFails(record('cai', { move }));
@@ -2433,7 +2658,9 @@ describe('13. Opérations', () => {
       );
       await assertFails(
         record('intFuture', {
-          data: operation('intFuture', { createdAsInterim: true }),
+          data: operation('intFuture', {
+            createdAsInterim: true, createdAt: Date.now(),
+          }),
         }),
       );
     });
@@ -2482,6 +2709,80 @@ describe('13. Opérations', () => {
       for (const rev of [0, 2, '1']) await assertFails(recordWith({ rev }));
       await assertFails(recordWith({ updatedAt: 1700000000000 }));
       await assertFails(recordWith({ lastAuditId: 'aOldOp' }));
+    });
+  });
+
+  describe('saisie : délai de grâce de l\'intérim', () => {
+    const setInterim = (fields) =>
+      testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(memberPath('intIn')).update(fields),
+      );
+    /** Saisies de l'intérimaire à l'heure `at` : simple, change, avec photo. */
+    const KINDS = {
+      'saisie': (createdAt) =>
+        record('intIn', { data: operation('intIn', { createdAt }) }),
+      'change': (createdAt) =>
+        record('intIn', { data: exchange('intIn', { createdAt }) }),
+      'saisie avec photo': (createdAt) =>
+        record('intIn', {
+          data: operation('intIn', { createdAt, hasAttachment: true }),
+          picture: photo(),
+        }),
+    };
+    for (const [kind, write] of Object.entries(KINDS)) {
+      for (const c of INTERIM_CASES) {
+        it(`${kind}, ${c.name} : ${c.ok ? 'accepté' : 'refusé'}`, async () => {
+          const { member: fields, at } = interimCase(c);
+          await setInterim(fields);
+          await (c.ok ? assertSucceeds : assertFails)(write(at));
+        });
+      }
+    }
+
+    it('bornes de la période : début inclus, fin exclue', async () => {
+      const now = Date.now();
+      const from = now - 5 * DAY, until = now - DAY;
+      await setInterim({ interimFrom: from, interimUntil: until });
+      const at = (createdAt, id) =>
+        record('intIn', { id, data: operation('intIn', { createdAt }) });
+      await assertFails(at(from - 1, 'op1a'));
+      await assertFails(at(until, 'op2a'));
+      await assertSucceeds(at(from, 'op3a'));
+      await assertSucceeds(at(until - 1, 'op4a'));
+    });
+
+    it('intérim sans période : refusé', async () => {
+      for (const fields of [
+        { interimFrom: null, interimUntil: null },
+        { interimFrom: Date.now() - DAY, interimUntil: null },
+        { interimFrom: null, interimUntil: Date.now() + DAY },
+      ]) {
+        await setInterim(fields);
+        await assertFails(record('intIn'));
+      }
+    });
+
+    it('un Caissier ordinaire n\'est pas concerné', async () => {
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(memberPath('cai')).update({
+          interimFrom: Date.now() - 9 * DAY, interimUntil: Date.now() - 8 * DAY,
+        }),
+      );
+      await assertSucceeds(recordWith({ createdAt: 1700000000000 }));
+    });
+
+    it('le délai n\'ouvre rien d\'autre : ni taux lu, ni cachet, ni livre', async () => {
+      const { member: fields, at } = interimCase(INTERIM_CASES[1]);
+      await setInterim(fields);
+      const db = as('intIn');
+      await assertFails(db.collection(`${ws()}/rates`).get());
+      await assertFails(db.doc(brandingPath()).get());
+      await assertFails(record('intIn', {
+        b: 'b3', data: operation('intIn', { createdAt: at }),
+      }));
+      await assertFails(record('intIn', {
+        b: 'b2', data: operation('intIn', { createdAt: at }),
+      }));
     });
   });
 
@@ -2803,6 +3104,345 @@ describe('13. Opérations', () => {
     });
   });
 
+  describe('change USD-CDF', () => {
+    const recordEx = (over = {}, options = {}, uid = 'cai') =>
+      record(uid, { data: exchange(uid, over), ...options });
+
+    it('10,00 $ contre 28 000,00 FC : les deux soldes bougent', async () => {
+      await assertSucceeds(recordEx());
+      assert.deepEqual(await balances(), [0, 2800000]);
+    });
+
+    it('dans l\'autre sens aussi', async () => {
+      await assertSucceeds(
+        recordEx({
+          currency: 'CDF', amountCents: 2800000,
+          toCurrency: 'USD', toAmountCents: 1000,
+        }),
+      );
+      assert.deepEqual(await balances(), [2000, -2800000]);
+    });
+
+    it('qui saisit une opération saisit un change, personne d\'autre', async () => {
+      for (const uid of ['dir', 'fin', 'cai', 'intIn']) {
+        await assertSucceeds(recordEx({}, { id: `op-${uid}` }, uid));
+      }
+      for (const uid of ['cai2', 'rev', 'intPast', 'stranger']) {
+        await assertFails(recordEx({}, {}, uid));
+      }
+      await assertFails(recordEx({}, { b: 'b3' }));
+      await assertFails(recordEx({}, { b: 'b2' }));
+    });
+
+    it('avec photo', async () => {
+      await assertSucceeds(
+        recordEx({ hasAttachment: true }, { picture: photo() }),
+      );
+    });
+
+    it('mêmes devises : refusé, quel que soit le solde envoyé', async () => {
+      for (const [currency, key] of [['USD', 'usd'], ['CDF', 'cdf']]) {
+        const data = exchange('cai', { currency, toCurrency: currency });
+        for (const cents of [-1000, 2800000, 2799000, 0]) {
+          await assertFails(
+            record('cai', {
+              data, move: moveOf({ usd: 0, cdf: 0, [key]: cents }, 'opNew'),
+            }),
+          );
+        }
+      }
+    });
+
+    it('montants limites acceptés', async () => {
+      for (const [i, over] of [
+        { amountCents: 1 }, { amountCents: 100000000000 },
+        { toAmountCents: 1 }, { toAmountCents: 100000000000 },
+      ].entries()) {
+        await assertSucceeds(recordEx(over, { id: `op-${i}` }));
+      }
+    });
+
+    it('montant nul, négatif, énorme ou non entier : refusé', async () => {
+      for (const key of ['amountCents', 'toAmountCents']) {
+        for (const value of [0, -1, 100000000001, 1.5]) {
+          await assertFails(recordEx({ [key]: value }));
+        }
+        for (const value of [null, '1000']) {
+          for (const usd of [-1000, 0]) {
+            for (const cdf of [2800000, 1000, 0]) {
+              await assertFails(
+                recordEx({ [key]: value }, { move: moveOf({ usd, cdf }, 'opNew') }),
+              );
+            }
+          }
+        }
+      }
+    });
+
+    it('toCurrency absente ou inconnue : refusé', async () => {
+      for (const toCurrency of [null, 'EUR', 'cdf', '', 1, ['CDF']]) {
+        for (const cdf of [2800000, 0]) {
+          await assertFails(
+            recordEx({ toCurrency }, { move: moveOf({ usd: -1000, cdf }, 'opNew') }),
+          );
+        }
+      }
+    });
+
+    it('toCurrency ou toAmountCents sur une entrée ou une sortie : refusé', async () => {
+      for (const kind of ['in', 'out']) {
+        const usd = kind === 'in' ? 500 : -500;
+        for (const over of [
+          { toCurrency: 'CDF' }, { toCurrency: 'USD' }, { toCurrency: 'EUR' },
+          { toAmountCents: 900 }, { toAmountCents: 0 },
+          { toCurrency: 'CDF', toAmountCents: 900 },
+          { toCurrency: 'USD', toAmountCents: 900 },
+        ]) {
+          for (const cdf of [0, 900, -900]) {
+            await assertFails(
+              record('cai', {
+                data: operation('cai', { kind, ...over }),
+                move: moveOf({ usd, cdf }, 'opNew'),
+              }),
+            );
+          }
+        }
+      }
+    });
+
+    it('refusé si les soldes ne bougent pas des deux montants exacts', async () => {
+      const wrong = [
+        null,
+        { lastOpId: 'opNew' },
+        ...[
+          { usd: -1000, cdf: 0 }, { usd: 0, cdf: 2800000 },
+          { usd: 1000, cdf: 2800000 }, { usd: -1000, cdf: -2800000 },
+          { usd: 1000, cdf: -2800000 }, { usd: 2800000, cdf: -1000 },
+          { usd: -1000, cdf: 2800001 }, { usd: -1000, cdf: 2799999 },
+          { usd: -999, cdf: 2800000 }, { usd: -1001, cdf: 2800000 },
+        ].map((delta) => moveOf(delta, 'opNew')),
+      ];
+      for (const move of wrong) await assertFails(recordEx({}, { move }));
+      assert.deepEqual(await balances(), [1000, 0]);
+    });
+
+    it('livre archivé : refusé à tous, Directeur compris', async () => {
+      for (const uid of ['dir', 'fin', 'cai', 'intIn']) {
+        await assertFails(recordEx({}, { b: 'b2' }, uid));
+      }
+      assert.deepEqual(await balances('b2'), [1000, 0]);
+    });
+
+    it('createdByUid d\'un autre : refusé', async () => {
+      for (const forged of ['fin', 'dir', 'cai2']) {
+        await assertFails(recordEx({ createdByUid: forged }));
+      }
+      await assertFails(recordEx({ createdByUid: 'cai' }, {}, 'fin'));
+      assert.deepEqual(await balances(), [1000, 0]);
+    });
+
+    it('createdAsInterim ne correspondant pas au rôle : refusé', async () => {
+      await assertFails(recordEx({ createdAsInterim: true }, {}, 'cai'));
+      await assertFails(recordEx({ createdAsInterim: true }, {}, 'fin'));
+      await assertFails(recordEx({ createdAsInterim: false }, {}, 'intIn'));
+      await assertSucceeds(recordEx({}, { id: 'opInterim' }, 'intIn'));
+      assert.deepEqual(await balances(), [0, 2800000]);
+    });
+
+    describe('valeur à virgule flottante, par l\'API REST', () => {
+      // Le SDK JavaScript écrit tout nombre entier comme un entier : seule
+      // l'API REST peut envoyer 2800000.0 (doubleValue), comme un autre client.
+      const root = `projects/${PROJECT_ID}/databases/(default)/documents`;
+      const url = (action) =>
+        `http://${process.env.FIRESTORE_EMULATOR_HOST}/v1/${root}:${action}`;
+
+      const fieldOf = (v) => {
+        if (v === null) return { nullValue: null };
+        if (typeof v === 'string') return { stringValue: v };
+        if (typeof v === 'boolean') return { booleanValue: v };
+        if (typeof v === 'object') return { doubleValue: v.double };
+        return { integerValue: String(v) };
+      };
+
+      /** Jeton non signé, accepté par l'émulateur, avec les règles appliquées. */
+      const token = (uid) => {
+        const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+        const claims = { user_id: uid, sub: uid, email: EMAILS[uid] };
+        return `${part({ alg: 'none', typ: 'JWT' })}.${part(claims)}.`;
+      };
+
+      /** Lot du change `id` (10,00 $ → 28 000 FC), avec `over` pour l'opération. */
+      async function commit(uid, id, over = {}) {
+        const data = { ...exchange(uid), ...over };
+        const book = `${root}/${bookPath('b1')}`;
+        const body = {
+          writes: [
+            {
+              update: {
+                name: `${root}/${opPath(id)}`,
+                fields: Object.fromEntries(
+                  Object.entries(data).map(([k, v]) => [k, fieldOf(v)]),
+                ),
+              },
+              currentDocument: { exists: false },
+            },
+            {
+              update: { name: book, fields: { lastOpId: { stringValue: id } } },
+              updateMask: { fieldPaths: ['lastOpId'] },
+              updateTransforms: [
+                { fieldPath: 'balanceUsdCents', increment: { integerValue: '-1000' } },
+                { fieldPath: 'balanceCdfCents', increment: { integerValue: '2800000' } },
+              ],
+              currentDocument: { exists: true },
+            },
+          ],
+        };
+        const res = await fetch(url('commit'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token(uid)}`,
+          },
+          body: JSON.stringify(body),
+        });
+        return res.status;
+      }
+
+      it('contrôle : le même lot en entiers est accepté par l\'API REST', async () => {
+        assert.equal(await commit('cai', 'opRest'), 200);
+        assert.deepEqual(await balances(), [0, 2800000]);
+      });
+
+      it('toAmountCents ou amountCents en nombre à virgule : refusé', async () => {
+        assert.equal(
+          await commit('cai', 'opD1', { toAmountCents: { double: 2800000 } }),
+          403,
+        );
+        assert.equal(
+          await commit('cai', 'opD2', { amountCents: { double: 1000 } }),
+          403,
+        );
+        assert.equal(
+          await commit('cai', 'opD3', { rateX100: { double: 284550 } }),
+          403,
+        );
+        assert.deepEqual(await balances(), [1000, 0]);
+      });
+    });
+
+    it('la suppression rend les deux montants', async () => {
+      for (const [uid, b] of [['fin', 'b1'], ['dir', 'b3']]) {
+        await assertSucceeds(
+          change(uid, { status: 'deleted' }, { b, id: 'opEx', auditId: `a-${uid}` }),
+        );
+        assert.deepEqual(await balances(b), [2000, -2800000]);
+      }
+      const from = { ...SEEDED.opEx, status: 'deleted', rev: 2 };
+      await assertFails(
+        change('fin', { status: 'active' }, { id: 'opEx', from, auditId: 'aNew2' }),
+      );
+    });
+
+    it('suppression refusée si un seul des deux soldes est rendu', async () => {
+      for (const move of [
+        null,
+        { lastOpId: 'opEx' },
+        moveOf({ usd: 1000, cdf: 0 }, 'opEx'),
+        moveOf({ usd: 0, cdf: -2800000 }, 'opEx'),
+        moveOf({ usd: -1000, cdf: 2800000 }, 'opEx'),
+        moveOf({ usd: 1000, cdf: -2799999 }, 'opEx'),
+      ]) {
+        await assertFails(change('fin', { status: 'deleted' }, { id: 'opEx', move }));
+      }
+    });
+
+    it('suppression refusée sans audit, aux Caissiers, ou en réécrivant', async () => {
+      const gone = { status: 'deleted' };
+      await assertFails(change('fin', gone, { id: 'opEx', entry: null }));
+      await assertFails(change('dir', gone, { id: 'opEx', b: 'b2' }));
+      for (const uid of ['cai', 'cai2', 'intIn', 'intPast', 'rev']) {
+        await assertFails(change(uid, gone, { id: 'opEx' }));
+      }
+      for (const over of [
+        { toAmountCents: 1 }, { toCurrency: null }, { title: 'Autre' },
+        { transferId: 't1' }, { kind: 'in', toCurrency: null, toAmountCents: null },
+      ]) {
+        await assertFails(change('fin', { ...gone, ...over }, { id: 'opEx' }));
+      }
+    });
+
+    it('un change ne se modifie pas, même par le Directeur', async () => {
+      for (const uid of ['dir', 'fin']) {
+        for (const over of [
+          {}, { title: 'Autre' }, { note: 'n' }, { date: 1700092800000 },
+          { rateX100: 300000 }, { categoryId: 'transportLogistique' },
+          { amountCents: 800 }, { toAmountCents: 2900000 },
+          { currency: 'CDF', toCurrency: 'USD' }, { transferId: 't1' },
+          { kind: 'in', toCurrency: null, toAmountCents: null },
+          { kind: 'out', toCurrency: null, toAmountCents: null },
+        ]) {
+          await assertFails(change(uid, over, { id: 'opEx' }));
+        }
+        await assertFails(
+          change(uid, { hasAttachment: true }, { id: 'opEx', picture: photo() }),
+        );
+      }
+    });
+
+    it('un change ne se modifie pas non plus sans écriture du livre', async () => {
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(bookPath('b1')).update({ lastOpId: 'opEx' }),
+      );
+      await assertFails(
+        change('fin', { title: 'Autre' }, { id: 'opEx', move: null }),
+      );
+    });
+
+    it('une entrée ne devient pas un change', async () => {
+      for (const over of [
+        { kind: 'exchange', toCurrency: 'CDF', toAmountCents: 2800000 },
+        { toCurrency: 'CDF', toAmountCents: 2800000 },
+        { toCurrency: 'CDF' }, { toAmountCents: 1 },
+      ]) {
+        await assertFails(change('fin', over));
+      }
+      await assertFails(
+        change('fin', { kind: 'exchange' }, {
+          move: moveOf({ usd: -1000, cdf: 0 }, 'op1'),
+        }),
+      );
+    });
+  });
+
+  describe('lien de transfert', () => {
+    // Seule exception : une jambe, avec son transfert (transfers.test.js).
+    it('une saisie ne porte pas de transferId', async () => {
+      for (const transferId of ['t1', '', 1]) {
+        await assertFails(recordWith({ transferId }));
+        await assertFails(recordWith({ transferId }, 'dir'));
+        await assertFails(
+          record('cai', { data: exchange('cai', { transferId }) }),
+        );
+      }
+    });
+
+    it('une opération liée ne se modifie ni ne se supprime seule', async () => {
+      for (const uid of ['dir', 'fin']) {
+        for (const over of [
+          { status: 'deleted' }, { title: 'Autre' }, { amountCents: 800 },
+          { transferId: null }, { transferId: 't2' }, {},
+        ]) {
+          await assertFails(change(uid, over, { id: 'opLinked' }));
+        }
+      }
+    });
+
+    it('une modification n\'ajoute pas de lien', async () => {
+      await assertFails(change('fin', { transferId: 't1' }));
+      await assertFails(change('fin', { status: 'deleted', transferId: 't1' }));
+    });
+  });
+
   describe('lecture', () => {
     const month = (db, b) =>
       db
@@ -2821,6 +3461,21 @@ describe('13. Opérations', () => {
       await assertSucceeds(as('dir').doc(opPath('op1', 'b3')).get());
     });
 
+    it('rapport : le compte des opérations suit le droit de lecture', async () => {
+      // Même requête que OperationRepository.countSince.
+      const count = (uid, b) =>
+        getCountFromServer(
+          as(uid).collection(`${bookPath(b)}/operations`)
+            .where('date', '>=', 1).orderBy('date')._delegate,
+        );
+      for (const uid of ['dir', 'fin']) {
+        const snap = await assertSucceeds(count(uid, 'b1'));
+        assert.ok(snap.data().count > 0);
+      }
+      await assertFails(count('fin', 'b3'));
+      await assertFails(count('rev', 'b1'));
+    });
+
     it('livre non ouvert : ni opération ni photo', async () => {
       for (const uid of ['fin', 'cai', 'intIn', 'intPast']) {
         const db = as(uid);
@@ -2837,6 +3492,27 @@ describe('13. Opérations', () => {
         await assertFails(db.doc(opPath('op1')).get());
         await assertFails(month(db, 'b1').get());
         await assertFails(db.doc(photoPath('opPhoto')).get());
+      }
+    });
+
+    it('sans livre, tous rôles : ni livre ni opération ; le profil et le taux '
+        + 'du jour restent lisibles', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await db.doc(ratePath('r1')).set({ at: new Date(), rateX100: 280000 });
+        for (const uid of ['fin', 'cai', 'intIn', 'dir']) {
+          await db.doc(memberPath(uid)).update({ bookIds: [] });
+        }
+      });
+      for (const uid of ['fin', 'cai', 'intIn', 'dir']) {
+        const db = as(uid);
+        const check = uid === 'dir' ? assertSucceeds : assertFails;
+        await check(db.doc(bookPath('b1')).get());
+        await check(db.doc(opPath('op1')).get());
+        await check(month(db, 'b1').get());
+        await check(db.doc(photoPath('opPhoto')).get());
+        await assertSucceeds(db.doc(orgPath()).get());
+        await assertSucceeds(db.collection(`${ws()}/rates`).get());
       }
     });
 
@@ -2961,7 +3637,7 @@ describe('13. Opérations', () => {
 
   // L'émulateur ne recompte pas un chemin déjà lu par une autre écriture du
   // lot : ces deux tests montrent que les lots passent ici, pas le compte
-  // au pire (20) expliqué dans firestore.rules.
+  // au pire (16) expliqué dans firestore.rules et vérifié par budget.test.js.
   it('Directeur, photo seule, lastOpId déjà sur cette opération', async () => {
     await testEnv.withSecurityRulesDisabled((ctx) =>
       ctx.firestore().doc(bookPath('b3')).update({ lastOpId: 'opPhoto' }),
@@ -2983,5 +3659,149 @@ describe('13. Opérations', () => {
       );
       assert.deepEqual(await balances(b), [500, 900]);
     }
+  });
+});
+
+// --- 16. Dates bornées (intérim et création de livre) ------------------------
+//
+// Une date hors de 1970–2099 ferait lever DateTime.fromMillisecondsSinceEpoch
+// dans l'application : les règles la refusent comme isDateMs partout ailleurs.
+
+describe('16. Dates d\'intérim et de création de livre bornées', () => {
+  beforeEach(seed);
+
+  // Entier sûr pour le SDK de test (au-delà de 2^53 il part en flottant) et déjà
+  // hors des bornes de DateTime (8,64e15).
+  const ABSURD = 9000000000000000;
+  const newInvite = (over = {}) =>
+    invite({ email: 'neuf@radio.cd', role: 'caissier', bookIds: ['b1'], ...over });
+
+  it('dates valides acceptées : fiche (Directeur) et invitation', async () => {
+    const now = Date.now();
+    await assertSucceeds(
+      as('dir').doc(memberPath('cai')).update({
+        role: 'caissierInterim',
+        interimFrom: now,
+        interimUntil: now + 7 * 24 * HOUR,
+      }),
+    );
+    await assertSucceeds(
+      as('dir').doc(invitePath('DATESOK001')).set(
+        newInvite({
+          role: 'caissierInterim',
+          interimFrom: now,
+          interimUntil: now + 7 * 24 * HOUR,
+        }),
+      ),
+    );
+  });
+
+  it('Directeur : une date d\'intérim absurde sur une fiche est refusée', async () => {
+    const now = Date.now();
+    for (const over of [
+      { interimFrom: now, interimUntil: ABSURD },
+      { interimFrom: ABSURD, interimUntil: ABSURD + 1 },
+      { interimFrom: -1, interimUntil: now },
+      { interimFrom: 0, interimUntil: now },
+      { interimFrom: now, interimUntil: 4102444800000 },
+    ]) {
+      await assertFails(
+        as('dir').doc(memberPath('cai')).update({ role: 'caissierInterim', ...over }),
+      );
+      await assertFails(as('dir').doc(memberPath('intPast')).update(over));
+    }
+  });
+
+  it('une date d\'intérim absurde sur une invitation est refusée', async () => {
+    const now = Date.now();
+    await assertFails(
+      as('dir').doc(invitePath('DATESKO001')).set(
+        newInvite({ role: 'caissierInterim', interimFrom: now, interimUntil: ABSURD }),
+      ),
+    );
+    await assertFails(
+      as('dir').doc(invitePath('DATESKO002')).set(
+        newInvite({ role: 'caissierInterim', interimFrom: ABSURD, interimUntil: ABSURD + 1 }),
+      ),
+    );
+  });
+
+  // Dates écrites avant ces bornes : elles restent jusqu'à ce qu'on les
+  // corrige, sans bloquer les autres changements.
+  const OLD = {
+    'fin absurde': (now) => ({ interimFrom: now - HOUR, interimUntil: ABSURD }),
+    'début à 0': (now) => ({ interimFrom: 0, interimUntil: now + 24 * HOUR }),
+  };
+  for (const [name, dates] of Object.entries(OLD)) {
+    it(`fiche déjà enregistrée, ${name} : changement de nom, révocation`, async () => {
+      const now = Date.now();
+      await testEnv.withSecurityRulesDisabled((ctx) =>
+        ctx.firestore().doc(memberPath('intIn')).update(dates(now)),
+      );
+      const own = as('intIn').doc(memberPath('intIn'));
+      const byDir = as('dir').doc(memberPath('intIn'));
+      await assertSucceeds(own.update({ displayName: 'Jean' }));
+      // Une nouvelle date absurde reste refusée, l'autre fût-elle ancienne.
+      await assertFails(byDir.update({ interimUntil: ABSURD - 1 }));
+      await assertFails(byDir.update({ interimFrom: -1 }));
+      await assertFails(
+        byDir.update({ status: 'revoked', interimUntil: 4102444800000 }),
+      );
+      await assertSucceeds(byDir.update({ bookIds: ['b1'] }));
+      await assertSucceeds(byDir.update({ status: 'revoked' }));
+      await assertSucceeds(
+        byDir.update({ interimFrom: now, interimUntil: now + HOUR }),
+      );
+      // Une fois corrigée, l'ancienne valeur ne revient pas.
+      await assertFails(byDir.update(dates(now)));
+    });
+  }
+
+  it('adhésion : dates d\'une ancienne invitation gardées, jamais d\'autres', async () => {
+    const now = Date.now();
+    const dates = { interimFrom: now, interimUntil: ABSURD };
+    const claim = (code, over) =>
+      claimBatch(as('u9', 'zoe@radio.cd'), {
+        uid: 'u9',
+        code,
+        memberData: member({
+          displayName: 'Zoé',
+          email: 'zoe@radio.cd',
+          role: 'caissierInterim',
+          bookIds: ['b1'],
+          ...over,
+        }),
+      }).commit();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      for (const [code, over] of [
+        ['CODEABSURD', dates],
+        ['CODEVALIDE', { interimFrom: now, interimUntil: now + HOUR }],
+      ]) {
+        await ctx.firestore().doc(invitePath(code)).set(
+          invite({
+            email: 'zoe@radio.cd', role: 'caissierInterim', bookIds: ['b1'],
+            ...over,
+          }),
+        );
+      }
+    });
+    await assertFails(claim('CODEVALIDE', dates));
+    await assertFails(claim('CODEABSURD', { ...dates, interimUntil: ABSURD - 1 }));
+    await assertSucceeds(claim('CODEABSURD', dates));
+  });
+
+  it('livre : createdAt valide accepté, absurde refusé', async () => {
+    const batchBook = (createdAt) => {
+      const db = as('dir');
+      return db
+        .batch()
+        .set(db.doc(bookPath('bNew')), book({ createdAt }))
+        .set(db.doc(auditPath('aNew')), audit('dir'))
+        .commit();
+    };
+    await assertFails(batchBook(ABSURD));
+    await assertFails(batchBook(4102444800000));
+    await assertFails(batchBook(0));
+    await assertSucceeds(batchBook(Date.now()));
   });
 });

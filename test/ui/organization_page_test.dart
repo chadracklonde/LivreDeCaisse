@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/data/public_profile_repository.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/domain/role.dart';
@@ -29,7 +30,8 @@ class _CtlRepo extends OrganizationRepository {
   Stream<Organization> watch(String ws) => org ?? super.watch(ws);
 
   @override
-  Stream<Branding> watchBranding(String ws) => brand ?? super.watchBranding(ws);
+  Stream<Branding> watchBranding(String ws, {required bool includeSeals}) =>
+      brand ?? super.watchBranding(ws, includeSeals: includeSeals);
 }
 
 void main() {
@@ -43,9 +45,16 @@ void main() {
     next = null;
   });
 
-  Future<void> pumpPage(WidgetTester tester, Role role) async {
-    tester.view.physicalSize = const Size(1000, 4000);
+  Future<void> pumpPage(
+    WidgetTester tester,
+    Role role, {
+    Size size = const Size(1000, 4000),
+    double scale = 1,
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = scale;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
@@ -53,6 +62,7 @@ void main() {
           body: OrganizationPage(
             me: _member(role),
             repo: repo,
+            publicProfiles: PublicProfileRepository(db),
             workspaceId: _ws,
             pickImage: () async => next,
           ),
@@ -63,6 +73,40 @@ void main() {
   }
 
   final saveButton = find.widgetWithText(FilledButton, 'Enregistrer');
+
+  testWidgets('400 px, texte à 1,6 : rien ne déborde, images comprises', (
+    tester,
+  ) async {
+    await repo.save(
+      _ws,
+      Organization(
+        legalName: 'Radio X',
+        country: 'RDC',
+        province: 'P',
+        city: 'Kindu',
+        frequency: 'F',
+        phones: const ['0812345678'],
+        emails: const ['a@radio.cd'],
+        signatories: const [Signatory(name: 'Jean', title: 'Directeur')],
+      ),
+    );
+    await repo.saveBranding(_ws, Branding(logo: _bytes(5)));
+    await pumpPage(
+      tester,
+      Role.directeur,
+      size: const Size(400, 4000),
+      scale: 1.6,
+    );
+    expect(tester.takeException(), isNull);
+    for (final key in ['pick-logo', 'remove-logo', 'pick-stamp']) {
+      final box = tester.getRect(find.byKey(Key(key)));
+      expect(box.left, greaterThanOrEqualTo(0), reason: key);
+      expect(box.right, lessThanOrEqualTo(400), reason: key);
+      expect(box.height, greaterThanOrEqualTo(48), reason: key);
+    }
+    // Le libellé se lit en entier, sur une ligne.
+    expect(tester.getSize(find.text('Cachet')).height, lessThan(40));
+  });
 
   for (final role in [Role.chargeFinances, Role.caissier]) {
     testWidgets('lecture seule pour ${role.labelFr}', (tester) async {
@@ -170,7 +214,7 @@ void main() {
         .map((d) => d.id)
         .toSet();
     expect(ids, {'logo', 'stamp', 'signature0'});
-    final b = await repo.watchBranding(_ws).first;
+    final b = await repo.watchBranding(_ws, includeSeals: true).first;
     expect(b.logo, _bytes(20, 1));
     expect(b.stamp, _bytes(21, 2));
     expect(b.signatures, [_bytes(22, 3)]);
@@ -225,6 +269,7 @@ void main() {
           body: OrganizationPage(
             me: _member(Role.directeur),
             repo: r,
+            publicProfiles: PublicProfileRepository(db),
             workspaceId: _ws,
             pickImage: () async => next,
           ),
@@ -344,7 +389,7 @@ void main() {
     expect(byId.keys.toSet(), {'logo', 'stamp', 'signature0'});
     expect(byId['logo']!['updatedAt'], 111);
     expect(byId['signature0']!['updatedAt'], 222);
-    final b = await repo.watchBranding(_ws).first;
+    final b = await repo.watchBranding(_ws, includeSeals: true).first;
     expect(b.stamp, _bytes(8, 8));
     expect(b.logo, _bytes(5, 1));
   });
@@ -388,4 +433,150 @@ void main() {
       expect(find.text('Bunia'), findsNothing);
     },
   );
+
+  group('modèle de pied de page', () {
+    final button = find.byKey(const Key('footer-model'));
+
+    Future<Map<String, Object?>?> stored() async =>
+        (await db.doc('workspaces/$_ws/organization/main').get()).data();
+
+    String text(WidgetTester t, String key) =>
+        t.widget<TextField>(find.byKey(Key(key))).controller!.text;
+
+    Future<void> saveProfile({
+      String address = '',
+      List<String> phones = const [],
+    }) => repo.save(
+      _ws,
+      Organization(
+        legalName: 'Radio X',
+        country: 'RDC',
+        province: 'P',
+        city: 'Kindu',
+        frequency: 'F',
+        address: address,
+        phones: phones,
+      ),
+    );
+
+    void expectModel(WidgetTester t) {
+      expect(text(t, 'address'), footerModel.address);
+      expect(text(t, 'postalBox'), footerModel.postalBox);
+      expect(text(t, 'website'), footerModel.website);
+      for (final (i, p) in footerModel.phones.indexed) {
+        expect(text(t, 'phone-$i'), p);
+      }
+      for (final (i, e) in footerModel.emails.indexed) {
+        expect(text(t, 'email-$i'), e);
+      }
+      expect(find.byKey(const Key('phone-3')), findsNothing);
+      expect(find.byKey(const Key('email-2')), findsNothing);
+    }
+
+    testWidgets('champs vides : remplis sans question, rien d\'enregistré', (
+      tester,
+    ) async {
+      await pumpPage(tester, Role.directeur);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expectModel(tester);
+      expect(await stored(), isNull);
+
+      // Une seconde fois, rien n'est à remplacer.
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+
+      await tester.tap(saveButton);
+      await tester.pumpAndSettle();
+      final raw = (await stored())!;
+      expect(raw['address'], footerModel.address);
+      expect(raw['postalBox'], 'B.P. 47');
+      expect(raw['phones'], footerModel.phones);
+      expect(raw['emails'], footerModel.emails);
+      expect(raw['website'], footerModel.website);
+      expect(raw['city'], 'Kindu');
+    });
+
+    for (final yes in [false, true]) {
+      testWidgets('déjà saisi : demande, réponse $yes', (tester) async {
+        await saveProfile(phones: const ['0812345678', '1', '2', '3']);
+        await pumpPage(tester, Role.directeur);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Remplacer les coordonnées saisies ?'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text(yes ? 'Remplacer' : 'Annuler'));
+        await tester.pumpAndSettle();
+        if (yes) {
+          expectModel(tester);
+        } else {
+          expect(text(tester, 'phone-0'), '0812345678');
+          expect(text(tester, 'address'), '');
+        }
+        expect((await stored())!['phones'], ['0812345678', '1', '2', '3']);
+      });
+    }
+
+    testWidgets('chaque champ rempli autrement fait poser la question', (
+      tester,
+    ) async {
+      await pumpPage(tester, Role.directeur);
+      for (final key in ['address', 'postalBox', 'website', 'email-0']) {
+        if (key == 'email-0') {
+          await tester.tap(find.byKey(const Key('email-add')));
+          await tester.pump();
+        }
+        await tester.enterText(find.byKey(Key(key)), 'autre');
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget, reason: key);
+        await tester.tap(find.text('Annuler'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(Key(key)), '');
+      }
+    });
+
+    testWidgets('Directeur seul', (tester) async {
+      await pumpPage(tester, Role.chargeFinances);
+      expect(button, findsNothing);
+    });
+
+    testWidgets('400 px, texte à 1,6 : siège sur quatre lignes, bouton et '
+        'question utilisables', (tester) async {
+      await saveProfile(address: 'Ailleurs');
+      await pumpPage(
+        tester,
+        Role.directeur,
+        size: const Size(400, 5000),
+        scale: 1.6,
+      );
+      expect(
+        find.text('Siège, une ligne par ligne du pied de page'),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSize(find.byKey(const Key('address'))).height,
+        greaterThan(4 * 16 * 1.6),
+      );
+      expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+      expect(tester.getRect(button).right, lessThanOrEqualTo(400));
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      for (final label in ['Annuler', 'Remplacer']) {
+        final b = find.ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+        );
+        expect(tester.getSize(b.first).height, greaterThanOrEqualTo(48));
+      }
+      await tester.tap(find.text('Remplacer'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expectModel(tester);
+    });
+  });
 }

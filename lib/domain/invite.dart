@@ -13,6 +13,7 @@ class Invite {
     this.bookIds = const [],
     this.interimFrom,
     this.interimUntil,
+    this.interimGraceDays,
     this.claimedByUid,
   });
 
@@ -21,7 +22,12 @@ class Invite {
   final InviteStatus status;
   final List<String> bookIds;
   final DateTime? interimFrom, interimUntil;
+
+  /// Comme [Member.interimGraceDays] : l'adhésion le recopie tel quel.
+  final int? interimGraceDays;
   final String? claimedByUid;
+
+  int get graceDays => interimGraceDays ?? interimSyncGrace.inDays;
 
   Map<String, Object?> toMap() => {
     'email': email,
@@ -31,6 +37,7 @@ class Invite {
     'bookIds': bookIds,
     'interimFrom': dateToMs(interimFrom),
     'interimUntil': dateToMs(interimUntil),
+    'interimGraceDays': ?interimGraceDays,
     'claimedByUid': claimedByUid,
   };
 
@@ -43,6 +50,7 @@ class Invite {
     bookIds: List<String>.from(map['bookIds'] as List? ?? const []),
     interimFrom: dateFromMs(map['interimFrom']),
     interimUntil: dateFromMs(map['interimUntil']),
+    interimGraceDays: map['interimGraceDays'] as int?,
     claimedByUid: map['claimedByUid'] as String?,
   );
 }

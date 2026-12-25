@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart' show FieldValue;
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -70,10 +71,16 @@ void main() {
     }
   });
 
-  Future<void> pumpPage(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1000, 3000);
+  Future<void> pumpPage(
+    WidgetTester tester, {
+    Size size = const Size(1000, 3000),
+    double textScale = 1,
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
     addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpWidget(
       LivreDeCaisseApp(
         home: Scaffold(
@@ -94,6 +101,19 @@ void main() {
 
   Future<Map<String, dynamic>> raw(String uid) async =>
       (await db.doc('workspaces/$_ws/members/$uid').get()).data()!;
+
+  /// Valide le dialogue « Délai d'envoi », après y avoir écrit [days].
+  Future<void> submitGrace(WidgetTester tester, [String? days]) async {
+    expect(find.text("Délai d'envoi"), findsOneWidget);
+    if (days != null) {
+      await tester.enterText(find.byKey(const Key('interim-grace')), days);
+    }
+    await tester.tap(find.byKey(const Key('interim-grace-ok')));
+    await tester.pumpAndSettle();
+  }
+
+  String graceField(WidgetTester tester, String key) =>
+      tester.widget<TextField>(find.byKey(Key(key))).controller!.text;
 
   testWidgets('liste les membres ; la ligne du Directeur est protégée', (
     tester,
@@ -128,6 +148,18 @@ void main() {
     expect(find.byKey(const Key('interim-int')), findsOneWidget);
     expect(find.byKey(const Key('interim-cai')), findsNothing);
     expect(find.textContaining('Révoqué'), findsOneWidget);
+  });
+
+  testWidgets('une fiche illisible est ignorée et signalée', (tester) async {
+    await db.doc('workspaces/$_ws/members/bad').set({'role': 42});
+    await pumpPage(tester);
+
+    expect(find.text('Awa'), findsOneWidget);
+    expect(find.byKey(const Key('skipped-members-notice')), findsOneWidget);
+    expect(
+      find.text('1 fiche de membre illisible — liste incomplète'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Révoquer puis Rétablir changent le statut', (tester) async {
@@ -199,7 +231,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Caissier par intérim').last);
     await tester.pumpAndSettle();
+    expect(graceField(tester, 'interim-grace'), '7');
+    expect((await raw('cai'))['role'], 'caissier');
+    await submitGrace(tester);
     final data = await raw('cai');
+    expect(data['interimGraceDays'], 7);
     expect(data['role'], 'caissierInterim');
     expect(data['interimFrom'], dateToMs(DateTime(2027, 5, 2)));
     expect(data['interimUntil'], dateToMs(DateTime(2027, 5, 9)));
@@ -246,9 +282,210 @@ void main() {
     nextDates = [DateTime(2027, 1, 4), DateTime(2027, 1, 9)];
     await tester.tap(find.byKey(const Key('interim-int')));
     await tester.pumpAndSettle();
+    await submitGrace(tester);
     final data = await raw('int');
+    expect(data['interimGraceDays'], 7);
     expect(data['interimFrom'], dateToMs(DateTime(2027, 1, 4)));
     expect(data['interimUntil'], dateToMs(DateTime(2027, 1, 9)));
+  });
+
+  group("délai d'envoi", () {
+    const help =
+        'Jours laissés après la fin pour envoyer les saisies faites hors '
+        'ligne, de 0 à 30.';
+    const invalid = 'Entrez un nombre de jours de 0 à 30.';
+
+    Future<void> openPeriod(WidgetTester tester) async {
+      nextDates = [DateTime(2027, 1, 4), DateTime(2027, 1, 9)];
+      final button = find.byKey(const Key('interim-int'));
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openRole(WidgetTester tester) async {
+      nextDates = [DateTime(2027, 5, 2), DateTime(2027, 5, 9)];
+      await tester.tap(find.byKey(const Key('role-cai')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Caissier par intérim').last);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> chooseInterimInvite(WidgetTester tester) async {
+      final role = find.byKey(const Key('invite-role'));
+      await tester.ensureVisible(role);
+      await tester.pumpAndSettle();
+      await tester.tap(role);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Caissier par intérim').last);
+      await tester.pumpAndSettle();
+    }
+
+    for (final (name, uid, open) in [
+      ('période modifiée', 'int', openPeriod),
+      ('passage en intérim', 'cai', openRole),
+    ]) {
+      testWidgets('$name : 3 jours', (tester) async {
+        await pumpPage(tester);
+        await open(tester);
+        expect(find.text(help), findsOneWidget);
+        await submitGrace(tester, '3');
+        expect((await raw(uid))['interimGraceDays'], 3);
+      });
+
+      testWidgets('$name : hors bornes ou annulé, rien n\'est écrit', (
+        tester,
+      ) async {
+        await pumpPage(tester);
+        final before = await raw(uid);
+        await open(tester);
+        for (final bad in ['31', '', '99999999999999999999']) {
+          await submitGrace(tester, bad);
+          expect(find.text(invalid), findsOneWidget, reason: bad);
+        }
+        // Chiffres seulement : ni signe ni virgule.
+        await tester.enterText(find.byKey(const Key('interim-grace')), '-1,5');
+        expect(graceField(tester, 'interim-grace'), '15');
+        await tester.tap(find.text('Annuler'));
+        await tester.pumpAndSettle();
+        expect(find.text("Délai d'envoi"), findsNothing);
+        expect(await raw(uid), before);
+      });
+    }
+
+    testWidgets('le dialogue part du délai actuel', (tester) async {
+      await db.doc('workspaces/$_ws/members/int').update({
+        'interimGraceDays': 0,
+      });
+      await pumpPage(tester);
+      await openPeriod(tester);
+      expect(graceField(tester, 'interim-grace'), '0');
+    });
+
+    testWidgets('fiche : le délai est affiché, 7 jours sans le champ', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      for (final (days, text) in [
+        (null, "Envoi possible jusqu'à 7 jours après la fin"),
+        (3, "Envoi possible jusqu'à 3 jours après la fin"),
+        (0, "Envoi possible jusqu'à la fin de la période"),
+      ]) {
+        if (days != null) {
+          await db.doc('workspaces/$_ws/members/int').update({
+            'interimGraceDays': days,
+          });
+          await tester.pumpAndSettle();
+        }
+        expect(find.textContaining(text), findsOneWidget);
+      }
+      // Révoqué : plus rien ne peut être envoyé.
+      await team.revoke(_ws, 'int');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Envoi possible'), findsNothing);
+    });
+
+    testWidgets('invitation en attente : le délai est affiché', (tester) async {
+      await team.setRole(_ws, 'int', Role.caissier);
+      final i = await workspaces.createInvite(
+        workspaceId: _ws,
+        createdByUid: 'dir',
+        email: 'attente@radio.cd',
+        role: Role.caissierInterim,
+        interimFrom: DateTime(2027, 1, 4),
+        interimUntil: DateTime(2027, 1, 9),
+        graceDays: 3,
+      );
+      await pumpPage(tester);
+      final ref = db.doc('workspaces/$_ws/invites/${i.code}');
+      for (final (value, text) in [
+        (null, "Envoi possible jusqu'à 3 jours après la fin"),
+        (0, "Envoi possible jusqu'à la fin de la période"),
+        (FieldValue.delete(), "Envoi possible jusqu'à 7 jours après la fin"),
+      ]) {
+        if (value != null) {
+          await ref.update({'interimGraceDays': value});
+          await tester.pumpAndSettle();
+        }
+        expect(find.textContaining(text), findsOneWidget);
+      }
+    });
+
+    testWidgets('formulaire : visible pour l\'intérim, contrôlé, enregistré', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      expect(find.byKey(const Key('invite-grace')), findsNothing);
+      await tester.enterText(
+        find.byKey(const Key('invite-email')),
+        'i@radio.cd',
+      );
+      await chooseInterimInvite(tester);
+      expect(graceField(tester, 'invite-grace'), '7');
+      expect(find.text(help), findsOneWidget);
+      for (final (key, date) in [
+        ('invite-from', DateTime(2027, 2, 10)),
+        ('invite-until', DateTime(2027, 2, 20)),
+      ]) {
+        nextDates = [date];
+        await tester.tap(find.byKey(Key(key)));
+        await tester.pumpAndSettle();
+      }
+      Future<List<Map<String, dynamic>>> invites() async => [
+        for (final d
+            in (await db.collection('workspaces/$_ws/invites').get()).docs)
+          d.data(),
+      ];
+      for (final bad in ['31', '']) {
+        await tester.enterText(find.byKey(const Key('invite-grace')), bad);
+        await tester.tap(find.byKey(const Key('invite-submit')));
+        await tester.pumpAndSettle();
+        expect(find.text(invalid), findsOneWidget);
+        expect(await invites(), isEmpty);
+      }
+      await tester.enterText(find.byKey(const Key('invite-grace')), '3');
+      await tester.tap(find.byKey(const Key('invite-submit')));
+      await tester.pumpAndSettle();
+      expect((await invites()).single['interimGraceDays'], 3);
+      // L'invitation suivante repart du délai par défaut.
+      expect(graceField(tester, 'invite-grace'), '7');
+    });
+
+    testWidgets('400 px, texte 1,6 : page, dialogue et formulaire', (
+      tester,
+    ) async {
+      await workspaces.createInvite(
+        workspaceId: _ws,
+        createdByUid: 'dir',
+        email: 'attente@radio.cd',
+        role: Role.caissierInterim,
+        interimFrom: DateTime(2027, 1, 4),
+        interimUntil: DateTime(2027, 1, 9),
+      );
+      await pumpPage(tester, size: const Size(400, 700), textScale: 1.6);
+      expect(tester.takeException(), isNull);
+      await openPeriod(tester);
+      expect(tester.takeException(), isNull);
+      final ok = find.byKey(const Key('interim-grace-ok'));
+      expect(tester.getSize(ok).height, greaterThanOrEqualTo(48));
+      await submitGrace(tester, '31');
+      expect(find.text(invalid), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      // Clavier ouvert.
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Annuler'));
+      await tester.pumpAndSettle();
+      await chooseInterimInvite(tester);
+      await tester.ensureVisible(find.byKey(const Key('invite-submit')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('invite-grace')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   testWidgets('invitation simple : affiche le code et le copie', (

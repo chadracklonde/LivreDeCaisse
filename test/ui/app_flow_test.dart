@@ -1,23 +1,30 @@
 import 'dart:async';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/auth_service.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
+import 'package:livre_de_caisse/data/document_outbox.dart';
 import 'package:livre_de_caisse/data/member_session.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/data/team_repository.dart';
 import 'package:livre_de_caisse/data/workspace_repository.dart';
+import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/app_root.dart';
+import 'package:livre_de_caisse/ui/cancelled_payments_page.dart';
 import 'package:livre_de_caisse/ui/claim_invite_page.dart';
 import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/join_page.dart';
+import 'package:livre_de_caisse/ui/receipts_page.dart';
 import 'package:livre_de_caisse/ui/setup_page.dart';
 import 'package:livre_de_caisse/ui/sign_in_page.dart';
 
@@ -98,6 +105,7 @@ void main() {
   late List<String> log;
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     log = [];
     db = FakeFirebaseFirestore();
     auth = _LoggingAuth(log);
@@ -109,6 +117,7 @@ void main() {
     WidgetTester tester, {
     LinkState link = LinkState.online,
     Size size = const Size(1000, 900),
+    CashServices? cash,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -123,7 +132,7 @@ void main() {
             wipe: wipe,
             organizations: OrganizationRepository(db),
             team: TeamRepository(db),
-            cash: CashServices.fromFirestore(db),
+            cash: cash ?? CashServices.fromFirestore(db),
             link: () => Stream.value(link),
             pendingWrites: () => Stream.value(0),
             waitForPendingWrites: () async {},
@@ -147,6 +156,7 @@ void main() {
     Role role, {
     DateTime? from,
     DateTime? until,
+    List<String> bookIds = const ['b1'],
   }) => db
       .doc('workspaces/$ws/members/${user.uid}')
       .set(
@@ -157,6 +167,7 @@ void main() {
           role: role,
           interimFrom: from,
           interimUntil: until,
+          bookIds: bookIds,
         ).toMap(),
       );
 
@@ -200,6 +211,7 @@ void main() {
     expect(find.text('Accueil'), findsWidgets);
     expect(find.text('Équipe'), findsOneWidget);
     expect(find.text('Profil de la radio'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1500));
     expect(find.textContaining('Hors ligne'), findsOneWidget);
     expect(find.text('Se déconnecter'), findsOneWidget);
 
@@ -227,13 +239,15 @@ void main() {
       ),
     };
     for (final entry in cases.entries) {
-      testWidgets('${entry.key} : « Accueil » seulement', (tester) async {
+      testWidgets('${entry.key} : « Accueil » et « Documents »', (
+        tester,
+      ) async {
         await entry.value(tester);
         expect(find.text('Accueil'), findsWidgets);
+        expect(find.text('Documents'), findsWidgets);
         expect(find.text('Équipe'), findsNothing);
         expect(find.text('Profil de la radio'), findsNothing);
-        expect(find.byType(NavigationRail), findsNothing);
-        expect(find.byType(NavigationBar), findsNothing);
+        expect(find.text('Journal'), findsNothing);
       });
     }
 
@@ -385,8 +399,9 @@ void main() {
     expect(find.byType(HomeShell), findsNothing);
     await tester.tap(find.text('Se déconnecter'));
     await tester.pumpAndSettle();
-    expect(auth.signOutCalls, 1);
-    expect(find.byType(SignInPage), findsOneWidget);
+    expect(log, ['wipe', 'signOut']);
+    expect(find.textContaining('Vous êtes déconnecté.'), findsOneWidget);
+    expect(find.byType(SignInPage), findsNothing);
   });
 
   testWidgets(
@@ -478,4 +493,228 @@ void main() {
     expect(find.byType(HomeShell), findsOneWidget);
     expect(find.text('Équipe'), findsOneWidget);
   });
+
+  testWidgets(
+    'facture, paiement, reçu en un geste, puis paiement annulé par le '
+    'Caissier : reçu et fiche annulés, argent ressorti, Directeur averti',
+    (tester) async {
+      // Aucune imprimante ici : l'aperçu du PDF échoue tout de suite.
+      const printing = MethodChannel('net.nfet.printing');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        printing,
+        (_) async => throw PlatformException(code: 'absent'),
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(printing, null));
+
+      final ws = await makeWorkspace();
+      for (final (uid, name, role) in [
+        ('fin', 'Fatou', Role.chargeFinances),
+        ('cai', 'Bob', Role.caissier),
+      ]) {
+        await db
+            .doc('workspaces/$ws/members/$uid')
+            .set(
+              Member(
+                uid: uid,
+                displayName: name,
+                email: '$uid@radio.cd',
+                role: role,
+                bookIds: const ['b1'],
+              ).toMap(),
+            );
+      }
+      await db
+          .doc('workspaces/$ws/books/b1')
+          .set(
+            Book(
+              id: 'b1',
+              name: 'Caisse principale',
+              type: BookType.caisseEspeces,
+              color: 0xFF1565C0,
+              archived: false,
+              openingUsdCents: 10000,
+              openingCdfCents: 0,
+              balanceUsdCents: 10000,
+              balanceCdfCents: 0,
+              createdAt: DateTime.utc(2026),
+            ).toCreateMap(lastAuditId: 'a'),
+          );
+
+      await db.collection('workspaces/$ws/rates').add({
+        'at': DateTime.utc(2026, 1, 2),
+        'rateX100': 284550,
+        'setByUid': 'dir',
+        'setByName': 'Le Directeur',
+        'note': '',
+        'lastAuditId': 'a',
+      });
+
+      Finder k(String key) => find.byKey(Key(key));
+      Future<Map<String, dynamic>> one(String path) async =>
+          (await db.doc(path).get()).data()!;
+      Future<List<Map<String, dynamic>>> all(String collection) async => [
+        for (final d
+            in (await db.collection('workspaces/$ws/$collection').get()).docs)
+          {...d.data(), 'id': d.id},
+      ];
+      Future<int> balance() async =>
+          (await one('workspaces/$ws/books/b1'))['balanceUsdCents'] as int;
+
+      // L'aperçu du PDF peut s'animer sans fin : on avance le temps simulé d'une
+      // durée fixe, sans attendre la fin des animations ni aucune durée réelle.
+      Future<void> flow() async {
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(target);
+        await flow();
+      }
+
+      Future<void> go(String label) => tap(
+        find.descendant(
+          of: find.byType(NavigationRail),
+          matching: find.text(label),
+        ),
+      );
+
+      Finder inside(Finder of, String text) =>
+          find.descendant(of: of, matching: find.textContaining(text));
+
+      // Chaque personne ouvre l'application à son nom.
+      Future<void> openAs(AuthUser user) async {
+        await tester.pumpWidget(const SizedBox());
+        auth = _LoggingAuth(log)..signedInUser = user;
+        final prefs = await SharedPreferences.getInstance();
+        await pumpApp(
+          tester,
+          size: const Size(1200, 2400),
+          cash: CashServices.fromFirestore(
+            db,
+            outbox: Outbox(prefs),
+            documentOutbox: DocumentOutbox(prefs),
+          ),
+        );
+        expect(find.byType(HomeShell), findsOneWidget);
+      }
+
+      const cashier = AuthUser(uid: 'cai', email: 'cai@radio.cd');
+
+      // Le Directeur saisit le dernier numéro de reçu du carnet.
+      final year = DateTime.now().year;
+      await openAs(_director);
+      await go('Documents');
+      await tap(k('menu-receipts'));
+      expect(find.byType(ReceiptsPage), findsOneWidget);
+      await tap(k('receipts-first-number'));
+      await tester.enterText(k('seed-receipt'), '0150/DR-RTC-MALI/$year');
+      await tap(k('numbering-save'));
+
+      // Le Chargé des finances crée la facture : sa fiche publique part avec elle.
+      await openAs(const AuthUser(uid: 'fin', email: 'fin@radio.cd'));
+      await go('Documents');
+      await tap(k('new-document'));
+      await tap(k('new-invoice'));
+      await tester.enterText(k('doc-number'), '0145/DR-RTC-MALI/$year');
+      await tester.enterText(k('doc-client'), 'WCS/PNKB');
+      await tap(
+        find.descendant(of: k('doc-currency'), matching: find.text('USD')),
+      );
+      await tester.enterText(k('line-qty-0'), '60');
+      await tester.enterText(k('line-designation-0'), 'Diffusion');
+      await tester.enterText(k('line-price-0'), '3');
+      await tester.pump();
+      await tap(k('doc-save'));
+      final docId = (await all('documents')).single['id'] as String;
+      expect((await one('verifications/$docId'))['status'], 'valid');
+
+      // Le Caissier encaisse, puis émet le reçu d'un seul geste.
+      await openAs(cashier);
+      await go('Documents');
+      await tap(k('document-$docId'));
+      await tap(k('payment-add'));
+      await tap(k('pay-save'));
+      expect(await balance(), 10000 + 18000);
+      await tap(k('receipt-offer-issue'));
+
+      final number = '0151/DR-RTC-MALI/$year';
+      final paid = (await all('payments')).single;
+      final payId = paid['id'] as String, receiptId = '$payId-1';
+      final receiptPath = 'workspaces/$ws/receipts/$receiptId';
+      expect(paid['receiptId'], receiptId);
+      expect((await all('receipts')).single['id'], receiptId);
+      final receipt = await one(receiptPath);
+      expect((receipt['number'], receipt['status']), (number, 'active'));
+      expect((receipt['amountCents'], receipt['currency']), (18000, 'USD'));
+      expect((receipt['payer'], receipt['docId']), ('WCS/PNKB', docId));
+      expect(receipt['createdByUid'], 'cai');
+      final fiche = await one('verifications/$receiptId');
+      expect((fiche['number'], fiche['status']), (number, 'valid'));
+      expect(find.text('Reçu n° $number'), findsOneWidget);
+
+      // Il est dans la liste des reçus, actif.
+      await tap(find.byType(BackButton).last);
+      await tap(k('menu-receipts'));
+      final row = k('receipt-$receiptId');
+      expect(inside(row, 'Reçu n° $number'), findsOneWidget);
+      expect(inside(row, 'ANNULÉ'), findsNothing);
+      await tap(find.byType(BackButton).last);
+
+      // Le même Caissier annule le paiement : son reçu suit, dans le même lot.
+      await tap(k('document-$docId'));
+      await tap(k('payment-cancel-$payId'));
+      await tester.enterText(k('payment-cancel-reason'), 'Billet refusé');
+      await tap(k('payment-cancel-yes'));
+
+      final cancelled = await one('workspaces/$ws/payments/$payId');
+      expect(cancelled['status'], 'cancelled');
+      expect(await all('receipts'), hasLength(1));
+      final kept = await one(receiptPath);
+      expect((kept['number'], kept['status']), (number, 'cancelled'));
+      expect(
+        (kept['cancelledByUid'], kept['cancelReason']),
+        ('cai', 'Billet refusé'),
+      );
+      expect((await one('verifications/$receiptId'))['status'], 'cancelled');
+      // La facture, elle, reste valide pour qui la vérifie.
+      expect((await one('verifications/$docId'))['status'], 'valid');
+      // Contre-écriture : les deux lignes restent, le solde revient.
+      expect(
+        {
+          for (final o in await all('books/b1/operations'))
+            o['id']: (o['kind'], o['amountCents'], o['status']),
+        },
+        {
+          paid['opId']: ('in', 18000, 'active'),
+          cancelled['cancelOpId']: ('out', 18000, 'active'),
+        },
+      );
+      expect(await balance(), 10000);
+      expect(find.text('Reçu n° $number (annulé)'), findsOneWidget);
+
+      await tap(find.byType(BackButton).last);
+      await tap(k('menu-receipts'));
+      expect(inside(row, 'ANNULÉ'), findsOneWidget);
+
+      // Le Directeur est averti à l'accueil, et retrouve le reçu annulé.
+      await openAs(_director);
+      expect(inside(k('nav-home-badge'), '1'), findsOneWidget);
+      await tap(k('alert-cancelled-payments'));
+      expect(find.byType(CancelledPaymentsPage), findsOneWidget);
+      final alert = k('cancelled-$payId');
+      expect(inside(alert, 'Annulé par Bob'), findsOneWidget);
+      expect(inside(alert, 'Motif : Billet refusé'), findsOneWidget);
+      await tap(find.byType(BackButton).last);
+      await go('Documents');
+      await tap(k('menu-receipts'));
+      await tap(row);
+      expect(find.text('ANNULÉ'), findsOneWidget);
+      expect(find.text('Billet refusé'), findsOneWidget);
+    },
+  );
 }

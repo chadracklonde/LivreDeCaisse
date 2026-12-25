@@ -47,6 +47,27 @@ void main() {
     expect(members.first.role, Role.directeur);
   });
 
+  test('watchMembers ignore une fiche illisible et la compte', () async {
+    await db.doc('workspaces/$_ws/members/bad').set({
+      'displayName': 'Cassé',
+      'email': 'x@radio.cd',
+      'role': 'caissier',
+      'status': 'active',
+      'interimFrom': 9000000000000000000,
+    });
+    await db.doc('workspaces/$_ws/members/bad2').set({'role': 42});
+    final loaded = await repo.watchMembersLoaded(_ws).first;
+    expect(loaded.value.map((m) => m.uid).toSet(), {
+      'dir',
+      'fin',
+      'cai',
+      'int',
+    });
+    expect(loaded.skipped, 2);
+    final plain = await repo.watchMembers(_ws).first;
+    expect(plain, hasLength(4));
+  });
+
   test('revoke met status: revoked, restore le remet à active', () async {
     await repo.revoke(_ws, 'cai');
     expect((await raw('cai'))['status'], 'revoked');
@@ -60,6 +81,7 @@ void main() {
     expect(data['role'], 'caissier');
     expect(data['interimFrom'], isNull);
     expect(data['interimUntil'], isNull);
+    expect(data.containsKey('interimGraceDays'), isFalse);
     await repo.setRole(_ws, 'cai', Role.chargeFinances);
     expect((await raw('cai'))['role'], 'chargeFinances');
   });
@@ -192,8 +214,49 @@ void main() {
     });
   });
 
+  group('délai d\'envoi de l\'intérim', () {
+    final from = DateTime.utc(2027, 3, 1), until = DateTime.utc(2027, 3, 8);
+    for (final (name, uid, write) in [
+      ('setInterim', 'cai', () => repo.setInterim),
+      ('setInterimWindow', 'int', () => repo.setInterimWindow),
+    ]) {
+      test('$name : 7 jours par défaut, sinon le délai choisi', () async {
+        await write()(_ws, uid, from, until);
+        expect((await raw(uid))['interimGraceDays'], 7);
+        for (final n in [0, 3, 30]) {
+          await write()(_ws, uid, from, until, graceDays: n);
+          expect((await raw(uid))['interimGraceDays'], n);
+        }
+      });
+
+      test('$name : hors de 0 à 30, rien n\'est écrit', () async {
+        final before = await raw(uid);
+        for (final n in [-1, 31]) {
+          await expectLater(
+            write()(_ws, uid, from, until, graceDays: n),
+            throwsArgumentError,
+          );
+        }
+        expect(await raw(uid), before);
+      });
+    }
+
+    test('quitter l\'intérim efface le délai', () async {
+      await repo.setInterimWindow(_ws, 'int', from, until, graceDays: 3);
+      await repo.setRole(_ws, 'int', Role.caissier);
+      expect((await raw('int')).containsKey('interimGraceDays'), isFalse);
+    });
+  });
+
   test('ne modifie que des champs permis par les règles', () async {
     final before = await raw('int');
+    await repo.setInterimWindow(
+      _ws,
+      'int',
+      DateTime.utc(2027, 1, 1),
+      DateTime.utc(2027, 1, 8),
+      graceDays: 3,
+    );
     await repo.setRole(_ws, 'int', Role.caissier);
     await repo.revoke(_ws, 'int');
     final after = await raw('int');
@@ -203,6 +266,7 @@ void main() {
       'bookIds',
       'interimFrom',
       'interimUntil',
+      'interimGraceDays',
     };
     for (final key in {...before.keys, ...after.keys}) {
       if (!allowed.contains(key)) expect(after[key], before[key], reason: key);

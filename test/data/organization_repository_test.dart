@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
@@ -5,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
+
+import '../helpers/scripted_firestore.dart';
 
 Uint8List _bytes(int n, [int v = 1]) => Uint8List.fromList(List.filled(n, v));
 
@@ -90,17 +93,96 @@ void main() {
         signatures: [_bytes(12, 3), _bytes(13, 4)],
       );
       await repo.saveBranding(ws, b);
-      final r = await repo.watchBranding(ws).first;
+      final r = await repo.watchBranding(ws, includeSeals: true).first;
       expect(r.logo, b.logo);
       expect(r.stamp, b.stamp);
       expect(r.signatures, b.signatures);
     });
 
     test('watchBranding sans rien : tout vide', () async {
-      final r = await repo.watchBranding(ws).first;
+      final r = await repo.watchBranding(ws, includeSeals: true).first;
       expect(r.logo, isNull);
       expect(r.stamp, isNull);
       expect(r.signatures, isEmpty);
+    });
+
+    test(
+      'seule la seconde signature : elle garde la case 1, la case 0 est vide',
+      () async {
+        await repo.saveBrandingChanges(ws, {'signature1': _bytes(9, 5)});
+        final r = await repo.watchBranding(ws, includeSeals: true).first;
+        expect(r.signatures, [null, _bytes(9, 5)]);
+        // Un aller-retour garde les cases.
+        await repo.saveBranding(ws, r);
+        final snap = await db.collection('workspaces/$ws/branding').get();
+        expect(snap.docs.map((d) => d.id).toSet(), {'signature1'});
+        expect(
+          (await repo.watchBranding(ws, includeSeals: true).first).signatures,
+          r.signatures,
+        );
+      },
+    );
+
+    test(
+      'seule la première signature : une case, sans case vide derrière',
+      () async {
+        await repo.saveBrandingChanges(ws, {'signature0': _bytes(9, 5)});
+        expect(
+          (await repo.watchBranding(ws, includeSeals: true).first).signatures,
+          [_bytes(9, 5)],
+        );
+      },
+    );
+
+    test('includeSeals: false ne rend que le logo', () async {
+      await repo.saveBranding(
+        ws,
+        Branding(
+          logo: _bytes(10, 1),
+          stamp: _bytes(11, 2),
+          signatures: [_bytes(12, 3), _bytes(13, 4)],
+        ),
+      );
+      final r = await repo.watchBranding(ws, includeSeals: false).first;
+      expect(r.logo, _bytes(10, 1));
+      expect(r.stamp, isNull);
+      expect(r.signatures, isEmpty);
+    });
+
+    test('includeSeals: false sans logo : tout vide', () async {
+      await repo.saveBrandingChanges(ws, {'stamp': _bytes(11, 2)});
+      final r = await repo.watchBranding(ws, includeSeals: false).first;
+      expect(r.logo, isNull);
+      expect(r.stamp, isNull);
+    });
+
+    test('includeSeals: false ne lit ni le cachet ni les signatures (base scriptée)', () async {
+      final scripted = ScriptedFirestore();
+      final seen = <Branding>[];
+      final sub = OrganizationRepository(scripted)
+          .watchBranding(ws, includeSeals: false)
+          .listen(seen.add);
+      addTearDown(sub.cancel);
+      String b64(int n, int v) => base64Encode(_bytes(n, v));
+      const base = 'workspaces/$ws/branding';
+      // Tout ce que le serveur pourrait envoyer pour les cachets et les
+      // signatures, par document ou par collection : rien n'est écouté.
+      scripted
+        ..emitDoc('$base/stamp', {'data': b64(4, 2)})
+        ..emitDoc('$base/signature0', {'data': b64(4, 3)})
+        ..emitDoc('$base/signature1', {'data': b64(4, 4)})
+        ..emitQuery(base, {
+          'logo': {'data': b64(4, 1)},
+          'stamp': {'data': b64(4, 2)},
+          'signature0': {'data': b64(4, 3)},
+        })
+        ..emitDoc('$base/logo', {'data': b64(4, 1)});
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, hasLength(1));
+      expect(seen.single.logo, _bytes(4, 1));
+      expect(seen.single.stamp, isNull);
+      expect(seen.single.signatures, isEmpty);
+      expect(scripted.gets, isEmpty);
     });
 
     test('les images absentes sont supprimées', () async {
@@ -118,7 +200,7 @@ void main() {
       );
       final snap = await db.collection('workspaces/$ws/branding').get();
       expect(snap.docs.map((d) => d.id).toSet(), {'logo', 'signature0'});
-      final r = await repo.watchBranding(ws).first;
+      final r = await repo.watchBranding(ws, includeSeals: true).first;
       expect(r.logo, _bytes(6));
       expect(r.stamp, isNull);
       expect(r.signatures, [_bytes(7)]);
@@ -206,7 +288,7 @@ void main() {
           .data()!;
       expect(logo['updatedAt'], 111);
       expect(sig['updatedAt'], 222);
-      final r = await repo.watchBranding(ws).first;
+      final r = await repo.watchBranding(ws, includeSeals: true).first;
       expect(r.logo, _bytes(5, 1));
       expect(r.stamp, _bytes(9, 9));
       expect(r.signatures, [_bytes(7, 3)]);
@@ -251,7 +333,7 @@ void main() {
         'data': '%%%pas-base64',
         'updatedAt': 1,
       });
-      final r = await repo.watchBranding(ws).first;
+      final r = await repo.watchBranding(ws, includeSeals: true).first;
       expect(r.logo, _bytes(5, 1));
       expect(r.stamp, isNull);
     },

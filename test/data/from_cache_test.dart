@@ -48,7 +48,8 @@ void main() {
     final sub = stream.listen(
       (l) => got.add(
         '${show(l.value)}${l.fromCache ? ' cache' : ''}'
-        '${l.incomplete ? ' incomplet' : ''}',
+        '${l.incomplete ? ' incomplet' : ''}'
+        '${l.skipped > 0 ? ' ignoré${l.skipped}' : ''}',
       ),
     );
     addTearDown(sub.cancel);
@@ -114,6 +115,28 @@ void main() {
     db.emitDoc('$_books/b1', _book('Un'));
     expect(await seen(), ['[Un]']);
   });
+
+  test(
+    'livres des autres : un livre illisible compte comme vu, signalé ignoré',
+    () async {
+      final seen = listen(
+        BookRepository(
+          db,
+          AuditLog(db),
+        ).watchBooksLoaded('w1', _m(Role.caissier, ['b1', 'b2', 'b3'])),
+        names,
+      );
+      db.emitDoc('$_books/b1', _book('Un'), cache: true);
+      db.emitDoc('$_books/b2', {..._book('Deux'), 'type': 'zzz'}, cache: true);
+      expect(await seen(), isEmpty); // b3 n'a pas répondu
+      db.emitDoc('$_books/b3', _book('Trois'), cache: true);
+      expect(await seen(), ['[Trois,Un] cache ignoré1']);
+      db.emitDoc('$_books/b1', _book('Un'));
+      db.emitDoc('$_books/b2', {..._book('Deux'), 'type': 'zzz'});
+      db.emitDoc('$_books/b3', _book('Trois'));
+      expect((await seen()).last, '[Trois,Un] ignoré1');
+    },
+  );
 
   test('membre sans livre : réponse sûre, sans lecture', () async {
     final seen = listen(

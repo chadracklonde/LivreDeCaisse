@@ -4,7 +4,7 @@ Ces étapes se font une seule fois, avec le compte Google de la radio, avant de 
 
 ## 1. Préparer le projet Firebase
 
-1. Créer un projet Firebase dédié (nom suggéré : `livre-de-caisse-rml`) sur l'offre gratuite **Spark**. **Ne lier aucun compte de facturation.**
+1. Créer un projet Firebase dédié (celui de la radio : `livredecaissertcmali`) sur l'offre gratuite **Spark**. **Ne lier aucun compte de facturation.**
 2. *Authentication* : activer **E-mail/Mot de passe**, et rien d'autre.
 3. *Firestore Database* : créer la base en **mode production** et choisir un emplacement européen proche. L'emplacement ne peut plus être changé ensuite.
 4. Enregistrer les applications dans le projet, avec exactement ces identifiants :
@@ -16,15 +16,17 @@ Ces étapes se font une seule fois, avec le compte Google de la radio, avant de 
 
    ```
    firebase login
-   flutterfire configure --project=livre-de-caisse-rml --platforms=android,macos,web,windows
+   flutterfire configure --project=livredecaissertcmali --platforms=android,macos,web,windows
    ```
 
    `flutterfire configure` génère `lib/firebase_options.dart`, qui remplace le fichier provisoire. Tant que ce fichier n'est pas généré, l'application affiche seulement « Application non configurée ».
-6. Déployer les règles de sécurité depuis le dossier du projet :
+6. Déployer les règles de sécurité **et les index** depuis le dossier du projet :
 
    ```
-   firebase deploy --only firestore:rules
+   firebase deploy --only firestore:rules,firestore:indexes --project livredecaissertcmali
    ```
+
+   Les index servent à la liste des documents (factures, pro forma, devis) et à la proposition du numéro suivant. Leur construction peut prendre quelques minutes : dans la console, *Firestore Database*, onglet *Index*, attendre que les deux index de `documents` soient marqués « Activé » avant d'ouvrir l'onglet « Documents » de l'application.
 
 ## 2. Créer l'espace de la radio, tout de suite
 
@@ -32,6 +34,11 @@ Ces étapes se font une seule fois, avec le compte Google de la radio, avant de 
 2. Dans la console Firebase (*Firestore Database*), vérifier :
    - que `config/app` désigne bien l'espace créé ;
    - que, dans cet espace, `members` contient **une seule fiche** : celle du Directeur, dont l'identifiant est celui de son compte (*Authentication*, colonne « UID de l'utilisateur »), avec le rôle `directeur`.
+3. Dans l'application, avant le premier document et le premier reçu :
+   - compléter le profil de la radio (coordonnées, signataires, logo, cachet, signatures) : c'est lui qui remplit les PDF ;
+   - dans « Documents », menu « Clients, numérotation et réglages », choisir « Numérotation » et saisir le dernier numéro déjà émis pour les factures, les pro forma et les devis (par exemple `145/DR-RTCMALI/2026`) : le premier document prendra le suivant ;
+   - **avant le premier reçu**, dans la même fenêtre « Numérotation », saisir aussi le dernier numéro de reçu utilisé (par exemple `0150/DR/RTC-MALI/2026`). Dès qu'un reçu existe, ce numéro de départ ne sert plus ;
+   - **avant le premier reçu**, dans « Profil de la radio », ouvrir « Coordonnées publiques » et publier les contacts de la radio (téléphone, WhatsApp, e-mail, adresse, RCCM, Id. Nat.) : c'est ce que voit toute personne qui scanne le code QR d'un document ou d'un reçu. Seul le Directeur peut les publier.
 
 ## 3. Risques connus et acceptés
 

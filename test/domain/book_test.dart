@@ -54,6 +54,9 @@ void main() {
     expect(back.balanceIn(Currency.usd), 10);
     expect(back.balanceIn(Currency.cdf), 20);
     expect(back.createdAt, DateTime.utc(2026, 1, 2, 3));
+    expect(back.lastOpId, 'o9');
+    // Lu, jamais réécrit.
+    expect(back.toCreateMap(lastAuditId: 'a').containsKey('lastOpId'), isFalse);
   });
 
   test('fromMap : solde mis à jour distinct de l\'ouverture', () {

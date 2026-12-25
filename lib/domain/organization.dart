@@ -22,6 +22,16 @@ class Signatory {
   );
 }
 
+/// Coordonnées du modèle de la radio, proposées à la saisie du profil. Ce ne
+/// sont pas des valeurs par défaut : rien ne s'imprime sans être enregistré.
+const footerModel = (
+  address: 'MALI ONGDH\nN° 7, Av. Okenge\nCommune de Kasuku\nKINDU/MANIEMA',
+  postalBox: 'B.P. 47',
+  phones: ['+243 814479335', '852881888', '975979689'],
+  emails: ['rtcmali@yahoo.fr', 'radio@maniemalibertes.org'],
+  website: 'fm.maniemalibertes.org',
+);
+
 List<String> _strings(Object? v) => List<String>.from(v as List? ?? const []);
 
 class Organization {
@@ -33,6 +43,7 @@ class Organization {
     required this.frequency,
     this.slogan = '',
     this.address = '',
+    this.postalBox = '',
     this.website = '',
     this.rccm = '',
     this.taxId = '',
@@ -61,7 +72,10 @@ class Organization {
   );
 
   final String legalName, country, province, city, frequency;
-  final String slogan, address, website, rccm, taxId, idNat, footerNote;
+  final String slogan, website, rccm, taxId, idNat, footerNote;
+
+  /// Siège, une ligne par ligne du pied de page, et boîte postale.
+  final String address, postalBox;
   final List<String> phones, emails;
   final List<Signatory> signatories;
 
@@ -73,6 +87,7 @@ class Organization {
     'frequency': frequency,
     'slogan': slogan,
     'address': address,
+    'postalBox': postalBox,
     'website': website,
     'rccm': rccm,
     'taxId': taxId,
@@ -93,6 +108,7 @@ class Organization {
       frequency: s('frequency'),
       slogan: s('slogan'),
       address: s('address'),
+      postalBox: s('postalBox'),
       website: s('website'),
       rccm: s('rccm'),
       taxId: s('taxId'),
@@ -113,7 +129,11 @@ class Branding {
   const Branding({this.logo, this.stamp, this.signatures = const []});
 
   final Uint8List? logo, stamp;
-  final List<Uint8List> signatures;
+
+  /// Une case par signataire (au plus [maxSignatories]), `null` si absente :
+  /// la signature du second signataire reste à l'indice 1 même sans la
+  /// première. Les cases vides de la fin ne sont pas gardées.
+  final List<Uint8List?> signatures;
 }
 
 /// Une image dépasse la taille permise (250 Ko).

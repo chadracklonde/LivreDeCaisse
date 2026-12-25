@@ -11,7 +11,8 @@ void main() {
       city: 'Kindu',
       frequency: '105.1 MHz',
       slogan: 'Slogan',
-      address: 'Av. 1',
+      address: 'Av. 1\nKindu',
+      postalBox: 'B.P. 1',
       website: 'https://radio.cd',
       rccm: 'R1',
       taxId: 'T1',
@@ -31,6 +32,9 @@ void main() {
     expect(back.signatories.map((s) => s.name), ['Jean', 'Marie']);
     expect(back.signatories[1].title, 'Comptable');
     expect(back.footerNote, 'Merci');
+    expect(back.address, 'Av. 1\nKindu');
+    expect(back.postalBox, 'B.P. 1');
+    expect(o.toMap()['postalBox'], 'B.P. 1');
   });
 
   test('trois signataires : ArgumentError (constructeur et fromMap)', () {
@@ -62,6 +66,7 @@ void main() {
     final o = Organization.fromMap({});
     expect(o.legalName, '');
     expect(o.slogan, '');
+    expect(o.postalBox, '');
     expect(o.phones, isEmpty);
     expect(o.emails, isEmpty);
     expect(o.signatories, isEmpty);
@@ -86,6 +91,7 @@ void main() {
     for (final v in [
       o.slogan,
       o.address,
+      o.postalBox,
       o.website,
       o.rccm,
       o.taxId,

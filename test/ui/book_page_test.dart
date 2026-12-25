@@ -9,17 +9,27 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
+import 'package:livre_de_caisse/data/book_repository.dart';
+import 'package:livre_de_caisse/data/closure_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
+import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
+import 'package:livre_de_caisse/data/receipt_repository.dart';
+import 'package:livre_de_caisse/data/transfer_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/exchange_rate.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
+import 'package:livre_de_caisse/domain/receipt.dart';
 import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/domain/transfer.dart';
 import 'package:livre_de_caisse/ui/book_page.dart';
 import 'package:livre_de_caisse/ui/offline_notice.dart';
+
+import '../domain/receipt_fixtures.dart';
+import '../helpers/receipt_screens.dart' show ReceiptRepos;
 
 const _ws = 'w1';
 
@@ -33,6 +43,7 @@ Member _m(String uid, Role role) => Member(
 
 final _dir = _m('dir', Role.directeur);
 final _cai = _m('cai', Role.caissier);
+final _fin = _m('fin', Role.chargeFinances);
 
 Member _interim(DateTime from, DateTime until) => Member(
   uid: 'int',
@@ -76,6 +87,10 @@ Operation _op(
   bool interim = false,
   bool photo = false,
   int hour = 8,
+  String? transferId,
+  String? paymentId,
+  Currency? toCurrency,
+  int? toAmount,
 }) => Operation(
   id: id,
   bookId: bookId,
@@ -96,10 +111,20 @@ Operation _op(
   lastAuditId: null,
   hasAttachment: photo,
   rev: 1,
+  transferId: transferId,
+  paymentId: paymentId,
+  toCurrency: toCurrency,
+  toAmountCents: toAmount,
 );
 
+/// Change de 10,00 $ contre 28 000 FC.
+Operation _change(String id) =>
+    _op(id, kind: OpKind.change, toCurrency: Currency.cdf, toAmount: 2800000);
+
 class _RecordingOps extends OperationRepository {
-  _RecordingOps(super.db, super.audit);
+  _RecordingOps(super.db, super.audit) : audit = audit;
+
+  final AuditLog audit;
 
   final months = <String>[];
   final deleted = <Operation>[];
@@ -128,6 +153,7 @@ class _RecordingOps extends OperationRepository {
     String ws,
     Member by, {
     required String bookId,
+    required String bookName,
     required OpKind kind,
     required String title,
     required Currency currency,
@@ -153,6 +179,16 @@ class _RecordingOps extends OperationRepository {
       photo?.call() ?? super.loadPhoto(ws, bookId, opId);
 }
 
+/// Cache vide, serveur muet.
+class _CachedTransfers extends TransferRepository {
+  _CachedTransfers(FirebaseFirestore db, AuditLog audit)
+    : super(db, audit, PendingWrites(), null);
+
+  @override
+  Stream<Loaded<List<Transfer>>> watchForBook(String ws, String bookId) =>
+      Stream.value(const Loaded([], fromCache: true));
+}
+
 class _Rates extends RateRepository {
   _Rates(super.db, super.audit);
 
@@ -168,11 +204,28 @@ class _Rates extends RateRepository {
   }
 }
 
+/// Reçus lus du cache seulement, et contrôle impossible.
+class _UnsureReceipts implements ReceiptRepository {
+  @override
+  Stream<Loaded<List<Receipt>>> watchForSources(String ws, List<String> ids) =>
+      Stream.value(const Loaded([], fromCache: true));
+
+  @override
+  Future<Receipt?> activeForEntry(String ws, String opId) async =>
+      throw const OperationException('Reçu inconnu.');
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 void main() {
   late FakeFirebaseFirestore db;
   late _RecordingOps ops;
   late _Rates rates;
+  late TransferRepository transfers;
   late DateTime clock;
+  late ReceiptRepository receipts;
+  late List<String> opened;
 
   Future<void> seed(List<Operation> list) async {
     for (final o in list) {
@@ -189,6 +242,9 @@ void main() {
         .set(_book().toCreateMap(lastAuditId: 'x'));
     final audit = AuditLog(db);
     ops = _RecordingOps(db, audit);
+    transfers = TransferRepository(db, audit, PendingWrites(), null);
+    receipts = ReceiptRepos(db).receipts;
+    opened = [];
     rates = _Rates(db, audit)
       ..answer = () => Stream.value(
         ExchangeRate(
@@ -208,8 +264,13 @@ void main() {
         book: book,
         me: me,
         workspaceId: ws,
+        books: BookRepository(db, ops.audit),
         operations: ops,
+        transfers: transfers,
+        closures: ClosureRepository(db, ops.audit, PendingWrites()),
         rates: rates,
+        receipts: receipts,
+        onOpenReceipt: opened.add,
         now: () => clock,
       ),
     ),
@@ -238,6 +299,72 @@ void main() {
     await tester.tap(k(key));
     await tester.pumpAndSettle();
   }
+
+  group('clôtures', () {
+    testWidgets('« Clôtures de caisse » ouvre la page, même sans taux ou sur '
+        'un livre archivé', (tester) async {
+      rates.answer = () => Stream.value(null);
+      for (final archived in [false, true]) {
+        await pumpPage(
+          tester,
+          me: _cai,
+          book: _book(archived: archived),
+        );
+        await tapKey(tester, 'closures');
+        expect(find.text('Aucune clôture pour ce livre.'), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('intérim : seulement pendant la période', (tester) async {
+      final day = DateTime(2026, 12, 21);
+      await pumpPage(
+        tester,
+        me: _interim(day, day.add(const Duration(days: 1))),
+      );
+      expect(k('closures'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await pumpPage(
+        tester,
+        me: _interim(day.subtract(const Duration(days: 2)), day),
+      );
+      expect(k('closures'), findsNothing);
+    });
+  });
+
+  group('import CashBook', () {
+    testWidgets('« Importer » : Directeur et livre non archivé seulement', (
+      tester,
+    ) async {
+      for (final (me, archived, shown) in [
+        (_dir, false, true),
+        (_dir, true, false),
+        (_fin, false, false),
+        (_cai, false, false),
+      ]) {
+        await pumpPage(
+          tester,
+          me: me,
+          book: _book(archived: archived),
+        );
+        expect(k('import-cashbook'), shown ? findsOneWidget : findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('ouvre la page d\'import', (tester) async {
+      await pumpPage(tester, size: const Size(400, 1400), scale: 1.6);
+      expect(
+        tester.getSize(k('import-cashbook')).height,
+        greaterThanOrEqualTo(48),
+      );
+      await tapKey(tester, 'import-cashbook');
+      expect(k('import-pick'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
 
   group('liste', () {
     testWidgets('mois courant, total signé par devise, sans les supprimées', (
@@ -276,6 +403,31 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('un change montre ses deux montants, en couleur neutre', (
+      tester,
+    ) async {
+      await seed([
+        _change('x'),
+        _op('a', amount: 500),
+        _op('b', kind: OpKind.sortie, amount: 100),
+      ]);
+      await pumpPage(tester);
+      expect(
+        text(tester, 'amount-x'),
+        '${signedMoney(-1000, Currency.usd)} → '
+        '${signedMoney(2800000, Currency.cdf)}',
+      );
+      expect(text(tester, 'total-usd'), signedMoney(-600, Currency.usd));
+      expect(text(tester, 'total-cdf'), signedMoney(2800000, Currency.cdf));
+      final icon = tester.widget<Icon>(
+        find.descendant(of: k('op-x'), matching: find.byIcon(Icons.swap_horiz)),
+      );
+      expect(icon.semanticLabel, 'Change');
+      for (final other in ['amount-a', 'amount-b']) {
+        expect(icon.color, isNot(tester.widget<Text>(k(other)).style!.color));
+      }
     });
 
     testWidgets('solde du livre, au-dessus du total du mois, à jour', (
@@ -332,6 +484,7 @@ void main() {
         _ws,
         _cai,
         bookId: 'b1',
+        bookName: 'Caisse',
         kind: OpKind.entree,
         title: 'Premier',
         currency: Currency.usd,
@@ -442,7 +595,7 @@ void main() {
       expect(text(tester, 'total-usd'), '0,00 \$');
     });
 
-    testWidgets('document malformé : erreur en français, puis reprise', (
+    testWidgets('document malformé : ignoré, les autres s\'affichent', (
       tester,
     ) async {
       await seed([_op('a')]);
@@ -450,16 +603,17 @@ void main() {
       await bad.set({..._op('bad').toMap(), 'kind': 'zzz'});
       await pumpPage(tester);
       expect(tester.takeException(), isNull);
+      expect(find.text('Impossible de charger les opérations.'), findsNothing);
+      expect(find.text('Titre a'), findsOneWidget);
+      expect(find.text('Titre bad'), findsNothing);
+      expect(k('month-prev'), findsOneWidget);
+      expect(k('add-in'), findsOneWidget);
+      expect(k('total-usd'), findsOneWidget);
       expect(
-        find.text('Impossible de charger les opérations.'),
+        find.text('1 opération illisible — total incomplet'),
         findsOneWidget,
       );
-      expect(k('month-prev'), findsOneWidget); // la page garde son cadre
-      expect(k('add-in'), findsOneWidget);
-      expect(k('total-usd'), findsNothing); // jamais un total faux
-      await bad.delete();
-      await tapKey(tester, 'retry');
-      expect(find.text('Titre a'), findsOneWidget);
+      expect(find.text('Total du mois (total partiel)'), findsOneWidget);
     });
   });
 
@@ -516,7 +670,11 @@ void main() {
       await pumpPage(tester, me: _cai);
       expect(find.text('Entrée'), findsOneWidget);
       expect(find.text('Sortie'), findsOneWidget);
-      expect(k('menu-a'), findsNothing);
+      await tapKey(tester, 'menu-a');
+      expect(k('op-receipt-a'), findsOneWidget);
+      for (final action in ['Modifier', 'Déplacer ou copier', 'Supprimer']) {
+        expect(find.text(action), findsNothing);
+      }
     });
 
     testWidgets('Directeur et Chargé : Modifier et Supprimer', (tester) async {
@@ -556,8 +714,13 @@ void main() {
       await pumpPage(tester, book: _book(archived: true));
       expect(k('op-a'), findsOneWidget);
       expect(k('add-in'), findsNothing);
-      expect(k('menu-a'), findsNothing);
       expect(find.textContaining('Livre archivé'), findsOneWidget);
+      // Prouver un encaissement passé reste possible.
+      await tapKey(tester, 'menu-a');
+      expect(k('op-receipt-a'), findsOneWidget);
+      for (final action in ['Modifier', 'Déplacer ou copier', 'Supprimer']) {
+        expect(find.text(action), findsNothing);
+      }
     });
 
     testWidgets('sans taux : chacun sait quoi faire selon ses droits', (
@@ -684,6 +847,104 @@ void main() {
       );
     });
 
+    testWidgets('un change se supprime mais ne se modifie pas', (tester) async {
+      await seed([_change('x')]);
+      await pumpPage(tester);
+      await tapKey(tester, 'menu-x');
+      expect(find.text('Modifier'), findsNothing);
+      await tester.tap(find.text('Supprimer'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(
+          '${formatMoney(1000, Currency.usd)} → '
+          '${formatMoney(2800000, Currency.cdf)}',
+        ),
+        findsOneWidget,
+      );
+      await tapKey(tester, 'delete-confirm');
+      expect(ops.deleted.map((o) => o.id), ['x']);
+    });
+
+    testWidgets('une opération liée à un transfert n\'a pas d\'actions', (
+      tester,
+    ) async {
+      await seed([_op('t', transferId: 't1'), _op('a')]);
+      await pumpPage(tester);
+      expect(k('menu-a'), findsOneWidget);
+      expect(k('menu-t'), findsNothing);
+    });
+
+    testWidgets('un paiement de facture dit où l\'annuler ; ni sa '
+        'contre-écriture, ni les autres opérations', (tester) async {
+      await seed([
+        _op('p', paymentId: 'p1'),
+        _op('r', paymentId: 'p2', kind: OpKind.sortie),
+        _op('t', transferId: 't1'),
+        _op('a'),
+      ]);
+      await pumpPage(tester);
+      expect(k('menu-p'), findsNothing);
+      expect(k('menu-r'), findsNothing);
+      final linked = find.text(
+        'Lié à une facture : annulez le paiement depuis la facture.',
+      );
+      expect(linked, findsOneWidget);
+      expect(find.descendant(of: k('op-p'), matching: linked), findsOneWidget);
+    });
+
+    group('paiement annulé dans le mois', () {
+      final linked = find.text(
+        'Lié à une facture : annulez le paiement depuis la facture.',
+      );
+
+      testWidgets('entrée et contre-écriture : la phrase n\'est nulle part, '
+          'même si la recherche cache la contre-écriture', (tester) async {
+        await seed([
+          _op('p', title: 'Encaissement', paymentId: 'p1'),
+          _op('r', title: 'Retour', paymentId: 'p1', kind: OpKind.sortie),
+        ]);
+        await pumpPage(tester);
+        expect(k('op-p'), findsOneWidget);
+        expect(k('op-r'), findsOneWidget);
+        expect(linked, findsNothing);
+        await tester.enterText(k('op-search'), 'encaissement');
+        await tester.pumpAndSettle();
+        expect(k('op-p'), findsOneWidget);
+        expect(k('op-r'), findsNothing);
+        expect(linked, findsNothing);
+      });
+
+      testWidgets('deux paiements dont un annulé : une seule fois', (
+        tester,
+      ) async {
+        await seed([
+          _op('p', paymentId: 'p1'),
+          _op('r', paymentId: 'p1', kind: OpKind.sortie),
+          _op('q', paymentId: 'p2'),
+        ]);
+        await pumpPage(tester);
+        expect(linked, findsOneWidget);
+        expect(
+          find.descendant(of: k('op-q'), matching: linked),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('contre-écriture un autre mois : la phrase reste', (
+        tester,
+      ) async {
+        await seed([
+          _op('p', paymentId: 'p1', date: DateTime.utc(2026, 11, 10)),
+          _op('r', paymentId: 'p1', kind: OpKind.sortie),
+        ]);
+        await pumpPage(tester);
+        await tapKey(tester, 'month-prev');
+        expect(k('op-p'), findsOneWidget);
+        expect(k('op-r'), findsNothing);
+        expect(linked, findsOneWidget);
+      });
+    });
+
     Future<void> askDelete(WidgetTester tester) async {
       await tapKey(tester, 'menu-a');
       await tester.tap(find.text('Supprimer'));
@@ -735,6 +996,25 @@ void main() {
         ScaffoldMessenger.of(tester.element(k('op-a'))).clearSnackBars();
         await tester.pumpAndSettle();
       }
+    });
+
+    testWidgets('suppression d\'un change refusée : les deux montants', (
+      tester,
+    ) async {
+      await seed([_change('x')]);
+      await pumpPage(tester);
+      ops.result = () async => throw const OperationException('Refusé.');
+      await tapKey(tester, 'menu-x');
+      await tester.tap(find.text('Supprimer'));
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'delete-confirm');
+      expect(
+        find.text(
+          'Change « Titre x » de ${formatMoney(1000, Currency.usd)} → '
+          '${formatMoney(2800000, Currency.cdf)} : refusé.',
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('suppression réelle : barrée et hors total', (tester) async {
@@ -812,7 +1092,13 @@ void main() {
     for (final size in const [Size(360, 640), Size(1200, 800)]) {
       await pumpPage(tester, size: size, scale: 1.5);
       expect(tester.takeException(), isNull);
-      for (final key in ['month-prev', 'month-next', 'add-in', 'add-out']) {
+      for (final key in [
+        'month-prev',
+        'month-next',
+        'add-in',
+        'add-out',
+        'add-exchange',
+      ]) {
         final s = tester.getSize(k(key));
         expect(s.height, greaterThanOrEqualTo(48), reason: key);
         expect(s.width, greaterThanOrEqualTo(48), reason: key);
@@ -828,5 +1114,388 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  group('bouton « Change »', () {
+    testWidgets('pour qui a le droit « transferts », livre ouvert', (
+      tester,
+    ) async {
+      for (final me in [
+        _dir,
+        _m('fin', Role.chargeFinances),
+        _cai,
+        _interim(DateTime(2026, 12, 20), DateTime(2026, 12, 22)),
+      ]) {
+        await pumpPage(tester, me: me);
+        expect(k('add-exchange'), findsOneWidget, reason: me.role.name);
+        expect(find.text('Change'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets('ni archivé, ni sans taux, ni sans le droit', (tester) async {
+      // Livre archivé.
+      await pumpPage(tester, book: _book(archived: true));
+      expect(k('add-exchange'), findsNothing);
+      // Intérim hors période, membre révoqué : pas de droit.
+      await pumpPage(
+        tester,
+        me: _interim(DateTime(2026, 12, 1), DateTime(2026, 12, 5)),
+      );
+      expect(k('add-exchange'), findsNothing);
+      expect(k('add-in'), findsNothing);
+      await pumpPage(
+        tester,
+        me: const Member(
+          uid: 'rev',
+          displayName: 'Rev',
+          email: 'rev@radio.cd',
+          role: Role.caissier,
+          status: MemberStatus.revoked,
+          bookIds: ['b1'],
+        ),
+      );
+      expect(k('add-exchange'), findsNothing);
+      // Sans taux : comme les boutons « Entrée » et « Sortie ».
+      rates.answer = () => Stream.value(null);
+      await tester.pumpWidget(const SizedBox());
+      await pumpPage(tester);
+      expect(k('add-exchange'), findsNothing);
+      expect(k('add-in'), findsNothing);
+    });
+
+    testWidgets('ouvre le formulaire de change, une seule fois', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      final press = tester.widget<OutlinedButton>(k('add-exchange')).onPressed!;
+      press();
+      press();
+      await tester.pumpAndSettle();
+      expect(find.text('Change USD ↔ CDF'), findsOneWidget);
+      expect(
+        text(tester, 'ex-day-rate').replaceAll(RegExp('[\u00a0\u202f]'), ' '),
+        'Taux du jour : 1 \$ = 2 845,50 FC',
+      );
+      await tapKey(tester, 'ex-cancel');
+      expect(k('ex-save'), findsNothing);
+    });
+
+    testWidgets('la période d\'intérim finit pendant l\'affichage', (
+      tester,
+    ) async {
+      await pumpPage(
+        tester,
+        me: _interim(DateTime(2026, 12, 20), DateTime(2026, 12, 22)),
+      );
+      clock = DateTime(2026, 12, 22);
+      await tapKey(tester, 'add-exchange');
+      expect(k('ex-save'), findsNothing);
+      expect(k('add-exchange'), findsNothing);
+    });
+  });
+
+  group('transferts', () {
+    Future<void> transfer(String id, Map<String, Object?> over) =>
+        db.doc('workspaces/$_ws/transfers/$id').set({
+          'fromBookId': 'b1',
+          'fromBookName': 'Caisse b1',
+          'toBookId': 'b2',
+          'toBookName': 'Caisse b2',
+          'currency': 'USD',
+          'amountCents': 1000,
+          'note': '',
+          'status': 'sent',
+          'sentByUid': 'u',
+          'sentByName': 'Awa',
+          'sentAtMs': 1700000000000,
+          'sendOpId': 'o',
+          ...over,
+        });
+
+    testWidgets('« Transférer » ouvre le formulaire, une seule fois', (
+      tester,
+    ) async {
+      await pumpPage(tester, me: _cai);
+      final press = tester.widget<OutlinedButton>(k('add-transfer')).onPressed!;
+      press();
+      press();
+      await tester.pumpAndSettle();
+      expect(find.text('Depuis : Caisse b1'), findsOneWidget);
+      await tapKey(tester, 'tr-cancel');
+      expect(k('tr-save'), findsNothing);
+    });
+
+    testWidgets('masqué hors période, si archivé et sans taux', (tester) async {
+      final late_ = _interim(DateTime(2026, 11), DateTime(2026, 12));
+      await pumpPage(tester, me: late_);
+      expect(k('add-transfer'), findsNothing);
+      await pumpPage(tester, book: _book(archived: true));
+      expect(k('add-transfer'), findsNothing);
+      rates.answer = () => Stream.value(null);
+      await tester.pumpWidget(const SizedBox());
+      await pumpPage(tester);
+      expect(k('add-transfer'), findsNothing);
+    });
+
+    testWidgets('cache vide : « en attente du réseau », pas masqué', (
+      tester,
+    ) async {
+      transfers = _CachedTransfers(db, ops.audit);
+      await pumpPage(tester);
+      expect(find.text('En transit : en attente du réseau…'), findsOneWidget);
+    });
+
+    testWidgets('« En transit (n) » compte départs et arrivées', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      expect(k('in-transit'), findsNothing);
+      await transfer('t1', {});
+      await transfer('t2', {'fromBookId': 'b2', 'toBookId': 'b1'});
+      await transfer('t3', {'status': 'received'});
+      await transfer('t4', {'fromBookId': 'b2', 'toBookId': 'b3'});
+      await tester.pumpAndSettle();
+      expect(find.text('En transit (2)'), findsOneWidget);
+      await tapKey(tester, 'in-transit');
+      expect(k('receive-t2'), findsOneWidget);
+      expect(k('cancel-t1'), findsOneWidget);
+      await tapKey(tester, 'transfers-close');
+
+      await transfer('bad', {'currency': 'EUR'});
+      await tester.pumpAndSettle();
+      expect(find.text('En transit (2, liste partielle)'), findsOneWidget);
+      // Lecture seule : la liste reste ouverte à la consultation.
+      await pumpPage(tester, book: _book(archived: true));
+      expect(k('in-transit'), findsOneWidget);
+    });
+
+    testWidgets('aucun débordement à 360×640, texte ×1,5', (tester) async {
+      await transfer('t1', {});
+      await transfer('bad', {'currency': 'EUR'});
+      await pumpPage(tester, size: const Size(360, 640), scale: 1.5);
+      expect(tester.takeException(), isNull);
+      for (final key in ['add-transfer', 'add-exchange']) {
+        expect(tester.getSize(k(key)).height, greaterThanOrEqualTo(48));
+      }
+    });
+  });
+
+  group('reçus des entrées', () {
+    const refusal =
+        'Un reçu a été émis pour cette entrée. Le Directeur doit d\'abord '
+        'l\'annuler.';
+
+    Future<void> putReceipt({bool cancelled = false}) => db
+        .doc('workspaces/$_ws/receipts/a-1')
+        .set(
+          receipt(
+            id: 'a-1',
+            entry: true,
+            sourceId: 'a',
+            sourceDateMs: DateTime.utc(2026, 12, 10).millisecondsSinceEpoch,
+            amountCents: 1000,
+            cancelled: cancelled,
+          ).toMap(),
+        );
+
+    Future<void> menu(WidgetTester tester, String id) =>
+        tapKey(tester, 'menu-$id');
+
+    testWidgets('émettre : une entrée active, ni paiement ni transfert', (
+      tester,
+    ) async {
+      await seed([
+        _op('a'),
+        _op('p', paymentId: 'p1'),
+        _op('t', transferId: 't1'),
+        _op('s', kind: OpKind.sortie),
+        _op('d', deleted: true),
+      ]);
+      for (final me in [_dir, _fin, _cai]) {
+        await pumpPage(tester, me: me);
+        await menu(tester, 'a');
+        expect(k('op-receipt-a'), findsOneWidget);
+        await tester.tapAt(Offset.zero);
+        await tester.pumpAndSettle();
+        for (final id in ['p', 't', 's', 'd']) {
+          if (k('menu-$id').evaluate().isEmpty) continue;
+          await menu(tester, id);
+          expect(k('op-receipt-$id'), findsNothing, reason: id);
+          await tester.tapAt(Offset.zero);
+          await tester.pumpAndSettle();
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
+      final day = DateTime(2026, 12, 21);
+      await pumpPage(
+        tester,
+        me: _interim(day.subtract(const Duration(days: 2)), day),
+      );
+      expect(k('menu-a'), findsNothing);
+    });
+
+    testWidgets('le formulaire demande le payeur, puis émet', (tester) async {
+      await seed([_op('a')]);
+      await pumpPage(tester, me: _cai);
+      await menu(tester, 'a');
+      await tapKey(tester, 'op-receipt-a');
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      await tester.enterText(k('receipt-number'), '0001/DR-RTC-MALI/2026');
+      await tapKey(tester, 'receipt-submit');
+      expect(find.text('Saisissez le nom du payeur.'), findsOneWidget);
+      await tester.enterText(k('receipt-payer'), 'Mme Y');
+      await tester.tap(k('receipt-submit'));
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      await tester.pumpAndSettle();
+      final r = (await db.doc('workspaces/$_ws/receipts/a-1').get()).data()!;
+      expect((r['payer'], r['sourceKind']), ('Mme Y', 'entry'));
+      expect(find.text('Reçu n° 0001/DR-RTC-MALI/2026'), findsOneWidget);
+      await menu(tester, 'a');
+      expect(find.text('Voir le reçu'), findsOneWidget);
+      await tapKey(tester, 'op-receipt-a');
+      expect(opened, ['a-1']);
+    });
+
+    testWidgets('reçu actif : ni modifier, ni supprimer, ni déplacer', (
+      tester,
+    ) async {
+      await seed([_op('a')]);
+      await putReceipt();
+      await pumpPage(tester);
+      for (final action in ['Modifier', 'Supprimer']) {
+        await menu(tester, 'a');
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+        expect(find.text(refusal), findsOneWidget, reason: action);
+        expect(find.byType(TextField), findsOneWidget); // la recherche
+        await tapKey(tester, 'op-held-close');
+      }
+      expect(ops.deleted, isEmpty);
+      await menu(tester, 'a');
+      await tester.tap(find.text('Déplacer ou copier'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(refusal), findsOneWidget);
+      expect(k('mc-move'), findsNothing);
+      expect(k('mc-copy'), findsOneWidget);
+      await tapKey(tester, 'mc-cancel');
+
+      await menu(tester, 'a');
+      await tester.tap(find.text('Modifier'));
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'op-held-receipt');
+      expect(opened, ['a-1']);
+    });
+
+    testWidgets('reçu annulé : l\'entrée se modifie, un autre s\'émet', (
+      tester,
+    ) async {
+      await seed([_op('a')]);
+      await putReceipt(cancelled: true);
+      await pumpPage(tester);
+      expect(
+        find.text('Reçu n° 0151/DR/RTC-MALI/2026 (annulé)'),
+        findsOneWidget,
+      );
+      await menu(tester, 'a');
+      expect(k('op-receipt-a'), findsOneWidget);
+      expect(find.text('Émettre un reçu'), findsOneWidget);
+      expect(k('op-receipt-cancelled-a'), findsOneWidget);
+      await tester.tap(find.text('Supprimer'));
+      await tester.pumpAndSettle();
+      expect(find.text(refusal), findsNothing);
+      expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
+    testWidgets('annulation du reçu non confirmée : l\'entrée reste bloquée', (
+      tester,
+    ) async {
+      const pending =
+          'L\'annulation du reçu de cette entrée n\'est pas encore confirmée '
+          'par le serveur. L\'entrée reste bloquée jusque-là.';
+      await seed([_op('a')]);
+      await putReceipt(cancelled: true);
+      final doc = db.doc('workspaces/$_ws/receipts/a-1');
+      await doc.update({'cancelStampedAt': null});
+      await pumpPage(tester, size: const Size(400, 1600), scale: 1.6);
+      expect(find.textContaining('annulation en attente'), findsOneWidget);
+      for (final action in ['Modifier', 'Supprimer']) {
+        await menu(tester, 'a');
+        expect(find.text('Émettre un reçu'), findsNothing);
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+        expect(find.text(pending), findsOneWidget, reason: action);
+        await tapKey(tester, 'op-held-close');
+      }
+      await menu(tester, 'a');
+      await tester.tap(find.text('Déplacer ou copier'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(pending), findsOneWidget);
+      expect(k('mc-move'), findsNothing);
+      await tapKey(tester, 'mc-cancel');
+      expect(tester.takeException(), isNull);
+      await menu(tester, 'a');
+      await tester.tap(find.text('Modifier'));
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'op-held-receipt');
+      expect(opened, ['a-1']);
+
+      // Le serveur date l'annulation : l'entrée se libère.
+      await doc.set(
+        receipt(id: 'a-1', entry: true, sourceId: 'a', cancelled: true).toMap(),
+      );
+      await tester.pumpAndSettle();
+      await menu(tester, 'a');
+      await tester.tap(find.text('Supprimer'));
+      await tester.pumpAndSettle();
+      expect(k('op-held-dialog'), findsNothing);
+      expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
+    testWidgets('400 px, texte à 160 % : menu et refus tiennent', (
+      tester,
+    ) async {
+      await seed([_op('a')]);
+      await putReceipt();
+      await pumpPage(tester, size: const Size(400, 1600), scale: 1.6);
+      await tester.ensureVisible(k('menu-a'));
+      await menu(tester, 'a');
+      expect(
+        tester.getSize(k('op-receipt-a')).height,
+        greaterThanOrEqualTo(48),
+      );
+      await tester.tap(find.text('Modifier'));
+      await tester.pumpAndSettle();
+      for (final key in ['op-held-receipt', 'op-held-close']) {
+        expect(tester.getSize(k(key)).height, greaterThanOrEqualTo(48));
+      }
+      await tapKey(tester, 'op-held-close');
+      await menu(tester, 'a');
+      await tester.tap(find.text('Déplacer ou copier'));
+      await tester.pumpAndSettle();
+      expect(k('mc-move-refused'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('reçus non confirmés : relus avant de toucher à l\'entrée', (
+      tester,
+    ) async {
+      receipts = _UnsureReceipts();
+      await seed([_op('a')]);
+      await pumpPage(tester);
+      await menu(tester, 'a');
+      await tester.tap(find.text('Supprimer'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reçu inconnu.'), findsOneWidget);
+      expect(k('op-held-receipt'), findsNothing);
+      await tapKey(tester, 'op-held-close');
+      expect(ops.deleted, isEmpty);
+    });
   });
 }

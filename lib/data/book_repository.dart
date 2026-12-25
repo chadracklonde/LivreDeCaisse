@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 import '../domain/audit_entry.dart';
 import '../domain/book.dart';
@@ -29,6 +30,23 @@ class BookRepository {
   Book _book(String id, Map<String, dynamic> data) =>
       Book.fromMap(id, Map<String, Object?>.from(data));
 
+  /// Livre lisible, ou `null` si le document est illisible (donnée corrompue
+  /// ou d'une version future) : il est ignoré au lieu de faire échouer le flux.
+  Book? _readable(String id, Map<String, dynamic> data) {
+    try {
+      return _book(id, data);
+    } on ArgumentError catch (_) {
+      debugPrint('Livre illisible ignoré : $id');
+    } on StateError catch (_) {
+      debugPrint('Livre illisible ignoré : $id');
+    } on TypeError catch (_) {
+      debugPrint('Livre illisible ignoré : $id');
+    } on FormatException catch (_) {
+      debugPrint('Livre illisible ignoré : $id');
+    }
+    return null;
+  }
+
   static void _sortByName(List<Book> l) =>
       l.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
@@ -44,9 +62,13 @@ class BookRepository {
   Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) {
     if (me.role == Role.directeur) {
       return _books(ws).snapshots(includeMetadataChanges: true).map((snap) {
-        final list = [for (final d in snap.docs) _book(d.id, d.data())];
+        final list = [for (final d in snap.docs) ?_readable(d.id, d.data())];
         _sortByName(list);
-        return Loaded(list, fromCache: snap.metadata.isFromCache);
+        return Loaded(
+          list,
+          fromCache: snap.metadata.isFromCache,
+          skipped: snap.docs.length - list.length,
+        );
       });
     }
     final ids = me.bookIds.toSet().toList();
@@ -54,6 +76,7 @@ class BookRepository {
     final subs = <StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>>[];
     final current = <String, Book?>{};
     final seen = <String>{};
+    final unreadable = <String>{}; // vus, mais illisibles : ignorés
     final cached = <String>{}; // réponses du cache, pas encore confirmées
 
     void emit() {
@@ -64,7 +87,10 @@ class BookRepository {
         Loaded(
           list,
           fromCache: cached.isNotEmpty,
-          incomplete: cached.any((id) => current[id] == null),
+          skipped: unreadable.length,
+          incomplete: cached.any(
+            (id) => current[id] == null && !unreadable.contains(id),
+          ),
         ),
       );
     }
@@ -83,9 +109,13 @@ class BookRepository {
                 .listen(
                   (snap) {
                     final data = snap.data();
-                    current[id] = snap.exists && data != null
-                        ? _book(id, data)
+                    final book = snap.exists && data != null
+                        ? _readable(id, data)
                         : null;
+                    current[id] = book;
+                    book == null && snap.exists
+                        ? unreadable.add(id)
+                        : unreadable.remove(id);
                     snap.metadata.isFromCache
                         ? cached.add(id)
                         : cached.remove(id);
@@ -109,6 +139,36 @@ class BookRepository {
       },
     );
     return controller.stream;
+  }
+
+  /// Livre [id] lu à l'instant sur le serveur, jamais dans le cache ; `null` s'il
+  /// n'existe pas. Lève une erreur si le serveur ne répond pas ou refuse, ou si
+  /// une écriture de cet appareil fausse encore le solde.
+  Future<Book?> fromServer(String ws, String id) async {
+    final snap = await _books(ws)
+        .doc(id)
+        .get(const GetOptions(source: Source.server));
+    if (snap.metadata.hasPendingWrites) {
+      throw StateError('Livre pas encore confirmé : $id');
+    }
+    final data = snap.data();
+    return data == null ? null : _book(id, data);
+  }
+
+  /// Livre [id] d'après cet appareil, écritures en attente comprises ; `null`
+  /// s'il ne l'a jamais reçu.
+  Future<Book?> fromCache(String ws, String id) async {
+    try {
+      final snap = await _books(ws)
+          .doc(id)
+          .get(const GetOptions(source: Source.cache));
+      final data = snap.data();
+      return data == null ? null : _book(id, data);
+    } on FirebaseException catch (e) {
+      // Réponse de Firestore pour un document absent du cache.
+      if (e.code == 'unavailable') return null;
+      rethrow;
+    }
   }
 
   /// Crée un livre et l'audit `bookCreated` dans un lot. Renvoie son id.

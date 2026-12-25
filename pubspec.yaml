@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.14.3
@@ -40,6 +40,11 @@ dependencies:
   intl: ^0.20.3
   file_picker: ^13.6.3
   image: ^4.13.1
+  pdf: ^3.13.1
+  printing: ^5.15.1
+  crypto: ^3.0.7
+  archive: ^4.7.1
+  share_plus: ^13.3.1
 
 dev_dependencies:
   flutter_test:
@@ -52,8 +57,12 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
   fake_cloud_firestore: ^4.5.0
+  # Remplace le partage de l'appareil dans les tests.
+  share_plus_platform_interface: ^7.2.0
   firebase_auth_mocks: ^0.16.0
   flutter_launcher_icons: ^0.14.4
+  # Vérifie le contenu des fichiers Excel dans les tests.
+  xml: ^7.2.0
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -67,7 +76,14 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/brand/
+    - assets/brand/logo.png
+    # Polices des PDF (licence OFL : assets/fonts/LICENSE.txt), lues par
+    # lib/pdf/fonts.dart.
+    - assets/fonts/LiberationSans-Regular.ttf
+    - assets/fonts/LiberationSans-Bold.ttf
+    - assets/fonts/LiberationSans-Italic.ttf
+    - assets/fonts/LiberationSans-BoldItalic.ttf
+    - assets/fonts/LICENSE.txt
 
   # To add assets to your application, add an assets section, like this:
   # assets:

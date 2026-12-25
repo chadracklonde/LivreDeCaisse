@@ -1,0 +1,175 @@
+{
+  "note": "Réponses REST de l'API Firestore, enregistrées à l'émulateur par un GET sans compte (projet renommé). Dans `refused` et `absent`, la seconde réponse est la forme attendue du serveur réel, écrite à la main.",
+  "invoice": {
+    "name": "projects/livredecaissertcmali/databases/(default)/documents/verifications/inv1",
+    "fields": {
+      "ws": {
+        "stringValue": "wsA"
+      },
+      "kind": {
+        "stringValue": "invoice"
+      },
+      "number": {
+        "stringValue": "145/DR-RTCMALI/2026"
+      },
+      "dateMs": {
+        "integerValue": "1796342400000"
+      },
+      "currency": {
+        "stringValue": "USD"
+      },
+      "amountCents": {
+        "integerValue": "18333"
+      },
+      "client": {
+        "stringValue": "Étoile ONG"
+      },
+      "subject": {
+        "stringValue": "Diffusion d'un segment"
+      },
+      "validUntilMs": {
+        "nullValue": null
+      },
+      "lines": {
+        "arrayValue": {
+          "values": [
+            {
+              "mapValue": {
+                "fields": {
+                  "qtyHundredths": {
+                    "integerValue": "6000"
+                  },
+                  "unit": {
+                    "stringValue": ""
+                  },
+                  "designation": {
+                    "stringValue": "Diffusion du segment radio"
+                  },
+                  "unitPriceCents": {
+                    "integerValue": "300"
+                  }
+                }
+              }
+            },
+            {
+              "mapValue": {
+                "fields": {
+                  "qtyHundredths": {
+                    "integerValue": "250"
+                  },
+                  "unit": {
+                    "stringValue": "h"
+                  },
+                  "designation": {
+                    "stringValue": "Studio"
+                  },
+                  "unitPriceCents": {
+                    "integerValue": "333"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "sections": {
+        "arrayValue": {}
+      },
+      "discountCents": {
+        "integerValue": "500"
+      },
+      "deposit": {
+        "stringValue": "50 % à la commande"
+      },
+      "delay": {
+        "stringValue": ""
+      },
+      "warranty": {
+        "stringValue": "1 an"
+      },
+      "docNumber": {
+        "nullValue": null
+      },
+      "signer": {
+        "stringValue": "Awa, Directeur"
+      },
+      "status": {
+        "stringValue": "valid"
+      },
+      "replacedBy": {
+        "nullValue": null
+      },
+      "withdrawn": {
+        "booleanValue": false
+      },
+      "withdrawAuditId": {
+        "nullValue": null
+      },
+      "rev": {
+        "integerValue": "1"
+      }
+    },
+    "createTime": "2026-12-24T03:22:03.789151Z",
+    "updateTime": "2026-12-24T03:22:03.789151Z"
+  },
+  "profile": {
+    "name": "projects/livredecaissertcmali/databases/(default)/documents/publicProfiles/wsA",
+    "fields": {
+      "name": {
+        "stringValue": "Radio Maniema Libertés ASBL"
+      },
+      "phone": {
+        "stringValue": "+243812345678"
+      },
+      "whatsapp": {
+        "stringValue": "243812345678"
+      },
+      "email": {
+        "stringValue": "contact@radio.cd"
+      },
+      "address": {
+        "stringValue": "Avenue du Fleuve, Kindu"
+      },
+      "rccm": {
+        "stringValue": "CD/KIN/1"
+      },
+      "idNat": {
+        "stringValue": "01-93"
+      }
+    },
+    "createTime": "2026-12-24T03:22:03.819196Z",
+    "updateTime": "2026-12-24T03:22:03.819196Z"
+  },
+  "refused": [
+    {
+      "error": {
+        "code": 403,
+        "message": "\nevaluation error at L2154:21 for 'get' @ L2154, false for 'get' @ L2181, false for 'get' @ L2154, false for 'get' @ L2181",
+        "status": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "error": {
+        "code": 403,
+        "message": "Missing or insufficient permissions.",
+        "status": "PERMISSION_DENIED"
+      }
+    }
+  ],
+  "absent": [
+    {
+      "error": {
+        "code": 404,
+        "message": "Document (projects/livredecaissertcmali/databases/(default)/documents/verifications/none) not found.",
+        "status": "NOT_FOUND"
+      }
+    },
+    {
+      "error": {
+        "code": 404,
+        "message": "Document \"projects/livredecaissertcmali/databases/(default)/documents/verifications/none\" not found.",
+        "status": "NOT_FOUND"
+      }
+    }
+  ]
+}

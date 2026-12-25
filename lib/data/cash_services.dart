@@ -2,36 +2,143 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'audit_log.dart';
 import 'book_repository.dart';
+import 'closure_repository.dart';
+import 'directory_repository.dart';
+import 'document_outbox.dart';
+import 'document_repository.dart';
 import 'operation_repository.dart';
+import 'organization_repository.dart';
+import 'outbox.dart';
+import 'payment_repository.dart';
 import 'pending_writes.dart';
+import 'public_profile_repository.dart';
 import 'rate_repository.dart';
+import 'receipt_repository.dart';
+import 'report_source.dart';
+import 'transfer_repository.dart';
+import 'verification_repository.dart';
 
-/// Les quatre dépôts de la caisse, partageant le même journal d'audit et le
+/// Les dépôts de la caisse, partageant le même journal d'audit et le
 /// même compteur d'écritures en attente.
 class CashServices {
-  const CashServices({
+  CashServices({
     required this.books,
     required this.operations,
+    required this.transfers,
+    required this.payments,
+    required this.receipts,
+    required this.closures,
     required this.rates,
+    required this.directory,
+    required this.documents,
+    required this.verifications,
+    required this.publicProfiles,
     required this.audit,
     required this.pendingWrites,
-  });
+    this.outbox,
+    ReportSource? reports,
+  }) : reports =
+           reports ??
+           ReportSource(
+             operations,
+             books,
+             documents: documents,
+             payments: payments,
+             receipts: receipts,
+           );
 
-  factory CashServices.fromFirestore(FirebaseFirestore db) {
+  factory CashServices.fromFirestore(
+    FirebaseFirestore db, {
+    Outbox? outbox,
+    DocumentOutbox? documentOutbox,
+  }) {
     final audit = AuditLog(db);
     final pending = PendingWrites();
+    final operations = OperationRepository(
+      db,
+      audit,
+      pending: pending,
+      outbox: outbox,
+    );
+    final directory = DirectoryRepository(db, pending: pending);
+    final verifications = VerificationRepository(db, audit, pending);
+    final organizations = OrganizationRepository(db);
     return CashServices(
       books: BookRepository(db, audit, pending: pending),
-      operations: OperationRepository(db, audit, pending: pending),
+      operations: operations,
+      transfers: TransferRepository(
+        db,
+        audit,
+        pending,
+        outbox,
+        operations: operations,
+      ),
+      payments: PaymentRepository(
+        db,
+        pending,
+        operations: operations,
+        verifications: verifications,
+      ),
+      receipts: ReceiptRepository(
+        db,
+        audit,
+        pending,
+        outbox,
+        directory: directory,
+        verifications: verifications,
+        organizations: organizations,
+      ),
+      closures: ClosureRepository(db, audit, pending, outbox),
       rates: RateRepository(db, audit, pending: pending),
+      directory: directory,
+      documents: DocumentRepository(
+        db,
+        audit,
+        directory,
+        pending: pending,
+        outbox: documentOutbox,
+        verifications: verifications,
+        organizations: organizations,
+      ),
+      verifications: verifications,
+      publicProfiles: PublicProfileRepository(db, pending: pending),
       audit: audit,
       pendingWrites: pending,
+      outbox: outbox,
     );
   }
 
   final BookRepository books;
   final OperationRepository operations;
+  final TransferRepository transfers;
+  final PaymentRepository payments;
+  final ReceiptRepository receipts;
+  final ClosureRepository closures;
   final RateRepository rates;
+  final DirectoryRepository directory;
+  final DocumentRepository documents;
+
+  /// Fiches publiques, ouvertes par le code QR.
+  final VerificationRepository verifications;
+
+  /// Contacts de la radio montrés avec ces fiches.
+  final PublicProfileRepository publicProfiles;
   final AuditLog audit;
+
+  /// Lectures ponctuelles des rapports ; par défaut, dans les mêmes dépôts.
+  final ReportSource reports;
   final PendingWrites pendingWrites;
+
+  /// Saisies en attente ou refusées (celles des documents sont dans
+  /// `documents.outbox`) ; `null` si l'appareil ne peut rien
+  /// mémoriser (l'application reste utilisable).
+  final Outbox? outbox;
+
+  /// Les données locales viennent d'être effacées : ce qui attendait encore ne
+  /// partira plus.
+  void onWiped() {
+    payments.forgetCancellations();
+    outbox?.releaseAll();
+    documents.outbox.releaseAll();
+  }
 }

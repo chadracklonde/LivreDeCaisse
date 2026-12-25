@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../domain/organization.dart';
+import 'loaded.dart';
 
 /// Profil de la radio : texte dans `organization/main`, et chaque image dans
 /// son propre document de `branding` (logo, stamp, signature0, signature1)
@@ -29,30 +30,107 @@ class OrganizationRepository {
         : Organization.initial(),
   );
 
-  Future<void> save(String ws, Organization o) => _org(ws).set(o.toMap());
-
-  Stream<Branding> watchBranding(String ws) =>
-      _branding(ws).snapshots().map((snap) {
-        final images = <String, Uint8List>{};
-        for (final d in snap.docs) {
-          final data = d.data()['data'];
-          if (data is String && data.isNotEmpty) {
-            try {
-              images[d.id] = base64Decode(data);
-            } on FormatException {
-              // Document corrompu : on l'ignore, les autres images restent.
-            }
-          }
+  /// Profil avec sa provenance : `null` avec `fromCache` = pas encore reçu ;
+  /// `null` sans `fromCache` = le serveur confirme qu'il n'existe pas. Une
+  /// lecture refusée ou un profil illisible arrivent en erreur du flux.
+  Stream<Loaded<Organization?>> watchLoaded(String ws) =>
+      _org(ws).snapshots(includeMetadataChanges: true).map((s) {
+        final fromCache = s.metadata.isFromCache;
+        final data = s.data();
+        if (!s.exists || data == null) {
+          return Loaded<Organization?>(null, fromCache: fromCache);
         }
-        return Branding(
-          logo: images['logo'],
-          stamp: images['stamp'],
-          signatures: [
-            for (var i = 0; i < maxSignatories; i++)
-              if (images['signature$i'] != null) images['signature$i']!,
-          ],
+        return Loaded<Organization?>(
+          Organization.fromMap(Map<String, Object?>.from(data)),
+          fromCache: fromCache,
         );
       });
+
+  Future<void> save(String ws, Organization o) => _org(ws).set(o.toMap());
+
+  /// Images décodées ; un document illisible est ignoré, les autres restent.
+  Uint8List? _decode(Object? data) {
+    if (data is! String || data.isEmpty) return null;
+    try {
+      return base64Decode(data);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Logo, cachet et signatures du profil. Avec [includeSeals] à faux,
+  /// seul le logo est lu : les documents du cachet et des signatures ne
+  /// sont même pas demandés. Les signatures gardent leur case : si seule la
+  /// seconde existe, elle est à l'indice 1 et l'indice 0 est `null`.
+  Stream<Branding> watchBranding(String ws, {required bool includeSeals}) {
+    if (!includeSeals) {
+      return _branding(ws)
+          .doc('logo')
+          .snapshots(includeMetadataChanges: true)
+          .map(
+            (s) => Branding(logo: s.exists ? _decode(s.data()?['data']) : null),
+          );
+    }
+    return _branding(ws).snapshots().map((snap) {
+      final images = <String, Uint8List>{};
+      for (final d in snap.docs) {
+        final image = _decode(d.data()['data']);
+        if (image != null) images[d.id] = image;
+      }
+      final signatures = <Uint8List?>[
+        for (var i = 0; i < maxSignatories; i++) images['signature$i'],
+      ];
+      while (signatures.isNotEmpty && signatures.last == null) {
+        signatures.removeLast();
+      }
+      return Branding(
+        logo: images['logo'],
+        stamp: images['stamp'],
+        signatures: signatures,
+      );
+    });
+  }
+
+  /// Comme [watchBranding], avec la provenance (`fromCache`) : un résultat
+  /// vide du cache veut dire « inconnu », pas « aucune image ». Une lecture
+  /// refusée arrive en erreur du flux.
+  Stream<Loaded<Branding>> watchBrandingLoaded(
+    String ws, {
+    required bool includeSeals,
+  }) {
+    if (!includeSeals) {
+      return _branding(ws)
+          .doc('logo')
+          .snapshots(includeMetadataChanges: true)
+          .map(
+            (s) => Loaded(
+              Branding(logo: s.exists ? _decode(s.data()?['data']) : null),
+              fromCache: s.metadata.isFromCache,
+            ),
+          );
+    }
+    return _branding(ws).snapshots(includeMetadataChanges: true).map((snap) {
+      final images = <String, Uint8List>{};
+      for (final d in snap.docs) {
+        final image = _decode(d.data()['data']);
+        if (image != null) images[d.id] = image;
+      }
+      final signatures = <Uint8List?>[
+        for (var i = 0; i < maxSignatories; i++) images['signature$i'],
+      ];
+      while (signatures.isNotEmpty && signatures.last == null) {
+        signatures.removeLast();
+      }
+      return Loaded(
+        Branding(
+          logo: images['logo'],
+          stamp: images['stamp'],
+          signatures: signatures,
+        ),
+        fromCache: snap.metadata.isFromCache,
+      );
+    });
+  }
 
   Future<void> saveBranding(String ws, Branding b) async {
     if (b.signatures.length > maxSignatories) {

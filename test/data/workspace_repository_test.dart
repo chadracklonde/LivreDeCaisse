@@ -144,6 +144,49 @@ void main() {
       );
       expect(inv.interimFrom, isNull);
       expect(inv.interimUntil, isNull);
+      expect(inv.interimGraceDays, isNull);
+      final data = (await db.doc('workspaces/$id/invites/${inv.code}').get())
+          .data()!;
+      expect(data.containsKey('interimGraceDays'), isFalse);
+    });
+
+    test('délai d\'envoi : 7 jours par défaut, de 0 à 30', () async {
+      final id = await makeWorkspace();
+      Future<Object?> stored({int? days}) async {
+        final from = DateTime.utc(2026, 1, 1), until = DateTime.utc(2026, 1, 8);
+        final inv = days == null
+            ? await repo.createInvite(
+                workspaceId: id,
+                createdByUid: 'dir1',
+                email: 'a@b.cd',
+                role: Role.caissierInterim,
+                interimFrom: from,
+                interimUntil: until,
+              )
+            : await repo.createInvite(
+                workspaceId: id,
+                createdByUid: 'dir1',
+                email: 'a@b.cd',
+                role: Role.caissierInterim,
+                interimFrom: from,
+                interimUntil: until,
+                graceDays: days,
+              );
+        final snap = await db.doc('workspaces/$id/invites/${inv.code}').get();
+        expect(inv.interimGraceDays, snap.data()!['interimGraceDays']);
+        return snap.data()!['interimGraceDays'];
+      }
+
+      expect(await stored(), 7);
+      for (final n in [0, 3, 30]) {
+        expect(await stored(days: n), n);
+      }
+      final before = await db.collection('workspaces/$id/invites').get();
+      for (final n in [-1, 31]) {
+        await expectLater(stored(days: n), throwsArgumentError);
+      }
+      final after = await db.collection('workspaces/$id/invites').get();
+      expect(after.docs, hasLength(before.docs.length));
     });
   });
 
@@ -194,6 +237,37 @@ void main() {
         expect(i.claimedByUid, 'u2');
       },
     );
+
+    test('recopie le délai de l\'invitation, ou son absence', () async {
+      final id = await makeWorkspace();
+      final inv = await repo.createInvite(
+        workspaceId: id,
+        createdByUid: 'dir1',
+        email: 'a@b.cd',
+        role: Role.caissierInterim,
+        interimFrom: DateTime.utc(2026, 1, 1),
+        interimUntil: DateTime.utc(2026, 1, 8),
+        graceDays: 3,
+      );
+      final old = inv.toMap()..remove('interimGraceDays');
+      await db.doc('workspaces/$id/invites/ANCIENNE00').set(old);
+      for (final (uid, code, days) in [
+        ('u2', inv.code, 3),
+        ('u3', 'ANCIENNE00', null),
+      ]) {
+        final member = await repo.claimInvite(
+          workspaceId: id,
+          user: AuthUser(uid: uid, email: 'a@b.cd'),
+          code: code,
+          displayName: 'Marie',
+        );
+        expect(member.interimGraceDays, days);
+        final data = (await db.doc('workspaces/$id/members/$uid').get())
+            .data()!;
+        expect(data['interimGraceDays'], days);
+        expect(data.containsKey('interimGraceDays'), days != null);
+      }
+    });
 
     Future<Map<String, Object?>> inviteData(String id, String code) async =>
         (await db.doc('workspaces/$id/invites/$code').get()).data()!;
