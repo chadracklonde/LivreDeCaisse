@@ -44,6 +44,7 @@ import 'package:livre_de_caisse/ui/app_root.dart';
 import 'package:livre_de_caisse/ui/audit_page.dart';
 import 'package:livre_de_caisse/ui/book_page.dart';
 import 'package:livre_de_caisse/ui/books_page.dart';
+import 'package:livre_de_caisse/ui/budgets_page.dart';
 import 'package:livre_de_caisse/ui/cancelled_payments_page.dart';
 import 'package:livre_de_caisse/ui/debts_page.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
@@ -318,6 +319,7 @@ void main() {
       receipts: receipts,
       closures: real.closures,
       debts: real.debts,
+      planning: real.planning,
       rates: rates,
       directory: real.directory,
       documents: documents,
@@ -692,6 +694,47 @@ void main() {
       await putMember(Role.caissier, bookIds: []);
       await tester.pumpAndSettle();
       expect(find.byType(DebtsPage), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('budgets', () {
+    final entry = find.byKey(const Key('pilotage-budgets'));
+
+    setUp(() => putBook('b1', 'Caisse principale', usd: 123400));
+
+    for (final (label, role, bookIds, shown) in [
+      ('Chargé', Role.chargeFinances, ['b1'], true),
+      ('Caissier', Role.caissier, ['b1'], false),
+      ('Intérim', Role.caissierInterim, ['b1'], false),
+      ('Chargé sans livre', Role.chargeFinances, <String>[], false),
+    ]) {
+      testWidgets('$label : ${shown ? 'entrée' : 'pas d’entrée'}', (
+        tester,
+      ) async {
+        await putMember(
+          role,
+          bookIds: bookIds,
+          from: yesterday,
+          until: tomorrow,
+        );
+        await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+        expect(entry, shown ? findsOneWidget : findsNothing);
+        expect(find.text('Budgets'), shown ? findsOneWidget : findsNothing);
+      });
+    }
+
+    testWidgets('s’ouvre, puis se ferme si le dernier livre est retiré', (
+      tester,
+    ) async {
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.byType(BudgetsPage), findsOneWidget);
+      await putMember(Role.chargeFinances, bookIds: []);
+      await tester.pumpAndSettle();
+      expect(find.byType(BudgetsPage), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });
@@ -1804,6 +1847,7 @@ void main() {
         receipts: real.receipts,
         closures: real.closures,
         debts: real.debts,
+        planning: real.planning,
         rates: real.rates,
         directory: real.directory,
         documents: documents ?? real.documents,
@@ -2509,6 +2553,7 @@ void main() {
         receipts: receipts,
         closures: cash.closures,
         debts: cash.debts,
+        planning: cash.planning,
         rates: rates,
         directory: directory,
         documents: docs,
@@ -2748,6 +2793,7 @@ void main() {
         receipts: receipts,
         closures: cash.closures,
         debts: cash.debts,
+        planning: cash.planning,
         rates: rates,
         directory: cash.directory,
         documents: documents,

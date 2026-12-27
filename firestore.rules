@@ -28,6 +28,7 @@ rules_version = '2';
 //     l'annulation ; jamais de mouvement de solde
 //   - remboursement d'une dette : une opération sans photo, plus
 //     books/{b}/debtPayments/{op} qui la rattache, sans audit
+//   - budget : books/{b}/budgets/{id} seul, à l'écriture et à la suppression
 //   - clôture : books/{b}/closures/{id} seule à la soumission, avec audit/{id}
 //     à la validation et à la suppression ; jamais de mouvement de solde
 //   - document (facture, pro forma, devis) : lot {documents/{id},
@@ -42,8 +43,8 @@ rules_version = '2';
 // interimUntil en millisecondes UTC (entiers) ; adresses en minuscules.
 //
 // Tests : test/rules/ (rules, transfers, closures, documents, verifications,
-// payments, receipts, debts, public_profiles, doubles, cashbook_import et
-// budget ; émulateur Firestore).
+// payments, receipts, debts, planning, public_profiles, doubles,
+// cashbook_import et budget ; émulateur Firestore).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -1264,6 +1265,60 @@ service cloud.firestore {
         && repaysDebt(o, get(debtPath(ws, b, d.debtId)).data);
     }
 
+    // ------------------------------------------------------------- Budgets
+    //
+    // Un livre, un mois, une catégorie, une devise : l'identifiant le dit, donc
+    // il n'y en a jamais deux. Dépasser un budget n'empêche rien : une règle ne
+    // peut pas additionner les opérations. Sans audit : le budget porte son
+    // dernier auteur. Des budgets repris du mois d'avant partent un par envoi.
+
+    // Fixer ce qui est prévu dans un livre, sans effet sur son solde.
+    function canPlanIn(ws, b) {
+      return isFinanceManager(ws)
+        && hasBook(ws, b)
+        && get(bookPath(ws, b)).data.archived == false;
+    }
+
+    // Clés de Budget.toMap (test/rules_parity_test.dart).
+    function budgetKeys() {
+      return ['year', 'month', 'categoryId', 'currency', 'amountCents',
+              'updatedByUid', 'updatedByName', 'updatedAt'];
+    }
+
+    function isBudgetShape(d) {
+      return d.keys().hasAll(budgetKeys())
+        && d.keys().hasOnly(budgetKeys())
+        && d.year is int
+        && d.year >= 2000
+        && d.year <= 2099
+        && d.month is int
+        && d.month >= 1
+        && d.month <= 12
+        && d.categoryId in ['loyerLocaux', 'stockAchats', 'transportLogistique',
+                            'restaurationMission', 'santeSocial',
+                            'equipementDivers', 'fournitures', 'facturesTaxes',
+                            'ventesRecettes', 'prestations',
+                            'apportFinancement', 'autre']
+        && d.currency in ['USD', 'CDF']
+        && isPaidCents(d.amountCents)
+        && isDateMs(d.updatedAt);
+    }
+
+    // Budget.id : `2026-03-loyerLocaux-USD`.
+    function budgetId(d) {
+      return string(d.year) + (d.month < 10 ? '-0' : '-') + string(d.month)
+        + '-' + d.categoryId + '-' + d.currency;
+    }
+
+    function isBudgetWrite(ws, b, id) {
+      let d = request.resource.data;
+      return isBudgetShape(d)
+        && id == budgetId(d)
+        && canPlanIn(ws, b)
+        && d.updatedByUid == request.auth.uid
+        && isMyName(ws, d.updatedByName);
+    }
+
     // ------------------------------ Documents (factures, pro forma, devis)
     //
     // Écrits par le Directeur ou un Chargé des finances, toujours avec une
@@ -2210,6 +2265,13 @@ service cloud.firestore {
           allow read: if canReadBook(ws, b);
           allow create: if isDebtPaymentCreate(ws, b, op);
           allow update, delete: if false;
+        }
+
+        // Budget d'un mois : sans effet sur le solde, il se supprime vraiment.
+        match /budgets/{id} {
+          allow read: if canReadBook(ws, b);
+          allow create, update: if isBudgetWrite(ws, b, id);
+          allow delete: if canPlanIn(ws, b);
         }
       }
 

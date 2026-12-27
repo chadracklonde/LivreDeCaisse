@@ -12,6 +12,7 @@ import 'organization_repository.dart';
 import 'outbox.dart';
 import 'payment_repository.dart';
 import 'pending_writes.dart';
+import 'planning_repository.dart';
 import 'public_profile_repository.dart';
 import 'rate_repository.dart';
 import 'receipt_repository.dart';
@@ -30,6 +31,7 @@ class CashServices {
     required this.receipts,
     required this.closures,
     required this.debts,
+    required this.planning,
     required this.rates,
     required this.directory,
     required this.documents,
@@ -92,6 +94,7 @@ class CashServices {
       ),
       closures: ClosureRepository(db, audit, pending, outbox),
       debts: DebtRepository(db, audit, pending, operations: operations),
+      planning: PlanningRepository(db, pending),
       rates: RateRepository(db, audit, pending: pending),
       directory: directory,
       documents: DocumentRepository(
@@ -120,6 +123,9 @@ class CashServices {
 
   /// Dettes et créances sans facture, et leurs remboursements.
   final DebtRepository debts;
+
+  /// Ce qui est prévu dans un livre, sans effet sur son solde : budgets.
+  final PlanningRepository planning;
   final RateRepository rates;
   final DirectoryRepository directory;
   final DocumentRepository documents;

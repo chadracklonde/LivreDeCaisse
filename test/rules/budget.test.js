@@ -617,6 +617,20 @@ const repayDebt = (uid) => (db) =>
       debtId: 'debt1', createdByUid: uid, createdAt: 1700000000000,
     });
 
+/** Budget du livre b1, dont l'identifiant vient des champs. */
+const budgetDoc = (uid, over = {}) => ({
+  year: 2026, month: 12, categoryId: 'fournitures', currency: 'USD',
+  amountCents: 10000, updatedByUid: uid, updatedByName: 'Nom',
+  updatedAt: 1700000000000, ...over,
+});
+const HELD_BUDGET = `${BOOK}/budgets/2026-11-fournitures-USD`;
+/** « Reprendre le mois précédent » en écrit autant, un par envoi. */
+const createBudget = (uid) => (db) => db.batch()
+  .set(db.doc(`${BOOK}/budgets/2026-12-fournitures-USD`), budgetDoc(uid));
+const editBudget = (uid) => (db) => db.batch()
+  .set(db.doc(HELD_BUDGET), budgetDoc(uid, { month: 11, amountCents: 5 }));
+const deleteBudget = (db) => db.batch().delete(db.doc(HELD_BUDGET));
+
 /** Coordonnées publiques déjà en ligne, corrigées. */
 const publicProfile = (over = {}) => ({
   name: 'Radio', phone: '+243812345678', whatsapp: '243812345678',
@@ -1080,6 +1094,14 @@ const BATCHES = [
         name: `${who} classe une dette`, uid, batch: closeDebt,
         writes: [debtUpdate('isDebtStatusMove(ws, b)')], reads: 2,
       },
+      ...[
+        ['fixe', 'create', createBudget(uid)],
+        ['corrige', 'update', editBudget(uid)],
+        ['supprime', 'delete', deleteBudget],
+      ].map(([does, operation, batch]) => ({
+        name: `${who} ${does} un budget`, uid, batch,
+        writes: [{ match: 'budgets', operation }], reads: 3,
+      })),
     ]),
   {
     name: 'le Directeur corrige les coordonnées publiques',
@@ -1181,6 +1203,7 @@ for (const [title, rules] of Object.entries(RULESETS)) {
           await db.doc(fichePath(`${pid}-1`)).set(receiptFicheOf(receipt));
         }
         await db.doc(`${BOOK}/debts/debt1`).set(debt('fin'));
+        await db.doc(HELD_BUDGET).set(budgetDoc('fin', { month: 11 }));
         await db.doc(`${BOOK}/operations/op1`).set(operation('cai'));
         await db.doc(`${BOOK}/operations/opBare`)
           .set({ ...operation('cai'), hasAttachment: false });

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/domain/audit_entry.dart';
 import 'package:livre_de_caisse/domain/book.dart';
+import 'package:livre_de_caisse/domain/budget.dart';
 import 'package:livre_de_caisse/domain/categories.dart';
 import 'package:livre_de_caisse/domain/client.dart';
 import 'package:livre_de_caisse/domain/closure.dart';
@@ -315,6 +316,32 @@ void main() {
         contains("t.side == '${s.name}' && o.kind == '${s.paymentKind.code}'"),
       );
     }
+  });
+
+  test('Budget : clés, catégories, devises et bornes des règles', () {
+    const budget = Budget(
+      bookId: 'b',
+      year: 2026,
+      month: 3,
+      categoryId: 'autre',
+      currency: Currency.usd,
+      amountCents: 1,
+      updatedByUid: 'uid',
+      updatedByName: 'Nom',
+      updatedAt: 1,
+    );
+    expect(budget.toMap().keys.toSet(), _strings(_body('budgetKeys')));
+    expect(_allowed('isBudgetShape', 'd.categoryId'), {
+      for (final c in categories) c.id,
+    });
+    expect(_allowed('isBudgetShape', 'd.currency'), {
+      for (final c in Currency.values) c.code,
+    });
+    final shape = _body('isBudgetShape');
+    // Montant : isPaidCents passe par isCents, borné par maxAmountCents.
+    expect(shape, contains('isPaidCents(d.amountCents)'));
+    expect(shape, contains('d.year >= $minBudgetYear'));
+    expect(shape, contains('d.year <= $maxBudgetYear'));
   });
 
   test('Closure : clés, coupures, états et plafonds des règles', () {

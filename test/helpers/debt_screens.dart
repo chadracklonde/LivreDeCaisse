@@ -308,6 +308,7 @@ class DebtWorld {
       receipts: repos.receipts,
       closures: real.closures,
       debts: debts,
+      planning: real.planning,
       rates: real.rates,
       directory: real.directory,
       documents: documents,
