@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/cash_services.dart';
@@ -14,7 +13,7 @@ import '../domain/money.dart';
 import '../domain/month_labels.dart';
 import '../domain/operation.dart';
 import '../domain/permission.dart';
-import '../domain/role.dart';
+import 'book_follower.dart';
 import 'debt_form.dart' show handOver;
 import 'discard_dialog.dart';
 import 'offline_notice.dart';
@@ -64,12 +63,8 @@ class BudgetsPage extends StatefulWidget {
   State<BudgetsPage> createState() => _BudgetsPageState();
 }
 
-class _BudgetsPageState extends State<BudgetsPage> {
-  StreamSubscription<Object?>? _booksSub, _budgetsSub, _opsSub;
-  Loaded<List<Book>>? _books;
-
-  /// Livre affiché, gardé tant qu'il est ouvert au membre.
-  String? _bookId;
+class _BudgetsPageState extends State<BudgetsPage> with BookFollower {
+  StreamSubscription<Object?>? _budgetsSub, _opsSub;
 
   /// Mois affiché ; un mois à venir se prépare.
   late DateTime _month = () {
@@ -81,137 +76,48 @@ class _BudgetsPageState extends State<BudgetsPage> {
   /// arrivés, et après une erreur.
   Loaded<List<Budget>>? _budgets;
   Loaded<List<Operation>>? _ops;
-  bool _booksFailed = false, _budgetsFailed = false, _opsFailed = false;
-
-  /// Livre du formulaire ouvert.
-  String? _formBookId;
+  bool _budgetsFailed = false, _opsFailed = false;
   bool _copying = false;
 
-  Book? get _book {
-    for (final b in _books?.value ?? const <Book>[]) {
-      if (b.id == _bookId) return b;
-    }
-    return null;
-  }
-
-  bool get _mayEdit =>
-      !(_book?.archived ?? true) && maySeeBudgets(widget.me, widget.now());
+  @override
+  BookScope scopeOf(BudgetsPage widget) => (
+    me: widget.me,
+    workspaceId: widget.workspaceId,
+    cash: widget.cash,
+    now: widget.now,
+  );
 
   @override
-  void initState() {
-    super.initState();
-    if (maySeeBudgets(widget.me, widget.now())) {
-      _followBooks();
-    } else {
-      _closeSoon();
-    }
-  }
+  bool mayOpen(Member me, DateTime now) => maySeeBudgets(me, now);
 
   @override
-  void didUpdateWidget(BudgetsPage old) {
-    super.didUpdateWidget(old);
-    final me = widget.me;
-    if (old.me == me) return;
-    if (!maySeeBudgets(me, widget.now())) {
-      unawaited(_booksSub?.cancel());
-      _books = null;
-      _show(null);
-      _closeSoon();
-      return;
-    }
-    // Retiré de sa fiche : sûr, sans attendre la liste des livres.
-    if (me.role != Role.directeur && !me.bookIds.contains(_bookId)) {
-      _books = null;
-      _show(null);
-    }
-    _checkFormSoon();
-    if (old.me.uid != me.uid ||
-        old.me.role != me.role ||
-        !listEquals(old.me.bookIds, me.bookIds)) {
-      _followBooks();
-    }
-  }
+  String get keyPrefix => 'budgets';
+
+  @override
+  String get closedText => _msgClosed;
+
+  @override
+  String get formClosedText => _msgFormClosed;
+
+  @override
+  String get booksFailedText => 'Impossible de charger les livres.';
 
   @override
   void dispose() {
-    for (final sub in [_booksSub, _budgetsSub, _opsSub]) {
-      unawaited(sub?.cancel());
-    }
+    unawaited(_budgetsSub?.cancel());
+    unawaited(_opsSub?.cancel());
     super.dispose();
-  }
-
-  /// Ferme la page et ce qu'elle a ouvert, après l'image en cours.
-  void _closeSoon() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (!mounted) return;
-    final route = ModalRoute.of(context);
-    if (route == null || !route.isActive) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    Navigator.of(context)
-      ..popUntil((r) => r == route)
-      ..pop();
-    messenger?.showSnackBar(const SnackBar(content: Text(_msgClosed)));
-  });
-
-  /// Ferme le formulaire si son livre, ou le droit d'y écrire, est retiré.
-  void _checkFormSoon() {
-    if (_formBookId == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final id = _formBookId;
-      if (!mounted || id == null) return;
-      // Absent du cache n'est pas « retiré » : [_bookId] ne change pas alors.
-      if (_bookId == id &&
-          !(_book?.archived ?? false) &&
-          maySeeBudgets(widget.me, widget.now())) {
-        return;
-      }
-      final route = ModalRoute.of(context);
-      if (route == null || !route.isActive) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
-      Navigator.of(context).popUntil((r) => r == route);
-      messenger?.showSnackBar(const SnackBar(content: Text(_msgFormClosed)));
-    });
   }
 
   // --------------------------------------------------------------- Lectures
 
-  void _followBooks() {
-    unawaited(_booksSub?.cancel());
-    _booksFailed = false;
-    _booksSub = widget.cash.books
-        .watchBooksLoaded(widget.workspaceId, widget.me)
-        .listen(
-          (l) => setState(() {
-            _books = l;
-            _booksFailed = false;
-            final ids = [for (final b in l.value) b.id];
-            // Absent du cache n'est pas « retiré ».
-            if (_bookId != null && !ids.contains(_bookId) && !l.fromCache) {
-              _show(null);
-            }
-            if (_bookId == null && l.value.isNotEmpty) {
-              _show(
-                l.value
-                    .firstWhere((b) => !b.archived, orElse: () => l.value.first)
-                    .id,
-              );
-            }
-            _checkFormSoon();
-          }),
-          onError: (Object _) => setState(() => _booksFailed = true),
-        );
-  }
-
-  void _show(String? bookId) {
-    _bookId = bookId;
-    _followMonth();
-  }
-
   void _moveMonth(int by) => setState(() {
     _month = DateTime.utc(_month.year, _month.month + by);
-    _followMonth();
+    followContent();
   });
 
-  void _followMonth() {
+  @override
+  void followContent() {
     _followBudgets();
     _followOps();
   }
@@ -221,7 +127,7 @@ class _BudgetsPageState extends State<BudgetsPage> {
     _budgetsSub = null;
     _budgets = null;
     _budgetsFailed = false;
-    final id = _bookId;
+    final id = bookId;
     if (id == null) return;
     _budgetsSub = widget.cash.planning
         .watchBudgets(widget.workspaceId, id, _month.year, _month.month)
@@ -242,7 +148,7 @@ class _BudgetsPageState extends State<BudgetsPage> {
     _opsSub = null;
     _ops = null;
     _opsFailed = false;
-    final id = _bookId;
+    final id = bookId;
     if (id == null) return;
     _opsSub = widget.cash.operations
         .watchMonthLoaded(widget.workspaceId, id, _month.year, _month.month)
@@ -261,26 +167,12 @@ class _BudgetsPageState extends State<BudgetsPage> {
   // ----------------------------------------------------------------- Gestes
 
   /// Ouvre un nouveau budget, ou corrige [existing].
-  Future<void> _edit([Budget? existing]) async {
-    // Un double appui n'ouvre pas deux formulaires.
-    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
-    if (!_mayEdit) {
-      setState(() {});
-      return;
-    }
-    final messenger = ScaffoldMessenger.maybeOf(context);
+  void _edit([Budget? existing]) {
     final planning = widget.cash.planning;
-    _formBookId = _bookId;
-    try {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        // Une saisie ne se perd pas sur un toucher à côté.
-        isDismissible: false,
-        enableDrag: false,
-        builder: (_) => _BudgetForm(
-          book: _book!,
+    unawaited(
+      openForm(
+        (book, messenger) => _BudgetForm(
+          book: book,
           month: _month,
           existing: existing,
           current: () => _budgets,
@@ -318,15 +210,13 @@ class _BudgetsPageState extends State<BudgetsPage> {
             subject: 'Le budget',
           ),
         ),
-      );
-    } finally {
-      _formBookId = null;
-    }
+      ),
+    );
   }
 
   Future<void> _copy() async {
-    final id = _bookId;
-    if (_copying || id == null || !_mayEdit) return;
+    final id = bookId;
+    if (_copying || id == null || !mayEdit) return;
     setState(() => _copying = true);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final to = _month, from = DateTime.utc(to.year, to.month - 1);
@@ -361,87 +251,7 @@ class _BudgetsPageState extends State<BudgetsPage> {
   // -------------------------------------------------------------- Affichage
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Budgets')),
-    body: SafeArea(
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              ..._bookChoice(),
-              if (_booksFailed)
-                _failure(
-                  'Impossible de charger les livres.',
-                  'budgets-books-retry',
-                  () => setState(_followBooks),
-                ),
-              if (_bookId != null) ..._monthRows() else ?_noBook(),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-
-  List<Widget> _bookChoice() {
-    final books = _books?.value ?? const <Book>[];
-    if (books.isEmpty) return const [];
-    String name(Book b) => b.archived ? '${b.name} (archivé)' : b.name;
-    if (books.length == 1) return [Text('Livre : ${name(books.single)}')];
-    return [
-      SizedBox(
-        key: const Key('budgets-book'),
-        child: DropdownButtonFormField<String>(
-          key: ValueKey((_bookId, books.map((b) => b.id).join('/'))),
-          initialValue: _book?.id,
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Livre'),
-          items: [
-            for (final b in books)
-              DropdownMenuItem(
-                value: b.id,
-                child: Text(name(b), overflow: TextOverflow.ellipsis),
-              ),
-          ],
-          onChanged: (id) {
-            if (id != null && id != _bookId) setState(() => _show(id));
-          },
-        ),
-      ),
-    ];
-  }
-
-  Widget? _noBook() {
-    final books = _books;
-    if (_booksFailed) return null;
-    if (books == null) return const Center(child: CircularProgressIndicator());
-    return _message(
-      books.fromCache || books.incomplete || books.skipped > 0
-          ? msgNotReceived
-          : 'Aucun livre ne vous est ouvert.',
-    );
-  }
-
-  static Widget _message(String text, {Key? key}) => Padding(
-    key: key,
-    padding: const EdgeInsets.all(16),
-    child: Text(text, textAlign: TextAlign.center),
-  );
-
-  Widget _failure(String text, String keyName, VoidCallback retry) => Column(
-    children: [
-      _message(text),
-      OutlinedButton(
-        key: Key(keyName),
-        style: _minButton,
-        onPressed: retry,
-        child: const Text('Réessayer'),
-      ),
-    ],
-  );
+  Widget build(BuildContext context) => bookPage('Budgets', _monthRows);
 
   Widget _monthChoice() {
     final text = _monthText(_month.year, _month.month);
@@ -485,9 +295,9 @@ class _BudgetsPageState extends State<BudgetsPage> {
     return [
       _monthChoice(),
       if (budgets?.fromCache ?? false) const OfflineNotice(),
-      if (_book?.archived ?? false)
+      if (book?.archived ?? false)
         const Text('Livre archivé : ses budgets sont en lecture seule.'),
-      if (_mayEdit)
+      if (mayEdit)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Wrap(
@@ -512,7 +322,7 @@ class _BudgetsPageState extends State<BudgetsPage> {
           ),
         ),
       if (_budgetsFailed)
-        _failure(
+        failure(
           'Impossible de charger les budgets.',
           'budgets-retry',
           () => setState(_followBudgets),
@@ -530,13 +340,13 @@ class _BudgetsPageState extends State<BudgetsPage> {
           ),
         if (budgets.value.isEmpty)
           budgets.fromCache || budgets.skipped > 0
-              ? _message(msgNotReceived, key: const Key('budgets-not-received'))
-              : _message(
+              ? message(msgNotReceived, key: const Key('budgets-not-received'))
+              : message(
                   'Aucun budget en ${_monthText(_month.year, _month.month)}.',
                 )
         else ...[
           if (_opsFailed)
-            _failure(
+            failure(
               'Impossible de lire les opérations du mois : ce qui est dépensé '
                   'n\'est pas connu.',
               'budgets-operations-retry',
@@ -567,7 +377,7 @@ class _BudgetsPageState extends State<BudgetsPage> {
     Loaded<List<Budget>> budgets,
     Loaded<List<Operation>>? ops,
   ) {
-    VoidCallback? onTap(Budget b) => _mayEdit ? () => _edit(b) : null;
+    VoidCallback? onTap(Budget b) => mayEdit ? () => _edit(b) : null;
     if (ops == null) {
       return [
         for (final b in budgets.value)

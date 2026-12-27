@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/cash_services.dart';
@@ -11,12 +10,10 @@ import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart' show dayStart, formatDay;
 import '../domain/permission.dart';
-import '../domain/role.dart';
+import 'book_follower.dart';
 import 'debt_form.dart' show handOver;
-import 'discard_dialog.dart';
 import 'offline_notice.dart';
 import 'operation_form.dart' show amountError;
-import 'receipt_form.dart' show ReceiptSheet;
 import 'team_page.dart' show PickDate;
 import 'text_dialog.dart' show answerDialog;
 
@@ -97,162 +94,56 @@ class GoalsPage extends StatefulWidget {
   State<GoalsPage> createState() => _GoalsPageState();
 }
 
-class _GoalsPageState extends State<GoalsPage> {
-  StreamSubscription<Object?>? _booksSub, _goalsSub;
-  Loaded<List<Book>>? _books;
-
-  /// Livre affiché, gardé tant qu'il est ouvert au membre.
-  String? _bookId;
+class _GoalsPageState extends State<GoalsPage> with BookFollower {
+  StreamSubscription<Object?>? _goalsSub;
 
   /// Objectifs du livre ; nuls tant qu'ils ne sont pas arrivés, et après une
   /// erreur.
   Loaded<List<GoalView>>? _goals;
-  bool _booksFailed = false, _goalsFailed = false;
-
-  /// Faux après une erreur, jusqu'à la prochaine réponse : le nom des livres
-  /// reste, leur solde n'est plus montré.
-  bool _balancesRead = false;
-
-  /// Livre du formulaire ouvert, et de quoi le redessiner quand les chiffres
-  /// changent.
-  String? _formBookId;
-  final _changes = ValueNotifier<int>(0);
+  bool _goalsFailed = false;
 
   /// Objectif dont la réouverture est en cours.
   String? _reopening;
 
-  Book? get _book {
-    for (final b in _books?.value ?? const <Book>[]) {
-      if (b.id == _bookId) return b;
-    }
-    return null;
-  }
-
-  bool get _mayEdit =>
-      !(_book?.archived ?? true) && maySeeGoals(widget.me, widget.now());
+  @override
+  BookScope scopeOf(GoalsPage widget) => (
+    me: widget.me,
+    workspaceId: widget.workspaceId,
+    cash: widget.cash,
+    now: widget.now,
+  );
 
   @override
-  void initState() {
-    super.initState();
-    if (maySeeGoals(widget.me, widget.now())) {
-      _followBooks();
-    } else {
-      _closeSoon();
-    }
-  }
+  bool mayOpen(Member me, DateTime now) => maySeeGoals(me, now);
 
   @override
-  void didUpdateWidget(GoalsPage old) {
-    super.didUpdateWidget(old);
-    final me = widget.me;
-    if (old.me == me) return;
-    if (!maySeeGoals(me, widget.now())) {
-      unawaited(_booksSub?.cancel());
-      _books = null;
-      _show(null);
-      _closeSoon();
-      return;
-    }
-    // Retiré de sa fiche : sûr, sans attendre la liste des livres.
-    if (me.role != Role.directeur && !me.bookIds.contains(_bookId)) {
-      _books = null;
-      _show(null);
-    }
-    _updateFormSoon();
-    if (old.me.uid != me.uid ||
-        old.me.role != me.role ||
-        !listEquals(old.me.bookIds, me.bookIds)) {
-      _followBooks();
-    }
-  }
+  String get keyPrefix => 'goals';
+
+  @override
+  String get closedText => _msgClosed;
+
+  @override
+  String get formClosedText => _msgFormClosed;
+
+  @override
+  String get booksFailedText =>
+      'Impossible de charger les livres et leur solde.';
 
   @override
   void dispose() {
-    unawaited(_booksSub?.cancel());
     unawaited(_goalsSub?.cancel());
-    _changes.dispose();
     super.dispose();
-  }
-
-  /// Ferme la page et ce qu'elle a ouvert, après l'image en cours.
-  void _closeSoon() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (!mounted) return;
-    final route = ModalRoute.of(context);
-    if (route == null || !route.isActive) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    Navigator.of(context)
-      ..popUntil((r) => r == route)
-      ..pop();
-    messenger?.showSnackBar(const SnackBar(content: Text(_msgClosed)));
-  });
-
-  /// Redessine le formulaire ouvert, ou le ferme si son livre, ou le droit d'y
-  /// écrire, est retiré.
-  void _updateFormSoon() {
-    if (_formBookId == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final id = _formBookId;
-      if (!mounted || id == null) return;
-      // Absent du cache n'est pas « retiré » : [_bookId] ne change pas alors.
-      if (_bookId == id &&
-          !(_book?.archived ?? false) &&
-          maySeeGoals(widget.me, widget.now())) {
-        _changes.value++;
-        return;
-      }
-      final route = ModalRoute.of(context);
-      if (route == null || !route.isActive) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
-      Navigator.of(context).popUntil((r) => r == route);
-      messenger?.showSnackBar(const SnackBar(content: Text(_msgFormClosed)));
-    });
   }
 
   // --------------------------------------------------------------- Lectures
 
-  void _followBooks() {
-    unawaited(_booksSub?.cancel());
-    _booksFailed = false;
-    _booksSub = widget.cash.books
-        .watchBooksLoaded(widget.workspaceId, widget.me)
-        .listen(
-          (l) => setState(() {
-            _books = l;
-            _booksFailed = false;
-            _balancesRead = true;
-            final ids = [for (final b in l.value) b.id];
-            // Absent du cache n'est pas « retiré ».
-            if (_bookId != null && !ids.contains(_bookId) && !l.fromCache) {
-              _show(null);
-            }
-            if (_bookId == null && l.value.isNotEmpty) {
-              _show(
-                l.value
-                    .firstWhere((b) => !b.archived, orElse: () => l.value.first)
-                    .id,
-              );
-            }
-            _updateFormSoon();
-          }),
-          onError: (Object _) => setState(() {
-            _booksFailed = true;
-            _balancesRead = false;
-            _updateFormSoon();
-          }),
-        );
-  }
-
-  void _show(String? bookId) {
-    _bookId = bookId;
-    _followGoals();
-  }
-
-  void _followGoals() {
+  @override
+  void followContent() {
     unawaited(_goalsSub?.cancel());
     _goalsSub = null;
     _goals = null;
     _goalsFailed = false;
-    final id = _bookId;
+    final id = bookId;
     if (id == null) return;
     _goalsSub = widget.cash.planning
         .watchGoals(widget.workspaceId, id)
@@ -260,12 +151,12 @@ class _GoalsPageState extends State<GoalsPage> {
           (l) => setState(() {
             _goals = l;
             _goalsFailed = false;
-            _updateFormSoon();
+            updateFormSoon();
           }),
           onError: (Object _) => setState(() {
             _goals = null;
             _goalsFailed = true;
-            _updateFormSoon();
+            updateFormSoon();
           }),
         );
   }
@@ -277,7 +168,8 @@ class _GoalsPageState extends State<GoalsPage> {
       v.state.complete && !l.fromCache && !l.pending;
 
   _Funds _funds(Currency c) {
-    final books = _books, book = _balancesRead ? _book : null, goals = _goals;
+    final books = this.books, book = booksRead ? this.book : null;
+    final goals = _goals;
     final asideSure =
         goals != null &&
         goals.skipped == 0 &&
@@ -308,36 +200,6 @@ class _GoalsPageState extends State<GoalsPage> {
 
   // ----------------------------------------------------------------- Gestes
 
-  Future<void> _openForm(
-    Widget Function(Book book, ScaffoldMessengerState? messenger) form,
-  ) async {
-    // Un double appui n'ouvre pas deux formulaires.
-    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
-    if (!_mayEdit) {
-      setState(() {});
-      return;
-    }
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final book = _book!;
-    _formBookId = book.id;
-    try {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        // Une saisie ne se perd pas sur un toucher à côté.
-        isDismissible: false,
-        enableDrag: false,
-        builder: (_) => ListenableBuilder(
-          listenable: _changes,
-          builder: (_, _) => form(book, messenger),
-        ),
-      );
-    } finally {
-      _formBookId = null;
-    }
-  }
-
   /// Remet l'objectif [g], corrigé depuis [before], à Firestore ; rend le motif d'un refus immédiat.
   /// [done] : « enregistré », « archivé », « rouvert ».
   Future<String?> _save(
@@ -365,7 +227,7 @@ class _GoalsPageState extends State<GoalsPage> {
   );
 
   void _edit([Goal? existing]) => unawaited(
-    _openForm(
+    openForm(
       (book, messenger) => _GoalForm(
         book: book,
         existing: existing,
@@ -383,7 +245,7 @@ class _GoalsPageState extends State<GoalsPage> {
   );
 
   void _move(Goal g, {required bool deposit}) => unawaited(
-    _openForm((book, messenger) {
+    openForm((book, messenger) {
       final what = deposit ? 'Apport' : 'Retrait';
       return _MoveForm(
         book: book,
@@ -413,13 +275,7 @@ class _GoalsPageState extends State<GoalsPage> {
 
   /// Rouvrir réserve de nouveau ce qui était mis de côté.
   Future<void> _reopen(Goal g) async {
-    if (_reopening != null || !(ModalRoute.of(context)?.isCurrent ?? true)) {
-      return;
-    }
-    if (!_mayEdit) {
-      setState(() {});
-      return;
-    }
+    if (_reopening != null || !mayStart()) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final live = _live(g);
     final state = live.goal?.state;
@@ -429,21 +285,17 @@ class _GoalsPageState extends State<GoalsPage> {
     final atMost = live.funds.atMost;
     if (unknown || (saved > 0 && atMost != null && atMost - saved < 0)) {
       // La question se ferme avec le livre, comme un formulaire.
-      _formBookId = _bookId;
-      final bool ok;
-      try {
-        ok = await _confirmNegative(
+      final ok = await withBook(
+        () => _confirmNegative(
           context,
           atMost == null ? null : atMost - saved,
           g.currency,
           sure: live.sure && live.funds.sure,
           unknownSaved: unknown,
           confirm: 'Rouvrir quand même',
-        );
-      } finally {
-        _formBookId = null;
-      }
-      if (!ok || !mounted || !_mayEdit) return;
+        ),
+      );
+      if (!ok || !mounted || !mayEdit) return;
       // Une lecture a pu être coupée pendant la question.
       if (_live(g).goal == null) return;
     }
@@ -463,91 +315,8 @@ class _GoalsPageState extends State<GoalsPage> {
   // -------------------------------------------------------------- Affichage
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Objectifs')),
-    body: SafeArea(
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: Text(_msgKeepsCash),
-              ),
-              ..._bookChoice(),
-              if (_booksFailed)
-                _failure(
-                  'Impossible de charger les livres et leur solde.',
-                  'goals-books-retry',
-                  () => setState(_followBooks),
-                ),
-              if (_bookId != null) ..._rows() else ?_noBook(),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-
-  List<Widget> _bookChoice() {
-    final books = _books?.value ?? const <Book>[];
-    if (books.isEmpty) return const [];
-    String name(Book b) => b.archived ? '${b.name} (archivé)' : b.name;
-    if (books.length == 1) return [Text('Livre : ${name(books.single)}')];
-    return [
-      SizedBox(
-        key: const Key('goals-book'),
-        child: DropdownButtonFormField<String>(
-          key: ValueKey((_bookId, books.map((b) => b.id).join('/'))),
-          initialValue: _book?.id,
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Livre'),
-          items: [
-            for (final b in books)
-              DropdownMenuItem(
-                value: b.id,
-                child: Text(name(b), overflow: TextOverflow.ellipsis),
-              ),
-          ],
-          onChanged: (id) {
-            if (id != null && id != _bookId) setState(() => _show(id));
-          },
-        ),
-      ),
-    ];
-  }
-
-  Widget? _noBook() {
-    final books = _books;
-    if (_booksFailed) return null;
-    if (books == null) return const Center(child: CircularProgressIndicator());
-    return _message(
-      books.fromCache || books.incomplete || books.skipped > 0
-          ? msgNotReceived
-          : 'Aucun livre ne vous est ouvert.',
-    );
-  }
-
-  static Widget _message(String text, {Key? key}) => Padding(
-    key: key,
-    padding: const EdgeInsets.all(16),
-    child: Text(text, textAlign: TextAlign.center),
-  );
-
-  Widget _failure(String text, String keyName, VoidCallback retry) => Column(
-    children: [
-      _message(text),
-      OutlinedButton(
-        key: Key(keyName),
-        style: _minButton,
-        onPressed: retry,
-        child: const Text('Réessayer'),
-      ),
-    ],
-  );
+  Widget build(BuildContext context) =>
+      bookPage('Objectifs', _rows, intro: _msgKeepsCash);
 
   List<Widget> _rows() {
     final theme = Theme.of(context);
@@ -556,12 +325,12 @@ class _GoalsPageState extends State<GoalsPage> {
     final archived = [...?goals?.value.where((v) => v.goal.archived)];
     return [
       const SizedBox(height: 8),
-      if ((goals?.fromCache ?? false) || (_books?.fromCache ?? false))
+      if ((goals?.fromCache ?? false) || (books?.fromCache ?? false))
         const OfflineNotice(),
-      if (_book?.archived ?? false)
+      if (book?.archived ?? false)
         const Text('Livre archivé : ses objectifs sont en lecture seule.'),
       for (final c in Currency.values) _FundsCard(c, _funds(c)),
-      if (_mayEdit)
+      if (mayEdit)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Align(
@@ -576,11 +345,11 @@ class _GoalsPageState extends State<GoalsPage> {
           ),
         ),
       if (_goalsFailed)
-        _failure(
+        failure(
           'Impossible de charger les objectifs : ce qui est mis de côté '
               'n\'est pas connu.',
           'goals-retry',
-          () => setState(_followGoals),
+          () => setState(followContent),
         )
       else if (goals == null)
         const Center(child: CircularProgressIndicator())
@@ -595,8 +364,8 @@ class _GoalsPageState extends State<GoalsPage> {
           ),
         if (goals.value.isEmpty)
           goals.fromCache || goals.skipped > 0
-              ? _message(msgNotReceived, key: const Key('goals-not-received'))
-              : _message('Aucun objectif dans ce livre.'),
+              ? message(msgNotReceived, key: const Key('goals-not-received'))
+              : message('Aucun objectif dans ce livre.'),
         for (final v in active) _card(goals, v),
         if (archived.isNotEmpty)
           Padding(
@@ -625,13 +394,13 @@ class _GoalsPageState extends State<GoalsPage> {
       sure: _isSure(goals, v),
       today: dayStart(widget.now().toLocal()),
       actions: [
-        if (_mayEdit && g.archived)
+        if (mayEdit && g.archived)
           button(
             'reopen',
             'Rouvrir',
             _reopening == null ? () => unawaited(_reopen(g)) : null,
           )
-        else if (_mayEdit) ...[
+        else if (mayEdit) ...[
           button('deposit', 'Mettre de côté', () => _move(g, deposit: true)),
           button(
             'withdraw',
@@ -884,98 +653,6 @@ class _GoalCard extends StatelessWidget {
 
 // --------------------------------------------------------------- Formulaires
 
-/// Ce que partagent les deux formulaires : un seul envoi à la fois, et la
-/// fermeture quand l'écriture est remise à Firestore.
-mixin _SheetForm<T extends StatefulWidget> on State<T> {
-  final formKey = GlobalKey<FormState>();
-  bool busy = false;
-  String? error;
-
-  /// Vrai si une saisie serait perdue.
-  bool get dirty;
-
-  /// Vrai si aucune question n'est posée dessus et que rien ne part.
-  bool get ready => !busy && (ModalRoute.of(context)?.isCurrent ?? true);
-
-  Future<void> leave() async {
-    if (!ready) return;
-    if (dirty && !await confirmDiscard(context)) return;
-    if (mounted) answerDialog(context);
-  }
-
-  /// [write] rend le motif du refus, ou `null` une fois l'écriture remise.
-  Future<void> hand(Future<String?> write) async {
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    final refusal = await write;
-    if (!mounted) return;
-    if (refusal == null) {
-      // Sans effet si la page vient de fermer le formulaire.
-      answerDialog(context);
-      return;
-    }
-    setState(() {
-      busy = false;
-      error = refusal;
-    });
-  }
-
-  Widget sheet({
-    required List<Widget> children,
-    required String cancelKey,
-    required String saveKey,
-    required String saveLabel,
-    required VoidCallback onSave,
-  }) => PopScope(
-    // `leave` décide : fermer, demander, ou rien pendant l'envoi.
-    canPop: false,
-    onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) unawaited(leave());
-    },
-    child: ReceiptSheet(
-      body: Form(
-        key: formKey,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ...children,
-            if (error case final text?)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    text,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-              ),
-            if (busy) const LinearProgressIndicator(),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          key: Key(cancelKey),
-          style: _minButton,
-          onPressed: busy ? null : leave,
-          child: const Text('Annuler'),
-        ),
-        FilledButton(
-          key: Key(saveKey),
-          style: _minButton,
-          onPressed: busy ? null : onSave,
-          child: Text(saveLabel),
-        ),
-      ],
-    ),
-  );
-}
-
 /// Crée un objectif dans [book], ou corrige [existing], dont la devise ne change
 /// pas.
 class _GoalForm extends StatefulWidget {
@@ -1001,7 +678,7 @@ class _GoalForm extends StatefulWidget {
   State<_GoalForm> createState() => _GoalFormState();
 }
 
-class _GoalFormState extends State<_GoalForm> with _SheetForm {
+class _GoalFormState extends State<_GoalForm> with SheetForm {
   late final _name = TextEditingController(text: widget.existing?.name);
   late final String _initialTarget = switch (widget.existing) {
     null => '',
@@ -1255,7 +932,7 @@ class _MoveForm extends StatefulWidget {
   State<_MoveForm> createState() => _MoveFormState();
 }
 
-class _MoveFormState extends State<_MoveForm> with _SheetForm {
+class _MoveFormState extends State<_MoveForm> with SheetForm {
   final _amount = TextEditingController();
 
   @override
