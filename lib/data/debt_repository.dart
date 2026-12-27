@@ -52,6 +52,9 @@ class DebtRepository {
   final OperationRepository _operations;
   final DateTime Function() _now;
 
+  /// Remboursements en cours de contrôle ou de remise à Firestore, par dette.
+  final _paying = <String, Future<void>>{};
+
   /// Plafond du titre d'une opération, comme dans les règles.
   static const int _maxTitleLength = 120;
 
@@ -205,11 +208,21 @@ class DebtRepository {
         emit();
       },
     );
-    final sub = debts.listen((l) {
-      loaded = l;
-      links.follow([for (final d in l.value) d.id]);
-      emit();
-    }, onError: out.addError);
+    final sub = debts.listen(
+      (l) {
+        loaded = l;
+        links.follow([for (final d in l.value) d.id]);
+        emit();
+      },
+      onError: (Object e, StackTrace stack) {
+        // Sans la liste, plus rien n'est sûr : les remboursements qui
+        // continueraient d'arriver la remontreraient comme confirmée.
+        loaded = null;
+        unawaited(links.cancel());
+        unawaited(ops.cancel());
+        out.addError(e, stack);
+      },
+    );
     out.onCancel = () async {
       await sub.cancel();
       await links.cancel();
@@ -509,26 +522,57 @@ class DebtRepository {
       });
     await _pending.track(
       _explained(
-        _operations.commitCreation(
-          batch,
-          ws,
-          op,
-          book.name,
-          label:
-              'Remboursement de ${formatMoney(amountCents, d.currency)} — '
-              '${d.party}',
-          details: op.note.isEmpty ? null : 'Note : ${op.note}',
-          localCheck: () async {
-            await _checkFresh(ws, v, amountCents);
-            return null;
-          },
-          onSent: onSent,
+        _oneAtATime(
+          _debts(ws, d.bookId).doc(d.id).path,
+          (handedOver) => _operations.commitCreation(
+            batch,
+            ws,
+            op,
+            book.name,
+            label:
+                'Remboursement de ${formatMoney(amountCents, d.currency)} — '
+                '${d.party}',
+            details: op.note.isEmpty ? null : 'Note : ${op.note}',
+            localCheck: () async {
+              await _checkFresh(ws, v, amountCents);
+              return null;
+            },
+            onSent: () {
+              handedOver();
+              onSent?.call();
+            },
+          ),
         ),
         'Remboursement refusé : la dette a peut-être été classée ou annulée, le '
         'livre archivé, ou vos droits sur ce livre ont changé. $_checkClock',
       ),
     );
     return op.id;
+  }
+
+  /// Lance [send] quand les remboursements précédents de la dette [key] sont
+  /// remis à Firestore, donc visibles dans le cache : un double appui ne passe
+  /// pas deux fois le même contrôle. [send] appelle `handedOver` à la remise ; la
+  /// réponse du serveur, elle, ne fait attendre personne.
+  Future<void> _oneAtATime(
+    String key,
+    Future<void> Function(void Function() handedOver) send,
+  ) async {
+    final previous = _paying[key];
+    final turn = Completer<void>();
+    _paying[key] = turn.future;
+    void release() {
+      if (turn.isCompleted) return;
+      turn.complete();
+      if (identical(_paying[key], turn.future)) _paying.remove(key);
+    }
+
+    try {
+      await previous;
+      await send(release);
+    } finally {
+      release();
+    }
   }
 
   /// Relit la dette dans le cache : [v] peut dater d'avant un autre
@@ -813,10 +857,11 @@ class _Groups<T> {
   bool isConfirmed(String id) =>
       _groups.any((g) => g.confirmed && g.ids.contains(id));
 
+  /// Oublie tout ; [follow] peut reprendre ensuite.
   Future<void> cancel() async {
-    for (final g in _groups) {
-      await g.sub?.cancel();
-    }
+    final groups = [..._groups];
+    _groups.clear();
+    await Future.wait([for (final g in groups) ?g.sub?.cancel()]);
   }
 }
 

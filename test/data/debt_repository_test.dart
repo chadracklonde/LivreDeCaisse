@@ -337,6 +337,60 @@ void main() {
       },
     );
 
+    test('double appui : le second voit le premier et est refusé', () async {
+      await put(_debt());
+      final v = _view(_debt());
+      final results = await Future.wait([
+        for (var i = 0; i < 2; i++)
+          pay(v, amountCents: 5000).then<Object>((id) => id, onError: (e) => e),
+      ]);
+      expect(results.first, isA<String>());
+      expect(
+        results.last,
+        isA<OperationException>().having(
+          (e) => _plain(e.messageFr),
+          'messageFr',
+          'Il ne reste que 30,00 \$ à rembourser.',
+        ),
+      );
+      expect(await count('$_b/debtPayments'), 1);
+      expect(box.pending, isEmpty);
+    });
+
+    test('hors ligne, un second remboursement n\'attend pas la réponse du '
+        'premier', () async {
+      final gated = GatedFirestore();
+      await build(gated);
+      await put(_debt());
+      gated.gate = Completer<void>();
+      var sent = 0;
+      final all = [
+        for (var i = 0; i < 2; i++)
+          pay(_view(_debt()), amountCents: 1000, onSent: () => sent++),
+      ];
+      await _settle();
+      expect(sent, 2);
+      expect(box.pending, hasLength(2));
+      gated.gate!.complete();
+      await Future.wait(all);
+      expect(await count('$_b/debtPayments'), 2);
+    });
+
+    test('un remboursement refusé ne bloque pas le suivant', () async {
+      await put(_debt());
+      final first = expectLater(
+        pay(_view(_debt(), complete: true), amountCents: 5000),
+        completes,
+      );
+      final second = expectLater(
+        pay(_view(_debt()), amountCents: 5000),
+        _refusedWith('Il ne reste que'),
+      );
+      final third = pay(_view(_debt()), amountCents: 3000);
+      await (first, second, third).wait;
+      expect(await count('$_b/debtPayments'), 2);
+    });
+
     test('état incomplet : accepté, sans plafond', () async {
       await put(_debt());
       await putPaid('d1', _op('o1', 3000));
@@ -505,19 +559,21 @@ void main() {
   group('requêtes et provenance', () {
     late ScriptedFirestore f;
     late List<Loaded<List<DebtView>>> seen;
+    late List<Object> errors;
     late StreamSubscription<Object?> sub;
     const links = '$_b/debtPayments', operations = '$_b/operations';
 
     setUp(() {
       f = ScriptedFirestore()..keyedQueries = true;
       seen = [];
+      errors = [];
       final audit = AuditLog(f);
       sub = DebtRepository(
         f,
         audit,
         PendingWrites(),
         operations: OperationRepository(f, audit),
-      ).watch(_ws, 'b1').listen(seen.add);
+      ).watch(_ws, 'b1').listen(seen.add, onError: errors.add);
     });
     tearDown(() => sub.cancel());
 
@@ -634,6 +690,25 @@ void main() {
       emitLinks([]);
       await _settle();
       expect(state().complete, isTrue);
+    });
+
+    test('liste des dettes perdue : l\'erreur ressort, l\'ancienne liste ne '
+        'revient pas', () async {
+      f.emitQuery('$_b/debts', {'d1': _debt().toMap()});
+      await _settle();
+      emitLinks(['o1']);
+      await _settle();
+      emitOps(['o1']);
+      await _settle();
+      final before = seen.length;
+      f.emitDocError('$_b/debts', StateError('refusé'));
+      await _settle();
+      expect(errors, hasLength(1));
+      expect(f.listening, ['$_b/debts']);
+      emitLinks(['o1']);
+      emitOps(['o1']);
+      await _settle();
+      expect(seen, hasLength(before));
     });
 
     test('rattachement illisible : incomplet', () async {
