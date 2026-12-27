@@ -11,6 +11,7 @@ import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart';
 import '../domain/permission.dart';
+import '../domain/recurrence.dart' show occurrenceIdPrefix;
 import '../domain/role.dart';
 import '../domain/truncate.dart';
 import 'audit_log.dart';
@@ -596,12 +597,63 @@ class OperationRepository {
     return snap.exists;
   }
 
+  /// Pourquoi [op], échéance d'une récurrence, ne peut encore être ni modifiée,
+  /// ni déplacée, ni supprimée par [by] ; `null` si elle le peut, ou si c'est une
+  /// autre opération.
+  ///
+  /// Son identifiant est commun à tous les appareils. Tant que sa création
+  /// attend le serveur, un collègue a pu enregistrer la même échéance avant :
+  /// notre création serait refusée, mais l'écriture partie derrière elle
+  /// toucherait la sienne. Vaut aussi après un redémarrage, d'après la file
+  /// durable et la copie de l'appareil ; illisible, celle-ci ne prouve rien.
+  Future<String?> occurrenceRefusal(String ws, Member by, Operation op) async {
+    if (!op.id.startsWith(occurrenceIdPrefix)) return null;
+    // L'entrée d'une autre personne attend son retour, peut-être longtemps : ses
+    // écritures ne sont pas les nôtres.
+    final queued =
+        _outbox?.pending.any(
+          (e) =>
+              e.isOccurrence &&
+              e.opId == op.id &&
+              e.bookId == op.bookId &&
+              e.byUid == by.uid,
+        ) ??
+        false;
+    if (queued) return _msgOccurrenceWaiting;
+    try {
+      final snap = await _operations(ws, op.bookId)
+          .doc(op.id)
+          .get(const GetOptions(source: Source.cache))
+          .timeout(_localCheckLimit);
+      // Au-delà de la première révision, c'est une correction qui attend, faite
+      // sur une création déjà confirmée.
+      return snap.metadata.hasPendingWrites && snap.data()?['rev'] == 1
+          ? _msgOccurrenceWaiting
+          : null;
+    } catch (_) {
+      return 'Cette échéance n\'a pas pu être vérifiée sur cet appareil. '
+          'Réessayez dans un instant.';
+    }
+  }
+
+  static const _msgOccurrenceWaiting =
+      'Cette échéance n\'est pas encore confirmée par le serveur : un collègue a '
+      'pu enregistrer la même. Vous pourrez la modifier, la déplacer ou la '
+      'supprimer une fois connecté.';
+
+  Future<void> _checkOccurrence(String ws, Member by, Operation op) async {
+    final refusal = await occurrenceRefusal(ws, by, op);
+    if (refusal != null) throw OperationException(refusal);
+  }
+
   /// Remplace [before] par [after] (montant, titre, date…), corrige le solde
   /// de l'écart et trace `operationEdited`. L'auteur et la date de saisie ne
   /// changent jamais. Sans aucun changement ni photo, rien n'est écrit.
   ///
   /// Une modification n'entre pas dans la file durable : [onSent] est appelé
   /// quand le lot est remis à Firestore, et l'écran n'annonce rien avant.
+  ///
+  /// Refusée, comme [delete] et [moveTo], pour [occurrenceRefusal].
   Future<void> edit(
     String ws,
     Member by, {
@@ -643,6 +695,7 @@ class OperationRepository {
     Uint8List? newPhoto,
     void Function()? onSent,
   ) async {
+    await _checkOccurrence(ws, by, before);
     final current = await _cachedOr(ws, before);
     final old = current.toMap();
     final wanted = <String, Object?>{
@@ -688,7 +741,9 @@ class OperationRepository {
     if (op.status == OpStatus.deleted) throw _alreadyDeleted;
     if (op.transferId != null) throw _linkedToTransfer;
     if (op.paymentId != null) throw _linkedToPayment;
-    await _pending.track(_commitDelete(ws, by, op));
+    await _pending.track(
+      _checkOccurrence(ws, by, op).then((_) => _commitDelete(ws, by, op)),
+    );
   }
 
   /// [movedTo] : livre où l'opération vient d'être copiée, nommé au journal ;
@@ -882,6 +937,9 @@ class OperationRepository {
     String? sourceName,
     void Function()? onSent,
   ) async {
+    // Une fois ici, l'échéance est confirmée, et son identifiant ne sert plus à
+    // une autre : la suppression différée ne vise qu'elle.
+    await _checkOccurrence(ws, by, op);
     final move = OutboxMove(
       bookId: op.bookId,
       opId: op.id,
@@ -1251,7 +1309,9 @@ class OperationRepository {
 
   /// Relit l'opération dans le cache : l'écart de solde se calcule sur ce qui
   /// est stocké, et une version périmée est refusée plutôt que d'écraser
-  /// l'autre.
+  /// l'autre. L'auteur et l'heure comptent aussi : sous l'identifiant d'une
+  /// échéance, l'opération d'un collègue a pu remplacer celle de l'écran, à la
+  /// même révision.
   Future<Operation> _current(String ws, Operation seen) async {
     final snap = await _operations(
       ws,
@@ -1261,7 +1321,9 @@ class OperationRepository {
     if (data == null) throw _notFound;
     final current = _operation(seen.bookId, seen.id, data);
     if (current.status == OpStatus.deleted) throw _alreadyDeleted;
-    if (current.rev != seen.rev) {
+    if (current.rev != seen.rev ||
+        current.createdByUid != seen.createdByUid ||
+        dateToMs(current.createdAt) != dateToMs(seen.createdAt)) {
       throw const OperationException(
         'Cette opération a été modifiée entre-temps. Rouvrez-la et '
         'recommencez.',

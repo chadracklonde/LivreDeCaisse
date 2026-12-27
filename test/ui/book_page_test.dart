@@ -6,6 +6,7 @@ import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
@@ -14,6 +15,7 @@ import 'package:livre_de_caisse/data/closure_repository.dart';
 import 'package:livre_de_caisse/data/debt_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
+import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
 import 'package:livre_de_caisse/data/receipt_repository.dart';
@@ -123,7 +125,7 @@ Operation _change(String id) =>
     _op(id, kind: OpKind.change, toCurrency: Currency.cdf, toAmount: 2800000);
 
 class _RecordingOps extends OperationRepository {
-  _RecordingOps(super.db, super.audit) : audit = audit;
+  _RecordingOps(super.db, super.audit, {super.outbox}) : audit = audit;
 
   final AuditLog audit;
 
@@ -316,6 +318,51 @@ void main() {
     await tester.tap(k(key));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('échéance pas encore confirmée : ni modifier, ni supprimer, ni '
+      'déplacer, jusqu\'à la réponse', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final box = Outbox(await SharedPreferences.getInstance());
+    await box.add(
+      OutboxEntry(
+        opId: 'rec_r1_0',
+        bookId: 'b1',
+        bookName: 'Caisse b1',
+        label: 'Sortie',
+        dateLabel: '10/12/2026',
+        firedAtMs: 1,
+        byUid: _dir.uid,
+      ),
+    );
+    ops = _RecordingOps(db, ops.audit, outbox: box);
+    await seed([_op('rec_r1_0', kind: OpKind.sortie)]);
+    await pumpPage(tester, size: const Size(400, 1600), scale: 1.6);
+    final waiting = find.textContaining('pas encore confirmée par le serveur');
+    for (final action in ['Modifier', 'Supprimer']) {
+      await tapKey(tester, 'menu-rec_r1_0');
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+      expect(waiting, findsOneWidget, reason: action);
+      expect(k('op-held-receipt'), findsNothing);
+      await tapKey(tester, 'op-held-close');
+    }
+    expect(ops.deleted, isEmpty);
+    await tapKey(tester, 'menu-rec_r1_0');
+    await tester.tap(find.text('Déplacer ou copier'));
+    await tester.pumpAndSettle();
+    expect(waiting, findsOneWidget);
+    expect(k('mc-move'), findsNothing);
+    expect(k('mc-copy'), findsOneWidget);
+    await tapKey(tester, 'mc-cancel');
+    expect(tester.takeException(), isNull);
+
+    await box.acknowledge('rec_r1_0');
+    await tapKey(tester, 'menu-rec_r1_0');
+    await tester.tap(find.text('Supprimer'));
+    await tester.pumpAndSettle();
+    expect(k('op-held-dialog'), findsNothing);
+    expect(find.byType(AlertDialog), findsOneWidget);
+  });
 
   group('clôtures', () {
     testWidgets('« Clôtures de caisse » ouvre la page, même sans taux ou sur '

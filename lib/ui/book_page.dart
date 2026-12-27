@@ -442,7 +442,10 @@ class _BookPageState extends State<BookPage> {
     );
   });
 
-  /// Pourquoi [op] ne peut être ni modifiée, ni déplacée, ni supprimée, ou
+  Future<String?> _occurrenceRefusal(Operation op) =>
+      widget.operations.occurrenceRefusal(widget.workspaceId, widget.me, op);
+
+  /// Pourquoi le reçu de [op] empêche de la modifier, déplacer ou supprimer, ou
   /// `null`. Sans réponse confirmée du serveur, le dépôt relit d'abord :
   /// « je ne sais pas » n'est pas « aucun reçu ».
   Future<String?> _receiptRefusal(Operation op) async {
@@ -469,12 +472,14 @@ class _BookPageState extends State<BookPage> {
     return r.isActive ? _msgReceiptIssued : _msgReceiptCancelPending;
   }
 
-  /// Vrai si un reçu retient [op] ; une fenêtre dit alors pourquoi.
-  Future<bool> _heldByReceipt(Operation op) async {
-    final refusal = await _receiptRefusal(op);
+  /// Vrai si [op] est retenue, par son reçu ou parce que son échéance attend le
+  /// serveur ; une fenêtre dit alors pourquoi.
+  Future<bool> _isHeld(Operation op) async {
+    final waiting = await _occurrenceRefusal(op);
+    final refusal = waiting ?? await _receiptRefusal(op);
     if (refusal == null) return !mounted;
     if (!mounted) return true;
-    final receipt = _receiptOf(op.id);
+    final receipt = waiting == null ? _receiptOf(op.id) : null;
     final see = await showDialog<bool>(
       context: context,
       builder: (_) => _HeldDialog(text: refusal, canOpen: receipt != null),
@@ -537,7 +542,7 @@ class _BookPageState extends State<BookPage> {
 
   Future<void> _edit(Operation op) =>
       _open(Permission.editOrDeleteCash, () async {
-        if (await _heldByReceipt(op) || !mounted) return;
+        if (await _isHeld(op) || !mounted) return;
         final warning = await _repaymentWarning(op);
         if (!mounted) return;
         await showOperationForm(
@@ -556,29 +561,31 @@ class _BookPageState extends State<BookPage> {
         );
       });
 
-  Future<void> _moveOrCopy(Operation op) =>
-      _open(Permission.editOrDeleteCash, () async {
-        // La copie, sans reçu, reste possible.
-        final refusal = await _receiptRefusal(op);
-        if (!mounted) return;
-        final warning = await _repaymentWarning(op);
-        if (!mounted) return;
-        await showMoveCopySheet(
-          context,
-          moveRefusal: refusal,
-          moveWarning: warning,
-          op: op,
-          from: widget.book,
-          me: widget.me,
-          workspaceId: widget.workspaceId,
-          books: widget.books,
-          operations: widget.operations,
-        );
-      });
+  Future<void> _moveOrCopy(Operation op) => _open(
+    Permission.editOrDeleteCash,
+    () async {
+      // La copie, sans reçu, reste possible.
+      final refusal = await _occurrenceRefusal(op) ?? await _receiptRefusal(op);
+      if (!mounted) return;
+      final warning = await _repaymentWarning(op);
+      if (!mounted) return;
+      await showMoveCopySheet(
+        context,
+        moveRefusal: refusal,
+        moveWarning: warning,
+        op: op,
+        from: widget.book,
+        me: widget.me,
+        workspaceId: widget.workspaceId,
+        books: widget.books,
+        operations: widget.operations,
+      );
+    },
+  );
 
   Future<void> _delete(Operation op) =>
       _open(Permission.editOrDeleteCash, () async {
-        if (await _heldByReceipt(op) || !mounted) return;
+        if (await _isHeld(op) || !mounted) return;
         final warning = await _repaymentWarning(op);
         if (!mounted) return;
         final messenger = ScaffoldMessenger.maybeOf(context);
@@ -1049,7 +1056,7 @@ class _MonthTotal extends StatelessWidget {
   }
 }
 
-/// Dit pourquoi une entrée est retenue par son reçu ; rend vrai pour l'ouvrir.
+/// Dit pourquoi une opération est retenue ; rend vrai pour ouvrir son reçu.
 class _HeldDialog extends StatelessWidget {
   const _HeldDialog({required this.text, required this.canOpen});
 
