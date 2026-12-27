@@ -10,6 +10,7 @@ class Loaded<T> {
     this.pending = false,
     this.incomplete = false,
     this.skipped = 0,
+    this.failed = const {},
   });
 
   final T value;
@@ -28,4 +29,8 @@ class Loaded<T> {
   /// Nombre de documents illisibles ignorés : un total calculé sur [value]
   /// est alors partiel.
   final int skipped;
+
+  /// Identifiants attendus dont la lecture a échoué, là où elle les distingue :
+  /// ils manquent dans [value] jusqu'à une nouvelle écoute.
+  final Set<String> failed;
 }

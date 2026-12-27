@@ -21,6 +21,7 @@ import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/recurrence.dart';
 
 import 'receipt_screens.dart';
+import 'refused_reads.dart';
 
 /// Budget de 100,00 $ en fournitures, décembre 2026.
 Budget budget({
@@ -180,6 +181,7 @@ class Cut {
           pending: l.pending || sending,
           incomplete: l.incomplete,
           skipped: l.skipped + skipped,
+          failed: l.failed,
         ),
       ),
       onError: out.addError,
@@ -440,7 +442,8 @@ class ScreenAlertSettings extends AlertSettingsRepository {
 class PlanningWorld {
   PlanningWorld(this.db, {Outbox? outbox}) {
     final real = CashServices.fromFirestore(db);
-    books = ScreenBooks(db, AuditLog(db));
+    bookReads = RefusedReads(db);
+    books = ScreenBooks(bookReads, AuditLog(db));
     operations = ScreenOperations(db, AuditLog(db), outbox: outbox);
     planning = ScreenPlanning(db, PendingWrites());
     recurrences = ScreenRecurrences(
@@ -472,6 +475,9 @@ class PlanningWorld {
 
   final FirebaseFirestore db;
   late final ScreenBooks books;
+
+  /// Ce que le serveur refuse au dépôt des livres.
+  late final RefusedReads bookReads;
   late final ScreenOperations operations;
   late final ScreenPlanning planning;
   late final ScreenRecurrences recurrences;

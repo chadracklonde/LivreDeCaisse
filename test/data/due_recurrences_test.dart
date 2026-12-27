@@ -121,6 +121,39 @@ void main() {
     expect(world.recurrences.asked, ['b2', 'b1']);
   });
 
+  test('un livre en échec : dit, l’autre reste sûr ; repris', () async {
+    due.start();
+    await _settle();
+    world.bookReads.refuse('$root/books/b1');
+    await _settle();
+    expect(due.booksFailed, isTrue);
+    expect(
+      [for (final d in due.byBook(today)) (d.book.id, d.due.sure)],
+      [('b2', true)],
+    );
+    // Le total de la pastille, lui, est incomplet.
+    expect(due.at(today).sure, isFalse);
+    world.bookReads.allow('$root/books/b1');
+    due.retry();
+    await _settle();
+    expect(due.booksFailed, isFalse);
+    expect(due.at(today), (count: 4, more: false, sure: true, answered: true));
+  });
+
+  test('livre ou récurrence illisible : chaque livre reste sûr, pas le '
+      'total', () async {
+    await db.doc('$root/books/b3').set({'name': 'abîmé'});
+    await db.doc('$root/books/b1/recurrences/x').set({'title': 'abîmée'});
+    due.start();
+    await _settle();
+    expect(
+      [for (final d in due.byBook(today)) (d.due.sure, d.unreadable)],
+      [(true, true), (true, false)],
+    );
+    expect(due.at(today).sure, isFalse);
+    expect(due.booksFailed, isFalse);
+  });
+
   test('livres coupés : pas sûr, repris ensuite', () async {
     due.start();
     await _settle();

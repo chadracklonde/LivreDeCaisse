@@ -35,7 +35,9 @@ class _HostState extends State<_Host> {
   Loaded<List<Book>>? _books;
   bool _failed = false;
   StreamSubscription<Object?>? _sub;
-  late final DueRecurrences? _due = maySee
+  late DueRecurrences? _due = _newDue();
+
+  DueRecurrences? _newDue() => maySee
       ? (DueRecurrences(
           books: widget.world.books,
           recurrences: widget.world.recurrences,
@@ -67,6 +69,16 @@ class _HostState extends State<_Host> {
   }
 
   @override
+  void didUpdateWidget(_Host old) {
+    super.didUpdateWidget(old);
+    if (old.me == widget.me) return;
+    _due?.dispose();
+    _due = _newDue();
+    _books = null;
+    _follow();
+  }
+
+  @override
   void dispose() {
     unawaited(_sub?.cancel());
     _due?.dispose();
@@ -93,6 +105,7 @@ void main() {
   late GatedFirestore db;
   late PlanningWorld world;
   late List<String> actions;
+  late ValueNotifier<Member> me;
 
   Future<void> putBook(
     String id,
@@ -121,12 +134,16 @@ void main() {
     double scale = 1,
     List<Widget> before = const [],
   }) async {
+    me = ValueNotifier(member(role, books: books));
     await pumpHome(
       tester,
       Scaffold(
         body: ListView(
           children: [
-            _Host(world, member(role, books: books), actions, before: before),
+            ValueListenableBuilder<Member>(
+              valueListenable: me,
+              builder: (_, m, _) => _Host(world, m, actions, before: before),
+            ),
           ],
         ),
       ),
@@ -332,8 +349,10 @@ void main() {
       await world.putRecurrence(recurrence());
       await db.doc('$root/books/b1/recurrences/x').set({'title': 'abîmée'});
       await open(tester);
-      expect(k('alert-due-b1'), findsOneWidget);
+      expect(find.text('3 échéances à valider : Caisse'), findsOneWidget);
       expect(find.text(_unverified), findsOneWidget);
+      expect(find.text(_unconfirmed), findsNothing);
+      expect(k('alerts-retry'), findsNothing);
     });
 
     testWidgets('Caissier : ni échéance ni lecture', (tester) async {
@@ -341,6 +360,55 @@ void main() {
       await open(tester, role: Role.caissier);
       expectNothing();
       expect(world.recurrences.asked, isEmpty);
+    });
+  });
+
+  group('un livre du membre', () {
+    for (final role in [Role.caissier, Role.chargeFinances]) {
+      testWidgets('${role.name}, lecture refusée : dit, l’autre reste, puis '
+          'repris', (tester) async {
+        final due = role == Role.chargeFinances;
+        await putBook('b2', 'Studio');
+        for (final id in ['b1', 'b2']) {
+          await world.putThresholds(id, usd: 5000);
+          await world.putRecurrence(recurrence(bookId: id));
+        }
+        await open(tester, role: role);
+        world.bookReads.refuse('$root/books/b1');
+        await settle(tester);
+        expect(k('alert-low-b1-USD'), findsNothing);
+        expect(k('alert-due-b1'), findsNothing);
+        expect(k('alert-low-b2-USD'), findsOneWidget);
+        expect(k('alert-due-b2'), due ? findsOneWidget : findsNothing);
+        expect(find.text(_unverified), findsOneWidget);
+        expect(find.text(_unconfirmed), findsNothing);
+        expect(saying('à confirmer'), findsNothing);
+        world.bookReads.allow('$root/books/b1');
+        await tapKey(tester, 'alerts-retry');
+        await settle(tester);
+        expect(k('alert-low-b1-USD'), findsOneWidget);
+        expect(k('alert-due-b1'), due ? findsOneWidget : findsNothing);
+        expect(find.text(_unverified), findsNothing);
+        expect(k('alerts-retry'), findsNothing);
+      });
+    }
+
+    testWidgets('refusé dès l’ouverture : dit', (tester) async {
+      world.bookReads.refuse('$root/books/b1');
+      await open(tester, role: Role.caissier, books: const ['b1']);
+      expect(find.text(_unverified), findsOneWidget);
+      expect(k('alerts-retry'), findsOneWidget);
+    });
+
+    testWidgets('illisible : dit une fois, sans « Réessayer », et les autres '
+        'restent sûrs', (tester) async {
+      await db.doc('$root/books/b2').set({'name': 'abîmé'});
+      await world.putRecurrence(recurrence());
+      await open(tester);
+      expect(find.text('3 échéances à valider : Caisse'), findsOneWidget);
+      expect(find.text(_unverified), findsOneWidget);
+      expect(find.text(_unconfirmed), findsNothing);
+      expect(k('alerts-retry'), findsNothing);
     });
   });
 
@@ -353,11 +421,14 @@ void main() {
     }
     await open(tester);
     expect(find.byType(AlertTile), findsNWidgets(4));
-    await db.doc('$root/books/b1').delete();
+    me.value = member(Role.chargeFinances, books: const ['b2']);
+    world.bookReads.refuse('$root/books/b1');
     await settle(tester);
     expect(k('alert-low-b1-USD'), findsNothing);
     expect(k('alert-due-b1'), findsNothing);
     expect(find.byType(AlertTile), findsNWidgets(2));
+    // Retiré n'est pas « en échec ».
+    expect(find.text(_unverified), findsNothing);
     // L'autre livre n'est pas relu.
     expect(world.alertSettings.asked, ['b1', 'b2']);
   });

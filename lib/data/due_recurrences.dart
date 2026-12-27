@@ -10,12 +10,13 @@ import 'loaded.dart';
 import 'recurrence_repository.dart';
 
 /// Échéances à traiter à un jour donné. [more] : il y en a au moins [count] ;
-/// [sure] : le serveur a tout confirmé ; [answered] : chaque lecture a répondu,
+/// [sure] : le serveur a tout confirmé, et rien ne manque au total ; [answered] : chaque lecture a répondu,
 /// du cache ou du serveur, ou échoué.
 typedef DueCount = ({int count, bool more, bool sure, bool answered});
 
 /// Échéances d'un livre. [failed] : sa lecture a échoué, rien n'est compté ;
-/// [unreadable] : une récurrence au moins est illisible.
+/// [unreadable] : une récurrence au moins est illisible. Celle-ci ne rend pas le
+/// compte des autres moins sûr : [due] ne la signale pas.
 typedef BookDue = ({Book book, DueCount due, bool failed, bool unreadable});
 
 class _Followed {
@@ -56,33 +57,32 @@ class DueRecurrences extends ChangeNotifier {
   /// Refait les seules lectures en erreur, qui ne reprennent pas d'elles-mêmes.
   void retry() {
     if (_disposed) return;
-    if (_booksFailed) _followBooks();
+    if (booksFailed) _followBooks();
     for (final MapEntry(key: id, value: f) in _byBook.entries) {
       if (f.failed) _follow(id, f);
     }
   }
 
-  /// La liste des livres n'a pas pu être lue : elle n'est plus à jour.
-  bool get booksFailed => _booksFailed;
+  /// La lecture de la liste des livres, ou d'un livre, a échoué : il en manque,
+  /// ou elle n'est plus à jour.
+  bool get booksFailed => _booksFailed || (_books?.failed.isNotEmpty ?? false);
 
-  bool get _booksSure {
+  /// Le serveur a confirmé les livres reçus.
+  bool get _booksConfirmed {
     final list = _books;
-    return !_booksFailed &&
-        list != null &&
-        !list.fromCache &&
-        !list.incomplete &&
-        list.skipped == 0;
+    return !_booksFailed && list != null && !list.fromCache && !list.incomplete;
   }
 
   DueCount at(int todayMs) {
     var count = 0;
-    var more = false, sure = _booksSure;
+    var more = false;
+    var sure = _booksConfirmed && !booksFailed && (_books?.skipped ?? 0) == 0;
     var answered = _books != null || _booksFailed;
     for (final f in _byBook.values) {
       final d = _dueOf(f, todayMs);
       count += d.count;
       more |= d.more;
-      sure &= d.sure;
+      sure &= d.sure && (f.last?.skipped ?? 0) == 0;
       answered &= d.answered;
     }
     return (count: count, more: more, sure: sure, answered: answered);
@@ -116,12 +116,7 @@ class DueRecurrences extends ChangeNotifier {
     return (
       count: count,
       more: more,
-      sure:
-          _booksSure &&
-          l != null &&
-          !l.fromCache &&
-          !l.pending &&
-          l.skipped == 0,
+      sure: _booksConfirmed && l != null && !l.fromCache && !l.pending,
       answered: l != null || f.failed,
     );
   }

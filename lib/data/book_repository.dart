@@ -59,7 +59,8 @@ class BookRepository {
   /// Comme [watchBooks], en disant si la liste vient du cache. Un livre de la
   /// liste du membre absent du cache est inconnu, pas inexistant : le résultat
   /// est alors `incomplete`. Un solde que cet appareil vient de bouger, et que
-  /// le serveur n'a pas encore confirmé, est `pending`.
+  /// le serveur n'a pas encore confirmé, est `pending`. Un livre de cette liste
+  /// dont la lecture échoue manque, et son identifiant est dans `failed`.
   Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) {
     if (me.role == Role.directeur) {
       return _books(ws).snapshots(includeMetadataChanges: true).map((snap) {
@@ -81,6 +82,7 @@ class BookRepository {
     final unreadable = <String>{}; // vus, mais illisibles : ignorés
     final cached = <String>{}; // réponses du cache, pas encore confirmées
     final sending = <String>{}; // écritures de cet appareil en attente
+    final failed = <String>{}; // lectures arrêtées par une erreur
 
     void emit() {
       if (seen.length < ids.length) return;
@@ -92,6 +94,7 @@ class BookRepository {
           fromCache: cached.isNotEmpty,
           pending: sending.isNotEmpty,
           skipped: unreadable.length,
+          failed: {...failed},
           incomplete: cached.any(
             (id) => current[id] == null && !unreadable.contains(id),
           ),
@@ -131,6 +134,7 @@ class BookRepository {
                   },
                   onError: (Object _) {
                     current[id] = null;
+                    failed.add(id);
                     cached.remove(id);
                     sending.remove(id);
                     seen.add(id);

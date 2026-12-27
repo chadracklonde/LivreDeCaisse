@@ -154,6 +154,28 @@ void main() {
     },
   );
 
+  test('livres des autres : celui dont la lecture échoue est nommé, les '
+      'autres restent ; un illisible n’est pas en échec', () async {
+    final seen = <(String, Set<String>, int)>[];
+    final sub = BookRepository(db, AuditLog(db))
+        .watchBooksLoaded('w1', _m(Role.caissier, ['b1', 'b2', 'b3']))
+        .listen((l) => seen.add((names(l.value), l.failed, l.skipped)));
+    addTearDown(sub.cancel);
+    db
+      ..emitDoc('$_books/b1', _book('Un'))
+      ..emitDoc('$_books/b2', {'name': 'abîmé'})
+      ..emitDoc('$_books/b3', _book('Trois'));
+    await pumpEventQueue();
+    expect(seen.last.$2, isEmpty);
+    db.emitDocError(
+      '$_books/b3',
+      FirebaseException(plugin: 'firestore', code: 'unavailable'),
+    );
+    await pumpEventQueue();
+    expect((seen.last.$1, seen.last.$3), ('[Un]', 1));
+    expect(seen.last.$2, {'b3'});
+  });
+
   test('membre sans livre : réponse sûre, sans lecture', () async {
     final seen = listen(
       BookRepository(

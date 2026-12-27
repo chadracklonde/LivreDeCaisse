@@ -152,8 +152,12 @@ class _HomeAlertsState extends State<HomeAlerts> {
       }
     });
     widget.due?.retry();
-    if (widget.booksFailed) widget.onRetryBooks();
+    if (_booksFailed) widget.onRetryBooks();
   }
+
+  /// Tous les livres, ou l'un d'eux.
+  bool get _booksFailed =>
+      widget.booksFailed || (widget.books?.failed.isNotEmpty ?? false);
 
   static bool _isSure(Loaded<Object?> l) =>
       !l.fromCache && !l.pending && !l.incomplete;
@@ -172,7 +176,7 @@ class _HomeAlertsState extends State<HomeAlerts> {
     // Une réponse est arrivée, que le serveur n'a pas confirmée.
     var unconfirmed = false;
     // Une lecture a échoué, ou un document est illisible.
-    var failed = widget.booksFailed, unreadable = false;
+    var failed = _booksFailed, unreadable = false;
 
     // Après un échec, le solde affiché ne serait plus à jour.
     final books = widget.booksFailed ? null : widget.books;
@@ -187,7 +191,7 @@ class _HomeAlertsState extends State<HomeAlerts> {
         final l = t.last;
         if (l == null) continue;
         unreadable |= l.skipped > 0;
-        final sure = _isSure(l) || l.skipped > 0;
+        final sure = _isSure(l);
         unconfirmed |= !sure;
         final limits = l.value[b.id];
         for (final c in lowBalances(b, limits)) {
@@ -214,7 +218,7 @@ class _HomeAlertsState extends State<HomeAlerts> {
         unreadable |= d.unreadable;
         final (:count, :more, :sure, :answered) = d.due;
         if (!answered || d.failed) continue;
-        unconfirmed |= !sure && !d.unreadable;
+        unconfirmed |= !sure;
         if (count == 0) continue;
         rows.add(
           AlertTile(
