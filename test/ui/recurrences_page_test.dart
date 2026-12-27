@@ -42,6 +42,7 @@ void main() {
     Size size = tall,
     double scale = 1,
     DateTime? picked,
+    String? initialBookId,
   }) async {
     await pumpHome(
       tester,
@@ -57,6 +58,7 @@ void main() {
                     workspaceId: ws,
                     cash: world.cash,
                     now: () => receiptNow,
+                    initialBookId: initialBookId,
                     pickDate: (_, {required initial, required help}) async =>
                         picked,
                   ),
@@ -89,6 +91,26 @@ void main() {
     await world.putOp(spending('rec_r1_0', 12000));
     await world.putRecurrence(recurrence(nextIndex: 1, rev: 2));
   }
+
+  testWidgets('ouverte sur un livre donné : c’est lui qui est montré, lu une '
+      'seule fois', (tester) async {
+    me.value = member(Role.chargeFinances, books: const ['b1', 'b2']);
+    await world.putBook(book('b2', 'Studio'));
+    await world.putRecurrence(recurrence());
+    await world.putRecurrence(recurrence(id: 'r2', bookId: 'b2'));
+    await open(tester, initialBookId: 'b2');
+    expect(k('rec-r2'), findsOneWidget);
+    expect(k('rec-r1'), findsNothing);
+    expect(k('rec-validate-r2'), findsOneWidget);
+    expect(world.recurrences.asked, ['b2']);
+  });
+
+  testWidgets('ouverte sur un livre retiré : le premier livre est '
+      'montré', (tester) async {
+    await world.putRecurrence(recurrence());
+    await open(tester, initialBookId: 'b9');
+    expect(k('rec-r1'), findsOneWidget);
+  });
 
   group('échéances', () {
     testWidgets('trois dues : comptées, seule la plus ancienne se '

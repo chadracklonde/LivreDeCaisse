@@ -854,6 +854,22 @@ void main() {
       }
     });
 
+    testWidgets('l’alerte de l’accueil ouvre les récurrences de son '
+        'livre', (tester) async {
+      await putBook('a0', 'Autre livre');
+      await putMember(Role.chargeFinances, bookIds: ['a0', 'b1']);
+      await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+      expect(find.byKey(const Key('alert-due-a0')), findsNothing);
+      expect(
+        find.text('4 échéances à valider : Caisse principale'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('alert-due-b1')));
+      await tester.pumpAndSettle();
+      expect(find.byType(RecurrencesPage), findsOneWidget);
+      expect(find.byKey(const Key('rec-r1')), findsOneWidget);
+    });
+
     testWidgets('la pastille suit, puis disparaît à zéro', (tester) async {
       await putMember(Role.chargeFinances, bookIds: ['b1']);
       await pumpApp(tester, user: _cai, size: const Size(1200, 4000));

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/cash_services.dart';
+import '../data/due_recurrences.dart';
 import '../data/invoices_source.dart';
 import '../data/loaded.dart';
 import '../data/seen_rate_gaps.dart';
@@ -18,6 +19,7 @@ import '../domain/operation.dart' show dayStart;
 import '../domain/payment.dart';
 import '../domain/permission.dart';
 import '../domain/settlement.dart';
+import 'home_alerts.dart';
 import 'invoice_review_tile.dart';
 
 /// Clôtures lues au plus par livre.
@@ -42,12 +44,14 @@ class DashboardPanel extends StatefulWidget {
     this.cancellationsUnavailable = false,
     this.cancellationsCapped = false,
     this.seenRateGaps,
+    this.due,
     required this.onOpenCancellations,
     required this.onOpenReceivables,
     required this.onOpenDocuments,
     required this.onOpenReview,
     required this.onOpenInvoice,
     required this.onOpenBook,
+    required this.onOpenRecurrences,
     required this.now,
     super.key,
   });
@@ -68,6 +72,9 @@ class DashboardPanel extends StatefulWidget {
 
   /// Écarts de taux déjà vus, que l'accueil tait ; `null` : il les dit tous.
   final SeenRateGaps? seenRateGaps;
+
+  /// Échéances à valider ; `null` pour qui ne tient pas les récurrences.
+  final DueRecurrences? due;
   final VoidCallback onOpenCancellations, onOpenReceivables, onOpenDocuments;
 
   /// Ouvre « Factures à examiner », écarts de taux déjà vus compris ou non.
@@ -76,6 +83,9 @@ class DashboardPanel extends StatefulWidget {
   /// Ouvre la facture d'une ligne à examiner.
   final void Function(Document) onOpenInvoice;
   final void Function(Book) onOpenBook;
+
+  /// Ouvre les récurrences d'un livre.
+  final void Function(Book) onOpenRecurrences;
   final DateTime Function() now;
 
   @override
@@ -97,6 +107,7 @@ class _BookClosures {
 class _DashboardPanelState extends State<DashboardPanel>
     with AutomaticKeepAliveClientMixin {
   StreamSubscription<Loaded<List<Book>>>? _booksSub;
+  Loaded<List<Book>>? _books;
   bool _booksFailed = false;
   final _closures = <String, _BookClosures>{};
 
@@ -139,6 +150,7 @@ class _DashboardPanelState extends State<DashboardPanel>
   void _stop() {
     unawaited(_booksSub?.cancel());
     _booksSub = null;
+    _books = null;
     _booksFailed = false;
     for (final c in _closures.values) {
       unawaited(c.sub?.cancel());
@@ -146,9 +158,10 @@ class _DashboardPanelState extends State<DashboardPanel>
     _closures.clear();
   }
 
-  /// Sans droit de valider, ni livre ni clôture n'est demandé.
+  /// Sans livre, rien n'est demandé.
   void _followBooks() {
-    if (!_can(Permission.closingValidate)) return;
+    unawaited(_booksSub?.cancel());
+    if (!widget.me.hasAnyBook) return;
     _booksSub = widget.cash.books
         .watchBooksLoaded(widget.workspaceId, widget.me)
         .listen(
@@ -158,11 +171,14 @@ class _DashboardPanelState extends State<DashboardPanel>
   }
 
   void _onBooks(Loaded<List<Book>> loaded) {
+    // Sans droit de valider, aucune clôture n'est demandée.
     final open = {
-      for (final b in loaded.value)
-        if (!b.archived) b.id: b,
+      if (_can(Permission.closingValidate))
+        for (final b in loaded.value)
+          if (!b.archived) b.id: b,
     };
     setState(() {
+      _books = loaded;
       _booksFailed = false;
       _closures.removeWhere((id, c) {
         if (open.containsKey(id)) return false;
@@ -248,7 +264,19 @@ class _DashboardPanelState extends State<DashboardPanel>
                   ),
                 ),
               ),
-            if (alerts.isNotEmpty) ...[const _Heading('Alertes'), ...alerts],
+            HomeAlerts(
+              me: widget.me,
+              workspaceId: widget.workspaceId,
+              books: _books,
+              booksFailed: _booksFailed,
+              onRetryBooks: _followBooks,
+              cash: widget.cash,
+              due: widget.due,
+              before: alerts,
+              onOpenBook: widget.onOpenBook,
+              onOpenRecurrences: widget.onOpenRecurrences,
+              now: widget.now,
+            ),
           ],
         );
       },
@@ -262,14 +290,14 @@ class _DashboardPanelState extends State<DashboardPanel>
     final n = widget.unseenCancellations;
     return [
       if (n > 0)
-        _Alert(
+        AlertTile(
           key: const Key('alert-cancelled-payments'),
           icon: Icons.money_off,
           text: cancelledToSeeText(n, capped: widget.cancellationsCapped),
           onTap: widget.onOpenCancellations,
         ),
       if (widget.cancellationsUnavailable)
-        const _Note(
+        const PanelNote(
           "Des annulations de paiements n'ont pas pu être lues : il peut en "
           'manquer.',
           key: Key('alert-cancelled-unavailable'),
@@ -359,7 +387,7 @@ class _DashboardPanelState extends State<DashboardPanel>
     return [
       if (review.isNotEmpty) _reviewRows(review, snapshot),
       if (lateCount > 0 && _can(Permission.collectPayment))
-        _Alert(
+        AlertTile(
           key: const Key('alert-overdue'),
           icon: Icons.schedule,
           text: lateCount == 1
@@ -370,7 +398,7 @@ class _DashboardPanelState extends State<DashboardPanel>
       if (lateUnknown > 0 &&
           snapshot.paymentsAnswered &&
           _can(Permission.collectPayment))
-        _Note(
+        PanelNote(
           lateUnknown == 1
               ? "1 facture à l'échéance passée, aux paiements non confirmés : "
                     'elle est peut-être en retard.'
@@ -379,7 +407,7 @@ class _DashboardPanelState extends State<DashboardPanel>
           key: const Key('overdue-unknown'),
         ),
       if (expired > 0)
-        _Alert(
+        AlertTile(
           key: const Key('alert-expired-quotes'),
           icon: Icons.event_busy,
           text: expired == 1 ? '1 devis expiré' : '$expired devis expirés',
@@ -396,7 +424,7 @@ class _DashboardPanelState extends State<DashboardPanel>
       if (n == 0) continue;
       final more = c.list.length >= _closuresLimit ? 'Au moins ' : '';
       rows.add(
-        _Alert(
+        AlertTile(
           key: Key('alert-closures-${c.book.id}'),
           icon: Icons.fact_check_outlined,
           text:
@@ -413,8 +441,9 @@ class _DashboardPanelState extends State<DashboardPanel>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: rows,
         ),
-      if (_booksFailed || _closures.values.any((c) => c.failed))
-        const _Note(
+      if ((_booksFailed && _can(Permission.closingValidate)) ||
+          _closures.values.any((c) => c.failed))
+        const PanelNote(
           'Clôtures à valider non chargées : il peut en manquer.',
           key: Key('closures-unavailable'),
         ),
@@ -462,18 +491,18 @@ class InvoicesNotes extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (snapshot.limitReached)
-          _Note(
+          PanelNote(
             'Ces chiffres ne portent que sur les ${snapshot.limit} documents '
             'les plus récents.',
           ),
         if (!snapshot.paymentsConfirmed)
-          const _Note('Des paiements récents peuvent manquer.'),
+          const PanelNote('Des paiements récents peuvent manquer.'),
         if (snapshot.stale || loaded.fromCache || loaded.incomplete)
-          const _Note('Des factures récentes peuvent manquer.'),
+          const PanelNote('Des factures récentes peuvent manquer.'),
         if (loaded.skipped > 0)
-          _Note('${loaded.skipped} document(s) illisible(s) ignoré(s).'),
+          PanelNote('${loaded.skipped} document(s) illisible(s) ignoré(s).'),
         if (mismatched > 0)
-          _Note(
+          PanelNote(
             mismatched == 1
                 ? '1 facture à vérifier est comptée pour tout son reste : un '
                       "paiement n'y est pas imputé."
@@ -531,8 +560,8 @@ class _Invoices extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const _Heading('Factures'),
-          _Note(
+          const PanelHeading('Factures'),
+          PanelNote(
             loaded == null && !snapshot.failed
                 ? 'Chargement des factures…'
                 : snapshot.documentsUncertain
@@ -651,56 +680,4 @@ class _Figure extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Heading extends StatelessWidget {
-  const _Heading(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
-    child: Semantics(
-      header: true,
-      child: Text(text, style: Theme.of(context).textTheme.titleMedium),
-    ),
-  );
-}
-
-class _Note extends StatelessWidget {
-  const _Note(this.text, {super.key});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-    child: Text(text, style: Theme.of(context).textTheme.bodySmall),
-  );
-}
-
-/// Une alerte : ce qui se passe, et où aller en un appui.
-class _Alert extends StatelessWidget {
-  const _Alert({
-    required this.icon,
-    required this.text,
-    required this.onTap,
-    super.key,
-  });
-
-  final IconData icon;
-  final String text;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    child: ListTile(
-      minTileHeight: 48,
-      leading: Icon(icon, color: Theme.of(context).colorScheme.error),
-      title: Text(text),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: onTap,
-    ),
-  );
 }

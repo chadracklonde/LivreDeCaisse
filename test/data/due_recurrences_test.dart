@@ -99,6 +99,28 @@ void main() {
     expect(due.at(today).count, 1);
   });
 
+  test('par livre, dans l’ordre des noms ; un échec ne touche que le '
+      'sien', () async {
+    await world.putBook(book('b1', 'Zone'));
+    expect(due.byBook(today), isEmpty);
+    due.start();
+    await _settle();
+    expect(
+      [
+        for (final d in due.byBook(today))
+          (d.book.name, d.due.count, d.due.sure),
+      ],
+      [('Livre b2', 1, true), ('Zone', 3, true)],
+    );
+    world.recurrences.cut.fail();
+    await _settle();
+    expect(
+      [for (final d in due.byBook(today)) (d.due.count, d.due.sure, d.failed)],
+      [(0, false, true), (0, false, true)],
+    );
+    expect(world.recurrences.asked, ['b2', 'b1']);
+  });
+
   test('livres coupés : pas sûr, repris ensuite', () async {
     due.start();
     await _settle();

@@ -185,6 +185,7 @@ void main() {
         actions.add(showSeen ? 'examiner les vus' : 'examiner'),
     onOpenInvoice: (d) => actions.add('facture ${d.id}'),
     onOpenBook: (b) => actions.add('livre ${b.id}'),
+    onOpenRecurrences: (b) => actions.add('récurrences ${b.id}'),
     now: () => _noon,
   );
 
@@ -1259,7 +1260,7 @@ void main() {
 
     testWidgets('Caissier : retards et facture annulée payée, ni le reste à '
         'examiner, ni écarts vus, ni annulations, ni '
-        'requête de livre ou de clôture', (tester) async {
+        'requête de clôture', (tester) async {
       await putBook('b1', 'Studio');
       await putClosure('b1', 'c1');
       final prefs = FlakyPrefs();
@@ -1279,7 +1280,7 @@ void main() {
       expect(key('alert-cancelled-payments'), findsNothing);
       expect(key('alert-cancelled-unavailable'), findsNothing);
       expect(key('alert-closures'), findsNothing);
-      expect(books.watches, 0);
+      expect(books.watches, 1);
       expect(closures.asked, isEmpty);
     });
 
@@ -1303,7 +1304,69 @@ void main() {
       expect(key('alert-closures'), findsOneWidget);
       await pump(tester, me: _m('fin', Role.caissier));
       expect(key('alert-closures'), findsNothing);
-      expect(books.watches, 1);
+      expect(closures.asked, ['b1']);
+    });
+  });
+
+  group('solde bas', () {
+    Future<void> low(String id, String name) async {
+      await putBook(id, name);
+      await db.doc('workspaces/$_ws/alertSettings/$id').set({
+        'lowUsdCents': 5000,
+        'updatedByUid': 'dir',
+        'updatedByName': 'Nom',
+        'updatedAt': 1,
+      });
+    }
+
+    for (final (label, me) in [
+      ('Directeur', _dir),
+      ('Caissier', _cai),
+      ('intérimaire hors période', _ended),
+    ]) {
+      testWidgets('$label : dit, et ouvre le livre', (tester) async {
+        await low('b1', 'Studio');
+        await pump(tester, me: me);
+        expect(find.text('Alertes'), findsOneWidget);
+        expect(
+          alert(tester, 'alert-low-b1-USD'),
+          'Solde bas : Studio, 0,00 \$ (seuil 50,00 \$)',
+        );
+        await tap(tester, 'alert-low-b1-USD');
+        expect(actions, ['livre b1']);
+      });
+    }
+
+    testWidgets('après les autres alertes, sous le même titre', (tester) async {
+      await low('b1', 'Studio');
+      await putClosure('b1', 'c1');
+      await pump(tester, unseen: 1);
+      await emit(tester, [doc(id: 'a', dateMs: old)]);
+      expect(find.text('Alertes'), findsOneWidget);
+      final tops = [
+        for (final k in [
+          'alert-cancelled-payments',
+          'alert-overdue',
+          'alert-closures',
+          'alert-low-b1-USD',
+        ])
+          tester.getTopLeft(key(k)).dy,
+      ];
+      expect(tops, [...tops]..sort());
+    });
+
+    testWidgets('livre retiré du membre : l\'alerte part, les autres ne sont '
+        'pas perdues', (tester) async {
+      await low('b1', 'Studio');
+      await low('b2', 'Réserve');
+      await pump(
+        tester,
+        me: _m('fin', Role.chargeFinances, books: ['b1', 'b2']),
+      );
+      expect(key('alert-low-b1-USD'), findsOneWidget);
+      await pump(tester, me: _m('fin', Role.chargeFinances, books: ['b2']));
+      expect(key('alert-low-b1-USD'), findsNothing);
+      expect(key('alert-low-b2-USD'), findsOneWidget);
     });
   });
 

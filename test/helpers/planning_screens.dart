@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:livre_de_caisse/data/alert_settings_repository.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/book_repository.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
@@ -10,6 +11,7 @@ import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/data/planning_repository.dart';
 import 'package:livre_de_caisse/data/recurrence_repository.dart';
+import 'package:livre_de_caisse/domain/alert_settings.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/budget.dart';
 import 'package:livre_de_caisse/domain/goal.dart';
@@ -176,6 +178,7 @@ class Cut {
           l.value,
           fromCache: l.fromCache || offline,
           pending: l.pending || sending,
+          incomplete: l.incomplete,
           skipped: l.skipped + skipped,
         ),
       ),
@@ -351,9 +354,14 @@ class ScreenRecurrences extends RecurrenceRepository {
   /// Appels à chaque écriture.
   int saves = 0, validations = 0, skips = 0;
 
+  /// Livres demandés, dans l'ordre.
+  final asked = <String>[];
+
   @override
-  Stream<Loaded<List<Recurrence>>> watch(String ws, String bookId) =>
-      cut.on(super.watch(ws, bookId));
+  Stream<Loaded<List<Recurrence>>> watch(String ws, String bookId) {
+    asked.add(bookId);
+    return cut.on(super.watch(ws, bookId));
+  }
 
   @override
   Future<String> save(
@@ -407,6 +415,27 @@ class ScreenRecurrences extends RecurrenceRepository {
   }
 }
 
+/// Les seuils réels, dont le test peut couper la lecture.
+class ScreenAlertSettings extends AlertSettingsRepository {
+  ScreenAlertSettings(super.db, super.pending) : super(now: () => receiptNow);
+
+  final cut = Cut();
+
+  /// Livres demandés, dans l'ordre, et ceux dont la lecture est refusée.
+  final asked = <String>[], refused = <String>{};
+
+  @override
+  Stream<Loaded<Map<String, BookThresholds>>> watch(
+    String ws,
+    List<String> bookIds,
+  ) {
+    asked.addAll(bookIds);
+    return bookIds.any(refused.contains)
+        ? Stream.error(StateError('refusé'))
+        : cut.on(super.watch(ws, bookIds));
+  }
+}
+
 /// Les dépôts des écrans de budgets, d'objectifs et de récurrences, tous sur la même base.
 class PlanningWorld {
   PlanningWorld(this.db, {Outbox? outbox}) {
@@ -419,6 +448,7 @@ class PlanningWorld {
       PendingWrites(),
       operations: operations,
     );
+    alertSettings = ScreenAlertSettings(db, PendingWrites());
     cash = CashServices(
       books: books,
       operations: operations,
@@ -429,7 +459,7 @@ class PlanningWorld {
       debts: real.debts,
       planning: planning,
       recurrences: recurrences,
-      alertSettings: real.alertSettings,
+      alertSettings: alertSettings,
       rates: real.rates,
       directory: real.directory,
       documents: real.documents,
@@ -445,6 +475,7 @@ class PlanningWorld {
   late final ScreenOperations operations;
   late final ScreenPlanning planning;
   late final ScreenRecurrences recurrences;
+  late final ScreenAlertSettings alertSettings;
   late final CashServices cash;
 
   Future<void> putBook(Book b) =>
@@ -461,6 +492,16 @@ class PlanningWorld {
 
   Future<void> putRecurrence(Recurrence r) =>
       db.doc('$root/books/${r.bookId}/recurrences/${r.id}').set(r.toMap());
+
+  Future<void> putThresholds(String bookId, {int? usd, int? cdf}) => db
+      .doc('$root/alertSettings/$bookId')
+      .set(
+        BookThresholds(
+          bookId: bookId,
+          lowUsdCents: usd,
+          lowCdfCents: cdf,
+        ).toMap(updatedByUid: 'dir', updatedByName: 'Bola', updatedAt: 1),
+      );
 
   Future<void> putRate() => db.collection('$root/rates').add({
     'at': DateTime.utc(2026, 12, 20),

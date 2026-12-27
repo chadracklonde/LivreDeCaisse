@@ -580,7 +580,7 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  void _openRecurrences() {
+  void _openRecurrences([String? bookId]) {
     if (!(_route?.isCurrent ?? true)) return;
     unawaited(
       _navigator.push(
@@ -592,6 +592,7 @@ class _HomeShellState extends State<HomeShell> {
               workspaceId: widget.workspaceId,
               cash: widget.cash,
               pickDate: widget.pickDate,
+              initialBookId: bookId,
               now: widget.now,
             ),
           ),
@@ -1066,7 +1067,9 @@ class _Home extends StatelessWidget {
   final VoidCallback onOpenDebts;
   final VoidCallback onOpenBudgets;
   final VoidCallback onOpenGoals;
-  final VoidCallback onOpenRecurrences;
+
+  /// Ouvre les récurrences, sur le livre donné s'il y en a un.
+  final void Function([String? bookId]) onOpenRecurrences;
 
   /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
   final void Function(Document) onOpenInvoice, onPushInvoice;
@@ -1195,7 +1198,9 @@ class _HomeBooks extends StatefulWidget {
   final VoidCallback onOpenDebts;
   final VoidCallback onOpenBudgets;
   final VoidCallback onOpenGoals;
-  final VoidCallback onOpenRecurrences;
+
+  /// Ouvre les récurrences, sur le livre donné s'il y en a un.
+  final void Function([String? bookId]) onOpenRecurrences;
 
   /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
   final void Function(Document) onOpenInvoice, onPushInvoice;
@@ -1208,8 +1213,8 @@ class _HomeBooks extends StatefulWidget {
 class _HomeBooksState extends State<_HomeBooks> {
   late InvoicesSource _invoices;
 
-  /// Échéances à traiter, pour la pastille ; `null` pour qui ne tient pas les
-  /// récurrences : rien n'est alors demandé.
+  /// Échéances à traiter, pour la pastille et les alertes ; `null` pour qui ne
+  /// tient pas les récurrences : rien n'est alors demandé.
   DueRecurrences? _due;
 
   @override
@@ -1236,9 +1241,9 @@ class _HomeBooksState extends State<_HomeBooks> {
   }
 
   /// Ouvrir la page refait aussi les lectures en erreur de la pastille.
-  void _openRecurrences() {
+  void _openRecurrences([String? bookId]) {
     _due?.retry();
-    widget.onOpenRecurrences();
+    widget.onOpenRecurrences(bookId);
   }
 
   PilotageEntry _recurrencesEntry() {
@@ -1369,12 +1374,14 @@ class _HomeBooksState extends State<_HomeBooks> {
             cancellationsUnavailable: widget.cancellationsUnavailable,
             cancellationsCapped: widget.cancellationsCapped,
             seenRateGaps: widget.seenRateGaps,
+            due: _due,
             onOpenCancellations: widget.onOpenCancellations,
             onOpenReceivables: _openReceivables,
             onOpenDocuments: widget.onOpenDocuments,
             onOpenReview: _openReview,
             onOpenInvoice: widget.onOpenInvoice,
             onOpenBook: widget.onOpenBook,
+            onOpenRecurrences: (b) => _openRecurrences(b.id),
             now: now,
           ),
           PilotagePanel(

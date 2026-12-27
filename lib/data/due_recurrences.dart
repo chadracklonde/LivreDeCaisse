@@ -14,7 +14,14 @@ import 'recurrence_repository.dart';
 /// du cache ou du serveur, ou échoué.
 typedef DueCount = ({int count, bool more, bool sure, bool answered});
 
+/// Échéances d'un livre. [failed] : sa lecture a échoué, rien n'est compté ;
+/// [unreadable] : une récurrence au moins est illisible.
+typedef BookDue = ({Book book, DueCount due, bool failed, bool unreadable});
+
 class _Followed {
+  _Followed(this.book);
+
+  Book book;
   StreamSubscription<Object?>? sub;
 
   /// Nulle avant la première réponse, et après une erreur.
@@ -55,33 +62,67 @@ class DueRecurrences extends ChangeNotifier {
     }
   }
 
+  /// La liste des livres n'a pas pu être lue : elle n'est plus à jour.
+  bool get booksFailed => _booksFailed;
+
+  bool get _booksSure {
+    final list = _books;
+    return !_booksFailed &&
+        list != null &&
+        !list.fromCache &&
+        !list.incomplete &&
+        list.skipped == 0;
+  }
+
   DueCount at(int todayMs) {
-    final list = _books, followed = _byBook.values;
+    var count = 0;
+    var more = false, sure = _booksSure;
+    var answered = _books != null || _booksFailed;
+    for (final f in _byBook.values) {
+      final d = _dueOf(f, todayMs);
+      count += d.count;
+      more |= d.more;
+      sure &= d.sure;
+      answered &= d.answered;
+    }
+    return (count: count, more: more, sure: sure, answered: answered);
+  }
+
+  /// Les mêmes, livre par livre, dans l'ordre des noms.
+  List<BookDue> byBook(int todayMs) {
+    String name(_Followed f) => f.book.name.toLowerCase();
+    final followed = _byBook.values.toList()
+      ..sort((a, b) => name(a).compareTo(name(b)));
+    return [
+      for (final f in followed)
+        (
+          book: f.book,
+          due: _dueOf(f, todayMs),
+          failed: f.failed,
+          unreadable: (f.last?.skipped ?? 0) > 0,
+        ),
+    ];
+  }
+
+  DueCount _dueOf(_Followed f, int todayMs) {
+    final l = f.last;
     var count = 0;
     var more = false;
-    for (final f in followed) {
-      for (final r in f.last?.value ?? const <Recurrence>[]) {
-        final n = dueIndexes(r, todayMs).length;
-        count += n;
-        more |= n >= maxDueIndexes;
-      }
+    for (final r in l?.value ?? const <Recurrence>[]) {
+      final n = dueIndexes(r, todayMs).length;
+      count += n;
+      more |= n >= maxDueIndexes;
     }
     return (
       count: count,
       more: more,
       sure:
-          !_booksFailed &&
-          list != null &&
-          !list.fromCache &&
-          !list.incomplete &&
-          list.skipped == 0 &&
-          followed.every((f) {
-            final l = f.last;
-            return l != null && !l.fromCache && !l.pending && l.skipped == 0;
-          }),
-      answered:
-          (list != null || _booksFailed) &&
-          followed.every((f) => f.last != null || f.failed),
+          _booksSure &&
+          l != null &&
+          !l.fromCache &&
+          !l.pending &&
+          l.skipped == 0,
+      answered: l != null || f.failed,
     );
   }
 
@@ -95,20 +136,24 @@ class DueRecurrences extends ChangeNotifier {
             _booksFailed = false;
             final open = {
               for (final b in l.value)
-                if (!b.archived) b.id,
+                if (!b.archived) b.id: b,
             };
             final known = {for (final b in l.value) b.id};
             _byBook.removeWhere((id, f) {
               // Absent du cache n'est pas « retiré ».
-              if (open.contains(id) || (l.fromCache && !known.contains(id))) {
+              if (open.containsKey(id) ||
+                  (l.fromCache && !known.contains(id))) {
                 return false;
               }
               unawaited(f.sub?.cancel());
               return true;
             });
-            for (final id in open) {
-              if (_byBook.containsKey(id)) continue;
-              _follow(id, _byBook[id] = _Followed());
+            for (final MapEntry(key: id, value: b) in open.entries) {
+              if (_byBook[id] case final f?) {
+                f.book = b;
+              } else {
+                _follow(id, _byBook[id] = _Followed(b));
+              }
             }
             _changed();
           },

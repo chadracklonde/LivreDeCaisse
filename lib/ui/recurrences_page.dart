@@ -96,6 +96,7 @@ class RecurrencesPage extends StatefulWidget {
     required this.cash,
     required this.now,
     this.pickDate,
+    this.initialBookId,
     super.key,
   });
 
@@ -104,6 +105,9 @@ class RecurrencesPage extends StatefulWidget {
   final CashServices cash;
   final DateTime Function() now;
   final PickDate? pickDate;
+
+  /// Livre montré d'abord ; sinon le premier ouvert.
+  final String? initialBookId;
 
   @override
   State<RecurrencesPage> createState() => _RecurrencesPageState();
@@ -147,6 +151,13 @@ class _RecurrencesPageState extends State<RecurrencesPage> with BookFollower {
 
   @override
   String get booksFailedText => 'Impossible de charger les livres.';
+
+  @override
+  void initState() {
+    super.initState();
+    final first = widget.initialBookId;
+    if (first != null && mayOpen(widget.me, widget.now())) showBook(first);
+  }
 
   @override
   void dispose() {
