@@ -67,7 +67,7 @@ import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
 import '../helpers/fake_auth_service.dart';
 import '../helpers/gated_firestore.dart';
-import '../helpers/planning_screens.dart' show recurrence;
+import '../helpers/planning_screens.dart' show recurrence, spending;
 
 const _dir = AuthUser(uid: 'dir', email: 'directeur@radio.cd');
 const _cai = AuthUser(uid: 'cai', email: 'caissier@radio.cd');
@@ -1735,6 +1735,38 @@ void main() {
       expect(find.text('Caisse principale'), findsOneWidget);
     },
   );
+
+  testWidgets('échéance enregistrée par un collègue avant le redémarrage : '
+      'dit, avec les deux montants', (tester) async {
+    await putMember(Role.chargeFinances, bookIds: ['b1']);
+    await putBook('b1', 'Caisse principale', usd: 123400);
+    await db.doc('workspaces/$ws/books/b1/operations/rec_r1_0').set({
+      ...spending('rec_r1_0', 12000).toMap(),
+      'createdByUid': 'dir',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await Outbox(prefs).add(
+      const OutboxEntry(
+        opId: 'rec_r1_0',
+        bookId: 'b1',
+        bookName: 'Caisse principale',
+        label: 'Sortie « Loyer » de 125,50 \$',
+        dateLabel: '21/12/2026',
+        firedAtMs: 7,
+        byUid: 'cai',
+      ),
+    );
+    cash = CashServices.fromFirestore(db, outbox: Outbox(prefs));
+    await pumpApp(tester, user: _cai, size: _desktop);
+    await tester.tap(find.text('1 saisie à vérifier'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('125,50'), findsOneWidget);
+    expect(
+      find.textContaining('Cette échéance était déjà enregistrée.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('120,00'), findsOneWidget);
+  });
 
   group('saisies d\'un intérim terminé', () {
     const readOnly = 'lecture seule';

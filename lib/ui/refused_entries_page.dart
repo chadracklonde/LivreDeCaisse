@@ -12,6 +12,9 @@ const _msgRefused =
 const _msgMoveRefused =
     "Cette copie n'est pas dans le livre et l'originale n'a pas été supprimée. "
     'Refaites le déplacement si besoin.';
+const _msgOccurrenceRefused =
+    "Cette échéance n'est pas dans le livre. Validez-la de nouveau dans "
+    '« Récurrences », si elle y est encore à traiter.';
 const _msgPaymentRefused =
     "Cette écriture n'a pas été acceptée : ni la facture ni le livre n'ont "
     'changé. Ouvrez la facture, vérifiez, puis refaites-la si besoin.';
@@ -240,6 +243,8 @@ class RefusedEntriesPage extends StatelessWidget {
                   ? _msgMoveRefused
                   : e.receipt
                   ? _msgReceiptRefused
+                  : e.isOccurrence
+                  ? _msgOccurrenceRefused
                   : docId != null
                   ? _msgPaymentRefused
                   : _msgRefused,

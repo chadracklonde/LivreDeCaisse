@@ -188,7 +188,11 @@ String occurrenceNote(String note, int dueMs) {
   return '$head\n$end';
 }
 
+/// Début des identifiants d'opération d'une échéance ; aucun autre n'en a un
+/// pareil (ceux de Firestore n'ont pas de `_`).
+const String occurrenceIdPrefix = 'rec_';
+
 /// Identifiant de l'opération d'une échéance : le même sur tous les appareils,
 /// donc une échéance ne s'enregistre pas deux fois.
 String occurrenceOpId(String recurrenceId, int index) =>
-    'rec_${recurrenceId}_$index';
+    '$occurrenceIdPrefix${recurrenceId}_$index';

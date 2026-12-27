@@ -1458,6 +1458,12 @@ service cloud.firestore {
     // recule jamais, et avance d'un au plus. Dès la première échéance traitée,
     // départ et fréquence sont figés : un même jour reviendrait sinon sous un
     // autre rang, et se paierait deux fois.
+    //
+    // Une révision change toujours autre chose que son auteur et son heure : une
+    // validation partie d'une correction refusée, alors qu'un collègue vient de
+    // passer la même échéance, n'avance pas le rang et serait payée quand même.
+    // Limite connue : si le collègue a suspendu ou changé le montant, elle
+    // ressemble à une validation ordinaire. L'application ne l'envoie pas.
     function isRecurrenceEdit(ws, b) {
       let d = request.resource.data;
       let old = resource.data;
@@ -1465,6 +1471,9 @@ service cloud.firestore {
         && (d.nextIndex == old.nextIndex || d.nextIndex == old.nextIndex + 1)
         && (old.nextIndex == 0
             || (d.startMs == old.startMs && d.frequency == old.frequency))
+        && d.diff(old).affectedKeys().hasAny([
+             'title', 'kind', 'categoryId', 'currency', 'amountCents', 'note',
+             'frequency', 'startMs', 'nextIndex', 'active'])
         && isRecurrenceWrite(ws, b);
     }
 

@@ -34,10 +34,14 @@ const _msgChangedMeanwhile =
 const _msgUnread =
     'La récurrence n\'est plus lue : fermez ce formulaire, puis touchez '
     '« Réessayer ».';
-const _msgAlready = 'Cette échéance était déjà enregistrée.';
-const _msgAlreadyDeleted =
-    'Cette échéance avait déjà été enregistrée, puis supprimée du livre : votre '
-    'saisie ne compte pas.';
+const _msgAwaitsServer =
+    'Validation bloquée : votre dernière modification de cette récurrence attend '
+    'encore le serveur. Si un collègue a passé ou suspendu l\'échéance '
+    'entre-temps, elle pourrait être payée deux fois. Connectez-vous pour '
+    'valider.';
+const _msgResumedChanged =
+    'Récurrence reprise, mais elle avait changé entre-temps : vérifiez ses '
+    'échéances.';
 const _msgFrozen =
     'Une échéance a déjà été traitée : le départ et la fréquence ne changent '
     'plus. Pour un autre rythme, suspendez cette récurrence et créez-en une '
@@ -71,8 +75,15 @@ String _atLeast(int count) =>
 /// Ce que la page sait à l'instant d'une récurrence ; [value] nul : plus lue.
 typedef _Live = ({Recurrence? value, bool sure});
 
-/// Vrai si [live] est encore la version [r], d'où part un geste.
-bool _same(_Live live, Recurrence r) => live.value?.rev == r.rev;
+/// Vrai si [live] est encore la version [r], d'où part un geste. La révision ne
+/// suffit pas : un collègue a pu écrire la même avant nous.
+bool _same(_Live live, Recurrence r) => switch (live.value) {
+  final v? =>
+    v.rev == r.rev &&
+        v.updatedAt == r.updatedAt &&
+        v.updatedByUid == r.updatedByUid,
+  null => false,
+};
 
 enum _Missed { keep, skip }
 
@@ -302,11 +313,7 @@ class _RecurrencesPageState extends State<RecurrencesPage> with BookFollower {
                 'Échéance du $due gardée sur cet appareil, en attente d\'envoi.',
             done: 'enregistrée',
             subject: 'L\'échéance',
-            instead: () => switch (outcome) {
-              OccurrenceOutcome.recorded => null,
-              OccurrenceOutcome.alreadyRecorded => _msgAlready,
-              OccurrenceOutcome.alreadyDeleted => _msgAlreadyDeleted,
-            },
+            instead: () => outcome.message,
           );
         },
         pickDate: widget.pickDate,
@@ -404,6 +411,8 @@ class _RecurrencesPageState extends State<RecurrencesPage> with BookFollower {
       max: maxDueIndexes + 1,
     ).length;
     var skipped = 0;
+    // Un passage refusé : un collègue a traité l'échéance.
+    var changed = false;
     if (missed > 0) {
       final count = missed.clamp(1, maxDueIndexes);
       final answer = await withBook(
@@ -418,11 +427,16 @@ class _RecurrencesPageState extends State<RecurrencesPage> with BookFollower {
         r,
         (onSent) async {
           // Remis dans l'ordre, sans attendre : chacun part de la révision que
-          // laisse le précédent. La reprise vient en dernier.
+          // laisse le précédent. La reprise vient en dernier, et elle seule dit
+          // si la récurrence est reprise.
           final sent = <Future<void>>[];
           var current = r;
           for (var i = 0; i < skipped; i++) {
-            sent.add(_repo.skip(widget.workspaceId, widget.me, current));
+            sent.add(
+              _repo
+                  .skip(widget.workspaceId, widget.me, current)
+                  .catchError((Object _) => changed = true),
+            );
             current = current.copyWith(
               nextIndex: current.nextIndex + 1,
               rev: current.rev + 1,
@@ -440,6 +454,7 @@ class _RecurrencesPageState extends State<RecurrencesPage> with BookFollower {
           await Future.wait(sent);
         },
         steps: skipped + 1,
+        instead: () => changed ? _msgResumedChanged : null,
         messenger: messenger,
         label: 'Reprise de « ${r.title} »',
         confirmed: switch (skipped) {
@@ -574,14 +589,16 @@ class _RecurrencesPageState extends State<RecurrencesPage> with BookFollower {
   Widget _card(Loaded<List<Recurrence>> list, Recurrence r) {
     final due = dueIndexes(r, _today).length;
     final busy = _isBusy(r);
+    final awaits = due > 0 && _repo.awaitsServer(widget.workspaceId, r);
     Widget button(
       String action,
       String label,
       void Function(Recurrence r) run, {
       bool filled = false,
+      bool blocked = false,
     }) {
       final key = Key('rec-$action-${r.id}');
-      final onPressed = busy ? null : () => run(r);
+      final onPressed = busy || blocked ? null : () => run(r);
       final child = Text(label, semanticsLabel: '$label : ${r.title}');
       return filled
           ? FilledButton(
@@ -602,10 +619,17 @@ class _RecurrencesPageState extends State<RecurrencesPage> with BookFollower {
       r,
       due: due,
       sure: _isSure(list),
+      notice: awaits && mayEdit ? _msgAwaitsServer : null,
       actions: [
         if (mayEdit) ...[
           if (due > 0) ...[
-            button('validate', 'Valider', _validate, filled: true),
+            button(
+              'validate',
+              'Valider',
+              _validate,
+              filled: true,
+              blocked: awaits,
+            ),
             button('skip', 'Passer cette échéance', _skip),
           ],
           if (r.active)
@@ -645,6 +669,7 @@ class _RecurrenceCard extends StatelessWidget {
     this.recurrence, {
     required this.due,
     required this.sure,
+    required this.notice,
     required this.actions,
   });
 
@@ -653,6 +678,9 @@ class _RecurrenceCard extends StatelessWidget {
   /// Nombre d'échéances à traiter ; à [maxDueIndexes], peut-être plus.
   final int due;
   final bool sure;
+
+  /// Pourquoi rien ne peut être validé pour l'instant.
+  final String? notice;
   final List<Widget> actions;
 
   @override
@@ -700,6 +728,11 @@ class _RecurrenceCard extends StatelessWidget {
                 ],
               ),
             ),
+            if (notice case final text?)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(text),
+              ),
             if (actions.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -874,7 +907,9 @@ class _ValidateFormState extends State<_ValidateForm> with SheetForm {
             padding: EdgeInsets.only(top: 8),
             child: Text(
               'À confirmer par le serveur : un collègue a peut-être déjà traité '
-              'cette échéance. Elle ne sera pas enregistrée deux fois.',
+              'cette échéance. Validée deux fois ici, elle n\'entrera '
+              'qu\'une fois dans le livre. Mais une opération saisie à la main '
+              'pour la même échéance compterait en plus.',
             ),
           ),
         if (_rateX100 <= 0)

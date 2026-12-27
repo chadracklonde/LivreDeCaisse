@@ -349,6 +349,8 @@ class _HomeShellState extends State<HomeShell> {
           widget.cash.closures.existsOnServer(widget.workspaceId, bookId, id),
       receiptExistsOnServer: (e) =>
           widget.cash.receipts.existsOnServer(widget.workspaceId, e),
+      occurrenceOnServer: (e) =>
+          widget.cash.recurrences.findOccurrence(widget.workspaceId, e),
     );
     _refreshInterim();
   }

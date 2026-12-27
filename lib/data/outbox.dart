@@ -5,6 +5,8 @@ import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../domain/recurrence.dart' show occurrenceIdPrefix;
+
 /// Originale d'un déplacement dont l'entrée de la file est la copie.
 class OutboxMove {
   const OutboxMove({
@@ -117,6 +119,12 @@ class OutboxEntry {
   /// Identifiant du reçu sur le serveur, si [receipt].
   String get receiptId => opId.split('~').first;
 
+  /// Vrai pour l'échéance d'une récurrence. Son identifiant est prévisible : un
+  /// autre appareil a pu l'enregistrer, que seuls [byUid] et [firedAtMs]
+  /// distinguent de celui-ci.
+  bool get isOccurrence =>
+      !closure && !receipt && opId.startsWith(occurrenceIdPrefix);
+
   /// Facture de la saisie, pour un paiement, son annulation ou son reçu.
   final String? docId;
 
@@ -158,6 +166,10 @@ class OutboxEntry {
     'details': ?details,
   };
 }
+
+/// Ce que le serveur a sous l'identifiant d'une échéance. [notice], si elle
+/// vient d'un autre envoi que celui de la file : ce qu'il faut en dire.
+typedef OccurrenceFound = ({bool exists, String? notice});
 
 /// La copie est dans le livre [target], et l'originale compte encore.
 String originalKeptNotice(String target) =>
@@ -266,7 +278,9 @@ class Outbox {
   /// connecté. Il a perdu l'accès au livre, et la saisie est « à vérifier ».
   ///
   /// [closureExistsOnServer] cherche les clôtures et [receiptExistsOnServer] les
-  /// reçus ; sans eux, ils restent en attente.
+  /// reçus ; sans eux, ils restent en attente. De même pour les échéances avec
+  /// [occurrenceOnServer] : enregistrée par un autre envoi, l'échéance est à
+  /// signaler, car la saisie de cette personne ne compte pas.
   ///
   /// La copie d'un déplacement ne suffit pas : [moveNotice] rend `null` si ce
   /// déplacement a supprimé l'originale, sinon ce qu'il faut vérifier.
@@ -279,6 +293,7 @@ class Outbox {
     Future<bool> Function(String bookId, String closureId)?
     closureExistsOnServer,
     Future<bool> Function(OutboxEntry e)? receiptExistsOnServer,
+    Future<OccurrenceFound> Function(OutboxEntry e)? occurrenceOnServer,
   }) async {
     final left = [
       for (final e in pending)
@@ -293,12 +308,22 @@ class Outbox {
     var moved = 0;
     for (final e in left) {
       final find = e.closure ? closureExistsOnServer : existsOnServer;
-      if (e.receipt ? receiptExistsOnServer == null : find == null) continue;
+      final known = e.receipt
+          ? receiptExistsOnServer != null
+          : e.isOccurrence
+          ? occurrenceOnServer != null
+          : find != null;
+      if (!known) continue;
       final bool exists;
+      String? notice;
       try {
-        exists = e.receipt
-            ? await receiptExistsOnServer!(e)
-            : await find!(e.bookId, e.opId);
+        if (e.isOccurrence) {
+          (:exists, :notice) = await occurrenceOnServer!(e);
+        } else {
+          exists = e.receipt
+              ? await receiptExistsOnServer!(e)
+              : await find!(e.bookId, e.opId);
+        }
       } on FirebaseException catch (error) {
         if (error.code == 'permission-denied' &&
             stillSignedIn() &&
@@ -310,7 +335,6 @@ class Outbox {
         continue;
       }
       if (exists) {
-        String? notice;
         if (e.move != null) {
           try {
             notice = moveNotice == null

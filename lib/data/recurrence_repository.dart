@@ -11,6 +11,7 @@ import '../domain/recurrence.dart';
 import '../domain/role.dart';
 import 'loaded.dart';
 import 'operation_repository.dart';
+import 'outbox.dart';
 import 'pending_writes.dart';
 
 /// Ce que le serveur a fait d'une échéance validée ici.
@@ -23,7 +24,15 @@ enum OccurrenceOutcome {
   alreadyRecorded,
 
   /// De même, mais l'opération a depuis été supprimée du livre.
-  alreadyDeleted,
+  alreadyDeleted;
+
+  /// Ce qu'il faut en dire ; `null` si l'échéance est enregistrée par cet envoi.
+  String? get message => switch (this) {
+    recorded => null,
+    alreadyRecorded => 'Cette échéance était déjà enregistrée.',
+    alreadyDeleted =>
+      'Cette échéance avait déjà été enregistrée, puis supprimée du livre.',
+  };
 }
 
 /// Entrées et sorties régulières d'un livre (`books/{b}/recurrences`). Rien ne
@@ -56,8 +65,68 @@ class RecurrenceRepository {
     String bookId,
   ) => _book(ws, bookId).collection('recurrences');
 
+  /// Corrections, suspensions et reprises remises à Firestore, sans réponse
+  /// encore, par récurrence.
+  final _changing = <String, Set<Object>>{};
+
+  /// D'après la dernière lecture suivie : récurrences dont le document porte
+  /// une telle écriture en attente, même laissée par une exécution précédente.
+  final _unconfirmed = <String>{};
+
+  /// Nombre de révisions qui ne sont pas des échéances traitées, dans la dernière
+  /// version confirmée de chaque récurrence.
+  final _confirmedEdits = <String, int>{};
+
   /// Les données locales sont effacées : plus aucun envoi n'aura de réponse.
-  void forgetSending() => _sending.clear();
+  void forgetSending() {
+    _sending.clear();
+    _changing.clear();
+    _unconfirmed.clear();
+    _confirmedEdits.clear();
+  }
+
+  /// Vrai si une correction, une suspension ou une reprise de [r] faite sur cet
+  /// appareil attend encore le serveur : rien ne peut alors être validé.
+  ///
+  /// Un collègue a pu écrire la même révision avant elle, pour passer ou
+  /// suspendre l'échéance. Notre correction serait refusée, mais la validation
+  /// partie derrière elle aurait la révision suivante, et serait acceptée :
+  /// l'échéance serait payée malgré lui. Des échéances traitées à la suite n'ont
+  /// pas ce défaut : leur rang avance avec la révision.
+  bool awaitsServer(String ws, Recurrence r) {
+    final path = _recurrences(ws, r.bookId).doc(r.id).path;
+    return _changing.containsKey(path) || _unconfirmed.contains(path);
+  }
+
+  /// Chaque écriture avance la révision d'un, et le rang seulement si elle traite
+  /// une échéance : leur écart compte les corrections, celles en attente
+  /// comprises. Il part de 1, la création.
+  void _noteWaiting(String path, Recurrence r, {required bool pending}) {
+    final edits = r.rev - r.nextIndex;
+    if (!pending) _confirmedEdits[path] = edits;
+    if (!pending || edits == 1 || edits == _confirmedEdits[path]) {
+      _unconfirmed.remove(path);
+    } else {
+      _unconfirmed.add(path);
+    }
+  }
+
+  /// Retient [path] parmi les corrections en cours jusqu'à la fin de [write].
+  Future<void> _whileChanging(
+    String path,
+    Future<void> Function() write,
+  ) async {
+    final mark = Object();
+    (_changing[path] ??= {}).add(mark);
+    try {
+      await write();
+    } finally {
+      final left = _changing[path];
+      if (left != null && left.remove(mark) && left.isEmpty) {
+        _changing.remove(path);
+      }
+    }
+  }
 
   /// Récurrences du livre, les actives d'abord, par prochaine échéance. Une
   /// illisible est comptée dans [Loaded.skipped].
@@ -68,12 +137,16 @@ class RecurrenceRepository {
         final list = <Recurrence>[];
         for (final d in snap.docs) {
           try {
-            list.add(
-              Recurrence.fromMap(
-                bookId,
-                d.id,
-                Map<String, Object?>.from(d.data()),
-              ),
+            final r = Recurrence.fromMap(
+              bookId,
+              d.id,
+              Map<String, Object?>.from(d.data()),
+            );
+            list.add(r);
+            _noteWaiting(
+              _recurrences(ws, bookId).doc(d.id).path,
+              r,
+              pending: d.metadata.hasPendingWrites,
             );
           } on ArgumentError catch (_) {
             debugPrint('Récurrence illisible ignorée : ${d.id}');
@@ -155,7 +228,10 @@ class RecurrenceRepository {
       if (changed.isEmpty) return ref.id;
       batch.update(ref, {...changed, 'rev': r.rev + 1, ..._author(by, now)});
     }
-    await _send(batch, onSent, 'Récurrence refusée : $_changed');
+    Future<void> send() =>
+        _send(batch, onSent, 'Récurrence refusée : $_changed');
+    // Personne d'autre ne peut écrire une récurrence qui n'existe pas encore.
+    await (r.id.isEmpty ? send() : _whileChanging(ref.path, send));
     return ref.id;
   }
 
@@ -171,7 +247,10 @@ class RecurrenceRepository {
     final now = _now();
     _checkPlanner(by, r.bookId, now);
     if (r.active == active) return;
-    await _change(ws, by, r, {'active': active}, now, onSent);
+    await _whileChanging(
+      _recurrences(ws, r.bookId).doc(r.id).path,
+      () => _change(ws, by, r, {'active': active}, now, onSent),
+    );
   }
 
   /// Passe la prochaine échéance de [r], suspendue ou non : elle ne sera pas
@@ -211,6 +290,8 @@ class RecurrenceRepository {
   /// Son identifiant est calculé : validée aussi ailleurs, elle n'est
   /// enregistrée qu'une fois, et ce n'est pas une erreur. Le résultat le dit.
   ///
+  /// Refusée tant que [awaitsServer].
+  ///
   /// Lève [OperationException] si elle n'est pas enregistrée : la récurrence a pu
   /// changer entre-temps, et l'échéance reste alors à valider de nouveau.
   /// [OperationUnconfirmedException] si on ne le sait pas. [onSent] est appelé
@@ -238,6 +319,12 @@ class RecurrenceRepository {
     if (!r.active) {
       throw const OperationException(
         'Cette récurrence est suspendue : reprenez-la d\'abord.',
+      );
+    }
+    if (awaitsServer(ws, r)) {
+      throw const OperationException(
+        'Votre dernière modification de cette récurrence n\'est pas encore '
+        'confirmée par le serveur : validez l\'échéance une fois connecté.',
       );
     }
     final today = dayStart(now.toLocal()).millisecondsSinceEpoch;
@@ -297,13 +384,15 @@ class RecurrenceRepository {
           ws,
           op,
           book.name,
-          details:
-              'Échéance du ${formatDay(dateFromMs(r.nextDueMs)!)}. Validez-la '
-              'de nouveau dans « Récurrences », si elle y est encore à traiter.',
+          details: 'Échéance du ${formatDay(dateFromMs(r.nextDueMs)!)}',
           onSent: onSent,
           exists: () async {
-            final found = await _onServer(ref, op);
-            if (found != null) outcome = found;
+            final found = await _onServer(
+              ref,
+              byUid: op.createdByUid,
+              createdAtMs: dateToMs(op.createdAt)!,
+            );
+            if (found != null) outcome = found.$1;
             return found != null;
           },
         ),
@@ -320,26 +409,62 @@ class RecurrenceRepository {
     return outcome;
   }
 
-  /// Ce que le serveur a sous l'identifiant de [op], jamais d'après le cache ;
-  /// `null` s'il n'a rien. Seuls l'auteur et l'heure disent si c'est cet envoi,
-  /// dont la confirmation s'est perdue, ou une autre validation.
-  static Future<OccurrenceOutcome?> _onServer(
-    DocumentReference<Map<String, dynamic>> ref,
-    Operation op,
-  ) async {
+  /// Pour [Outbox.reconcile] : ce que le serveur a sous l'identifiant de
+  /// l'échéance [e], jamais d'après le cache. Lève une erreur si l'on ne peut pas
+  /// savoir.
+  Future<OccurrenceFound> findOccurrence(String ws, OutboxEntry e) async {
+    final found = await _onServer(
+      _book(ws, e.bookId).collection('operations').doc(e.opId),
+      byUid: e.byUid,
+      createdAtMs: e.firedAtMs,
+    );
+    if (found == null) return (exists: false, notice: null);
+    final (outcome, data) = found;
+    final said = outcome.message;
+    if (said == null) return (exists: true, notice: null);
+    // Le montant de cette personne est dans le libellé de l'entrée.
+    final cents = data['amountCents'];
+    final amount = cents is int
+        ? switch (data['currency']) {
+            'USD' => formatMoney(cents, Currency.usd),
+            'CDF' => formatMoney(cents, Currency.cdf),
+            _ => null,
+          }
+        : null;
+    final name = data['createdByName'];
+    return (
+      exists: true,
+      notice: [
+        said,
+        if (amount != null)
+          'Celle du livre : $amount${name is String ? ', par $name' : ''}.',
+        'La vôtre ne compte pas : si vous avez aussi payé, prévenez un '
+            'responsable.',
+      ].join(' '),
+    );
+  }
+
+  /// L'opération [ref] sur le serveur, jamais d'après le cache ; `null` s'il n'a
+  /// rien. Seuls l'auteur et l'heure disent si c'est l'envoi attendu, dont la
+  /// confirmation s'est perdue, ou une autre validation.
+  static Future<(OccurrenceOutcome, Map<String, dynamic>)?> _onServer(
+    DocumentReference<Map<String, dynamic>> ref, {
+    required String byUid,
+    required int createdAtMs,
+  }) async {
     final snap = await ref.get(const GetOptions(source: Source.server));
     if (snap.metadata.hasPendingWrites) {
-      throw StateError('Opération pas encore confirmée : ${op.id}');
+      throw StateError('Opération pas encore confirmée : ${ref.id}');
     }
     final data = snap.data();
     if (data == null) return null;
-    if (data['createdByUid'] == op.createdByUid &&
-        data['createdAt'] == dateToMs(op.createdAt)) {
-      return OccurrenceOutcome.recorded;
-    }
-    return data['status'] == OpStatus.deleted.name
+    final outcome =
+        data['createdByUid'] == byUid && data['createdAt'] == createdAtMs
+        ? OccurrenceOutcome.recorded
+        : data['status'] == OpStatus.deleted.name
         ? OccurrenceOutcome.alreadyDeleted
         : OccurrenceOutcome.alreadyRecorded;
+    return (outcome, data);
   }
 
   // --------------------------------------------------------------- Communs

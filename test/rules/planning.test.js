@@ -116,7 +116,7 @@ function saveRec(uid, over = {}, { b = 'b1', id = 'rNew', omit } = {}) {
 }
 /** `r1`, corrigée comme il faut : révision 2. */
 const editRec = (uid, over = {}, options = {}) =>
-  saveRec(uid, { rev: 2, ...over }, { id: 'r1', ...options });
+  saveRec(uid, { rev: 2, title: 'Loyer corrigé', ...over }, { id: 'r1', ...options });
 
 /**
  * Valide une échéance de `r1` : l'opération, le solde du livre, le rang suivant.
@@ -655,6 +655,14 @@ describe('Récurrences : écriture', () => {
     for (const rev of [0, 1, 3]) await assertFails(editRec('fin', { rev }));
   });
 
+  it('une révision change autre chose que l\'auteur et l\'heure', async () => {
+    for (const uid of ['fin', 'dir']) {
+      await assertFails(
+        editRec(uid, { title: 'Loyer du studio', updatedAt: 1700000000009 }),
+      );
+    }
+  });
+
   it('le rang avance d\'un au plus et ne recule jamais', async () => {
     await admin((db) => db.doc(recPath('b1', 'r1')).update({ nextIndex: 3 }));
     for (const nextIndex of [0, 2, 5]) {
@@ -735,6 +743,47 @@ describe('Récurrences : valider une échéance', () => {
     const first = await state();
     await assertFails(validate('fin'));
     assert.deepEqual(await state(), first);
+  });
+
+  // Hors ligne, A corrige `r1` (révision 2) puis valide (révision 3) ; B écrit
+  // la révision 2 avant lui. A est refusé, mais sa validation part quand même.
+  describe('correction hors ligne refusée, suivie d\'une validation', () => {
+    const late = () => validate('fin', { rec: { nextIndex: 1, rev: 3 } });
+    const update = (uid, change) =>
+      as(uid).doc(recPath('b1', 'r1')).update({
+        updatedByUid: uid, updatedByName: 'Nom', updatedAt: 1700000000001,
+        ...change,
+      });
+
+    it('échéance passée par B : les deux sont refusées', async () => {
+      await assertSucceeds(update('dir', { rev: 2, nextIndex: 1 }));
+      const first = await state();
+      await assertFails(update('fin', { rev: 2, title: 'Bail' }));
+      await assertFails(late());
+      assert.deepEqual(await state(), first);
+    });
+
+    // Les règles ne peuvent pas la distinguer d'une validation ordinaire :
+    // l'application ne l'envoie pas (RecurrenceRepository.awaitsServer).
+    for (const change of [{ active: false }, { amountCents: 900 }]) {
+      it(`limite connue, B a écrit ${JSON.stringify(change)} : acceptée`, async () => {
+        await assertSucceeds(update('dir', { rev: 2, ...change }));
+        await assertFails(update('fin', { rev: 2, title: 'Bail' }));
+        await assertSucceeds(late());
+      });
+    }
+
+    // Seulement des échéances, sans correction : ce que l'application permet.
+    for (const change of [{ active: false }, { amountCents: 900 }]) {
+      it(`échéances à la suite, B a écrit ${JSON.stringify(change)} : refusées`, async () => {
+        await assertSucceeds(update('dir', { rev: 2, ...change }));
+        const first = await state();
+        await assertFails(update('fin', { rev: 2, nextIndex: 1 }));
+        await assertFails(validate('fin', { index: 1 }));
+        await assertFails(validate('fin', { index: 2 }));
+        assert.deepEqual(await state(), first);
+      });
+    }
   });
 
   it('refusée sans le mouvement du solde, ou sans l\'opération', async () => {

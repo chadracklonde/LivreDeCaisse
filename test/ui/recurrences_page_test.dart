@@ -336,6 +336,62 @@ void main() {
     });
   });
 
+  group('modification pas encore confirmée', () {
+    testWidgets('suspension hors ligne : rien à valider avant la '
+        'réponse', (tester) async {
+      await world.putRecurrence(recurrence());
+      await open(tester);
+      db.gate = Completer<void>();
+      await tapKey(tester, 'rec-suspend-r1');
+      // Le vrai cache montrerait déjà la suite, encore en attente.
+      await world.putRecurrence(recurrence(rev: 2));
+      await settle(tester);
+      expect(enabled(tester, 'rec-skip-r1'), isTrue);
+      expect(enabled(tester, 'rec-validate-r1'), isFalse);
+      expect(within('rec-r1', 'payée deux fois'), findsOneWidget);
+    });
+
+    testWidgets('laissée avant un redémarrage : de même, puis permis', (
+      tester,
+    ) async {
+      world.recurrences.waiting = true;
+      await world.putRecurrence(recurrence());
+      await open(tester);
+      expect(enabled(tester, 'rec-validate-r1'), isFalse);
+      world.recurrences.waiting = false;
+      await world.putRecurrence(recurrence(rev: 2));
+      await settle(tester);
+      expect(enabled(tester, 'rec-validate-r1'), isTrue);
+      expect(within('rec-r1', 'payée deux fois'), findsNothing);
+    });
+
+    testWidgets('le formulaire ne promet rien des saisies à la main', (
+      tester,
+    ) async {
+      world.recurrences.cut.offline = true;
+      await world.putRecurrence(recurrence());
+      await open(tester);
+      await tapKey(tester, 'rec-validate-r1');
+      expect(saying('saisie à la main'), findsOneWidget);
+      expect(saying('pas enregistrée deux fois'), findsNothing);
+    });
+  });
+
+  testWidgets('version d’un collègue de même révision : rien ne part', (
+    tester,
+  ) async {
+    await world.putRecurrence(recurrence(rev: 2));
+    await open(tester);
+    await tapKey(tester, 'rec-validate-r1');
+    await world.putRecurrence(
+      recurrence(rev: 2, amountCents: 13000, updatedByUid: 'fin2'),
+    );
+    await settle(tester);
+    await tapKey(tester, 'rec-validate-save');
+    expect(saying('vient de changer'), findsOneWidget);
+    expect(world.recurrences.validations, 0);
+  });
+
   group('passer', () {
     testWidgets('demande d’abord ; la caisse ne bouge pas', (tester) async {
       await world.putRecurrence(recurrence());
@@ -396,6 +452,29 @@ void main() {
         findsOneWidget,
       );
     });
+
+    for (final (name, failing, text) in [
+      ('un passage refusé, reprise acceptée', 1, 'Récurrence reprise, mais'),
+      (
+        'reprise refusée',
+        0,
+        'Reprise de « Loyer du studio » : reprise refusée',
+      ),
+    ]) {
+      testWidgets('$name : c’est la dernière écriture qui compte', (
+        tester,
+      ) async {
+        world.recurrences
+          ..refusedSkip = failing
+          ..refuseResume = failing == 0;
+        await world.putRecurrence(recurrence(active: false));
+        await open(tester);
+        await tapKey(tester, 'rec-resume-r1');
+        await tapKey(tester, 'rec-missed-skip');
+        expect(saying(text), findsOneWidget);
+        expect((await stored())['active'], failing == 1);
+      });
+    }
 
     testWidgets('les garder : reprise, toutes à traiter', (tester) async {
       await world.putRecurrence(recurrence(active: false));

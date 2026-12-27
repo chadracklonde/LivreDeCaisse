@@ -442,6 +442,197 @@ void main() {
     expect(await count('$_b/operations'), 1);
   });
 
+  group('correction pas encore confirmée : aucune validation', () {
+    for (final (name, write) in <(String, Future<Object?> Function())>[
+      (
+        'correction',
+        () =>
+            repo.save(ws, fin, recurrence(title: 'Bail'), before: recurrence()),
+      ),
+      ('suspension', () => repo.setActive(ws, fin, recurrence(), false)),
+      (
+        'reprise',
+        () => repo.setActive(ws, fin, recurrence(active: false), true),
+      ),
+    ]) {
+      test('$name en cours : refusée ici, permise ensuite', () async {
+        await put(recurrence());
+        final gate = gated.gate = Completer<void>();
+        final sent = write();
+        final edited = recurrence(rev: 2);
+        expect(repo.awaitsServer(ws, edited), isTrue);
+        await expectLater(validate(edited), _refusal('dernière modification'));
+        expect(box.pending, isEmpty);
+        gate.complete();
+        await sent;
+        expect(repo.awaitsServer(ws, edited), isFalse);
+      });
+    }
+
+    test('refusée : la validation redevient possible', () async {
+      await put(recurrence());
+      final gate = gated.gate = Completer<void>();
+      final sent = expectLater(
+        repo.setActive(ws, fin, recurrence(), false),
+        _refusal('entre-temps'),
+      );
+      gate.completeError(_denied());
+      await sent;
+      expect(repo.awaitsServer(ws, recurrence()), isFalse);
+    });
+
+    test('passer et valider à la suite restent permis', () async {
+      await put(recurrence());
+      gated.gate = Completer<void>();
+      unawaited(repo.skip(ws, fin, recurrence()));
+      final next = recurrence(nextIndex: 1, rev: 2);
+      expect(repo.awaitsServer(ws, next), isFalse);
+      unawaited(validate(next));
+      await _settle();
+      expect(box.pending.single.opId, 'rec_r1_1');
+    });
+
+    group('d’après le document en attente, même après un redémarrage', () {
+      late ScriptedFirestore scripted;
+      late RecurrenceRepository watched;
+
+      setUp(() {
+        scripted = ScriptedFirestore();
+        watched = RecurrenceRepository(
+          scripted,
+          PendingWrites(),
+          operations: OperationRepository(scripted, AuditLog(scripted)),
+          now: () => now,
+        );
+        final sub = watched.watch(ws, 'b1').listen((_) {});
+        addTearDown(sub.cancel);
+      });
+
+      Future<bool> after(Recurrence r, {bool pending = true}) async {
+        scripted.emitQuery('$_b/recurrences', {
+          'r1': r.toMap(),
+        }, pending: pending);
+        await _settle();
+        return watched.awaitsServer(ws, r);
+      }
+
+      test('correction laissée par l’exécution précédente : refusée jusqu’à '
+          'la réponse', () async {
+        final edited = recurrence(nextIndex: 3, rev: 5);
+        expect(await after(edited), isTrue);
+        await expectLater(
+          watched.validate(
+            ws,
+            fin,
+            recurrence(rev: 2),
+            book: _book(),
+            amountCents: 12000,
+            rateX100: 284550,
+            date: now,
+          ),
+          _refusal('dernière modification'),
+        );
+        expect(scripted.commits, isEmpty);
+        expect(await after(edited, pending: false), isFalse);
+      });
+
+      test('correction puis échéance passée : toujours refusée', () async {
+        expect(await after(recurrence(), pending: false), isFalse);
+        expect(await after(recurrence(rev: 2)), isTrue);
+        expect(await after(recurrence(nextIndex: 1, rev: 3)), isTrue);
+      });
+
+      test('seulement des échéances traitées : permise', () async {
+        // Jamais corrigée : autant de révisions que d'échéances, plus une.
+        expect(await after(recurrence(nextIndex: 2, rev: 3)), isFalse);
+        // Déjà corrigée et confirmée avant.
+        expect(
+          await after(recurrence(nextIndex: 2, rev: 6), pending: false),
+          isFalse,
+        );
+        expect(await after(recurrence(nextIndex: 4, rev: 8)), isFalse);
+      });
+
+      test('données locales effacées : oublié', () async {
+        expect(await after(recurrence(rev: 2)), isTrue);
+        watched.forgetSending();
+        expect(watched.awaitsServer(ws, recurrence(rev: 2)), isFalse);
+      });
+    });
+  });
+
+  group('jugée après un redémarrage', () {
+    /// La validation de Awa est restée sans réponse, l'application fermée.
+    Future<Outbox> left() async {
+      await put(recurrence());
+      gated.gate = Completer<void>();
+      unawaited(validate(recurrence(), amountCents: 12550));
+      await _settle();
+      return Outbox(prefs);
+    }
+
+    Future<int> judge(Outbox restarted) => restarted.reconcile(
+      waitForPendingWrites: () async {},
+      existsOnServer: (_, _) => fail('l’identifiant ne suffit pas'),
+      occurrenceOnServer: (e) => repo.findOccurrence(ws, e),
+      byUid: fin.uid,
+      stillSignedIn: () => true,
+    );
+
+    for (final (name, mine) in [
+      ('un collègue', false),
+      ('la même personne ailleurs', true),
+    ]) {
+      test('enregistrée par $name : à vérifier, avec les deux '
+          'montants', () async {
+        final restarted = await left();
+        await recordedBy(
+          mine ? fin.uid : 'dir',
+          now.subtract(const Duration(minutes: 1)),
+        );
+        expect(await judge(restarted), 1);
+        final e = restarted.refused.single;
+        expect(e.toVerify, isTrue);
+        expect(e.notice, startsWith('Cette échéance était déjà enregistrée.'));
+        expect(plain(e.notice!), contains('120,00 \$'));
+        expect(plain(e.label), contains('125,50 \$'));
+        expect(Outbox(prefs).refused.single.notice, e.notice);
+      });
+    }
+
+    test('la nôtre : confirmée sans bruit', () async {
+      final restarted = await left();
+      await recordedBy(fin.uid, now);
+      expect(await judge(restarted), 0);
+      expect(restarted.pending, isEmpty);
+      expect(restarted.refused, isEmpty);
+    });
+
+    test('supprimée du livre depuis : dit', () async {
+      final restarted = await left();
+      await recordedBy('dir', now, status: OpStatus.deleted);
+      expect(await judge(restarted), 1);
+      expect(restarted.refused.single.notice, contains('puis supprimée'));
+    });
+
+    test('absente : refusée', () async {
+      final restarted = await left();
+      expect(await judge(restarted), 1);
+      expect(restarted.refused.single.toVerify, isFalse);
+    });
+
+    test('sans moyen de comparer : elle reste en file', () async {
+      final restarted = await left();
+      await restarted.reconcile(
+        waitForPendingWrites: () async {},
+        existsOnServer: (_, _) async => true,
+        byUid: fin.uid,
+        stillSignedIn: () => true,
+      );
+      expect(restarted.pending, hasLength(1));
+    });
+  });
+
   group('suivre', () {
     test('actives d’abord, par échéance ; illisible comptée', () async {
       await put(recurrence(id: 'a', active: false));

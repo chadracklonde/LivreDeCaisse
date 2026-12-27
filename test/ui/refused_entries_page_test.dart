@@ -133,6 +133,13 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('échéance : à valider de nouveau, pas à refaire à la '
+        'main', (tester) async {
+      await pumpPage(tester, await restarted(refused: [_entry('rec_r1_0')]));
+      expect(find.textContaining('dans « Récurrences »'), findsOneWidget);
+      expect(find.textContaining('refaites-la'), findsNothing);
+    });
+
     testWidgets('livre, libellé, date ; « Fermer » retire la ligne', (
       tester,
     ) async {

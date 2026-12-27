@@ -128,6 +128,7 @@ Recurrence recurrence({
   int nextIndex = 0,
   bool active = true,
   int rev = 1,
+  String updatedByUid = 'dir',
 }) => Recurrence(
   id: id,
   bookId: bookId,
@@ -141,7 +142,7 @@ Recurrence recurrence({
   startMs: startMs ?? dayMs(2026, 9, 30),
   nextIndex: nextIndex,
   active: active,
-  updatedByUid: 'dir',
+  updatedByUid: updatedByUid,
   updatedByName: 'Bola',
   updatedAt: DateTime.utc(2026, 12, 3, 12).millisecondsSinceEpoch,
   rev: rev,
@@ -321,6 +322,32 @@ class ScreenRecurrences extends RecurrenceRepository {
 
   final cut = Cut();
 
+  /// Comme après un redémarrage : une correction de cet appareil attend encore.
+  bool waiting = false;
+
+  @override
+  bool awaitsServer(String ws, Recurrence r) =>
+      waiting || super.awaitsServer(ws, r);
+
+  /// Rang de l'appel à [skip] que le serveur refuse, et refus d'une reprise.
+  int refusedSkip = 0;
+  bool refuseResume = false;
+
+  @override
+  Future<void> setActive(
+    String ws,
+    Member by,
+    Recurrence r,
+    bool active, {
+    void Function()? onSent,
+  }) {
+    if (active && refuseResume) {
+      onSent?.call();
+      return Future.error(const OperationException('Reprise refusée.'));
+    }
+    return super.setActive(ws, by, r, active, onSent: onSent);
+  }
+
   /// Appels à chaque écriture.
   int saves = 0, validations = 0, skips = 0;
 
@@ -372,6 +399,10 @@ class ScreenRecurrences extends RecurrenceRepository {
     void Function()? onSent,
   }) {
     skips++;
+    if (skips == refusedSkip) {
+      onSent?.call();
+      return Future.error(const OperationException('Passage refusé.'));
+    }
     return super.skip(ws, by, r, onSent: onSent);
   }
 }

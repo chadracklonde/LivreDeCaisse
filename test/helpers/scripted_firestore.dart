@@ -91,7 +91,8 @@ class ScriptedFirestore implements FirebaseFirestore {
     bool pending = false,
   }) => _at(path).add(
     _QuerySnap([
-      for (final e in docs.entries) _QueryDoc(e.key, e.value, cache),
+      for (final e in docs.entries)
+        _QueryDoc(e.key, e.value, cache, pending: pending),
     ], _Meta(cache, hasPendingWrites: pending)),
   );
 
@@ -189,6 +190,9 @@ class _Doc implements DocumentReference<JsonMap> {
 
   final ScriptedFirestore _db;
   final String _path;
+
+  @override
+  String get path => _path;
 
   @override
   String get id => _path.split('/').last;
@@ -296,7 +300,7 @@ class _DocSnap implements DocumentSnapshot<JsonMap> {
 }
 
 class _QueryDoc extends _DocSnap implements QueryDocumentSnapshot<JsonMap> {
-  _QueryDoc(super.id, super.data, super.cache);
+  _QueryDoc(super.id, super.data, super.cache, {super.pending});
 
   @override
   JsonMap data() => super.data()!;
