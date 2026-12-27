@@ -645,6 +645,30 @@ const moveGoal = (uid) => (db) =>
     at: 1700000000000,
   });
 
+/** Récurrence du livre b1 ; `rec1` attend sa première échéance. */
+const recurrenceDoc = (uid, over = {}) => ({
+  title: 'Loyer', kind: 'out', categoryId: 'loyerLocaux', currency: 'USD',
+  amountCents: 500, note: '', frequency: 'monthly', startMs: 1700006400000,
+  nextIndex: 0, active: true, updatedByUid: uid, updatedByName: 'Nom',
+  updatedAt: 1700000000000, rev: 1, ...over,
+});
+const REC1 = `${BOOK}/recurrences/rec1`;
+const createRecurrence = (uid) => (db) =>
+  db.batch().set(db.doc(`${BOOK}/recurrences/recNew`), recurrenceDoc(uid));
+/** Corriger, suspendre et passer une échéance en écrivent autant. */
+const skipOccurrence = (uid) => (db) =>
+  db.batch().set(db.doc(REC1), recurrenceDoc(uid, { nextIndex: 1, rev: 2 }));
+const deleteRecurrence = (db) => db.batch().delete(db.doc(REC1));
+const validateOccurrence = (uid) => (db) =>
+  skipOccurrence(uid)(db)
+    .set(db.doc(`${BOOK}/operations/rec_rec1_0`), {
+      ...operation(uid), kind: 'out', title: 'Loyer',
+      categoryId: 'loyerLocaux', hasAttachment: false,
+    })
+    .update(db.doc(BOOK), {
+      balanceUsdCents: FieldValue.increment(-500), lastOpId: 'rec_rec1_0',
+    });
+
 /** Coordonnées publiques déjà en ligne, corrigées. */
 const publicProfile = (over = {}) => ({
   name: 'Radio', phone: '+243812345678', whatsapp: '243812345678',
@@ -737,6 +761,11 @@ const REPAY_DEBT_WRITES = [
   { match: 'operations', operation: 'create' },
   BALANCE_MOVE,
   { match: 'debtPayments', operation: 'create' },
+];
+const VALIDATE_WRITES = [
+  { match: 'recurrences', operation: 'update' },
+  { match: 'operations', operation: 'create' },
+  BALANCE_MOVE,
 ];
 
 const SUBMIT_CLOSURE_WRITES = [{ match: 'closures', operation: 'create' }];
@@ -1129,6 +1158,18 @@ const BATCHES = [
         name: `${who} met de côté pour un objectif`, uid, batch: moveGoal(uid),
         writes: [{ match: 'goalMoves', operation: 'create' }], reads: 4,
       },
+      ...[
+        ['crée une récurrence', 'create', createRecurrence(uid)],
+        ['passe une échéance', 'update', skipOccurrence(uid)],
+        ['supprime une récurrence', 'delete', deleteRecurrence],
+      ].map(([does, operation, batch]) => ({
+        name: `${who} ${does}`, uid, batch,
+        writes: [{ match: 'recurrences', operation }], reads: 3,
+      })),
+      {
+        name: `${who} valide une échéance`, uid,
+        batch: validateOccurrence(uid), writes: VALIDATE_WRITES, reads: 13,
+      },
     ]),
   {
     name: 'le Directeur corrige les coordonnées publiques',
@@ -1232,6 +1273,7 @@ for (const [title, rules] of Object.entries(RULESETS)) {
         await db.doc(`${BOOK}/debts/debt1`).set(debt('fin'));
         await db.doc(HELD_BUDGET).set(budgetDoc('fin', { month: 11 }));
         await db.doc(`${BOOK}/goals/goal1`).set(goalDoc('fin'));
+        await db.doc(REC1).set(recurrenceDoc('fin'));
         await db.doc(`${BOOK}/operations/op1`).set(operation('cai'));
         await db.doc(`${BOOK}/operations/opBare`)
           .set({ ...operation('cai'), hasAttachment: false });

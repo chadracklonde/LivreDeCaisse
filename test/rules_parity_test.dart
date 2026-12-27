@@ -18,6 +18,7 @@ import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/public_profile.dart';
 import 'package:livre_de_caisse/domain/receipt.dart';
+import 'package:livre_de_caisse/domain/recurrence.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
 import 'package:livre_de_caisse/domain/verification.dart';
 
@@ -378,6 +379,49 @@ void main() {
     final create = _body('isGoalMoveCreate');
     expect(create, contains('d.amountCents >= -$maxAmountCents'));
     expect(create, contains('d.amountCents <= $maxAmountCents'));
+  });
+
+  test('Recurrence : clés, listes et bornes des règles', () {
+    const recurrence = Recurrence(
+      id: 'r',
+      bookId: 'b',
+      title: 'Loyer',
+      kind: OpKind.sortie,
+      categoryId: 'autre',
+      currency: Currency.usd,
+      amountCents: 1,
+      note: '',
+      frequency: Frequency.monthly,
+      startMs: 0,
+      nextIndex: 0,
+      active: true,
+      updatedByUid: 'uid',
+      updatedByName: 'Nom',
+      updatedAt: 1,
+      rev: 1,
+    );
+    expect(recurrence.toMap().keys.toSet(), _strings(_body('recurrenceKeys')));
+    expect(_allowed('isRecurrenceShape', 'd.kind'), {
+      for (final k in OpKind.values)
+        if (k != OpKind.change) k.code,
+    });
+    expect(_allowed('isRecurrenceShape', 'd.categoryId'), {
+      for (final c in categories) c.id,
+    });
+    expect(_allowed('isRecurrenceShape', 'd.currency'), {
+      for (final c in Currency.values) c.code,
+    });
+    expect(_allowed('isRecurrenceShape', 'd.frequency'), {
+      for (final f in Frequency.values) f.name,
+    });
+    // Mêmes bornes que l'opération qu'elle deviendra.
+    final shape = _body('isRecurrenceShape');
+    final operation = _body('isOperationShape');
+    expect(shape, contains('isText(d.title, 1, $maxRecurrenceTitleLength)'));
+    expect(operation, contains('d.title.size() <= $maxRecurrenceTitleLength'));
+    expect(shape, contains('isText(d.note, 0, $maxRecurrenceNoteLength)'));
+    expect(operation, contains('d.note.size() <= $maxRecurrenceNoteLength'));
+    expect(shape, contains('isPaidCents(d.amountCents)'));
   });
 
   test('Closure : clés, coupures, états et plafonds des règles', () {

@@ -139,6 +139,12 @@ const goalDoc = (over = {}) => ({
   archived: false, updatedByUid: 'fin', updatedByName: 'Nom',
   updatedAt: 1700000000000, ...over,
 });
+const recurrenceDoc = (over = {}) => ({
+  title: 'Loyer', kind: 'out', categoryId: 'loyerLocaux', currency: 'USD',
+  amountCents: 1000, note: '', frequency: 'monthly', startMs: 19700 * DAY,
+  nextIndex: 0, active: true, updatedByUid: 'fin', updatedByName: 'Nom',
+  updatedAt: 1700000000000, rev: 1, ...over,
+});
 const receiptPath = (id) => `${WS}/receipts/${id}`;
 /** Un reçu et sa fiche publique. */
 const withReceiptFiche = (id, data) => ({
@@ -195,6 +201,7 @@ const SEED = {
   [debt('debt1')]: debtDoc(),
   [`${book('b1')}/budgets/2026-11-fournitures-USD`]: budgetDoc({ month: 11 }),
   [`${book('b1')}/goals/g1`]: goalDoc(),
+  [`${book('b1')}/recurrences/r1`]: recurrenceDoc(),
   // `p3` a un reçu actif ; celui de `p4` a été annulé seul.
   [payment('p3')]: payDoc({ receiptId: 'p3-1' }),
   ...withReceiptFiche('p3-1', receiptDoc('p3')),
@@ -382,6 +389,14 @@ const STEPS = [
       goalId: 'g1', amountCents: 5000, byUid: 'fin', byName: 'Nom',
       at: 1700000000000,
     },
+  }],
+  ['récurrence : création', 'fin', {
+    [`${book('b1')}/recurrences/rNew`]: recurrenceDoc(),
+  }],
+  ['récurrence : échéance validée', 'fin', {
+    [op('b1', 'rec_r1_0')]: opDoc('fin', { kind: 'out' }),
+    [book('b1')]: moved('rec_r1_0', -1000),
+    [`${book('b1')}/recurrences/r1`]: recurrenceDoc({ nextIndex: 1, rev: 2 }),
   }],
   ['taux : ajout', 'fin', {
     [`${WS}/rates/r1`]: {

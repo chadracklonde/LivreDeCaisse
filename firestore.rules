@@ -555,6 +555,7 @@ service cloud.firestore {
     // corriger son numéro : reçu 5, fiche 1, audit 2, soit 8.
     // Rembourser une dette : opération 6, livre 4, rattachement 5, soit 15.
     // Corriger ou annuler une dette : dette 4, audit 2, soit 6 ; la créer : 3.
+    // Valider une échéance : opération 6, livre 4, récurrence 3, soit 13.
     // L'émulateur, plus indulgent, ne le prouve pas : test/rules/budget.test.js
     // refait ce compte, mais seulement pour les lots de sa liste BATCHES. Tout
     // nouveau genre de lot s'y ajoute.
@@ -1393,6 +1394,74 @@ service cloud.firestore {
         && canPlanIn(ws, b)
         && isMyName(ws, d.byName)
         && get(goalPath(ws, b, d.goalId)).data.archived == false;
+    }
+
+    // -------------------------------------------------------- Récurrences
+    //
+    // Une entrée ou une sortie régulière d'un livre. Valider une échéance crée,
+    // dans un même lot, une opération ordinaire `rec_{récurrence}_{rang}`, le
+    // mouvement du solde et le rang suivant ici. Deux appareils ne l'enregistrent
+    // pas deux fois : l'identifiant existe déjà, et rev n'avance que d'un. Passer
+    // une échéance n'écrit que le rang suivant. Sans audit, comme un budget.
+    //
+    // Limite connue : rien ici ne relie le rang à l'opération, et les règles des
+    // opérations n'ont pas la marge de réserver les identifiants `rec_…` : qui
+    // peut saisir dans le livre pourrait en prendre un d'avance. L'échéance ne
+    // pourrait alors plus qu'être passée.
+
+    // Clés de Recurrence.toMap (test/rules_parity_test.dart).
+    function recurrenceKeys() {
+      return ['title', 'kind', 'categoryId', 'currency', 'amountCents', 'note',
+              'frequency', 'startMs', 'nextIndex', 'active', 'updatedByUid',
+              'updatedByName', 'updatedAt', 'rev'];
+    }
+
+    // Mêmes bornes que l'opération qu'elle deviendra (isOperationShape).
+    function isRecurrenceShape(d) {
+      return d.keys().hasAll(recurrenceKeys())
+        && d.keys().hasOnly(recurrenceKeys())
+        && isText(d.title, 1, 120)
+        && d.kind in ['in', 'out']
+        && d.categoryId in ['loyerLocaux', 'stockAchats', 'transportLogistique',
+                            'restaurationMission', 'santeSocial',
+                            'equipementDivers', 'fournitures', 'facturesTaxes',
+                            'ventesRecettes', 'prestations',
+                            'apportFinancement', 'autre']
+        && d.currency in ['USD', 'CDF']
+        && isPaidCents(d.amountCents)
+        && isText(d.note, 0, 500)
+        && d.frequency in ['weekly', 'monthly', 'quarterly']
+        && isDayMs(d.startMs)
+        && d.nextIndex is int
+        && d.active is bool
+        && isDateMs(d.updatedAt)
+        && d.rev is int;
+    }
+
+    function isRecurrenceWrite(ws, b) {
+      let d = request.resource.data;
+      return isRecurrenceShape(d)
+        && canPlanIn(ws, b)
+        && d.updatedByUid == request.auth.uid
+        && isMyName(ws, d.updatedByName);
+    }
+
+    // `id` sans rien qui change un chemin : l'opération le reprendra.
+    function isRecurrenceCreate(ws, b, id) {
+      return isDocId(id)
+        && request.resource.data.nextIndex == 0
+        && request.resource.data.rev == 1
+        && isRecurrenceWrite(ws, b);
+    }
+
+    // Corriger, suspendre, reprendre, valider ou passer une échéance. Le rang ne
+    // recule jamais, et avance d'un au plus.
+    function isRecurrenceEdit(ws, b) {
+      let d = request.resource.data;
+      let old = resource.data;
+      return d.rev == old.rev + 1
+        && (d.nextIndex == old.nextIndex || d.nextIndex == old.nextIndex + 1)
+        && isRecurrenceWrite(ws, b);
     }
 
     // ------------------------------ Documents (factures, pro forma, devis)
@@ -2363,6 +2432,14 @@ service cloud.firestore {
           allow read: if canReadBook(ws, b);
           allow create: if isGoalMoveCreate(ws, b);
           allow update, delete: if false;
+        }
+
+        // Récurrence : ses opérations restent si elle est supprimée.
+        match /recurrences/{id} {
+          allow read: if canReadBook(ws, b);
+          allow create: if isRecurrenceCreate(ws, b, id);
+          allow update: if isRecurrenceEdit(ws, b);
+          allow delete: if canPlanIn(ws, b);
         }
       }
 

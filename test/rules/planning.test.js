@@ -1,5 +1,5 @@
-// Tests des règles du pilotage (firestore.rules) : budgets et objectifs
-// d'épargne d'un livre.
+// Tests des règles du pilotage (firestore.rules) : budgets, objectifs
+// d'épargne et récurrences d'un livre.
 //
 // Même lancement que rules.test.js. Chaque refus part d'un document complet et
 // bien formé, accepté tel quel (premier test de chaque groupe), dont une seule
@@ -100,6 +100,61 @@ function addMove(uid, over = {}, { b = 'b1', id = 'mNew', omit } = {}) {
   return as(uid).doc(movePath(b, id)).set(d);
 }
 
+const recurrence = (uid, over = {}) => ({
+  title: 'Loyer du studio', kind: 'out', categoryId: 'loyerLocaux',
+  currency: 'USD', amountCents: 1200, note: '', frequency: 'monthly',
+  startMs: 20000 * DAY, nextIndex: 0, active: true, updatedByUid: uid,
+  updatedByName: 'Nom', updatedAt: 1700000000000, rev: 1, ...over,
+});
+const recPath = (b, id) => `${bookPath(b)}/recurrences/${id}`;
+
+/** Écrit une récurrence : nouvelle, ou `r1` déjà en place (révision 1). */
+function saveRec(uid, over = {}, { b = 'b1', id = 'rNew', omit } = {}) {
+  const d = recurrence(uid, over);
+  delete d[omit];
+  return as(uid).doc(recPath(b, id)).set(d);
+}
+/** `r1`, corrigée comme il faut : révision 2. */
+const editRec = (uid, over = {}, options = {}) =>
+  saveRec(uid, { rev: 2, ...over }, { id: 'r1', ...options });
+
+/**
+ * Valide une échéance de `r1` : l'opération, le solde du livre, le rang suivant.
+ * `op` change l'opération, `rec` la récurrence ; `parts` choisit les écritures.
+ */
+function validate(
+  uid,
+  { index = 0, balance = 10000, op = {}, rec = {}, parts = ['op', 'book', 'rec'] } = {},
+) {
+  const db = as(uid);
+  const batch = db.batch();
+  const opId = `rec_r1_${index}`;
+  const o = {
+    kind: 'out', title: 'Loyer du studio', currency: 'USD', amountCents: 1200,
+    rateX100: 284550, date: 20001 * DAY, categoryId: 'loyerLocaux',
+    note: 'Échéance du 04/10/2024', status: 'active', createdByUid: uid,
+    createdByName: 'Nom', createdAt: 1700000000000, createdAsInterim: false,
+    updatedAt: null, lastAuditId: null, hasAttachment: false, rev: 1,
+    transferId: null, paymentId: null, toCurrency: null, toAmountCents: null,
+    ...op,
+  };
+  if (parts.includes('op')) {
+    batch.set(db.doc(`${bookPath('b1')}/operations/${opId}`), o);
+  }
+  if (parts.includes('book')) {
+    batch.update(db.doc(bookPath('b1')), {
+      balanceUsdCents: balance - o.amountCents, lastOpId: opId,
+    });
+  }
+  if (parts.includes('rec')) {
+    batch.update(db.doc(recPath('b1', 'r1')), {
+      nextIndex: index + 1, rev: index + 2, updatedByUid: uid,
+      updatedByName: 'Nom', updatedAt: 1700000000000, ...rec,
+    });
+  }
+  return batch.commit();
+}
+
 /** Le budget déjà en place dans chaque livre. */
 const HELD = idOf(budget('fin', { month: 1 }));
 const remove = (uid, b = 'b1') => as(uid).doc(budgetPath(b, HELD)).delete();
@@ -134,6 +189,7 @@ beforeEach(async () => {
       await db.doc(goalPath(b, 'g1')).set(goal('fin'));
       await db.doc(goalPath(b, 'gArch')).set(goal('fin', { archived: true }));
       await db.doc(movePath(b, 'm1')).set(move('fin'));
+      await db.doc(recPath(b, 'r1')).set(recurrence('fin'));
     }
   });
 });
@@ -460,4 +516,215 @@ describe('Mouvements d\'un objectif', () => {
     });
     assert.deepEqual(data, book(false));
   });
+});
+
+/** Le livre b1, la récurrence r1 et les opérations de b1. */
+async function state() {
+  const out = {};
+  await admin(async (db) => {
+    out.book = (await db.doc(bookPath('b1')).get()).data();
+    out.rec = (await db.doc(recPath('b1', 'r1')).get()).data();
+    const ops = await db.collection(`${bookPath('b1')}/operations`).get();
+    out.ops = ops.docs.map((d) => d.id);
+  });
+  return out;
+}
+
+describe('Récurrences : lecture', () => {
+  for (const uid of ['dir', 'fin', 'cai', 'intIn', 'intPast']) {
+    it(`permise à ${uid}`, async () => {
+      await assertSucceeds(as(uid).doc(recPath('b1', 'r1')).get());
+      await assertSucceeds(as(uid).collection(`${bookPath('b1')}/recurrences`).get());
+    });
+  }
+  for (const uid of ['finOther', 'finNone', 'none', 'revFin']) {
+    it(`refusée à ${uid}`, async () => {
+      await assertFails(as(uid).doc(recPath('b1', 'r1')).get());
+      await assertFails(as(uid).collection(`${bookPath('b1')}/recurrences`).get());
+    });
+  }
+  it('refusée sans compte', () =>
+    assertFails(anon().doc(recPath('b1', 'r1')).get()));
+  it('dans un livre archivé : permise', () =>
+    assertSucceeds(as('fin').doc(recPath('bArch', 'r1')).get()));
+});
+
+describe('Récurrences : écriture', () => {
+  it('cas de base : le Chargé et le Directeur créent et corrigent', async () => {
+    await assertSucceeds(saveRec('fin', {}, { id: 'n1' }));
+    await assertSucceeds(saveRec('dir', {}, { id: 'n2' }));
+    await assertSucceeds(editRec('fin', {
+      title: 'Internet', kind: 'in', categoryId: 'autre', currency: 'CDF',
+      amountCents: 7, note: 'x', frequency: 'weekly', startMs: 20010 * DAY,
+    }));
+    await assertSucceeds(editRec('dir', { active: false, rev: 3 }));
+    await assertSucceeds(editRec('fin', { active: true, rev: 4 }));
+  });
+
+  it('toutes les catégories et fréquences, bornes comprises', async () => {
+    for (const categoryId of CATEGORIES) {
+      await assertSucceeds(saveRec('fin', { categoryId }, { id: categoryId }));
+    }
+    for (const frequency of ['weekly', 'monthly', 'quarterly']) {
+      await assertSucceeds(saveRec('fin', { frequency }, { id: frequency }));
+    }
+    await assertSucceeds(
+      saveRec('fin', { title: 'x', amountCents: 1 }, { id: 'petit' }),
+    );
+    await assertSucceeds(saveRec('fin', {
+      title: 'x'.repeat(120), note: 'x'.repeat(500), amountCents: MAX,
+    }, { id: 'grand' }));
+  });
+
+  it('suppression par le Chargé et par le Directeur', async () => {
+    await assertSucceeds(as('fin').doc(recPath('b1', 'r1')).delete());
+    await assertSucceeds(as('dir').doc(recPath('b2', 'r1')).delete());
+  });
+
+  for (const uid of ['cai', 'intIn', 'none', 'finOther', 'finNone', 'revFin']) {
+    it(`refusée pour ${uid}, suppression comprise`, async () => {
+      await assertFails(saveRec(uid));
+      await assertFails(editRec(uid));
+      await assertFails(as(uid).doc(recPath('b1', 'r1')).delete());
+    });
+  }
+
+  it('refusée sans compte, dans un livre archivé ou absent', async () => {
+    await assertFails(anon().doc(recPath('b1', 'rNew')).set(recurrence('fin')));
+    for (const uid of ['fin', 'dir']) {
+      await assertFails(saveRec(uid, {}, { b: 'bArch' }));
+      await assertFails(editRec(uid, {}, { b: 'bArch' }));
+      await assertFails(as(uid).doc(recPath('bArch', 'r1')).delete());
+    }
+    await assertFails(saveRec('dir', {}, { b: 'inconnu' }));
+  });
+
+  const REFUSED = {
+    'change': { kind: 'exchange' },
+    'sens inconnu': { kind: 'autre' },
+    'titre vide': { title: '' },
+    'titre trop long': { title: 'x'.repeat(121) },
+    'titre nombre': { title: 5 },
+    'catégorie inconnue': { categoryId: 'loyer' },
+    'devise inconnue': { currency: 'EUR' },
+    'montant nul': { amountCents: 0 },
+    'montant négatif': { amountCents: -1 },
+    'montant énorme': { amountCents: MAX + 1 },
+    'montant non entier': { amountCents: 1.5 },
+    'montant en texte': { amountCents: '5' },
+    'note trop longue': { note: 'x'.repeat(501) },
+    'note nulle': { note: null },
+    'fréquence inconnue': { frequency: 'daily' },
+    'départ hors minuit': { startMs: 20000 * DAY + 1 },
+    'départ nul': { startMs: null },
+    'départ en texte': { startMs: 'demain' },
+    'rang en texte': { nextIndex: '0' },
+    'rang négatif': { nextIndex: -1 },
+    'rang non entier': { nextIndex: 0.5 },
+    'active en texte': { active: 'oui' },
+    'clé en trop': { autre: true },
+    'auteur d\'un autre': { updatedByUid: 'dir' },
+    'nom d\'un autre': { updatedByName: 'Autre' },
+    'heure absente': { updatedAt: null },
+    'heure en texte': { updatedAt: 'hier' },
+    'révision en texte': { rev: '1' },
+  };
+  for (const [name, over] of Object.entries(REFUSED)) {
+    it(`refusée, à la création et à la correction : ${name}`, async () => {
+      await assertFails(saveRec('fin', over));
+      await assertFails(editRec('fin', over));
+    });
+  }
+  for (const omit of Object.keys(recurrence('fin'))) {
+    it(`refusée : sans la clé ${omit}`, async () => {
+      await assertFails(saveRec('fin', {}, { omit }));
+      await assertFails(editRec('fin', {}, { omit }));
+    });
+  }
+
+  it('créée au rang 0 et en révision 1 seulement', async () => {
+    await assertFails(saveRec('fin', { nextIndex: 1 }));
+    await assertFails(saveRec('fin', { rev: 0 }));
+    await assertFails(saveRec('fin', { rev: 2 }));
+  });
+
+  it('refusée : identifiant qu\'une opération ne pourrait pas reprendre', () =>
+    assertFails(saveRec('fin', {}, { id: 'a b' })));
+
+  it('la révision avance d\'un, exactement', async () => {
+    for (const rev of [0, 1, 3]) await assertFails(editRec('fin', { rev }));
+  });
+
+  it('le rang avance d\'un au plus et ne recule jamais', async () => {
+    await admin((db) => db.doc(recPath('b1', 'r1')).update({ nextIndex: 3 }));
+    for (const nextIndex of [0, 2, 5]) {
+      await assertFails(editRec('fin', { nextIndex }));
+    }
+    await assertSucceeds(editRec('fin', { nextIndex: 3 }));
+    // Passer une échéance : le rang seul avance.
+    await assertSucceeds(editRec('fin', { nextIndex: 4, rev: 3 }));
+  });
+
+  it('passer une échéance ne touche ni au solde ni aux opérations', async () => {
+    await assertSucceeds(editRec('fin', { nextIndex: 1 }));
+    const { book: b, ops } = await state();
+    assert.deepEqual(b, book(false));
+    assert.deepEqual(ops, []);
+  });
+});
+
+describe('Récurrences : valider une échéance', () => {
+  it('opération, solde et rang suivant dans un seul lot', async () => {
+    await assertSucceeds(validate('fin'));
+    const { book: b, rec, ops } = await state();
+    assert.equal(b.balanceUsdCents, 8800);
+    assert.equal(b.lastOpId, 'rec_r1_0');
+    assert.equal(rec.nextIndex, 1);
+    assert.deepEqual(ops, ['rec_r1_0']);
+    // La suivante, par le Directeur, d'un autre montant.
+    await assertSucceeds(
+      validate('dir', { index: 1, balance: 8800, op: { amountCents: 800 } }),
+    );
+    assert.equal((await state()).book.balanceUsdCents, 8000);
+  });
+
+  it('le même lot rejoué, ou celui d\'un autre appareil : refusé', async () => {
+    await assertSucceeds(validate('fin'));
+    const first = await state();
+    // Le solde d'avant, puis celui d'après : ni l'un ni l'autre ne passe.
+    for (const balance of [10000, 8800]) {
+      await assertFails(validate('fin', { balance }));
+      await assertFails(
+        validate('dir', { balance, op: { createdAt: 1700000000001 } }),
+      );
+      // L'identifiant suffit, même avec une récurrence à jour ou absente du lot.
+      await assertFails(validate('dir', {
+        balance, rec: { nextIndex: 2, rev: 3 },
+        op: { createdAt: 1700000000001 },
+      }));
+      await assertFails(validate('dir', { balance, parts: ['op', 'book'] }));
+    }
+    assert.deepEqual(await state(), first);
+  });
+
+  it('échéance passée entre-temps par un collègue : refusée', async () => {
+    await assertSucceeds(editRec('dir', { nextIndex: 1 }));
+    const first = await state();
+    await assertFails(validate('fin'));
+    assert.deepEqual(await state(), first);
+  });
+
+  it('refusée sans le mouvement du solde, ou sans l\'opération', async () => {
+    await assertFails(validate('fin', { parts: ['op', 'rec'] }));
+    await assertFails(validate('fin', { parts: ['book', 'rec'] }));
+  });
+
+  for (const uid of ['cai', 'intIn', 'finOther']) {
+    it(`refusée pour ${uid}, solde inchangé`, async () => {
+      await assertFails(
+        validate(uid, { op: { createdAsInterim: uid === 'intIn' } }),
+      );
+      assert.deepEqual((await state()).book, book(false));
+    });
+  }
 });
