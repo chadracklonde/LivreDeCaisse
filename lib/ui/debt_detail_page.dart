@@ -60,22 +60,7 @@ class DebtNotes extends StatelessWidget {
           )
         else if (confirmed && s.settled)
           const Text('Entièrement remboursée'),
-        if (s.otherCurrency > 0)
-          Text(
-            s.otherCurrency == 1
-                ? 'Un remboursement a changé de devise : à examiner.'
-                : '${s.otherCurrency} remboursements ont changé de devise : à '
-                      'examiner.',
-            style: error,
-          ),
-        if (s.wrongSide > 0)
-          Text(
-            s.wrongSide == 1
-                ? 'Un remboursement a changé de sens : à examiner.'
-                : '${s.wrongSide} remboursements ont changé de sens : à '
-                      'examiner.',
-            style: error,
-          ),
+        for (final note in s.reviewNotesFr) Text(note, style: error),
       ],
     );
   }

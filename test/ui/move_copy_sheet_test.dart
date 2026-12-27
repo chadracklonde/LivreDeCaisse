@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/book_repository.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
+import 'package:livre_de_caisse/data/debt_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
 import 'package:livre_de_caisse/data/outbox.dart';
@@ -91,6 +92,16 @@ class _BooksRepo extends BookRepository {
       loaded ?? super.watchBooksLoaded(ws, me);
 }
 
+/// Un rattachement qui ne se lit pas.
+class _UnreadableDebts implements DebtRepository {
+  @override
+  Future<bool> isRepayment(String ws, String bookId, String opId) async =>
+      throw StateError('refusé');
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 void main() {
   late GatedFirestore db;
   late CashServices cash;
@@ -123,6 +134,7 @@ void main() {
     Size size = const Size(800, 1400),
     double scale = 1,
     String name = 'Caisse',
+    DebtRepository? debts,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -143,7 +155,7 @@ void main() {
             closures: cash.closures,
             rates: cash.rates,
             receipts: cash.receipts,
-            debts: cash.debts,
+            debts: debts ?? cash.debts,
             onOpenReceipt: (_) {},
             now: () => DateTime(2026, 12, 21, 10),
           ),
@@ -222,6 +234,25 @@ void main() {
       expect(warning, findsOneWidget);
       await tap(tester, k('mc-confirm-cancel'));
       expect(await copies(), 0);
+    },
+  );
+
+  testWidgets(
+    'rattachement illisible : « si » au déplacement, pas à la copie',
+    (tester) async {
+      final unsure = find.textContaining(
+        'Si cette opération rembourse une dette, son reste dû va changer.',
+      );
+      await seed(_op('a'));
+      await pumpPage(tester, debts: _UnreadableDebts());
+      await openSheet(tester);
+      await choose(tester, 'Studio');
+      await tap(tester, k('mc-copy'));
+      expect(k('mc-confirm'), findsOneWidget);
+      expect(unsure, findsNothing);
+      await tap(tester, k('mc-confirm-cancel'));
+      await tap(tester, k('mc-move'));
+      expect(unsure, findsOneWidget);
     },
   );
 

@@ -23,6 +23,7 @@ import '../domain/receipt.dart';
 import '../domain/transfer.dart';
 import 'cashbook_import_page.dart';
 import 'closures_page.dart';
+import 'debts_page.dart' show maySeeDebts;
 import 'offline_notice.dart';
 import 'exchange_form.dart';
 import 'move_copy_sheet.dart';
@@ -54,6 +55,8 @@ const _msgReceiptCancelPending =
 const _msgRepayment =
     "Cette opération est le remboursement d'une dette : son reste dû va "
     'changer.';
+const _msgMaybeRepayment =
+    'Si cette opération rembourse une dette, son reste dû va changer.';
 const _msgArchived = 'Livre archivé : lecture seule.';
 
 /// Attente de [DebtRepository.isRepayment] avant de se passer de la réponse.
@@ -481,15 +484,22 @@ class _BookPageState extends State<BookPage> {
   }
 
   /// L'avertissement d'une opération qui rembourse une dette. Sans réponse
-  /// rapide, rien : le geste ne doit pas attendre le réseau.
+  /// rapide, il le dit avec « si » : le geste ne doit pas attendre le réseau.
   Future<String?> _repaymentWarning(Operation op) async {
+    // Un change, un transfert ou un paiement de facture n'en est jamais un.
+    if (op.kind == OpKind.change ||
+        op.transferId != null ||
+        op.paymentId != null ||
+        !maySeeDebts(widget.me, widget.now())) {
+      return null;
+    }
     try {
       final linked = await widget.debts
           .isRepayment(widget.workspaceId, op.bookId, op.id)
           .timeout(_repaymentCheckLimit);
       return linked ? _msgRepayment : null;
     } catch (_) {
-      return null;
+      return _msgMaybeRepayment;
     }
   }
 
@@ -528,10 +538,13 @@ class _BookPageState extends State<BookPage> {
   Future<void> _edit(Operation op) =>
       _open(Permission.editOrDeleteCash, () async {
         if (await _heldByReceipt(op) || !mounted) return;
+        final warning = await _repaymentWarning(op);
+        if (!mounted) return;
         await showOperationForm(
           context,
           kind: op.kind,
           existing: op,
+          amountWarning: warning,
           book: widget.book,
           me: widget.me,
           workspaceId: widget.workspaceId,

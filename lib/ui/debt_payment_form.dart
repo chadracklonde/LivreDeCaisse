@@ -24,6 +24,12 @@ import 'text_dialog.dart' show answerDialog;
 const _msgUnconfirmed =
     'Reste à confirmer : il est calculé d\'après cet appareil, un autre '
     'remboursement a pu être enregistré. Saisissez le montant.';
+const _msgReview =
+    'Le reste affiché n\'en tient pas compte : vérifiez, puis saisissez le '
+    'montant.';
+const _msgNotTwice =
+    'Si cet argent est déjà noté dans le livre, ne le saisissez pas à nouveau '
+    'ici : il serait compté deux fois.';
 const _msgSettled = 'Cette dette est déjà entièrement remboursée.';
 const _msgDateTooLate = 'La date ne peut pas dépasser demain.';
 const _msgNoRateSet =
@@ -45,7 +51,8 @@ bool isDebtConfirmed(Loaded<DebtView?> l) =>
 /// une opération de [book]. La feuille se ferme quand le remboursement est en
 /// file et remis à Firestore.
 ///
-/// Le reste dû n'est proposé que confirmé : faux, il serait validé sans être lu.
+/// Le reste dû n'est proposé que confirmé, et sans remboursement à examiner :
+/// faux, il serait validé sans être lu.
 /// Un remboursement n'a pas de photo.
 Future<void> showDebtPaymentForm(
   BuildContext context, {
@@ -187,10 +194,12 @@ class _DebtPaymentFormState extends State<_DebtPaymentForm> {
     });
   }
 
-  /// Un montant proposé, jamais relu, s'efface si le reste n'est plus confirmé.
+  /// Un montant proposé, jamais relu, s'efface si le reste n'est plus confirmé
+  /// ou devient à examiner.
   void _propose() {
     if (_amountTyped) return;
-    _amount.text = _confirmed && _due > 0 ? plainAmount(_due) : '';
+    final sure = _confirmed && !_view.state.toReview;
+    _amount.text = sure && _due > 0 ? plainAmount(_due) : '';
   }
 
   /// Le plafond n'est sûr que confirmé ; sinon, [_submit] pose la question.
@@ -345,6 +354,16 @@ class _DebtPaymentFormState extends State<_DebtPaymentForm> {
               padding: EdgeInsets.only(top: 4),
               child: Text(_msgUnconfirmed, key: Key('repay-unconfirmed')),
             ),
+          if (_view.state.toReview)
+            _alert(
+              theme,
+              [..._view.state.reviewNotesFr, _msgReview].join(' '),
+              key: const Key('repay-review'),
+            ),
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text(_msgNotTwice),
+          ),
           if (_rateX100 <= 0)
             switch (_noRateReason) {
               final reason? => _alert(theme, reason),

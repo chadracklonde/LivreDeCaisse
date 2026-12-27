@@ -143,6 +143,23 @@ void main() {
       expect(overdue(debt(), state([], complete: false)), isFalse);
       expect(overdue(debt(), state([op(9999)])), isTrue);
     });
+
+    test('jamais tant qu\'un remboursement est à examiner', () {
+      final late = day(2027, 6, 1);
+      DebtState aside({int currency = 0, int side = 0}) => DebtState(
+        paidCents: 0,
+        dueCents: 10000,
+        excessCents: 0,
+        settled: false,
+        complete: true,
+        payments: const [],
+        otherCurrency: currency,
+        wrongSide: side,
+      );
+      expect(isDebtOverdue(debt(), aside(), late), isTrue);
+      expect(isDebtOverdue(debt(), aside(currency: 1), late), isFalse);
+      expect(isDebtOverdue(debt(), aside(side: 1), late), isFalse);
+    });
   });
 
   test('compareDebts : échéance proche, sans échéance en dernier', () {

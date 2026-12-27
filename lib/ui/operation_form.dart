@@ -313,7 +313,8 @@ class _Draft {
 /// [existing]).
 ///
 /// [rateX100] est le taux du jour à l'ouverture : il est figé dans la nouvelle
-/// opération. À la modification, le taux et le sens stockés sont gardés.
+/// opération. À la modification, le taux et le sens stockés sont gardés, et
+/// [amountWarning] se dit dès que le montant ou la devise change.
 ///
 /// Le formulaire se ferme dès la validation, sans attendre le serveur ; le
 /// futur renvoyé se termine à la fermeture.
@@ -321,6 +322,7 @@ Future<void> showOperationForm(
   BuildContext context, {
   required OpKind kind,
   Operation? existing,
+  String? amountWarning,
   required Book book,
   required Member me,
   required String workspaceId,
@@ -342,6 +344,7 @@ Future<void> showOperationForm(
     builder: (_) => _OperationForm(
       kind: existing?.kind ?? kind,
       existing: existing,
+      amountWarning: amountWarning,
       book: book,
       rateX100: existing?.rateX100 ?? rateX100,
       pickImage: pickImage ?? pickImageFromDevice,
@@ -451,6 +454,7 @@ class _OperationForm extends StatefulWidget {
   const _OperationForm({
     required this.kind,
     required this.existing,
+    required this.amountWarning,
     required this.book,
     required this.rateX100,
     required this.pickImage,
@@ -461,6 +465,7 @@ class _OperationForm extends StatefulWidget {
 
   final OpKind kind;
   final Operation? existing;
+  final String? amountWarning;
   final Book book;
   final int rateX100;
   final PickImage pickImage;
@@ -508,6 +513,14 @@ class _OperationFormState extends State<_OperationForm> {
   bool _closing = false;
 
   bool get _editing => widget.existing != null;
+
+  /// Vrai si l'opération modifiée ne compterait plus pour la même somme.
+  bool get _amountChanged {
+    final old = widget.existing;
+    return old != null &&
+        (_currency != old.currency ||
+            parseAmount(_amount.text, _currency) != old.amountCents);
+  }
 
   @override
   void dispose() {
@@ -782,6 +795,12 @@ class _OperationFormState extends State<_OperationForm> {
             ],
           ),
         ),
+        if (widget.amountWarning case final warning?)
+          ListenableBuilder(
+            listenable: _amount,
+            builder: (_, _) =>
+                _amountChanged ? _ErrorText(warning) : const SizedBox.shrink(),
+          ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
           key: const Key('op-category'),

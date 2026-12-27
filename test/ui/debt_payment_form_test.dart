@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/domain/debt.dart';
 import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/debt_detail_page.dart';
@@ -162,6 +163,72 @@ void main() {
     await world.put(debt(phone: '097'));
     await settle(tester);
     expect(amount(tester), '25');
+  });
+
+  for (final (what, changed, note) in [
+    (
+      'dans l\'autre devise',
+      repayment('o1', 8000, currency: Currency.cdf),
+      'Un remboursement a changé de devise : à examiner.',
+    ),
+    (
+      'dans l\'autre sens',
+      repayment('o1', 8000, kind: OpKind.sortie),
+      'Un remboursement a changé de sens : à examiner.',
+    ),
+  ]) {
+    testWidgets(
+      'remboursée puis corrigée $what : rien de proposé, à examiner',
+      (tester) async {
+        await world.put(debt());
+        await world.putPaid('d1', repayment('o1', 8000));
+        await open(tester);
+        expect(k('debt-pay'), findsNothing);
+        await world.putPaid('d1', changed);
+        await settle(tester);
+        await tapKey(tester, 'debt-pay');
+        expect(amount(tester), isEmpty);
+        expect(k('repay-unconfirmed'), findsNothing);
+        expect(
+          find.descendant(
+            of: k('repay-review'),
+            matching: saying(note),
+            matchRoot: true,
+          ),
+          findsOneWidget,
+        );
+        await tapKey(tester, 'repay-save');
+        expect(find.text('Saisissez le montant.'), findsOneWidget);
+        expect(world.debts.pays, 0);
+      },
+    );
+  }
+
+  testWidgets('corrigée pendant la saisie : montant proposé retiré', (
+    tester,
+  ) async {
+    await world.put(debt());
+    await world.putPaid('d1', repayment('o1', 3000));
+    await open(tester);
+    await tapKey(tester, 'debt-pay');
+    expect(amount(tester), '50');
+    expect(k('repay-review'), findsNothing);
+    await world.putPaid('d1', repayment('o1', 3000, currency: Currency.cdf));
+    await settle(tester);
+    expect(amount(tester), isEmpty);
+    expect(k('repay-review'), findsOneWidget);
+  });
+
+  testWidgets('dit de ne pas ressaisir un argent déjà dans le livre', (
+    tester,
+  ) async {
+    await world.put(debt());
+    await open(tester);
+    await tapKey(tester, 'debt-pay');
+    expect(
+      saying('Si cet argent est déjà noté dans le livre, ne le saisissez pas'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('correction en attente : question au-delà, puis enregistré', (

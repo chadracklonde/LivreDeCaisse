@@ -1013,7 +1013,11 @@ void main() {
         expect(ops.deleted.map((o) => o.id), ['a']);
       });
 
-      testWidgets('sans réponse en 500 ms : demandé sans avertissement', (
+      final unsure = find.textContaining(
+        'Si cette opération rembourse une dette, son reste dû va changer.',
+      );
+
+      testWidgets('sans réponse en 500 ms : demandé, avec « si »', (
         tester,
       ) async {
         debts = _UnsureDebts(() => Completer<bool>().future);
@@ -1028,17 +1032,87 @@ void main() {
         await tester.pumpAndSettle();
         expect(k('delete-confirm'), findsOneWidget);
         expect(warning, findsNothing);
+        expect(unsure, findsOneWidget);
       });
 
-      testWidgets('lecture refusée : demandé sans avertissement', (
-        tester,
-      ) async {
+      testWidgets('lecture refusée : demandé, avec « si »', (tester) async {
         debts = _UnsureDebts(() async => throw StateError('refusé'));
         await seed([_op('a')]);
         await pumpPage(tester);
         await askDelete(tester);
         expect(k('delete-confirm'), findsOneWidget);
         expect(warning, findsNothing);
+        expect(unsure, findsOneWidget);
+      });
+
+      testWidgets('un change n\'en est jamais un : ni lecture, ni phrase', (
+        tester,
+      ) async {
+        var reads = 0;
+        debts = _UnsureDebts(() async {
+          reads++;
+          throw StateError('refusé');
+        });
+        await seed([_change('x')]);
+        await pumpPage(tester);
+        await tapKey(tester, 'menu-x');
+        await tester.tap(find.text('Supprimer'));
+        await tester.pumpAndSettle();
+        expect(k('delete-confirm'), findsOneWidget);
+        expect(unsure, findsNothing);
+        expect(reads, 0);
+      });
+
+      Future<void> askEdit(WidgetTester tester) async {
+        await tapKey(tester, 'menu-a');
+        await tester.tap(find.text('Modifier'));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> type(WidgetTester tester, String key, String text) async {
+        await tester.enterText(
+          find.descendant(of: k(key), matching: find.byType(EditableText)),
+          text,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('modifier : dit si le montant ou la devise change', (
+        tester,
+      ) async {
+        debts = _UnsureDebts(() async => true);
+        await seed([_op('a')]);
+        await pumpPage(tester);
+        await askEdit(tester);
+        expect(warning, findsNothing);
+        await type(tester, 'op-title', 'Autre titre');
+        expect(warning, findsNothing);
+        await type(tester, 'op-amount', '7');
+        expect(warning, findsOneWidget);
+        await type(tester, 'op-amount', '10,00');
+        expect(warning, findsNothing);
+        await tapKey(tester, 'op-currency-cdf');
+        expect(warning, findsOneWidget);
+        await tapKey(tester, 'op-currency-usd');
+        expect(warning, findsNothing);
+      });
+
+      testWidgets('modifier sans réponse : « si » ; non lié : rien', (
+        tester,
+      ) async {
+        await seed([_op('a')]);
+        for (final (answer, shown) in [
+          (() async => throw StateError('refusé'), findsOneWidget),
+          (() async => false, findsNothing),
+        ]) {
+          debts = _UnsureDebts(answer);
+          await pumpPage(tester);
+          await askEdit(tester);
+          await type(tester, 'op-amount', '7');
+          expect(warning, findsNothing);
+          expect(unsure, shown);
+          await tapKey(tester, 'op-cancel');
+        }
       });
     });
 

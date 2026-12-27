@@ -193,6 +193,18 @@ class DebtState {
 
   /// Une opération est mise de côté : le reste dû est peut-être faux.
   bool get toReview => otherCurrency > 0 || wrongSide > 0;
+
+  /// Ce qui est à examiner, une phrase par motif ; vide si rien ne l'est.
+  List<String> get reviewNotesFr => [
+    if (otherCurrency == 1)
+      'Un remboursement a changé de devise : à examiner.'
+    else if (otherCurrency > 1)
+      '$otherCurrency remboursements ont changé de devise : à examiner.',
+    if (wrongSide == 1)
+      'Un remboursement a changé de sens : à examiner.'
+    else if (wrongSide > 1)
+      '$wrongSide remboursements ont changé de sens : à examiner.',
+  ];
 }
 
 /// État de [d]. [linked] : ses opérations rattachées, supprimées comprises ;
@@ -228,11 +240,13 @@ DebtState debtStateOf(
 }
 
 /// Vrai si l'échéance d'une dette ouverte est passée ([todayMs] : minuit UTC du
-/// jour) et qu'il reste sûrement à payer ; le jour même n'est pas en retard.
+/// jour) et qu'il reste sûrement à payer : ni incomplète, ni à examiner. Le
+/// jour même n'est pas en retard.
 bool isDebtOverdue(Debt d, DebtState s, int todayMs) {
   final due = d.dueMs;
   return d.status == DebtStatus.open &&
       s.complete &&
+      !s.toReview &&
       !s.settled &&
       due != null &&
       due < todayMs;
