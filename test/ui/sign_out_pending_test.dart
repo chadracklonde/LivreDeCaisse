@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:livre_de_caisse/app.dart';
+import 'package:livre_de_caisse/data/app_lock.dart';
 import 'package:livre_de_caisse/data/auth_service.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/member_session.dart';
@@ -122,6 +123,7 @@ void main() {
             organizations: OrganizationRepository(db),
             team: TeamRepository(db),
             cash: cash,
+            lock: AppLock(),
             link: () => Stream.value(link),
             pendingWrites: () => cash.pendingWrites.count,
             waitForPendingWrites: () => waitForServer(),
@@ -435,7 +437,9 @@ void main() {
     await pumpApp(tester, size: const Size(360, 640), textScale: 1.5);
     startWrite();
     await tester.pumpAndSettle();
-    await tapSignOut(tester);
+    // Fenêtre étroite : l'icône seule.
+    await tester.tap(find.byTooltip('Se déconnecter'));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('Rester connecté').hitTestable(), findsOneWidget);
     expect(

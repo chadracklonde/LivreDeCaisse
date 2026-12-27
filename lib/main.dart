@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
+import 'data/app_lock.dart';
 import 'data/auth_service.dart';
 import 'data/cash_services.dart';
 import 'data/member_session.dart';
@@ -76,6 +77,7 @@ Future<void> main() async {
           organizations: OrganizationRepository(db),
           team: TeamRepository(db),
           cash: cash,
+          lock: AppLock(),
           link: linkStateStream,
           pendingWrites: () => cash.pendingWrites.count,
           waitForPendingWrites: db.waitForPendingWrites,

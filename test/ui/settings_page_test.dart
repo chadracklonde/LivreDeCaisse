@@ -1,0 +1,331 @@
+import 'dart:async';
+
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:livre_de_caisse/app.dart';
+import 'package:livre_de_caisse/data/app_lock.dart';
+import 'package:livre_de_caisse/data/cash_services.dart';
+import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/data/team_repository.dart';
+import 'package:livre_de_caisse/data/workspace_repository.dart';
+import 'package:livre_de_caisse/domain/link_state.dart';
+import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/ui/home_shell.dart';
+import 'package:livre_de_caisse/ui/settings_page.dart';
+
+import '../helpers/flaky_prefs.dart';
+
+const _pin = '482915', _other = '730264', _bad = '905731';
+
+/// Le calcul, sans autre isolat : un test de page ne l'attendrait pas.
+Future<R> _here<M, R>(FutureOr<R> Function(M) work, M message) async =>
+    work(message);
+
+void main() {
+  late FlakyPrefs prefs;
+  late AppLock lock;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    prefs = FlakyPrefs();
+    lock = AppLock(prefs: () async => prefs, rounds: 2, compute: _here);
+  });
+
+  void screen(WidgetTester tester, Size size, double textScale) {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  }
+
+  Future<void> pumpPage(
+    WidgetTester tester, {
+    Size size = const Size(400, 800),
+    double textScale = 1.6,
+  }) async {
+    screen(tester, size, textScale);
+    await tester.pumpWidget(
+      LivreDeCaisseApp(
+        home: SettingsPage(
+          sections: [LockSection(uid: 'awa', lock: lock)],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  }
+
+  Finder k(String key) => find.byKey(Key(key));
+
+  Future<void> tap(WidgetTester tester, String key) async {
+    await tester.ensureVisible(k(key));
+    await tester.tap(k(key));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  }
+
+  Future<void> type(WidgetTester tester, String key, String text) async {
+    await tester.enterText(k(key), text);
+    await tester.pump();
+  }
+
+  group('Code de l\'application', () {
+    testWidgets('sans code : ce qu\'il vaut, et le choisir', (tester) async {
+      await pumpPage(tester);
+      expect(find.text('Réglages'), findsOneWidget);
+      expect(find.text("Code de l'application"), findsOneWidget);
+      expect(
+        find.text(
+          'Ce code arrête un curieux. Il ne protège pas un appareil volé et '
+          'déverrouillé par un spécialiste.',
+        ),
+        findsOneWidget,
+      );
+      expect(k('lock-enable'), findsOneWidget);
+      expect(k('lock-change'), findsNothing);
+      expect(k('lock-remove'), findsNothing);
+      expect(tester.getSize(k('lock-enable')).height, greaterThanOrEqualTo(48));
+    });
+
+    testWidgets('activer : saisi deux fois', (tester) async {
+      await pumpPage(tester);
+      await tap(tester, 'lock-enable');
+      expect(k('pin-current'), findsNothing);
+
+      await type(tester, 'pin-new', '123456');
+      await type(tester, 'pin-repeat', '123456');
+      await tap(tester, 'pin-ok');
+      expect(find.text('Ce code est trop facile à deviner.'), findsOneWidget);
+
+      await type(tester, 'pin-new', _pin);
+      await type(tester, 'pin-repeat', _other);
+      await tap(tester, 'pin-ok');
+      expect(find.text('Les deux codes sont différents.'), findsOneWidget);
+      expect(await lock.isEnabled('awa'), isFalse);
+
+      await type(tester, 'pin-repeat', _pin);
+      await tap(tester, 'pin-ok');
+      expect(k('pin-dialog'), findsNothing);
+      expect(find.text('Code actif sur cet appareil.'), findsOneWidget);
+      expect(k('lock-change'), findsOneWidget);
+      expect(k('lock-remove'), findsOneWidget);
+      expect(k('lock-enable'), findsNothing);
+      expect(await lock.tryPin('awa', _pin), isA<Unlocked>());
+    });
+
+    testWidgets('champs masqués, chiffres seulement, six au plus', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      await tap(tester, 'lock-enable');
+      await type(tester, 'pin-new', '48a29 1577');
+      final field = tester.widget<TextField>(k('pin-new'));
+      expect(field.controller!.text, '482915');
+      expect(field.obscureText, isTrue);
+      expect(field.enableSuggestions, isFalse);
+      expect(field.autocorrect, isFalse);
+      expect(field.keyboardType, TextInputType.number);
+    });
+
+    testWidgets('stockage refusé : dit pourquoi, pas de verrou', (
+      tester,
+    ) async {
+      prefs.refuses = true;
+      await pumpPage(tester);
+      await tap(tester, 'lock-enable');
+      await type(tester, 'pin-new', _pin);
+      await type(tester, 'pin-repeat', _pin);
+      await tap(tester, 'pin-ok');
+      expect(
+        find.text("Cet appareil ne permet pas d'enregistrer un code."),
+        findsOneWidget,
+      );
+      await tap(tester, 'pin-cancel');
+      expect(k('lock-enable'), findsOneWidget);
+      expect(await lock.isEnabled('awa'), isFalse);
+    });
+
+    testWidgets('changer : demande le code actuel', (tester) async {
+      await lock.enable('awa', _pin);
+      await pumpPage(tester);
+      await tap(tester, 'lock-change');
+      await type(tester, 'pin-current', _bad);
+      await type(tester, 'pin-new', _other);
+      await type(tester, 'pin-repeat', _other);
+      await tap(tester, 'pin-ok');
+      expect(
+        find.text('Code incorrect. Encore 4 essais avant une attente.'),
+        findsOneWidget,
+      );
+      // À retaper : masqué, il ne se corrige pas.
+      expect(tester.widget<TextField>(k('pin-current')).controller!.text, '');
+
+      await type(tester, 'pin-current', _pin);
+      await tap(tester, 'pin-ok');
+      expect(k('pin-dialog'), findsNothing);
+      expect(find.text('Code changé.'), findsOneWidget);
+      expect(await lock.tryPin('awa', _other), isA<Unlocked>());
+    });
+
+    testWidgets('retirer : demande le code, incomplet ne compte pas', (
+      tester,
+    ) async {
+      await lock.enable('awa', _pin);
+      await pumpPage(tester);
+      await tap(tester, 'lock-remove');
+      expect(k('pin-new'), findsNothing);
+      await type(tester, 'pin-current', '4829');
+      await tap(tester, 'pin-ok');
+      expect(find.text('Le code a 6 chiffres.'), findsOneWidget);
+      await type(tester, 'pin-current', _bad);
+      await tap(tester, 'pin-ok');
+      expect(find.textContaining('Encore 4 essais'), findsOneWidget);
+      await type(tester, 'pin-current', _pin);
+      await tap(tester, 'pin-ok');
+      expect(k('lock-enable'), findsOneWidget);
+      expect(await lock.isEnabled('awa'), isFalse);
+    });
+
+    testWidgets("pendant l'enregistrement, la fenêtre ne se ferme pas", (
+      tester,
+    ) async {
+      final gate = Completer<void>();
+      Future<R> slow<M, R>(FutureOr<R> Function(M) work, M message) async {
+        await gate.future;
+        return work(message);
+      }
+
+      lock = AppLock(prefs: () async => prefs, rounds: 2, compute: slow);
+      await pumpPage(tester);
+      await tap(tester, 'lock-enable');
+      await type(tester, 'pin-new', _pin);
+      await type(tester, 'pin-repeat', _pin);
+      await tester.tap(k('pin-ok'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pump(const Duration(seconds: 1));
+      expect(k('pin-dialog'), findsOneWidget);
+      expect(tester.widget<FilledButton>(k('pin-ok')).onPressed, isNull);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(k('pin-dialog'), findsNothing);
+      expect(k('lock-change'), findsOneWidget);
+    });
+
+    testWidgets('illisible : le dit, sans proposer de le changer', (
+      tester,
+    ) async {
+      prefs.device['lock.awa'] = 'abîmé';
+      await pumpPage(tester);
+      expect(
+        find.textContaining(
+          'Le code enregistré sur cet appareil est illisible.',
+        ),
+        findsOneWidget,
+      );
+      expect(k('lock-enable'), findsNothing);
+      expect(k('lock-change'), findsNothing);
+      expect(k('lock-remove'), findsNothing);
+    });
+  });
+
+  group("depuis l'accueil", () {
+    Future<void> pumpHome(
+      WidgetTester tester, {
+      required Member me,
+      required Size size,
+      required double textScale,
+    }) async {
+      screen(tester, size, textScale);
+      final db = FakeFirebaseFirestore();
+      await tester.pumpWidget(
+        LivreDeCaisseApp(
+          home: HomeShell(
+            me: me,
+            workspaceId: 'ws',
+            onSignOut: () {},
+            organizations: OrganizationRepository(db),
+            team: TeamRepository(db),
+            cash: CashServices.fromFirestore(db),
+            workspaces: WorkspaceRepository(db),
+            lock: lock,
+            link: () => Stream.value(LinkState.online),
+            pendingWrites: () => Stream.value(0),
+            waitForPendingWrites: () async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    const director = Member(
+      uid: 'awa',
+      displayName: 'Awa',
+      email: 'awa@radio.cd',
+      role: Role.directeur,
+    );
+    const noBook = Member(
+      uid: 'awa',
+      displayName: 'Bob',
+      email: 'bob@radio.cd',
+      role: Role.caissier,
+    );
+
+    for (final (name, me) in [
+      ('Directeur', director),
+      ('Caissier sans livre', noBook),
+    ]) {
+      for (final (size, scale) in [
+        (const Size(400, 800), 1.6),
+        (const Size(400, 800), 1.0),
+        (const Size(400, 800), 1.4),
+        (const Size(1200, 800), 1.0),
+      ]) {
+        testWidgets(
+          '$name, ${size.width.toInt()} px, texte $scale : engrenage',
+          (tester) async {
+            await pumpHome(tester, me: me, size: size, textScale: scale);
+            final gear = find.descendant(
+              of: find.byType(AppBar),
+              matching: find.byIcon(Icons.settings_outlined),
+            );
+            final button = find.ancestor(
+              of: gear,
+              matching: find.byType(IconButton),
+            );
+            expect(find.byTooltip('Réglages'), findsOneWidget);
+            expect(
+              tester.getSize(button).shortestSide,
+              greaterThanOrEqualTo(48),
+            );
+            // Le titre de l'onglet reste lisible en entier.
+            final title = find.descendant(
+              of: find.byType(AppBar),
+              matching: find.text('Accueil'),
+            );
+            final paragraph = tester.renderObject<RenderParagraph>(
+              find.descendant(of: title, matching: find.byType(RichText)),
+            );
+            expect(paragraph.didExceedMaxLines, isFalse);
+
+            await tester.tap(gear);
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull);
+            expect(find.byType(SettingsPage), findsOneWidget);
+            expect(k('lock-enable'), findsOneWidget);
+          },
+        );
+      }
+    }
+  });
+}

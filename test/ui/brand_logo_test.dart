@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:livre_de_caisse/app.dart';
+import 'package:livre_de_caisse/data/app_lock.dart';
 import 'package:livre_de_caisse/data/auth_service.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/member_session.dart';
@@ -162,6 +163,7 @@ void main() {
               organizations: OrganizationRepository(db),
               team: TeamRepository(db),
               cash: cash,
+              lock: AppLock(),
               link: () => Stream.value(LinkState.online),
               pendingWrites: () => cash.pendingWrites.count,
               waitForPendingWrites: () async {},

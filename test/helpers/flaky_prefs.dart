@@ -15,6 +15,9 @@ class FlakyPrefs implements SharedPreferences {
   /// Vrai : l'écriture lève une erreur (quota du navigateur).
   bool throws = false;
 
+  /// Vrai : l'effacement répond « non », et la valeur revient à la relecture.
+  bool keeps = false;
+
   @override
   Future<bool> setString(String key, String value) async {
     _cache[key] = value;
@@ -32,6 +35,7 @@ class FlakyPrefs implements SharedPreferences {
   @override
   Future<bool> remove(String key) async {
     _cache.remove(key);
+    if (keeps) return false;
     device.remove(key);
     return true;
   }

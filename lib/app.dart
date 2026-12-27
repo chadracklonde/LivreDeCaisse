@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'data/app_lock.dart';
 import 'data/auth_service.dart';
 import 'data/cash_services.dart';
 import 'data/member_session.dart';
@@ -39,6 +40,7 @@ class AppServices {
     required this.organizations,
     required this.team,
     required this.cash,
+    required this.lock,
     required this.link,
     required this.pendingWrites,
     required this.waitForPendingWrites,
@@ -53,6 +55,9 @@ class AppServices {
   final OrganizationRepository organizations;
   final TeamRepository team;
   final CashServices cash;
+
+  /// Code de l'application, sur cet appareil.
+  final AppLock lock;
 
   /// Fabriques : chaque bandeau s'abonne à son propre flux.
   final Stream<LinkState> Function() link;

@@ -353,6 +353,7 @@ class _SignedInState extends State<_SignedIn> {
               organizations: s.organizations,
               team: s.team,
               cash: s.cash,
+              lock: s.lock,
               workspaces: s.workspaces,
               link: s.link,
               pendingWrites: s.pendingWrites,

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/app_lock.dart';
 import '../data/cash_services.dart';
 import '../data/document_outbox.dart';
 import '../data/due_recurrences.dart';
@@ -53,6 +54,7 @@ import 'recurrences_page.dart';
 import 'refused_documents_page.dart';
 import 'refused_entries_page.dart';
 import 'report_page.dart';
+import 'settings_page.dart';
 import 'sign_out_question.dart';
 import 'team_page.dart';
 
@@ -88,6 +90,7 @@ class HomeShell extends StatefulWidget {
     required this.team,
     required this.cash,
     required this.workspaces,
+    required this.lock,
     required this.link,
     required this.pendingWrites,
     required this.waitForPendingWrites,
@@ -106,6 +109,7 @@ class HomeShell extends StatefulWidget {
   final TeamRepository team;
   final CashServices cash;
   final WorkspaceRepository workspaces;
+  final AppLock lock;
   final Stream<LinkState> Function() link;
   final Stream<int> Function() pendingWrites;
   final Future<void> Function() waitForPendingWrites;
@@ -494,6 +498,19 @@ class _HomeShellState extends State<HomeShell> {
             pickImage: widget.pickImage,
             pickDate: widget.pickDate,
             now: widget.now,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openSettings() {
+    if (!(_route?.isCurrent ?? true)) return;
+    unawaited(
+      _navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => SettingsPage(
+            sections: [LockSection(uid: widget.me.uid, lock: widget.lock)],
           ),
         ),
       ),
@@ -959,8 +976,13 @@ class _HomeShellState extends State<HomeShell> {
               ],
             ),
             actions: [
-              // Téléphone étroit et très grand texte : le libellé déborderait.
-              if (!wide && MediaQuery.textScalerOf(context).scale(10) > 15)
+              IconButton(
+                onPressed: _openSettings,
+                icon: const Icon(Icons.settings_outlined),
+                tooltip: 'Réglages',
+              ),
+              // Fenêtre étroite : le libellé couperait le titre de l'onglet.
+              if (constraints.maxWidth < _wideLayout)
                 IconButton(
                   onPressed: _signOut,
                   icon: const Icon(Icons.logout),
