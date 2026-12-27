@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../domain/budget.dart';
 import '../domain/categories.dart';
+import '../domain/goal.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/month_labels.dart' show monthNames;
@@ -15,8 +16,9 @@ import 'operation_repository.dart';
 import 'pending_writes.dart';
 
 /// Ce qui est prévu dans un livre, sans effet sur son solde : budgets
-/// (`books/{b}/budgets`). Rien n'est écrit au journal : chaque document porte
-/// son dernier auteur.
+/// (`books/{b}/budgets`), objectifs d'épargne (`books/{b}/goals`) et leurs
+/// apports et retraits (`books/{b}/goalMoves`). Rien n'est écrit au journal :
+/// chaque document porte son dernier auteur.
 class PlanningRepository {
   PlanningRepository(this._db, this._pending, {this._now = DateTime.now});
 
@@ -24,15 +26,27 @@ class PlanningRepository {
   final PendingWrites _pending;
   final DateTime Function() _now;
 
-  CollectionReference<Map<String, dynamic>> _budgets(
+  CollectionReference<Map<String, dynamic>> _in(
     String ws,
     String bookId,
+    String name,
   ) => _db
       .collection('workspaces')
       .doc(ws)
       .collection('books')
       .doc(bookId)
-      .collection('budgets');
+      .collection(name);
+
+  CollectionReference<Map<String, dynamic>> _budgets(
+    String ws,
+    String bookId,
+  ) => _in(ws, bookId, 'budgets');
+
+  CollectionReference<Map<String, dynamic>> _goals(String ws, String bookId) =>
+      _in(ws, bookId, 'goals');
+
+  CollectionReference<Map<String, dynamic>> _moves(String ws, String bookId) =>
+      _in(ws, bookId, 'goalMoves');
 
   Query<Map<String, dynamic>> _month(
     String ws,
@@ -75,14 +89,23 @@ class PlanningRepository {
     String bookId,
     QuerySnapshot<Map<String, dynamic>> snap,
   ) {
-    final list = <Budget>[];
+    return _parsed(snap, 'Budget', (_, data) => Budget.fromMap(bookId, data));
+  }
+
+  /// Documents de [snap] lus par [read] ; un illisible est laissé de côté.
+  static List<T> _parsed<T>(
+    QuerySnapshot<Map<String, dynamic>> snap,
+    String what,
+    T Function(String id, Map<String, Object?> data) read,
+  ) {
+    final list = <T>[];
     for (final d in snap.docs) {
       try {
-        list.add(Budget.fromMap(bookId, Map<String, Object?>.from(d.data())));
+        list.add(read(d.id, Map<String, Object?>.from(d.data())));
       } on ArgumentError catch (_) {
-        debugPrint('Budget : document illisible ignoré : ${d.id}');
+        debugPrint('$what : document illisible ignoré : ${d.id}');
       } on TypeError catch (_) {
-        debugPrint('Budget : document illisible ignoré : ${d.id}');
+        debugPrint('$what : document illisible ignoré : ${d.id}');
       }
     }
     return list;
@@ -213,6 +236,201 @@ class PlanningRepository {
           );
   }
 
+  // -------------------------------------------------------------- Objectifs
+
+  /// Objectifs du livre, archivés compris, dans l'ordre de [compareGoals], avec
+  /// leur état. Un objectif illisible est compté dans [Loaded.skipped].
+  ///
+  /// La liste arrive avant ses mouvements : les états sont alors incomplets. Ils
+  /// le restent tant que les mouvements viennent du cache, qu'un envoi attend, ou
+  /// que l'un d'eux est illisible. Si l'une des deux lectures échoue, l'erreur
+  /// ressort et plus rien ne suit : il faut écouter de nouveau.
+  Stream<Loaded<List<GoalView>>> watchGoals(
+    String ws,
+    String bookId,
+  ) => Stream.multi((out) {
+    QuerySnapshot<Map<String, dynamic>>? goals, moves;
+    final subs = <StreamSubscription<Object?>>[];
+
+    Future<void> cancel() => Future.wait([for (final s in subs) s.cancel()]);
+
+    void emit() {
+      final g = goals, m = moves;
+      if (g == null) return;
+      final list = _parsed(
+        g,
+        'Objectif',
+        (id, data) => Goal.fromMap(bookId, id, data),
+      )..sort(compareGoals);
+      final known = m == null
+          ? const <GoalMove>[]
+          : _parsed(m, 'Mouvement d\'objectif', GoalMove.fromMap);
+      final complete =
+          m != null &&
+          !m.metadata.isFromCache &&
+          !m.metadata.hasPendingWrites &&
+          known.length == m.docs.length;
+      out.add(
+        Loaded(
+          [
+            for (final goal in list)
+              (goal: goal, state: goalStateOf(goal, known, complete: complete)),
+          ],
+          fromCache: g.metadata.isFromCache,
+          pending: g.metadata.hasPendingWrites,
+          skipped: g.docs.length - list.length,
+        ),
+      );
+    }
+
+    void fail(Object error, StackTrace stack) {
+      unawaited(cancel());
+      out.addError(error, stack);
+    }
+
+    // Tous les mouvements du livre : une seule requête, sans index composé.
+    subs
+      ..add(
+        _goals(ws, bookId).snapshots(includeMetadataChanges: true).listen((s) {
+          goals = s;
+          emit();
+        }, onError: fail),
+      )
+      ..add(
+        _moves(ws, bookId).snapshots(includeMetadataChanges: true).listen((s) {
+          moves = s;
+          emit();
+        }, onError: fail),
+      );
+    out.onCancel = cancel;
+  });
+
+  /// Crée [g] si son identifiant est vide, sinon remplace celui qui est en place
+  /// (archiver et rouvrir compris). Rend l'identifiant. La devise d'un objectif
+  /// en place ne change pas : les règles le refusent.
+  ///
+  /// Mêmes erreurs et même [onSent] que [saveBudget].
+  Future<String> saveGoal(
+    String ws,
+    Member by,
+    Goal g, {
+    void Function()? onSent,
+  }) async {
+    final now = _now();
+    _checkPlanner(by, g.bookId, now, 'Les objectifs');
+    final signed = Goal(
+      id: g.id,
+      bookId: g.bookId,
+      name: g.name.trim(),
+      currency: g.currency,
+      targetCents: g.targetCents,
+      dueMs: g.dueMs,
+      archived: g.archived,
+      updatedByUid: by.uid,
+      updatedByName: by.displayName,
+      updatedAt: now.millisecondsSinceEpoch,
+    );
+    _checkGoal(signed);
+    final goals = _goals(ws, g.bookId);
+    final ref = g.id.isEmpty ? goals.doc() : goals.doc(g.id);
+    final batch = _db.batch()..set(ref, signed.toMap());
+    await _send(batch, onSent, 'Objectif refusé : $_refused');
+    return ref.id;
+  }
+
+  /// Met [amountCents] de côté pour [g], ou le retire s'il est négatif. La
+  /// caisse ne bouge pas.
+  ///
+  /// Un retrait ne dépasse pas ce que cet appareil sait mis de côté ; les règles
+  /// ne peuvent pas le vérifier. Mêmes erreurs et même [onSent] que
+  /// [saveBudget].
+  Future<void> moveGoal(
+    String ws,
+    Member by,
+    Goal g,
+    int amountCents, {
+    void Function()? onSent,
+  }) async {
+    final now = _now();
+    _checkPlanner(by, g.bookId, now, 'Les objectifs');
+    if (g.archived) {
+      throw const OperationException(
+        'Cet objectif est archivé : rouvrez-le d\'abord.',
+      );
+    }
+    _checkAmount(amountCents.abs());
+    final moves = _moves(ws, g.bookId);
+    if (amountCents < 0) {
+      // Dans le cache, donc avec les mouvements pas encore envoyés.
+      final snap = await moves
+          .where('goalId', isEqualTo: g.id)
+          .get(const GetOptions(source: Source.cache));
+      final saved = goalStateOf(
+        g,
+        _parsed(snap, 'Mouvement d\'objectif', GoalMove.fromMap),
+        complete: false,
+      ).savedCents;
+      if (saved + amountCents < 0) {
+        throw OperationException(
+          'D\'après cet appareil, il n\'y a que '
+          '${formatMoney(saved, g.currency)} mis de côté.',
+        );
+      }
+    }
+    final ref = moves.doc();
+    final move = GoalMove(
+      id: ref.id,
+      goalId: g.id,
+      amountCents: amountCents,
+      byUid: by.uid,
+      byName: by.displayName,
+      at: now.millisecondsSinceEpoch,
+    );
+    await _send(
+      _db.batch()..set(ref, move.toMap()),
+      onSent,
+      '${amountCents > 0 ? 'Apport' : 'Retrait'} refusé : le livre ou '
+      'l\'objectif a été archivé, ou vos droits ont changé. Vérifiez aussi la '
+      'date et l\'heure de cet appareil.',
+    );
+  }
+
+  /// Mêmes bornes que `isGoalShape` dans les règles.
+  static void _checkGoal(Goal g) {
+    if (g.name.isEmpty) {
+      throw const OperationException('Donnez un nom à l\'objectif.');
+    }
+    if (g.name.length > maxGoalNameLength) {
+      throw const OperationException(
+        'Le nom ne peut pas dépasser $maxGoalNameLength caractères.',
+      );
+    }
+    _checkAmount(g.targetCents);
+    final due = g.dueMs;
+    if (due != null &&
+        (due < 1 ||
+            due >= _maxDateMs ||
+            due % Duration.millisecondsPerDay != 0)) {
+      throw const OperationException(
+        'La date d\'échéance doit être comprise entre 1970 et 2099.',
+      );
+    }
+  }
+
+  /// Borne (exclue) des dates acceptées par les règles : 1er janvier 2100 UTC.
+  static const int _maxDateMs = 4102444800000;
+
+  static void _checkAmount(int cents) {
+    if (cents < 1) {
+      throw const OperationException('Le montant doit être supérieur à zéro.');
+    }
+    if (cents > maxAmountCents) {
+      throw const OperationException('Le montant dépasse le maximum autorisé.');
+    }
+  }
+
+  // --------------------------------------------------------------- Communs
+
   /// [b] au nom de [by], dans un autre mois s'il est donné.
   static Budget _signed(
     Budget b,
@@ -252,10 +470,15 @@ class PlanningRepository {
       'le livre a été archivé, ou vos droits ont changé. Vérifiez aussi la date '
       'et l\'heure de cet appareil.';
 
-  static void _checkPlanner(Member by, String bookId, DateTime now) {
+  static void _checkPlanner(
+    Member by,
+    String bookId,
+    DateTime now, [
+    String what = 'Les budgets',
+  ]) {
     if (!by.can(Permission.manageBudgets, now)) {
-      throw const OperationException(
-        'Les budgets sont tenus par le Directeur et le Chargé des finances.',
+      throw OperationException(
+        '$what sont tenus par le Directeur et le Chargé des finances.',
       );
     }
     if (by.role != Role.directeur && !by.bookIds.contains(bookId)) {
@@ -265,12 +488,7 @@ class PlanningRepository {
 
   /// Mêmes bornes que `isBudgetShape` dans les règles.
   static void _check(Budget b) {
-    if (b.amountCents < 1) {
-      throw const OperationException('Le montant doit être supérieur à zéro.');
-    }
-    if (b.amountCents > maxAmountCents) {
-      throw const OperationException('Le montant dépasse le maximum autorisé.');
-    }
+    _checkAmount(b.amountCents);
     if (b.month < 1 ||
         b.month > 12 ||
         b.year < minBudgetYear ||

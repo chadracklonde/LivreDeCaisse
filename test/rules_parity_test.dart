@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/domain/audit_entry.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/budget.dart';
+import 'package:livre_de_caisse/domain/goal.dart';
 import 'package:livre_de_caisse/domain/categories.dart';
 import 'package:livre_de_caisse/domain/client.dart';
 import 'package:livre_de_caisse/domain/closure.dart';
@@ -342,6 +343,41 @@ void main() {
     expect(shape, contains('isPaidCents(d.amountCents)'));
     expect(shape, contains('d.year >= $minBudgetYear'));
     expect(shape, contains('d.year <= $maxBudgetYear'));
+  });
+
+  test('Goal et GoalMove : clés, devises et bornes des règles', () {
+    const goal = Goal(
+      id: 'g',
+      bookId: 'b',
+      name: 'Nom',
+      currency: Currency.usd,
+      targetCents: 1,
+      dueMs: null,
+      archived: false,
+      updatedByUid: 'uid',
+      updatedByName: 'Nom',
+      updatedAt: 1,
+    );
+    expect(goal.toMap().keys.toSet(), _strings(_body('goalKeys')));
+    expect(_allowed('isGoalShape', 'd.currency'), {
+      for (final c in Currency.values) c.code,
+    });
+    final shape = _body('isGoalShape');
+    expect(shape, contains('isText(d.name, 1, $maxGoalNameLength)'));
+    expect(shape, contains('isPaidCents(d.targetCents)'));
+
+    const move = GoalMove(
+      id: 'm',
+      goalId: 'g',
+      amountCents: -1,
+      byUid: 'uid',
+      byName: 'Nom',
+      at: 1,
+    );
+    expect(move.toMap().keys.toSet(), _strings(_body('goalMoveKeys')));
+    final create = _body('isGoalMoveCreate');
+    expect(create, contains('d.amountCents >= -$maxAmountCents'));
+    expect(create, contains('d.amountCents <= $maxAmountCents'));
   });
 
   test('Closure : clés, coupures, états et plafonds des règles', () {

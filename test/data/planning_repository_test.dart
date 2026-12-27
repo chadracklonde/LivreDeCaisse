@@ -7,12 +7,13 @@ import 'package:livre_de_caisse/data/operation_repository.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/data/planning_repository.dart';
 import 'package:livre_de_caisse/domain/budget.dart';
+import 'package:livre_de_caisse/domain/goal.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 
 import '../helpers/gated_firestore.dart';
-import '../helpers/planning_screens.dart' show budget;
+import '../helpers/planning_screens.dart' show budget, goal, goalMove;
 import '../helpers/receipt_screens.dart' show member, root, ws;
 import '../helpers/scripted_firestore.dart';
 
@@ -306,5 +307,214 @@ void main() {
       db.failure = null;
       expect(await repo.copyPreviousMonth(ws, fin, 'b1', 2026, 12), 1);
     });
+  });
+
+  group('objectifs', () {
+    const goals = '$root/books/b1/goals', moves = '$root/books/b1/goalMoves';
+
+    Future<void> putGoal(Goal g) => db.doc('$goals/${g.id}').set(g.toMap());
+    Future<void> putMove(GoalMove m) => db.doc('$moves/${m.id}').set(m.toMap());
+    Future<List<Map<String, dynamic>>> all(String path) async => [
+      for (final d in (await db.collection(path).get()).docs) d.data(),
+    ];
+
+    test('chaque objectif avec son état, dans l’ordre', () async {
+      await putGoal(goal(id: 'old', archived: true));
+      await putGoal(goal());
+      await putMove(goalMove('m1', 20000));
+      await putMove(goalMove('m2', -5000));
+      await putMove(goalMove('m3', 700, goalId: 'old'));
+      final l = await repo
+          .watchGoals(ws, 'b1')
+          .firstWhere((l) => l.value.every((v) => v.state.complete));
+      expect(
+        [for (final v in l.value) (v.goal.id, v.state.savedCents)],
+        [('g1', 15000), ('old', 700)],
+      );
+      expect((l.skipped, l.fromCache, l.pending), (0, false, false));
+    });
+
+    test(
+      'objectif illisible compté ; mouvement illisible : incomplet',
+      () async {
+        await putGoal(goal());
+        await db.doc('$goals/x').set({'name': 'X'});
+        await db.doc('$moves/x').set({'goalId': 'g1'});
+        await putMove(goalMove('m1', 100));
+        final l = await repo
+            .watchGoals(ws, 'b1')
+            .firstWhere((l) => l.value.single.state.savedCents == 100);
+        expect(l.skipped, 1);
+        expect(l.value.single.state.complete, isFalse);
+      },
+    );
+
+    test('incomplet tant que les mouvements ne sont pas confirmés', () async {
+      final scripted = ScriptedFirestore();
+      final seen = <String>[];
+      final sub = PlanningRepository(scripted, pending)
+          .watchGoals(ws, 'b1')
+          .listen((l) {
+            final s = l.value.single.state;
+            seen.add(
+              '${s.savedCents} ${s.complete ? 'sûr' : 'à confirmer'}'
+              '${l.fromCache ? ' cache' : ''}${l.pending ? ' envoi' : ''}',
+            );
+          });
+      final g = {'g1': goal().toMap()};
+      final m = {'m1': goalMove('m1', 100).toMap()};
+      scripted.emitQuery(goals, g, cache: true);
+      await pumpEventQueue();
+      scripted.emitQuery(goals, g, pending: true);
+      await pumpEventQueue();
+      scripted.emitQuery(goals, g);
+      await pumpEventQueue();
+      scripted.emitQuery(moves, m, cache: true);
+      await pumpEventQueue();
+      scripted.emitQuery(moves, m, pending: true);
+      await pumpEventQueue();
+      scripted.emitQuery(moves, m);
+      await pumpEventQueue();
+      expect(seen, [
+        '0 à confirmer cache',
+        '0 à confirmer envoi',
+        '0 à confirmer',
+        '100 à confirmer',
+        '100 à confirmer',
+        '100 sûr',
+      ]);
+      await sub.cancel();
+      expect(scripted.listening, isEmpty);
+    });
+
+    for (final broken in [goals, moves]) {
+      test('lecture coupée (${broken.split('/').last}) : plus rien', () async {
+        final scripted = ScriptedFirestore();
+        final seen = <Object>[];
+        final sub = PlanningRepository(scripted, pending)
+            .watchGoals(ws, 'b1')
+            .listen(
+              (l) => seen.add('état'),
+              onError: (Object _) {
+                seen.add('erreur');
+              },
+            );
+        scripted
+          ..emitQuery(goals, {'g1': goal().toMap()})
+          ..emitQuery(moves, {});
+        await pumpEventQueue();
+        seen.clear();
+        scripted.emitDocError(broken, StateError('coupé'));
+        await pumpEventQueue();
+        expect(seen, ['erreur']);
+        // L'autre lecture ne remontre rien.
+        expect(scripted.listening, isEmpty);
+        await sub.cancel();
+      });
+    }
+
+    test('créer rend l’identifiant, corriger garde le document', () async {
+      final id = await repo.saveGoal(ws, fin, goal(id: '', name: ' Studio '));
+      expect(id, isNotEmpty);
+      expect((await db.doc('$goals/$id').get()).data(), {
+        ...goal(name: 'Studio').toMap(),
+        'updatedByUid': fin.uid,
+        'updatedByName': 'Awa',
+        'updatedAt': now.millisecondsSinceEpoch,
+      });
+      expect(await repo.saveGoal(ws, fin, goal(id: id, archived: true)), id);
+      expect((await all(goals)).single['archived'], isTrue);
+    });
+
+    test('apport et retrait signés de leur auteur', () async {
+      await repo.moveGoal(ws, fin, goal(), 5000);
+      await repo.moveGoal(ws, fin, goal(), -5000);
+      final docs = await all(moves);
+      expect(docs.map((d) => d['amountCents']), unorderedEquals([5000, -5000]));
+      expect(docs.first..remove('amountCents'), {
+        'goalId': 'g1',
+        'byUid': fin.uid,
+        'byName': 'Awa',
+        'at': now.millisecondsSinceEpoch,
+      });
+    });
+
+    test('retrait supérieur au montant mis de côté : refusé', () async {
+      await putMove(goalMove('m1', 3000));
+      await putMove(goalMove('m2', 9000, goalId: 'autre'));
+      await expectLater(
+        repo.moveGoal(ws, fin, goal(), -3001),
+        refusal('mis de côté'),
+      );
+      expect(await all(moves), hasLength(2));
+    });
+
+    test('remis à Firestore : dit sans attendre le serveur', () async {
+      final gate = db.gate = Completer<void>();
+      var sent = 0;
+      final save = repo.saveGoal(ws, fin, goal(), onSent: () => sent++);
+      final move = repo.moveGoal(ws, fin, goal(), 5, onSent: () => sent++);
+      await pumpEventQueue();
+      expect((sent, pending.current), (2, 2));
+      gate.complete();
+      await Future.wait([save, move]);
+      expect(pending.current, 0);
+    });
+
+    test('refus du serveur : motif en français', () async {
+      final gate = db.gate = Completer<void>();
+      final checks = [
+        expectLater(repo.saveGoal(ws, fin, goal()), refusal('archivé')),
+        expectLater(repo.moveGoal(ws, fin, goal(), 5), refusal('archivé')),
+      ];
+      gate.completeError(
+        FirebaseException(plugin: 'firestore', code: 'permission-denied'),
+      );
+      await Future.wait(checks);
+    });
+
+    for (final (name, who) in [
+      ('caissier', member(Role.caissier)),
+      (
+        'Chargé sans ce livre',
+        member(Role.chargeFinances, books: const ['b2']),
+      ),
+    ]) {
+      test('$name : rien n’est écrit', () async {
+        await expectLater(
+          repo.saveGoal(ws, who, goal()),
+          throwsA(isA<OperationException>()),
+        );
+        await expectLater(
+          repo.moveGoal(ws, who, goal(), 5),
+          throwsA(isA<OperationException>()),
+        );
+        expect([...await all(goals), ...await all(moves)], isEmpty);
+      });
+    }
+
+    for (final (name, bad, part) in [
+      ('sans nom', goal(name: '  '), 'nom'),
+      ('nom trop long', goal(name: 'x' * (maxGoalNameLength + 1)), 'nom'),
+      ('cible nulle', goal(targetCents: 0), 'zéro'),
+      ('cible énorme', goal(targetCents: maxAmountCents + 1), 'maximum'),
+      ('échéance hors minuit', goal(dueMs: 5), 'échéance'),
+    ]) {
+      test('objectif refusé : $name', () async {
+        await expectLater(repo.saveGoal(ws, fin, bad), refusal(part));
+        expect(await all(goals), isEmpty);
+      });
+    }
+
+    for (final (name, g, cents, part) in [
+      ('nul', goal(), 0, 'zéro'),
+      ('énorme', goal(), maxAmountCents + 1, 'maximum'),
+      ('objectif archivé', goal(archived: true), 5, 'archivé'),
+    ]) {
+      test('apport refusé : $name', () async {
+        await expectLater(repo.moveGoal(ws, fin, g, cents), refusal(part));
+        expect(await all(moves), isEmpty);
+      });
+    }
   });
 }

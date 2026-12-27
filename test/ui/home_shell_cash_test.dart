@@ -49,6 +49,7 @@ import 'package:livre_de_caisse/ui/cancelled_payments_page.dart';
 import 'package:livre_de_caisse/ui/debts_page.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
 import 'package:livre_de_caisse/ui/documents_page.dart';
+import 'package:livre_de_caisse/ui/goals_page.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/invoice_review_tile.dart';
 import 'package:livre_de_caisse/ui/invoices_to_review_page.dart';
@@ -735,6 +736,47 @@ void main() {
       await putMember(Role.chargeFinances, bookIds: []);
       await tester.pumpAndSettle();
       expect(find.byType(BudgetsPage), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('objectifs', () {
+    final entry = find.byKey(const Key('pilotage-goals'));
+
+    setUp(() => putBook('b1', 'Caisse principale', usd: 123400));
+
+    for (final (label, role, bookIds, shown) in [
+      ('Chargé', Role.chargeFinances, ['b1'], true),
+      ('Caissier', Role.caissier, ['b1'], false),
+      ('Intérim', Role.caissierInterim, ['b1'], false),
+      ('Chargé sans livre', Role.chargeFinances, <String>[], false),
+    ]) {
+      testWidgets('$label : ${shown ? 'entrée' : 'pas d’entrée'}', (
+        tester,
+      ) async {
+        await putMember(
+          role,
+          bookIds: bookIds,
+          from: yesterday,
+          until: tomorrow,
+        );
+        await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+        expect(entry, shown ? findsOneWidget : findsNothing);
+        expect(find.text('Objectifs'), shown ? findsOneWidget : findsNothing);
+      });
+    }
+
+    testWidgets('s’ouvre, puis se ferme si le dernier livre est retiré', (
+      tester,
+    ) async {
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.byType(GoalsPage), findsOneWidget);
+      await putMember(Role.chargeFinances, bookIds: []);
+      await tester.pumpAndSettle();
+      expect(find.byType(GoalsPage), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

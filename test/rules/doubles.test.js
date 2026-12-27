@@ -134,6 +134,11 @@ const budgetDoc = (over = {}) => ({
   amountCents: 10000, updatedByUid: 'fin', updatedByName: 'Nom',
   updatedAt: 1700000000000, ...over,
 });
+const goalDoc = (over = {}) => ({
+  name: 'Émetteur', currency: 'USD', targetCents: 50000, dueMs: 19730 * DAY,
+  archived: false, updatedByUid: 'fin', updatedByName: 'Nom',
+  updatedAt: 1700000000000, ...over,
+});
 const receiptPath = (id) => `${WS}/receipts/${id}`;
 /** Un reçu et sa fiche publique. */
 const withReceiptFiche = (id, data) => ({
@@ -189,6 +194,7 @@ const SEED = {
   [op('b1', 'opPaid')]: payOp('p1'),
   [debt('debt1')]: debtDoc(),
   [`${book('b1')}/budgets/2026-11-fournitures-USD`]: budgetDoc({ month: 11 }),
+  [`${book('b1')}/goals/g1`]: goalDoc(),
   // `p3` a un reçu actif ; celui de `p4` a été annulé seul.
   [payment('p3')]: payDoc({ receiptId: 'p3-1' }),
   ...withReceiptFiche('p3-1', receiptDoc('p3')),
@@ -366,6 +372,16 @@ const STEPS = [
   ['budget : correction', 'fin', {
     [`${book('b1')}/budgets/2026-11-fournitures-USD`]:
       budgetDoc({ month: 11, amountCents: 5 }),
+  }],
+  ['objectif : création', 'fin', { [`${book('b1')}/goals/gNew`]: goalDoc() }],
+  ['objectif : correction', 'fin', {
+    [`${book('b1')}/goals/g1`]: goalDoc({ targetCents: 5 }),
+  }],
+  ['objectif : apport', 'fin', {
+    [`${book('b1')}/goalMoves/mNew`]: {
+      goalId: 'g1', amountCents: 5000, byUid: 'fin', byName: 'Nom',
+      at: 1700000000000,
+    },
   }],
   ['taux : ajout', 'fin', {
     [`${WS}/rates/r1`]: {

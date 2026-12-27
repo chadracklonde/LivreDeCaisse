@@ -37,6 +37,7 @@ import 'dashboard_panel.dart';
 import 'debts_page.dart';
 import 'document_detail_page.dart';
 import 'documents_page.dart';
+import 'goals_page.dart';
 import 'invoices_to_review_page.dart';
 import 'no_book_notice.dart';
 import 'operation_form.dart' show discardOperationBars;
@@ -555,6 +556,26 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  void _openGoals() {
+    if (!(_route?.isCurrent ?? true)) return;
+    unawaited(
+      _navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => ValueListenableBuilder<Member>(
+            valueListenable: _me,
+            builder: (_, me, _) => GoalsPage(
+              me: me,
+              workspaceId: widget.workspaceId,
+              cash: widget.cash,
+              pickDate: widget.pickDate,
+              now: widget.now,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openRefused(Outbox outbox) {
     if (!(_route?.isCurrent ?? true)) return;
     unawaited(
@@ -802,6 +823,7 @@ class _HomeShellState extends State<HomeShell> {
           onOpenReports: _openReports,
           onOpenDebts: _openDebts,
           onOpenBudgets: _openBudgets,
+          onOpenGoals: _openGoals,
           onOpenDocuments: () => setState(() => _selected = _Dest.documents),
           onOpenInvoice: _openDocument,
           onPushInvoice: _pushDocument,
@@ -997,6 +1019,7 @@ class _Home extends StatelessWidget {
     required this.onOpenReports,
     required this.onOpenDebts,
     required this.onOpenBudgets,
+    required this.onOpenGoals,
     required this.onOpenDocuments,
     required this.onOpenInvoice,
     required this.onPushInvoice,
@@ -1016,6 +1039,7 @@ class _Home extends StatelessWidget {
   final VoidCallback onOpenCancellations, onOpenReports, onOpenDocuments;
   final VoidCallback onOpenDebts;
   final VoidCallback onOpenBudgets;
+  final VoidCallback onOpenGoals;
 
   /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
   final void Function(Document) onOpenInvoice, onPushInvoice;
@@ -1089,6 +1113,7 @@ class _Home extends StatelessWidget {
                   onOpenReports: onOpenReports,
                   onOpenDebts: onOpenDebts,
                   onOpenBudgets: onOpenBudgets,
+                  onOpenGoals: onOpenGoals,
                   onOpenDocuments: onOpenDocuments,
                   onOpenInvoice: onOpenInvoice,
                   onPushInvoice: onPushInvoice,
@@ -1120,6 +1145,7 @@ class _HomeBooks extends StatefulWidget {
     required this.onOpenReports,
     required this.onOpenDebts,
     required this.onOpenBudgets,
+    required this.onOpenGoals,
     required this.onOpenDocuments,
     required this.onOpenInvoice,
     required this.onPushInvoice,
@@ -1139,6 +1165,7 @@ class _HomeBooks extends StatefulWidget {
   final VoidCallback onOpenCancellations, onOpenReports, onOpenDocuments;
   final VoidCallback onOpenDebts;
   final VoidCallback onOpenBudgets;
+  final VoidCallback onOpenGoals;
 
   /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
   final void Function(Document) onOpenInvoice, onPushInvoice;
@@ -1288,6 +1315,13 @@ class _HomeBooksState extends State<_HomeBooks> {
                   icon: Icons.savings_outlined,
                   label: 'Budgets',
                   onOpen: widget.onOpenBudgets,
+                ),
+              if (maySeeGoals(me, now()))
+                PilotageEntry(
+                  keyName: 'pilotage-goals',
+                  icon: Icons.flag_outlined,
+                  label: 'Objectifs',
+                  onOpen: widget.onOpenGoals,
                 ),
             ],
           ),

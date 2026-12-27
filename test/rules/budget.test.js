@@ -631,6 +631,20 @@ const editBudget = (uid) => (db) => db.batch()
   .set(db.doc(HELD_BUDGET), budgetDoc(uid, { month: 11, amountCents: 5 }));
 const deleteBudget = (db) => db.batch().delete(db.doc(HELD_BUDGET));
 
+/** Objectif d'épargne du livre b1. */
+const goalDoc = (uid, over = {}) => ({
+  name: 'Émetteur', currency: 'USD', targetCents: 50000, dueMs: null,
+  archived: false, updatedByUid: uid, updatedByName: 'Nom',
+  updatedAt: 1700000000000, ...over,
+});
+const saveGoal = (id, uid, over) => (db) =>
+  db.batch().set(db.doc(`${BOOK}/goals/${id}`), goalDoc(uid, over));
+const moveGoal = (uid) => (db) =>
+  db.batch().set(db.doc(`${BOOK}/goalMoves/mNew`), {
+    goalId: 'goal1', amountCents: 5000, byUid: uid, byName: 'Nom',
+    at: 1700000000000,
+  });
+
 /** Coordonnées publiques déjà en ligne, corrigées. */
 const publicProfile = (over = {}) => ({
   name: 'Radio', phone: '+243812345678', whatsapp: '243812345678',
@@ -1102,6 +1116,19 @@ const BATCHES = [
         name: `${who} ${does} un budget`, uid, batch,
         writes: [{ match: 'budgets', operation }], reads: 3,
       })),
+      {
+        name: `${who} crée un objectif`, uid, batch: saveGoal('goalNew', uid),
+        writes: [{ match: 'goals', operation: 'create' }], reads: 3,
+      },
+      {
+        name: `${who} archive un objectif`, uid,
+        batch: saveGoal('goal1', uid, { archived: true }),
+        writes: [{ match: 'goals', operation: 'update' }], reads: 3,
+      },
+      {
+        name: `${who} met de côté pour un objectif`, uid, batch: moveGoal(uid),
+        writes: [{ match: 'goalMoves', operation: 'create' }], reads: 4,
+      },
     ]),
   {
     name: 'le Directeur corrige les coordonnées publiques',
@@ -1204,6 +1231,7 @@ for (const [title, rules] of Object.entries(RULESETS)) {
         }
         await db.doc(`${BOOK}/debts/debt1`).set(debt('fin'));
         await db.doc(HELD_BUDGET).set(budgetDoc('fin', { month: 11 }));
+        await db.doc(`${BOOK}/goals/goal1`).set(goalDoc('fin'));
         await db.doc(`${BOOK}/operations/op1`).set(operation('cai'));
         await db.doc(`${BOOK}/operations/opBare`)
           .set({ ...operation('cai'), hasAttachment: false });

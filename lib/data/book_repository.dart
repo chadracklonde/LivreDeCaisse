@@ -58,7 +58,8 @@ class BookRepository {
 
   /// Comme [watchBooks], en disant si la liste vient du cache. Un livre de la
   /// liste du membre absent du cache est inconnu, pas inexistant : le résultat
-  /// est alors `incomplete`.
+  /// est alors `incomplete`. Un solde que cet appareil vient de bouger, et que
+  /// le serveur n'a pas encore confirmé, est `pending`.
   Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) {
     if (me.role == Role.directeur) {
       return _books(ws).snapshots(includeMetadataChanges: true).map((snap) {
@@ -67,6 +68,7 @@ class BookRepository {
         return Loaded(
           list,
           fromCache: snap.metadata.isFromCache,
+          pending: snap.metadata.hasPendingWrites,
           skipped: snap.docs.length - list.length,
         );
       });
@@ -78,6 +80,7 @@ class BookRepository {
     final seen = <String>{};
     final unreadable = <String>{}; // vus, mais illisibles : ignorés
     final cached = <String>{}; // réponses du cache, pas encore confirmées
+    final sending = <String>{}; // écritures de cet appareil en attente
 
     void emit() {
       if (seen.length < ids.length) return;
@@ -87,6 +90,7 @@ class BookRepository {
         Loaded(
           list,
           fromCache: cached.isNotEmpty,
+          pending: sending.isNotEmpty,
           skipped: unreadable.length,
           incomplete: cached.any(
             (id) => current[id] == null && !unreadable.contains(id),
@@ -119,12 +123,16 @@ class BookRepository {
                     snap.metadata.isFromCache
                         ? cached.add(id)
                         : cached.remove(id);
+                    snap.metadata.hasPendingWrites
+                        ? sending.add(id)
+                        : sending.remove(id);
                     seen.add(id);
                     emit();
                   },
                   onError: (Object _) {
                     current[id] = null;
                     cached.remove(id);
+                    sending.remove(id);
                     seen.add(id);
                     emit();
                   },

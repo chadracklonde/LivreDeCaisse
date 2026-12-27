@@ -124,7 +124,8 @@ class CashServices {
   /// Dettes et créances sans facture, et leurs remboursements.
   final DebtRepository debts;
 
-  /// Ce qui est prévu dans un livre, sans effet sur son solde : budgets.
+  /// Ce qui est prévu dans un livre, sans effet sur son solde : budgets et
+  /// objectifs d'épargne.
   final PlanningRepository planning;
   final RateRepository rates;
   final DirectoryRepository directory;

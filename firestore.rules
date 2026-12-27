@@ -29,6 +29,8 @@ rules_version = '2';
 //   - remboursement d'une dette : une opération sans photo, plus
 //     books/{b}/debtPayments/{op} qui la rattache, sans audit
 //   - budget : books/{b}/budgets/{id} seul, à l'écriture et à la suppression
+//   - objectif d'épargne : books/{b}/goals/{id} seul ; apport ou retrait :
+//     books/{b}/goalMoves/{id} seul ; jamais de mouvement de solde
 //   - clôture : books/{b}/closures/{id} seule à la soumission, avec audit/{id}
 //     à la validation et à la suppression ; jamais de mouvement de solde
 //   - document (facture, pro forma, devis) : lot {documents/{id},
@@ -1319,6 +1321,80 @@ service cloud.firestore {
         && isMyName(ws, d.updatedByName);
     }
 
+    // ------------------------------------------------ Objectifs d'épargne
+    //
+    // Mettre de côté ne bouge pas la caisse : c'est réserver une part du solde.
+    // Rien n'est supprimé : un objectif s'archive, et un mouvement inverse annule
+    // un apport. Sans audit, comme un budget.
+    //
+    // Limite connue : rien ici n'empêche de retirer plus que ce qui est mis de
+    // côté (l'application le fait) : une règle ne peut pas additionner goalMoves.
+
+    function goalPath(ws, b, id) {
+      return /databases/$(database)/documents/workspaces/$(ws)/books/$(b)/goals/$(id);
+    }
+
+    // Clés de Goal.toMap (test/rules_parity_test.dart).
+    function goalKeys() {
+      return ['name', 'currency', 'targetCents', 'dueMs', 'archived',
+              'updatedByUid', 'updatedByName', 'updatedAt'];
+    }
+
+    function isGoalShape(d) {
+      return d.keys().hasAll(goalKeys())
+        && d.keys().hasOnly(goalKeys())
+        && isText(d.name, 1, 80)
+        && d.currency in ['USD', 'CDF']
+        && isPaidCents(d.targetCents)
+        && (d.dueMs == null || isDayMs(d.dueMs))
+        && d.archived is bool
+        && isDateMs(d.updatedAt);
+    }
+
+    function isGoalWrite(ws, b) {
+      let d = request.resource.data;
+      return isGoalShape(d)
+        && canPlanIn(ws, b)
+        && d.updatedByUid == request.auth.uid
+        && isMyName(ws, d.updatedByName);
+    }
+
+    // `id` sans rien qui change un chemin : un apport le citera.
+    function isGoalCreate(ws, b, id) {
+      return isDocId(id)
+        && request.resource.data.archived == false
+        && isGoalWrite(ws, b);
+    }
+
+    // Archiver et rouvrir compris. La devise est figée : les apports déjà faits
+    // changeraient de valeur.
+    function isGoalEdit(ws, b) {
+      return request.resource.data.currency == resource.data.currency
+        && isGoalWrite(ws, b);
+    }
+
+    // Clés de GoalMove.toMap (test/rules_parity_test.dart).
+    function goalMoveKeys() {
+      return ['goalId', 'amountCents', 'byUid', 'byName', 'at'];
+    }
+
+    // Apport (positif) ou retrait (négatif) d'un objectif en cours de ce livre.
+    function isGoalMoveCreate(ws, b) {
+      let d = request.resource.data;
+      return d.keys().hasAll(goalMoveKeys())
+        && d.keys().hasOnly(goalMoveKeys())
+        && isDocId(d.goalId)
+        && d.amountCents is int
+        && d.amountCents != 0
+        && d.amountCents >= -100000000000
+        && d.amountCents <= 100000000000
+        && isDateMs(d.at)
+        && d.byUid == request.auth.uid
+        && canPlanIn(ws, b)
+        && isMyName(ws, d.byName)
+        && get(goalPath(ws, b, d.goalId)).data.archived == false;
+    }
+
     // ------------------------------ Documents (factures, pro forma, devis)
     //
     // Écrits par le Directeur ou un Chargé des finances, toujours avec une
@@ -2272,6 +2348,21 @@ service cloud.firestore {
           allow read: if canReadBook(ws, b);
           allow create, update: if isBudgetWrite(ws, b, id);
           allow delete: if canPlanIn(ws, b);
+        }
+
+        // Objectif d'épargne : jamais de suppression, il s'archive.
+        match /goals/{id} {
+          allow read: if canReadBook(ws, b);
+          allow create: if isGoalCreate(ws, b, id);
+          allow update: if isGoalEdit(ws, b);
+          allow delete: if false;
+        }
+
+        // Apport ou retrait : un mouvement inverse l'annule.
+        match /goalMoves/{id} {
+          allow read: if canReadBook(ws, b);
+          allow create: if isGoalMoveCreate(ws, b);
+          allow update, delete: if false;
         }
       }
 

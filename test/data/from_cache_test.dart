@@ -164,4 +164,21 @@ void main() {
     );
     expect(await seen(), ['[]']);
   });
+
+  for (final role in [Role.directeur, Role.chargeFinances]) {
+    test('livres (${role.name}) : un solde en cours d’envoi est dit', () async {
+      final seen = <(bool, bool)>[];
+      final sub = BookRepository(db, AuditLog(db))
+          .watchBooksLoaded('w1', _m(role, ['b1']))
+          .listen((l) => seen.add((l.fromCache, l.pending)));
+      addTearDown(sub.cancel);
+      for (final pending in [true, false]) {
+        role == Role.directeur
+            ? db.emitQuery(_books, {'b1': _book('A')}, pending: pending)
+            : db.emitDoc('$_books/b1', _book('A'), pending: pending);
+      }
+      await pumpEventQueue();
+      expect(seen, [(false, true), (false, false)]);
+    });
+  }
 }
