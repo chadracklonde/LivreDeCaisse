@@ -47,6 +47,24 @@ class ScriptedFirestore implements FirebaseFirestore {
   /// Listes demandées par `whereIn`, dans l'ordre, jamais appliquées.
   final whereIns = <List<Object?>>[];
 
+  /// Vrai : chaque `whereIn` a ses propres instantanés, à émettre au chemin
+  /// [queryPath]. Une requête abandonnée peut alors être écoutée de nouveau.
+  bool keyedQueries = false;
+  final _opened = <String>{};
+
+  StreamController<Object> _open(String path) {
+    if (!_opened.add(path) && keyedQueries && !_at(path).hasListener) {
+      _streams[path] = StreamController<Object>();
+    }
+    return _at(path);
+  }
+
+  /// Abonnements ouverts, par chemin.
+  List<String> get listening => [
+    for (final e in _streams.entries)
+      if (e.value.hasListener) e.key,
+  ];
+
   /// Comme sous Windows : suivre le cache seul lève une [UnimplementedError].
   bool cacheListenUnsupported = false;
 
@@ -99,6 +117,11 @@ class ScriptedFirestore implements FirebaseFirestore {
 /// Chemin à donner à `emitQuery` pour les abonnements au cache seul.
 String cacheOnly(String path) => '$path@cache';
 
+/// Chemin à donner à `emitQuery` pour la requête `whereIn` [ids], avec
+/// [ScriptedFirestore.keyedQueries].
+String queryPath(String path, Iterable<Object?> ids) =>
+    '$path?${ids.join(',')}';
+
 class _Col implements CollectionReference<JsonMap> {
   _Col(this._db, this._path);
 
@@ -119,7 +142,7 @@ class _Col implements CollectionReference<JsonMap> {
       throw UnimplementedError('Listening from cache is not supported');
     }
     final path = source == ListenSource.cache ? cacheOnly(_path) : _path;
-    return _db._at(path).stream.cast<QuerySnapshot<JsonMap>>();
+    return _db._open(path).stream.cast<QuerySnapshot<JsonMap>>();
   }
 
   @override
@@ -152,6 +175,7 @@ class _Col implements CollectionReference<JsonMap> {
       if (invocation.namedArguments[#whereIn]
           case final Iterable<Object?> ids) {
         _db.whereIns.add([...ids]);
+        if (_db.keyedQueries) return _Col(_db, queryPath(_path, ids));
       }
     }
     return const {#where, #orderBy, #limit}.contains(invocation.memberName)

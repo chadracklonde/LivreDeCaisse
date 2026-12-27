@@ -216,14 +216,7 @@ class OperationRepository {
       _since(ws, bookId, from),
       cacheOnly: cacheOnly,
     );
-    final list = [
-      for (final d in snap.docs) ?_readable(bookId, d.id, d.data()),
-    ];
-    return Loaded(
-      list,
-      fromCache: !confirmed,
-      skipped: snap.docs.length - list.length,
-    );
+    return _loaded(bookId, snap, fromCache: !confirmed);
   }
 
   /// Nombre d'opérations que [readSince] lirait, compté par le serveur : une
@@ -267,6 +260,67 @@ class OperationRepository {
                   sink.add(const Loaded<Operation?>(null, incomplete: true)),
             ),
           );
+
+  /// Nombre maximal d'identifiants de [watchByIds] et de [readByIds].
+  static const int maxIds = 30;
+
+  /// Opérations [ids] du livre (1 à [maxIds]), supprimées comprises, suivies en
+  /// direct. Une opération pas encore reçue manque, sans être signalée ici ;
+  /// une écriture de cet appareil en attente compte comme non confirmée.
+  Stream<Loaded<List<Operation>>> watchByIds(
+    String ws,
+    String bookId,
+    List<String> ids,
+  ) => _byIds(ws, bookId, ids)
+      .snapshots(includeMetadataChanges: true)
+      .map(
+        (snap) => _loaded(
+          bookId,
+          snap,
+          fromCache:
+              snap.metadata.isFromCache || snap.metadata.hasPendingWrites,
+        ),
+      );
+
+  /// Comme [watchByIds], lues une fois, avec les réponses de [readSince].
+  Future<Loaded<List<Operation>>> readByIds(
+    String ws,
+    String bookId,
+    List<String> ids, {
+    bool cacheOnly = false,
+  }) async {
+    final (:snap, :confirmed) = await readOnce(
+      _byIds(ws, bookId, ids),
+      cacheOnly: cacheOnly,
+    );
+    return _loaded(bookId, snap, fromCache: !confirmed);
+  }
+
+  Query<Map<String, dynamic>> _byIds(
+    String ws,
+    String bookId,
+    List<String> ids,
+  ) {
+    if (ids.isEmpty || ids.length > maxIds) {
+      throw ArgumentError.value(ids.length, 'ids', 'De 1 à $maxIds opérations');
+    }
+    return _operations(ws, bookId).where(FieldPath.documentId, whereIn: ids);
+  }
+
+  static Loaded<List<Operation>> _loaded(
+    String bookId,
+    QuerySnapshot<Map<String, dynamic>> snap, {
+    required bool fromCache,
+  }) {
+    final list = [
+      for (final d in snap.docs) ?_readable(bookId, d.id, d.data()),
+    ];
+    return Loaded(
+      list,
+      fromCache: fromCache,
+      skipped: snap.docs.length - list.length,
+    );
+  }
 
   /// Enregistre une opération et le mouvement du solde. Renvoie son id.
   /// [bookName] nomme le livre si la saisie est refusée plus tard.

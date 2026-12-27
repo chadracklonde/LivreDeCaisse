@@ -583,3 +583,39 @@ describe('Dettes : les plus grands lots passent', () => {
     }));
   });
 });
+
+describe('Dettes : les lots du dépôt Dart', () => {
+  // Écrits par debt_repository_test.dart, dans l'ordre.
+  const batches = JSON.parse(
+    readFileSync(path.join(__dirname, 'debt_batches.json'), 'utf8'),
+  );
+  const AUTHORS = ['fin', 'fin', 'cai', 'fin', 'dir', 'dir', 'fin', 'fin', 'cai'];
+  const decode = (value) => {
+    if (value === '@serverTimestamp') return FieldValue.serverTimestamp();
+    if (value?.['@increment'] !== undefined) {
+      return FieldValue.increment(value['@increment']);
+    }
+    return value;
+  };
+  const send = (uid, writes) => {
+    const db = as(uid);
+    const batch = db.batch();
+    for (const { op, path: target, data } of writes) {
+      batch[op](db.doc(target), Object.fromEntries(
+        Object.entries(data).map(([k, v]) => [k, decode(v)]),
+      ));
+    }
+    return batch.commit();
+  };
+
+  it('dans l\'ordre, tous passent, un remboursement en entier', async () => {
+    assert.deepEqual(batches.map((b) => b.length), [1, 2, 3, 1, 1, 1, 2, 1, 3]);
+    for (const [i, writes] of batches.entries()) {
+      await assertSucceeds(send(AUTHORS[i], writes));
+    }
+    assert.equal((await read(debtPath('b1', 'debt1'))).status, 'open');
+    assert.equal((await read(debtPath('b1', 'debt2'))).status, 'cancelled');
+    assert.equal((await read(linkPath('b1', 'operation1'))).debtId, 'debt1');
+    assert.equal((await read(bookPath('b1'))).balanceUsdCents, 10000);
+  });
+});

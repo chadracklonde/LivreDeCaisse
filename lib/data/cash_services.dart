@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'audit_log.dart';
 import 'book_repository.dart';
 import 'closure_repository.dart';
+import 'debt_repository.dart';
 import 'directory_repository.dart';
 import 'document_outbox.dart';
 import 'document_repository.dart';
@@ -28,6 +29,7 @@ class CashServices {
     required this.payments,
     required this.receipts,
     required this.closures,
+    required this.debts,
     required this.rates,
     required this.directory,
     required this.documents,
@@ -89,6 +91,7 @@ class CashServices {
         organizations: organizations,
       ),
       closures: ClosureRepository(db, audit, pending, outbox),
+      debts: DebtRepository(db, audit, pending, operations: operations),
       rates: RateRepository(db, audit, pending: pending),
       directory: directory,
       documents: DocumentRepository(
@@ -114,6 +117,9 @@ class CashServices {
   final PaymentRepository payments;
   final ReceiptRepository receipts;
   final ClosureRepository closures;
+
+  /// Dettes et créances sans facture, et leurs remboursements.
+  final DebtRepository debts;
   final RateRepository rates;
   final DirectoryRepository directory;
   final DocumentRepository documents;

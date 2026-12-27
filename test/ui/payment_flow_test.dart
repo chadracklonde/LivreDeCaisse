@@ -118,6 +118,7 @@ void main() {
         payments: payments,
         receipts: real.receipts,
         closures: real.closures,
+        debts: real.debts,
         rates: real.rates,
         directory: real.directory,
         documents: real.documents,
