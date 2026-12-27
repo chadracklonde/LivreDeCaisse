@@ -426,6 +426,32 @@ void main() {
       expect((await all(goals)).single['archived'], isTrue);
     });
 
+    test('corriger n’écrit que ce qui change', () async {
+      // Un collègue a changé la cible et archivé entre-temps.
+      await putGoal(goal(targetCents: 70000, archived: true));
+      await repo.saveGoal(ws, fin, goal(name: 'Studio'), before: goal());
+      expect((await all(goals)).single, {
+        ...goal(name: 'Studio', targetCents: 70000, archived: true).toMap(),
+        'updatedByUid': fin.uid,
+        'updatedByName': 'Awa',
+        'updatedAt': now.millisecondsSinceEpoch,
+      });
+    });
+
+    test('corriger sans rien changer : rien n’est écrit', () async {
+      await putGoal(goal());
+      var sent = 0;
+      await repo.saveGoal(
+        ws,
+        fin,
+        goal(name: 'Émetteur '),
+        before: goal(),
+        onSent: () => sent++,
+      );
+      expect(sent, 0);
+      expect((await all(goals)).single, goal().toMap());
+    });
+
     test('apport et retrait signés de leur auteur', () async {
       await repo.moveGoal(ws, fin, goal(), 5000);
       await repo.moveGoal(ws, fin, goal(), -5000);

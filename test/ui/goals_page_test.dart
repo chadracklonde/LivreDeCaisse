@@ -333,6 +333,38 @@ void main() {
       expect(within('goals-usd', 'Disponible : -0,01 \$'), findsOneWidget);
     });
 
+    testWidgets('hors ligne, aucun apport connu : plus que le solde, demandé', (
+      tester,
+    ) async {
+      await seed();
+      world.planning.movesMissing = true;
+      world.planning.goalsCut.offline = true;
+      await open(tester);
+      await tapKey(tester, 'goal-deposit-g1');
+      await type(tester, '1000,01');
+      await tapKey(tester, 'goal-move-save');
+      expect(saying('-0,01 \$ — à confirmer'), findsOneWidget);
+      await tapKey(tester, 'goal-negative-no');
+      expect(world.planning.goalMoves, 0);
+      await tapKey(tester, 'goal-move-save');
+      await tapKey(tester, 'goal-negative-yes');
+      expect(world.planning.goalMoves, 1);
+    });
+
+    testWidgets('objectifs coupés pendant la saisie : apport refusé', (
+      tester,
+    ) async {
+      await seed();
+      await open(tester);
+      await tapKey(tester, 'goal-deposit-g1');
+      await type(tester, '1');
+      world.planning.goalsCut.fail();
+      await settle(tester);
+      await tapKey(tester, 'goal-move-save');
+      expect(saying('n\'est plus lu'), findsOneWidget);
+      expect(world.planning.goalMoves, 0);
+    });
+
     testWidgets('lecture coupée pendant la saisie : plus d’ancien chiffre', (
       tester,
     ) async {
@@ -457,6 +489,68 @@ void main() {
       await tapKey(tester, 'goal-reopen-g1');
       await tapKey(tester, 'goal-negative-yes');
       expect(world.planning.goalSaves, 1);
+    });
+
+    testWidgets('rouvrir sans montant connu : demande d’abord', (tester) async {
+      await world.putGoal(goal(archived: true));
+      await world.putMove(goalMove('m1', 15000));
+      world.planning.movesMissing = true;
+      world.planning.goalsCut.offline = true;
+      await open(tester);
+      await tapKey(tester, 'goal-reopen-g1');
+      expect(saying('n\'est pas encore connu'), findsOneWidget);
+      expect(saying('1 000,00 \$ — à confirmer'), findsWidgets);
+      await tapKey(tester, 'goal-negative-no');
+      expect(world.planning.goalSaves, 0);
+      await tapKey(tester, 'goal-reopen-g1');
+      await tapKey(tester, 'goal-negative-yes');
+      expect(world.planning.goalSaves, 1);
+    });
+
+    testWidgets('changé par un collègue : seul le champ touché est écrit', (
+      tester,
+    ) async {
+      await seed();
+      await open(tester);
+      await tapKey(tester, 'goal-edit-g1');
+      await world.putGoal(goal(targetCents: 70000));
+      await settle(tester);
+      await tester.enterText(k('goal-name'), 'Studio');
+      await tapKey(tester, 'goal-save');
+      final saved = (await world.docs('goals')).single;
+      expect((saved['name'], saved['targetCents']), ('Studio', 70000));
+    });
+
+    testWidgets('archiver avec une saisie en cours : la perte est dite', (
+      tester,
+    ) async {
+      await seed();
+      await open(tester);
+      await tapKey(tester, 'goal-edit-g1');
+      await tapKey(tester, 'goal-archive');
+      expect(saying('ne seront pas enregistrés'), findsNothing);
+      await tapKey(tester, 'goal-archive-no');
+      await tester.enterText(k('goal-target'), '600');
+      await tapKey(tester, 'goal-archive');
+      expect(saying('ne seront pas enregistrés'), findsOneWidget);
+      await tapKey(tester, 'goal-archive-no');
+      expect(world.planning.goalSaves, 0);
+    });
+
+    testWidgets('objectifs coupés pendant la correction : rien n’est écrit', (
+      tester,
+    ) async {
+      await seed();
+      await open(tester);
+      await tapKey(tester, 'goal-edit-g1');
+      await tester.enterText(k('goal-target'), '600');
+      world.planning.goalsCut.fail();
+      await settle(tester);
+      await tapKey(tester, 'goal-save');
+      expect(saying('n\'est plus lu'), findsOneWidget);
+      await tapKey(tester, 'goal-archive');
+      expect(k('goal-archive-yes'), findsNothing);
+      expect(world.planning.goalSaves, 0);
     });
 
     testWidgets('archivé entre-temps : la correction ne le rouvre pas', (

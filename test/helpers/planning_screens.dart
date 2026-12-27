@@ -230,10 +230,11 @@ class ScreenPlanning extends PlanningRepository {
     String ws,
     Member by,
     Goal g, {
+    Goal? before,
     void Function()? onSent,
   }) {
     goalSaves++;
-    return super.saveGoal(ws, by, g, onSent: onSent);
+    return super.saveGoal(ws, by, g, before: before, onSent: onSent);
   }
 
   @override

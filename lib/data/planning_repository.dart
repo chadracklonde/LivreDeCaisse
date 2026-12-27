@@ -305,15 +305,20 @@ class PlanningRepository {
     out.onCancel = cancel;
   });
 
-  /// Crée [g] si son identifiant est vide, sinon remplace celui qui est en place
+  /// Crée [g] si son identifiant est vide, sinon corrige celui qui est en place
   /// (archiver et rouvrir compris). Rend l'identifiant. La devise d'un objectif
   /// en place ne change pas : les règles le refusent.
+  ///
+  /// [before] : l'objectif d'où part la correction. Seul ce qui en diffère est
+  /// écrit, donc le changement d'un collègue sur un autre champ reste ; sans
+  /// différence, rien n'est écrit. Sans [before], tout est remplacé.
   ///
   /// Mêmes erreurs et même [onSent] que [saveBudget].
   Future<String> saveGoal(
     String ws,
     Member by,
     Goal g, {
+    Goal? before,
     void Function()? onSent,
   }) async {
     final now = _now();
@@ -333,7 +338,19 @@ class PlanningRepository {
     _checkGoal(signed);
     final goals = _goals(ws, g.bookId);
     final ref = g.id.isEmpty ? goals.doc() : goals.doc(g.id);
-    final batch = _db.batch()..set(ref, signed.toMap());
+    final batch = _db.batch();
+    if (before == null) {
+      batch.set(ref, signed.toMap());
+    } else {
+      final map = signed.toMap(), old = before.toMap();
+      const author = {'updatedByUid', 'updatedByName', 'updatedAt'};
+      final changed = {
+        for (final e in map.entries)
+          if (!author.contains(e.key) && old[e.key] != e.value) e.key: e.value,
+      };
+      if (changed.isEmpty) return ref.id;
+      batch.update(ref, {...changed, for (final key in author) key: map[key]});
+    }
     await _send(batch, onSent, 'Objectif refusé : $_refused');
     return ref.id;
   }

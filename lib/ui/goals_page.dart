@@ -29,6 +29,10 @@ const _msgArchived =
     'Cet objectif vient d\'être archivé : fermez ce formulaire, puis '
     'rouvrez l\'objectif si besoin.';
 
+const _msgUnread =
+    'L\'objectif n\'est plus lu : fermez ce formulaire, puis touchez '
+    '« Réessayer ».';
+
 /// Après un chiffre que le serveur n'a pas entièrement confirmé.
 const _unsure = ' — à confirmer';
 
@@ -55,6 +59,13 @@ class _Funds {
   int? get available => switch ((balance, aside)) {
     (final b?, final a?) => b - a,
     _ => null,
+  };
+
+  /// Disponible au plus, pour savoir s'il faut demander : ce qui est mis de côté
+  /// sans être connu le baisserait encore.
+  int? get atMost => switch (balance) {
+    final b? => b - (aside ?? 0),
+    null => null,
   };
 
   bool get sure => balanceSure && asideSure;
@@ -327,17 +338,19 @@ class _GoalsPageState extends State<GoalsPage> {
     }
   }
 
-  /// Remet l'objectif [g] à Firestore ; rend le motif d'un refus immédiat.
+  /// Remet l'objectif [g], corrigé depuis [before], à Firestore ; rend le motif d'un refus immédiat.
   /// [done] : « enregistré », « archivé », « rouvert ».
   Future<String?> _save(
     Goal g,
     String done,
-    ScaffoldMessengerState? messenger,
-  ) => handOver(
+    ScaffoldMessengerState? messenger, {
+    required Goal? before,
+  }) => handOver(
     (onSent) => widget.cash.planning.saveGoal(
       widget.workspaceId,
       widget.me,
       g,
+      before: before,
       onSent: onSent,
     ),
     messenger: messenger,
@@ -357,7 +370,12 @@ class _GoalsPageState extends State<GoalsPage> {
         book: book,
         existing: existing,
         live: existing == null ? null : _live(existing),
-        save: (g) => _save(g, g.archived ? 'archivé' : 'enregistré', messenger),
+        save: (g) => _save(
+          g,
+          g.archived ? 'archivé' : 'enregistré',
+          messenger,
+          before: existing,
+        ),
         pickDate: widget.pickDate,
         now: widget.now,
       ),
@@ -404,27 +422,38 @@ class _GoalsPageState extends State<GoalsPage> {
     }
     final messenger = ScaffoldMessenger.maybeOf(context);
     final live = _live(g);
-    final saved = live.goal?.state.savedCents ?? 0;
-    final available = live.funds.available;
-    if (saved > 0 && available != null && available - saved < 0) {
+    final state = live.goal?.state;
+    final saved = state?.savedCents ?? 0;
+    // Rien de reçu ne veut pas dire « rien mis de côté ».
+    final unknown = state == null || (!state.complete && saved == 0);
+    final atMost = live.funds.atMost;
+    if (unknown || (saved > 0 && atMost != null && atMost - saved < 0)) {
       // La question se ferme avec le livre, comme un formulaire.
       _formBookId = _bookId;
       final bool ok;
       try {
         ok = await _confirmNegative(
           context,
-          available - saved,
+          atMost == null ? null : atMost - saved,
           g.currency,
           sure: live.sure && live.funds.sure,
+          unknownSaved: unknown,
           confirm: 'Rouvrir quand même',
         );
       } finally {
         _formBookId = null;
       }
       if (!ok || !mounted || !_mayEdit) return;
+      // Une lecture a pu être coupée pendant la question.
+      if (_live(g).goal == null) return;
     }
     setState(() => _reopening = g.id);
-    final error = await _save(_with(g, archived: false), 'rouvert', messenger);
+    final error = await _save(
+      _with(g, archived: false),
+      'rouvert',
+      messenger,
+      before: g,
+    );
     if (error != null && (messenger?.mounted ?? false)) {
       messenger!.showSnackBar(SnackBar(content: Text(error)));
     }
@@ -632,13 +661,15 @@ Goal _with(Goal g, {required bool archived}) => Goal(
   updatedAt: g.updatedAt,
 );
 
-/// Vrai si l'on accepte un disponible négatif, [after].
+/// Vrai si l'on accepte un disponible négatif, [after] ; ou, si [unknownSaved],
+/// qui peut le devenir sans que l'on sache de combien.
 Future<bool> _confirmNegative(
   BuildContext context,
-  int after,
+  int? after,
   Currency c, {
   required bool sure,
   required String confirm,
+  bool unknownSaved = false,
 }) async =>
     await showDialog<bool>(
       context: context,
@@ -646,9 +677,13 @@ Future<bool> _confirmNegative(
         scrollable: true,
         title: const Text('Plus que le solde ?'),
         content: Text(
-          'Le disponible passerait à ${formatMoney(after, c)}'
-          '${sure ? '' : _unsure} : vous auriez mis de côté plus que le solde '
-          'du livre.',
+          unknownSaved
+              ? 'Ce qui était mis de côté pour cet objectif n\'est pas encore '
+                    'connu : le rouvrir peut rendre le disponible négatif. '
+                    '${_figure('Disponible au plus', after, c, sure: false)}.'
+              : 'Le disponible passerait à ${formatMoney(after!, c)}'
+                    '${sure ? '' : _unsure} : vous auriez mis de côté plus que '
+                    'le solde du livre.',
         ),
         actions: [
           TextButton(
@@ -991,11 +1026,13 @@ class _GoalFormState extends State<_GoalForm> with _SheetForm {
       _target.text != _initialTarget ||
       _due?.millisecondsSinceEpoch != widget.existing?.dueMs;
 
-  /// Faux, et dit pourquoi, si l'objectif a été archivé pendant la saisie :
-  /// l'enregistrer le rouvrirait.
+  /// Faux, et dit pourquoi, si l'objectif à corriger n'est plus lu, ou a été
+  /// archivé pendant la saisie.
   bool _stillActive() {
-    if (!(widget.live?.goal?.goal.archived ?? false)) return true;
-    setState(() => error = _msgArchived);
+    if (widget.existing == null) return true;
+    final g = widget.live?.goal?.goal;
+    if (g != null && !g.archived) return true;
+    setState(() => error = g == null ? _msgUnread : _msgArchived);
     return false;
   }
 
@@ -1023,7 +1060,7 @@ class _GoalFormState extends State<_GoalForm> with _SheetForm {
   Future<void> _archive() async {
     if (!ready || !_stillActive()) return;
     final live = widget.live;
-    final g = live?.goal?.goal ?? widget.existing!;
+    final g = widget.existing!;
     final saved = live?.goal?.state.savedCents ?? 0;
     final sure = live?.sure ?? false;
     final freed = saved > 0
@@ -1038,7 +1075,8 @@ class _GoalFormState extends State<_GoalForm> with _SheetForm {
         scrollable: true,
         title: const Text('Archiver cet objectif ?'),
         content: Text(
-          '${freed}La caisse ne bouge pas. Vous pourrez le rouvrir.',
+          '${freed}La caisse ne bouge pas. Vous pourrez le rouvrir.'
+          '${dirty ? ' Vos changements en cours ne seront pas enregistrés.' : ''}',
         ),
         actions: [
           TextButton(
@@ -1058,7 +1096,9 @@ class _GoalFormState extends State<_GoalForm> with _SheetForm {
     );
     // Le formulaire a pu être fermé pendant la question.
     if (ok != true || !mounted) return;
-    if (!(ModalRoute.of(context)?.isActive ?? false)) return;
+    if (!(ModalRoute.of(context)?.isActive ?? false) || !_stillActive()) {
+      return;
+    }
     await hand(widget.save(_with(g, archived: true)));
   }
 
@@ -1237,7 +1277,9 @@ class _MoveFormState extends State<_MoveForm> with _SheetForm {
 
   /// Ce qui interdit ce mouvement, ou `null`.
   String? _refusal(int cents) {
-    if (widget.live.goal?.goal.archived ?? false) return _msgArchived;
+    final live = widget.live.goal;
+    if (live == null) return _msgUnread;
+    if (live.goal.archived) return _msgArchived;
     if (widget.deposit) return null;
     final saved = _saved;
     if (saved == null) {
@@ -1256,11 +1298,11 @@ class _MoveFormState extends State<_MoveForm> with _SheetForm {
       setState(() => error = text);
       return;
     }
-    final available = widget.live.funds.available;
-    if (widget.deposit && available != null && available - cents < 0) {
+    final atMost = widget.live.funds.atMost;
+    if (widget.deposit && atMost != null && atMost - cents < 0) {
       final ok = await _confirmNegative(
         context,
-        available - cents,
+        atMost - cents,
         _currency,
         sure: widget.live.funds.sure,
         confirm: 'Mettre de côté quand même',
