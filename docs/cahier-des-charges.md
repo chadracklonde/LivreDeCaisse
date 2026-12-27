@@ -144,11 +144,24 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - Statut « soumis » puis **validation** par un responsable ; suppression. La **validation** et la **suppression** sont tracées dans l'audit ; la **soumission** ne l'est pas (un caissier ne peut pas écrire dans l'audit) : la clôture porte elle-même qui l'a soumise, quand, et si c'était en intérim, sans changement possible ensuite.
 - **Clôture — [PROPOSITION, D5]** : un document par livre, qui **ne change aucun solde** ; l'écart n'est jamais régularisé automatiquement. Le valideur (Directeur ou Chargé des finances ayant accès au livre) est **un autre membre** que celui qui soumet, sauf le Directeur. Une clôture validée ne se supprime plus. À la validation, le **solde réel** du livre est enregistré à côté de la valeur « attendue » saisie, pour qu'un « attendu » trafiqué se voie ; la validation est refusée si le solde a bougé entre-temps.
 
-### 4.8 Créances et dettes — *créances des factures : fait (plan 4) ; créances et dettes libres : reste à faire (plan 6)*
+### 4.8 Créances et dettes — **fait (plans 4 et 6b)**, sauf les rappels (§4.15)
 - **Fait** : une facture non réglée est une créance ; elle apparaît d'elle-même dans « À encaisser » (§5.4). Ce qui suit concerne les créances et dettes **sans facture**.
 - **À encaisser** (client) et **à payer** (fournisseur) : tiers, téléphone, devise, montant, échéance, description.
 - **Paiements partiels** ; reste à payer calculé ; statut ouvert/soldé.
-- **Reçu de paiement PDF** partageable (déjà dans LivrePME, pour les paiements de créances et dettes).
+- **Reçu de paiement PDF** partageable (déjà dans LivrePME, pour les paiements de créances et dettes). **Fait** pour les remboursements reçus, depuis la fiche de la dette ; un remboursement versé par la radio n'a pas de reçu.
+- Depuis l'accueil, « Pilotage », « Dettes et créances » : reste total par devise, retards d'abord, dettes classées à la demande.
+- **Fiche d'un tiers** : dans « Clients, tiers et articles », un appui sur un tiers ouvre sa fiche (le crayon le modifie) : coordonnées, factures avec leur reste, pro forma et devis, dettes, et montants dus par devise. Réservée à qui a le répertoire et un livre au moins.
+  - Un document ou une dette saisi sans choisir le tiers dans la liste n'y est pas, et la fiche le dit.
+  - À partir de 100 documents, seuls les 100 derniers sont montrés, sans aucun total.
+  - Hors ligne, ou si une lecture n'est pas confirmée, les montants sont « à confirmer » ; si une lecture échoue, aucun total n'est donné.
+- **Décisions du plan 6b — [PROPOSITION]** :
+  - **D11** : une dette appartient à un livre ; seuls ceux qui ont ce livre la voient, y compris dans la fiche d'un tiers.
+  - **D12** : créer une dette ne bouge pas la caisse ; l'argent prêté ou reçu se saisit comme une opération.
+  - **D13, D14** : le montant remboursé est la somme des opérations rattachées, actives, dans la devise de la dette ; il n'est stocké nulle part. Corriger ou supprimer l'opération corrige la dette.
+  - **D15** : dépasser le reste est refusé par l'application, pas par le serveur ; deux appareils hors ligne peuvent dépasser, et la dette s'affiche « Remboursée en trop ».
+  - **D16** : créer, corriger, annuler, classer : Directeur et Chargé des finances. Rembourser : aussi le Caissier, et l'intérimaire en période.
+  - **D17** : un remboursement n'écrit rien dans le journal, car un Caissier ne peut pas y écrire ; l'opération garde qui et quand. Corriger ou annuler une dette s'écrit au journal.
+  - **D18** : déplacer l'opération d'un remboursement vers un autre livre la détache de la dette ; l'écran prévient.
 
 ### 4.9 Opérations récurrentes
 - Hebdomadaire, mensuelle, trimestrielle ; activer/suspendre ; **valider l'occurrence échue** pour créer l'opération ; suppression.
@@ -177,7 +190,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - **Reste (plan 6)** : répartition des dépenses, comparaison mensuelle, budgets, trésorerie basse, récurrences.
 
 ### 4.12 Journal d'audit
-- Toute action sensible est tracée : qui, quand, quoi (clôtures, paiements de dettes, récurrences, profil de l'organisation, lancement d'un import CashBook, etc.).
+- Toute action sensible est tracée : qui, quand, quoi (clôtures, corrections et annulations de dettes, récurrences, profil de l'organisation, lancement d'un import CashBook, etc.).
 - **Exception — [PROPOSITION, D12 du plan 4]** : les **paiements de factures** n'écrivent rien dans le journal, quel que soit le rôle, car un Caissier ne peut pas y écrire. Le paiement porte lui-même, sans changement possible, qui l'a encaissé, qui l'a annulé, quand, pourquoi, et si c'était en intérim ; un excédent accepté garde qui l'a accepté et quand. La fiche de la facture montre tout cela.
 - **Même exception pour les reçus — [PROPOSITION, D9 du plan 5]** : émettre un reçu, ou l'annuler avec son paiement, n'écrit rien dans le journal ; le reçu garde lui-même ces traces. Annuler un reçu seul, corriger son numéro, retirer une fiche de la vérification ou l'y rétablir s'écrivent dans le journal (I8).
 
@@ -208,7 +221,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 
 ## 5. Fonctions reprises de MPS Invoices (toutes conservées)
 
-> **État au 24 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique ; le plan 5, les reçus, le code QR et la page publique de vérification. Aucun des trois n'est **publié** (seul le plan 1 est en ligne). Le plan 6a a ensuite construit les rapports et leurs exports (§4.13). Restent : assistant de saisie, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles des plans 4 et 5, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`, `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md` et `docs/superpowers/plans/2026-12-24-05b-bilan-decisions.md`.
+> **État au 24 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique ; le plan 5, les reçus, le code QR et la page publique de vérification. Aucun des trois n'est **publié** (seul le plan 1 est en ligne). Le plan 6a a ensuite construit les rapports et leurs exports (§4.13), et le plan 6b les dettes et créances sans facture (§4.8). Restent : assistant de saisie, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles des plans 4 et 5, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`, `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md` et `docs/superpowers/plans/2026-12-24-05b-bilan-decisions.md`.
 
 ### 5.1 Documents — **fait (plans 3, 4 et 5)**
 - Trois types : **Facture**, **Facture pro forma**, **Devis / État de besoin**.
@@ -294,7 +307,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 
 ## 6. Fonctions nouvelles
 
-### 6.1 Reçus de la radio — **fait (plan 5)**, sauf les reçus de créances (plan 6)
+### 6.1 Reçus de la radio — **fait (plan 5 ; remboursements de créances, plan 6b)**
 Modèle fourni : `assets/source/modele_recu.pdf` (reçu n° 0150/DR/RTC-MALI/2026). Mise en page à reproduire :
 - En-tête (logo vert, République Démocratique du Congo, Province du Maniema, Kindu/Maniema, nom de la radio, fréquence), trait double.
 - **Montant dans un encadré**, en grand, en haut à droite (ex. « 180 USD »).
@@ -304,7 +317,7 @@ Modèle fourni : `assets/source/modele_recu.pdf` (reçu n° 0150/DR/RTC-MALI/202
 - Pied de page : **le même que celui des factures** (§6.2), avec les mêmes coordonnées. **Siège long (plan 6a)** : la signature ne bouge pas ; le texte du pied de page est réduit jusqu'à 6 points, puis coupé avec « … ».
 
 Règles :
-- Un reçu est émis depuis : un paiement sur une facture, une entrée de caisse, un paiement de créance *(plan 6)*. Une entrée qui vient d'un transfert ou d'un change n'en a pas.
+- Un reçu est émis depuis : un paiement sur une facture, une entrée de caisse, le remboursement d'une créance (plan 6b). Une entrée qui vient d'un transfert ou d'un change n'en a pas.
 - **En un geste** : après un paiement, l'application propose le reçu déjà rempli (numéro suivant, payeur, motif, somme en lettres) ; on l'émet, on le relit d'abord, ou on le fait plus tard depuis le paiement. Le montant et la devise viennent du paiement et ne se changent pas.
 - **Un seul reçu actif par paiement ou par entrée**, garanti par le serveur (D5 du plan 5). Un nouveau reçu n'est possible qu'après l'annulation du précédent.
 - Le **montant en lettres est généré automatiquement** (« Cent Quatre Vingt Dollars Américains. ») dans la devise du paiement (USD ou CDF), et reste modifiable.
@@ -359,14 +372,14 @@ Une seule base de données, un seul tableau de bord.
 |---|---|
 | I1 | **Facture payée → écriture de caisse.** Un paiement sur une facture propose le **livre de caisse** destinataire et crée une **entrée liée** à la facture, au bon taux, dans la bonne devise. **Fait (plan 4)** : la personne choisit parmi les livres qui lui sont ouverts ; un livre n'est préchoisi que s'il est seul. |
 | I2 | **Paiements partiels.** Une facture porte une liste de paiements ; le reste à payer se calcule ; l'état passe de « En attente » à « Partiellement payée », puis à « Payée » quand tout est réglé. **Fait (plan 4).** |
-| I3 | **Facture = créance.** Une facture émise et non payée apparaît dans « À encaisser » sans double saisie. **Fait (plan 4).** Les créances libres (sans facture) restent à faire (plan 6). |
+| I3 | **Facture = créance.** Une facture émise et non payée apparaît dans « À encaisser » sans double saisie. **Fait (plan 4).** Les créances libres (sans facture) sont suivies à part, par livre. **Fait (plan 6b, §4.8).** |
 | I4 | **Chaque paiement = un reçu** proposé automatiquement, lié au paiement et à la facture. **Fait (plan 5)** : proposé, jamais imposé ; le serveur refuse un second reçu actif pour le même paiement. |
 | I5 | **Chaîne commerciale** : devis → pro forma → facture → paiement(s) → reçu(s), chaque étape gardant sa référence à la précédente. **Fait (plans 3 à 5).** |
 | I6 | **Tableau de bord unique** : soldes des caisses, encaissé et à encaisser des factures, budgets, alertes (factures impayées, devis expirés). **Fait (plan 4)**, sauf les budgets (plan 6). |
 | I7 | **Rapports et exports** incluant factures et reçus. **Fait (plan 6a)** : rapport séparé de celui de la caisse, pour toute la radio (§4.13). |
 | I8 | **Journal d'audit unique** : création, modification, annulation de documents et de reçus tracées au même titre que la caisse. **Fait, avec un écart assumé (D9 du plan 5)** : émettre un reçu et l'annuler avec son paiement ne s'écrivent pas dans le journal, car un Caissier ne peut pas y écrire et un journal partiel tromperait. Le reçu garde, sans changement possible, qui l'a émis ou annulé, quand, en intérim ou non, et le motif ; la liste des reçus en est le registre. S'écrivent dans le journal : l'annulation d'un reçu seul, la correction d'un numéro, le retrait et le rétablissement d'une fiche publique. |
 | I9 | **Annulation** : annuler un paiement annule le reçu (conservé, marqué annulé) et passe une **contre-écriture** en caisse ; rien ne disparaît. **Fait (plans 4 et 5)** : le paiement, la contre-écriture, le solde, le reçu et sa fiche publique changent **ensemble**, ou pas du tout. |
-| I10 | **Clients et tiers unifiés** : les clients mémorisés des factures et les tiers des créances forment un seul répertoire. **Répertoire fait (plan 4)**, avec téléphone et sorte ; les créances et dettes libres et l'historique d'un tiers viennent au plan 6. |
+| I10 | **Clients et tiers unifiés** : les clients mémorisés des factures et les tiers des créances forment un seul répertoire. **Répertoire fait (plan 4)**, avec téléphone et sorte ; **créances et dettes libres et fiche d'un tiers faites (plan 6b, §4.8)**. |
 | I11 | **Assistant IA** : analyse financière et aide à la saisie des documents dans la même interface. |
 
 ## 8. Données (vue d'ensemble)
@@ -427,5 +440,5 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 3. **Documents** : factures, pro forma, devis, PDF aux modèles de la radio, clients et articles. **Construit (plan 3), pas encore publié.**
 4. **Liens** : paiements, créances automatiques, écritures de caisse liées, tableau de bord unique. **Construit (plan 4), pas encore publié.**
 5. **Reçus** : modèles, numérotation, annulation, QR, page publique de vérification. **Construit (plan 5), pas encore publié.**
-6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde. **Rapports construits (plan 6a), pas encore publiés** ; version `0.2.0+2`. La dernière tâche de chaque phase du plan 6 monte la version d'un cran (`0.3.0+3`, `0.4.0+4`…).
+6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde. **Rapports (plan 6a) et dettes (plan 6b) construits, pas encore publiés** ; version `0.3.0+3`. Les dettes demandent de publier d'abord les nouvelles règles de sécurité. La dernière tâche de chaque phase du plan 6 monte la version d'un cran (`0.4.0+4`…).
 7. **Diffusion** : installateurs Android, Windows, Mac, mises à jour, accès web par lien.

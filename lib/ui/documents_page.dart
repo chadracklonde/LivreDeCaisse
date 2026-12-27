@@ -15,6 +15,7 @@ import '../data/receipt_repository.dart';
 import '../data/seen_rate_gaps.dart';
 import '../data/verification_repository.dart';
 import '../domain/book.dart';
+import '../domain/client.dart';
 import '../domain/document.dart';
 import '../domain/document_math.dart';
 import '../domain/document_ops.dart';
@@ -177,6 +178,7 @@ class DocumentsPage extends StatefulWidget {
     required this.operations,
     this.onOpenInvoice,
     this.onOpenBook,
+    this.onOpenClient,
     this.seenRateGaps,
     this.pickDate,
     this.previewBuilder,
@@ -202,6 +204,9 @@ class DocumentsPage extends StatefulWidget {
   /// lien.
   final void Function(String docId)? onOpenInvoice;
   final void Function(Book book)? onOpenBook;
+
+  /// Ouvre la fiche d'un tiers, depuis le répertoire.
+  final void Function(Client client)? onOpenClient;
 
   /// Écarts de taux déjà vus, pour la fiche d'une facture.
   final SeenRateGaps? seenRateGaps;
@@ -384,6 +389,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
                   me: widget.me,
                   workspaceId: widget.workspaceId,
                   directory: widget.directory,
+                  onOpenClient: widget.onOpenClient,
                   now: widget.now,
                 ),
               ),

@@ -68,6 +68,7 @@ class DirectoryPage extends StatelessWidget {
     required this.me,
     required this.workspaceId,
     required this.directory,
+    this.onOpenClient,
     this.now = DateTime.now,
     super.key,
   });
@@ -75,6 +76,9 @@ class DirectoryPage extends StatelessWidget {
   final Member me;
   final String workspaceId;
   final DirectoryRepository directory;
+
+  /// Ouvre la fiche d'un tiers ; `null` : un appui le modifie.
+  final void Function(Client client)? onOpenClient;
   final DateTime Function() now;
 
   @override
@@ -120,6 +124,13 @@ class DirectoryPage extends StatelessWidget {
                   subtitleOf: (c) => c.address,
                   onAdd: (context) => _editClient(context, null),
                   onEdit: _editClient,
+                  onOpen: switch (onOpenClient) {
+                    null => null,
+                    final open => (context, c) {
+                      // Un double appui n'ouvre pas deux fois la fiche.
+                      if (ModalRoute.of(context)?.isCurrent ?? true) open(c);
+                    },
+                  },
                   onDelete: (context, c) => _delete(
                     context,
                     title: 'Supprimer ce tiers ?',
@@ -268,6 +279,7 @@ class _DirectoryTab<T> extends StatefulWidget {
     required this.onAdd,
     required this.onEdit,
     required this.onDelete,
+    this.onOpen,
     this.phoneOf,
     this.detailOf,
   });
@@ -285,6 +297,9 @@ class _DirectoryTab<T> extends StatefulWidget {
   final void Function(BuildContext) onAdd;
   final void Function(BuildContext, T) onEdit;
   final void Function(BuildContext, T) onDelete;
+
+  /// Appui sur la ligne ; [onEdit] s'il est nul.
+  final void Function(BuildContext, T)? onOpen;
 
   @override
   State<_DirectoryTab<T>> createState() => _DirectoryTabState<T>();
@@ -440,7 +455,7 @@ class _DirectoryTabState<T> extends State<_DirectoryTab<T>>
                   Text(sub, maxLines: 3, overflow: TextOverflow.ellipsis),
               ],
             ),
-      onTap: () => widget.onEdit(context, v),
+      onTap: () => (widget.onOpen ?? widget.onEdit)(context, v),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

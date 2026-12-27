@@ -450,11 +450,11 @@ class _DebtsPageState extends State<DebtsPage>
       padding: const EdgeInsets.all(16),
       itemCount: rows.length,
       itemBuilder: (context, i) => switch (rows[i]) {
-        (final DebtView v, final Loaded<List<DebtView>> l) => _row(
-          context,
+        (final DebtView v, final Loaded<List<DebtView>> l) => DebtCard(
           v,
           confirmed: !l.fromCache && v.state.complete,
           late: late(v),
+          onTap: () => _openDebt(v.debt),
         ),
         final Object w => w as Widget,
       },
@@ -529,14 +529,30 @@ class _DebtsPageState extends State<DebtsPage>
       l.fromCache || l.skipped > 0
       ? _message(msgNotReceived, key: const Key('debts-not-received'))
       : _message('Aucune dette ${side.labelFr.toLowerCase()}.');
+}
 
-  Widget _row(
-    BuildContext context,
-    DebtView v, {
-    required bool confirmed,
-    required bool late,
-  }) {
-    final DebtView(debt: d, state: s) = v;
+/// Une dette dans une liste : tiers, reste et échéance. [confirmed] : le serveur
+/// a tout confirmé ; [late] : en retard à coup sûr.
+class DebtCard extends StatelessWidget {
+  const DebtCard(
+    this.view, {
+    required this.confirmed,
+    required this.late,
+    required this.onTap,
+    this.bookName,
+    super.key,
+  });
+
+  final DebtView view;
+  final bool confirmed, late;
+  final VoidCallback onTap;
+
+  /// Livre de la dette, là où plusieurs se mêlent.
+  final String? bookName;
+
+  @override
+  Widget build(BuildContext context) {
+    final DebtView(debt: d, state: s) = view;
     final theme = Theme.of(context);
     final due = d.dueMs;
     return MergeSemantics(
@@ -544,7 +560,7 @@ class _DebtsPageState extends State<DebtsPage>
         key: Key('debt-${d.id}'),
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTap: () => _openDebt(d),
+          onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Column(
@@ -557,6 +573,7 @@ class _DebtsPageState extends State<DebtsPage>
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
+                if (bookName case final name?) Text('Livre : $name'),
                 if (d.status != DebtStatus.cancelled)
                   Text(
                     'Reste : ${formatMoney(s.dueCents, d.currency)}',
@@ -578,7 +595,7 @@ class _DebtsPageState extends State<DebtsPage>
                   )
                 else if (due != null)
                   Text('Échéance le ${formatDay(dateFromMs(due)!)}'),
-                DebtNotes(v, confirmed: confirmed),
+                DebtNotes(view, confirmed: confirmed),
               ],
             ),
           ),

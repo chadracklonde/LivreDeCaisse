@@ -722,6 +722,139 @@ void main() {
     });
   });
 
+  group('dettes d\'un tiers', () {
+    Future<void> putFor(String bookId, String? clientId, Debt d) => db
+        .doc('$_root/books/$bookId/debts/${d.id}')
+        .set({...d.toMap(), 'clientId': clientId});
+
+    Future<void> putPaid(String bookId, String debtId, Operation o) async {
+      await db.doc('$_root/books/$bookId/operations/${o.id}').set(o.toMap());
+      await db
+          .doc('$_root/books/$bookId/debtPayments/${o.id}')
+          .set(_link(debtId));
+    }
+
+    test('dans les livres demandés seulement, avec leur reste', () async {
+      await putFor('b1', 'c1', _debt());
+      await putFor('b1', 'c2', _debt(id: 'autre'));
+      await putFor('b1', null, _debt(id: 'nom seul'));
+      await putFor('b2', 'c1', _debt(id: 'd2', dueMs: day(2026, 12, 24)));
+      await putFor('b3', 'c1', _debt(id: 'secret'));
+      await putPaid('b1', 'd1', _op('o1', 3000));
+      await putPaid('b1', 'd1', _op('o2', 500, status: OpStatus.deleted));
+      await putPaid('b2', 'd2', _op('o3', 1000));
+      final l = await repo.readForClient(_ws, ['b1', 'b2'], 'c1');
+      expect(
+        [
+          for (final v in l.value)
+            (v.debt.bookId, v.debt.id, v.state.dueCents, v.state.complete),
+        ],
+        [('b2', 'd2', 7000, true), ('b1', 'd1', 5000, true)],
+      );
+      expect((l.fromCache, l.incomplete, l.skipped), (false, false, 0));
+    });
+
+    test('ouvertes d\'abord, puis classées et annulées', () async {
+      await putFor('b1', 'c1', _debt(id: 'a', status: DebtStatus.cancelled));
+      await putFor('b1', 'c1', _debt(id: 'b', status: DebtStatus.closed));
+      await putFor('b1', 'c1', _debt(id: 'c'));
+      final l = await repo.readForClient(_ws, ['b1'], 'c1');
+      expect(l.value.first.debt.id, 'c');
+      expect(l.value, hasLength(3));
+    });
+
+    test('aucun livre : rien n\'est lu', () async {
+      final f = ScriptedFirestore();
+      final audit = AuditLog(f);
+      final l = await DebtRepository(
+        f,
+        audit,
+        PendingWrites(),
+        operations: OperationRepository(f, audit),
+      ).readForClient(_ws, const [], 'c1');
+      expect(l.value, isEmpty);
+      expect(f.gets, isEmpty);
+    });
+
+    group('requêtes et provenance', () {
+      late ScriptedFirestore f;
+      late DebtRepository scripted;
+      late Map<String, Map<String, dynamic>> debts, links, operations;
+      Object? linksError;
+      var serverDown = false;
+
+      setUp(() {
+        serverDown = false;
+        linksError = null;
+        debts = {'d1': _debt().toMap()};
+        links = {'o1': _link('d1')};
+        operations = {'o1': _op('o1', 3000).toMap()};
+        f = ScriptedFirestore()
+          ..keyedQueries = true
+          ..onGet = (path, source) {
+            if (serverDown && source == Source.server) {
+              throw FirebaseException(plugin: 'f', code: 'unavailable');
+            }
+            if (path.contains('/debtPayments')) {
+              if (linksError case final e?) throw e;
+              return links;
+            }
+            return path.contains('/operations') ? operations : debts;
+          };
+        final audit = AuditLog(f);
+        scripted = DebtRepository(
+          f,
+          audit,
+          PendingWrites(),
+          operations: OperationRepository(f, audit),
+        );
+      });
+
+      Future<Loaded<List<DebtView>>> read() =>
+          scripted.readForClient(_ws, ['b1'], 'c1');
+
+      test('31 dettes : rattachements par groupes de 30', () async {
+        debts = {for (var i = 0; i < 31; i++) 'd$i': _debt(id: 'd$i').toMap()};
+        links = operations = {};
+        expect((await read()).value, hasLength(31));
+        expect(f.filters, [('clientId', 'c1')]);
+        expect(f.whereIns.map((l) => l.length), [30, 1]);
+      });
+
+      test('hors ligne : un seul essai du serveur, tout à confirmer', () async {
+        serverDown = true;
+        final l = await read();
+        expect(l.fromCache, isTrue);
+        expect(l.value.single.state.dueCents, 5000);
+        expect(l.value.single.state.complete, isFalse);
+        expect(f.gets.where((g) => g.$2 == Source.server), hasLength(1));
+      });
+
+      test('opération pas arrivée, ou rattachement illisible : à '
+          'confirmer', () async {
+        operations = {};
+        expect((await read()).value.single.state.complete, isFalse);
+        operations = {'o1': _op('o1', 3000).toMap()};
+        links = {
+          'o1': _link('d1'),
+          'x': {'debtId': 'd1'},
+        };
+        expect((await read()).value.single.state.complete, isFalse);
+      });
+
+      test('dette illisible comptée', () async {
+        debts['x'] = {'side': 'futur'};
+        final l = await read();
+        expect((l.value.length, l.skipped), (1, 1));
+      });
+
+      test('un refus ressort', () async {
+        linksError = FirebaseException(plugin: 'f', code: 'permission-denied');
+        await expectLater(read(), throwsA(isA<FirebaseException>()));
+      });
+    });
+  });
+
   group('créer', () {
     test(
       'auteur, heure et statut posés ici ; la caisse ne bouge pas',

@@ -1,15 +1,22 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
+import 'package:livre_de_caisse/data/book_repository.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/debt_repository.dart';
+import 'package:livre_de_caisse/data/document_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/outbox.dart';
+import 'package:livre_de_caisse/data/payment_repository.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/debt.dart';
+import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
+import 'package:livre_de_caisse/domain/payment.dart';
 
 import '../domain/doc_fixtures.dart' show day;
 import 'receipt_screens.dart';
@@ -95,6 +102,12 @@ class ScreenDebts extends DebtRepository {
   /// La liste des dettes ne se lit pas.
   bool failing = false;
 
+  /// Retient la réponse de [readForClient], tant qu'il n'est pas terminé.
+  Completer<void>? holding;
+
+  /// Livres demandés par chaque [readForClient].
+  final askedForClient = <List<String>>[];
+
   /// Listes demandées : livre, et vrai pour les classées.
   final asked = <(String, bool)>[];
 
@@ -134,6 +147,24 @@ class ScreenDebts extends DebtRepository {
             skipped: l.skipped,
           ),
         );
+  }
+
+  @override
+  Future<Loaded<List<DebtView>>> readForClient(
+    String ws,
+    List<String> bookIds,
+    String clientId,
+  ) async {
+    askedForClient.add(bookIds);
+    final hold = holding;
+    if (failing) throw StateError('refusé');
+    final l = await super.readForClient(ws, bookIds, clientId);
+    await hold?.future;
+    return Loaded(
+      [for (final v in l.value) _seen(v)],
+      fromCache: l.fromCache || offline,
+      skipped: l.skipped,
+    );
   }
 
   @override
@@ -188,6 +219,68 @@ class ScreenDebts extends DebtRepository {
   }
 }
 
+/// Livres dont la liste peut ne jamais répondre.
+class ScreenBooks extends BookRepository {
+  ScreenBooks(super.db, super.audit);
+
+  bool silent = false;
+
+  @override
+  Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) => silent
+      ? StreamController<Loaded<List<Book>>>().stream
+      : super.watchBooksLoaded(ws, me);
+}
+
+/// Documents dont le test peut couper la lecture d'un tiers.
+class ScreenDocuments extends DocumentRepository {
+  ScreenDocuments(super.db, super.audit, super.directory);
+
+  bool offline = false, failing = false;
+  int reads = 0;
+
+  @override
+  Future<Loaded<List<Document>>> readForClient(
+    String ws,
+    String clientId, {
+    int limit = 100,
+  }) async {
+    reads++;
+    if (failing) throw StateError('refusé');
+    final l = await super.readForClient(ws, clientId, limit: limit);
+    return Loaded(
+      l.value,
+      fromCache: l.fromCache || offline,
+      skipped: l.skipped,
+    );
+  }
+}
+
+/// Paiements dont le test peut couper la lecture.
+class ScreenPayments extends PaymentRepository {
+  ScreenPayments(
+    super.db,
+    super.pending, {
+    required super.operations,
+    required super.verifications,
+  });
+
+  bool offline = false, failing = false;
+
+  @override
+  Future<Loaded<List<Payment>>> readForDocs(
+    String ws,
+    List<String> docIds,
+  ) async {
+    if (failing) throw StateError('refusé');
+    final l = await super.readForDocs(ws, docIds);
+    return Loaded(
+      l.value,
+      fromCache: l.fromCache || offline,
+      skipped: l.skipped,
+    );
+  }
+}
+
 /// Les dépôts des écrans de dettes, tous sur la même base.
 class DebtWorld {
   DebtWorld(this.db, {Outbox? outbox}) {
@@ -199,17 +292,25 @@ class DebtWorld {
       PendingWrites(),
       operations: real.operations,
     );
+    books = ScreenBooks(db, AuditLog(db));
+    documents = ScreenDocuments(db, AuditLog(db), real.directory);
+    payments = ScreenPayments(
+      db,
+      PendingWrites(),
+      operations: real.operations,
+      verifications: real.verifications,
+    );
     cash = CashServices(
-      books: real.books,
+      books: books,
       operations: real.operations,
       transfers: real.transfers,
-      payments: real.payments,
+      payments: payments,
       receipts: repos.receipts,
       closures: real.closures,
       debts: debts,
       rates: real.rates,
       directory: real.directory,
-      documents: real.documents,
+      documents: documents,
       verifications: real.verifications,
       publicProfiles: real.publicProfiles,
       audit: real.audit,
@@ -219,7 +320,10 @@ class DebtWorld {
   }
 
   final FirebaseFirestore db;
+  late final ScreenBooks books;
   late final ScreenDebts debts;
+  late final ScreenDocuments documents;
+  late final ScreenPayments payments;
   late final CashServices cash;
 
   Future<void> putBook(Book b) =>

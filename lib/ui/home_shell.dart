@@ -15,6 +15,7 @@ import '../data/seen_rate_gaps.dart';
 import '../data/team_repository.dart';
 import '../data/workspace_repository.dart';
 import '../domain/book.dart';
+import '../domain/client.dart';
 import '../domain/document.dart';
 import '../domain/exchange_rate.dart';
 import '../domain/link_state.dart';
@@ -39,6 +40,7 @@ import 'invoices_to_review_page.dart';
 import 'no_book_notice.dart';
 import 'operation_form.dart' show discardOperationBars;
 import 'organization_page.dart';
+import 'party_page.dart';
 import 'pilotage_panel.dart';
 import 'rate_sheet.dart';
 import 'receipt_detail_page.dart';
@@ -583,34 +585,49 @@ class _HomeShellState extends State<HomeShell> {
       );
       return;
     }
-    _pushDocument(invoice);
+    unawaited(_pushDocument(invoice));
   }
 
   /// Depuis l'accueil : un double appui n'ouvre pas deux fois la facture.
   void _openDocument(Document document) {
-    if (_route?.isCurrent ?? true) _pushDocument(document);
+    if (_route?.isCurrent ?? true) unawaited(_pushDocument(document));
   }
 
-  void _pushDocument(Document document) => unawaited(
+  Future<void> _pushDocument(Document document) => _navigator.push(
+    MaterialPageRoute<void>(
+      builder: (_) => DocumentDetailPage(
+        document: document,
+        member: _me,
+        workspaceId: widget.workspaceId,
+        documents: widget.cash.documents,
+        directory: widget.cash.directory,
+        organizations: widget.organizations,
+        payments: widget.cash.payments,
+        books: widget.cash.books,
+        rates: widget.cash.rates,
+        receipts: widget.cash.receipts,
+        verifications: widget.cash.verifications,
+        onOpenBook: _pushBook,
+        seenRateGaps: _seenRateGaps,
+        pickDate: widget.pickDate,
+        link: widget.link,
+        pendingWrites: widget.pendingWrites,
+        now: widget.now,
+      ),
+    ),
+  );
+
+  /// Ouvre la fiche du tiers [client] par-dessus le répertoire.
+  void _pushParty(Client client) => unawaited(
     _navigator.push(
       MaterialPageRoute<void>(
-        builder: (_) => DocumentDetailPage(
-          document: document,
+        builder: (_) => PartyPage(
+          client: client,
           member: _me,
           workspaceId: widget.workspaceId,
-          documents: widget.cash.documents,
-          directory: widget.cash.directory,
-          organizations: widget.organizations,
-          payments: widget.cash.payments,
-          books: widget.cash.books,
-          rates: widget.cash.rates,
-          receipts: widget.cash.receipts,
-          verifications: widget.cash.verifications,
-          onOpenBook: _pushBook,
-          seenRateGaps: _seenRateGaps,
+          cash: widget.cash,
+          onOpenDocument: _pushDocument,
           pickDate: widget.pickDate,
-          link: widget.link,
-          pendingWrites: widget.pendingWrites,
           now: widget.now,
         ),
       ),
@@ -784,6 +801,7 @@ class _HomeShellState extends State<HomeShell> {
           operations: widget.cash.operations,
           onOpenInvoice: (id) => unawaited(_openInvoice(id)),
           onOpenBook: _pushBook,
+          onOpenClient: _pushParty,
           seenRateGaps: _seenRateGaps,
           pickDate: widget.pickDate,
           link: widget.link,

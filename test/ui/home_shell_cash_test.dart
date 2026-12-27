@@ -52,6 +52,7 @@ import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/invoice_review_tile.dart';
 import 'package:livre_de_caisse/ui/invoices_to_review_page.dart';
 import 'package:livre_de_caisse/ui/organization_page.dart';
+import 'package:livre_de_caisse/ui/party_page.dart';
 import 'package:livre_de_caisse/ui/rate_sheet.dart';
 import 'package:livre_de_caisse/ui/receivables_page.dart';
 import 'package:livre_de_caisse/ui/refused_documents_page.dart';
@@ -74,6 +75,17 @@ const _msgRevoked =
 
 /// Espaces insécables ramenées à des espaces simples.
 String _norm(String s) => s.replaceAll(RegExp('[\u00a0\u202f]'), ' ');
+
+/// Pas de moteur d'aperçu PDF dans les tests : le plugin répond par un refus.
+void noPrinting(WidgetTester tester) {
+  const channel = MethodChannel('net.nfet.printing');
+  final messenger = tester.binding.defaultBinaryMessenger
+    ..setMockMethodCallHandler(
+      channel,
+      (call) async => throw PlatformException(code: 'absent'),
+    );
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+}
 
 class _FakeWipe implements LocalWipe {
   int calls = 0;
@@ -680,6 +692,49 @@ void main() {
       await putMember(Role.caissier, bookIds: []);
       await tester.pumpAndSettle();
       expect(find.byType(DebtsPage), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('fiche d’un tiers', () {
+    testWidgets('du répertoire à la fiche, puis à la facture ; se ferme si le '
+        'dernier livre est retiré', (tester) async {
+      await putBook('b1', 'Caisse principale', usd: 123400);
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await db
+          .doc('workspaces/$ws/clients/c1')
+          .set(const Client(id: 'c1', name: 'Étoile ONG').toMap());
+      await db.doc('workspaces/$ws/documents/f1').set({
+        ...doc(id: 'f1').toMap(),
+        'clientId': 'c1',
+      });
+      await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+      await tester.tap(find.text('Documents').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('documents-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('menu-directory')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('clients-c1')));
+      await tester.pumpAndSettle();
+      expect(find.byType(PartyPage), findsOneWidget);
+      // L'aperçu du PDF s'anime sans fin : on laisse couler le temps.
+      Future<void> flow() async {
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      noPrinting(tester);
+      await tester.tap(find.byKey(const Key('party-doc-f1')));
+      await flow();
+      expect(find.byType(DocumentDetailPage), findsOneWidget);
+      await tester.tap(find.byType(BackButton).last);
+      await tester.pumpAndSettle();
+      expect(find.byType(PartyPage), findsOneWidget);
+      await putMember(Role.chargeFinances, bookIds: []);
+      await tester.pumpAndSettle();
+      expect(find.byType(PartyPage), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });
@@ -2432,16 +2487,6 @@ void main() {
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
-    }
-
-    void noPrinting(WidgetTester tester) {
-      const channel = MethodChannel('net.nfet.printing');
-      final messenger = tester.binding.defaultBinaryMessenger
-        ..setMockMethodCallHandler(
-          channel,
-          (call) async => throw PlatformException(code: 'absent'),
-        );
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     }
 
     void expectNothingAsked() {

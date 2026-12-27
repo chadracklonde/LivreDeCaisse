@@ -278,6 +278,80 @@ class DebtRepository {
     return null;
   }
 
+  /// Dettes du tiers [clientId] dans les livres [bookIds], lues une fois :
+  /// ouvertes dans l'ordre de [compareDebts], puis classées et annulées, de la
+  /// plus récente à la plus ancienne.
+  ///
+  /// Sans réponse du serveur, le cache répond, avec [Loaded.fromCache] ; le refus
+  /// d'un seul livre ressort. Une dette dont le nom a été saisi à la main n'y est
+  /// pas.
+  Future<Loaded<List<DebtView>>> readForClient(
+    String ws,
+    List<String> bookIds,
+    String clientId,
+  ) async {
+    final books = await Future.wait([
+      for (final id in bookIds) _readBookForClient(ws, id, clientId),
+    ]);
+    final all = [for (final b in books) ...b.value];
+    bool isOpen(DebtView v) => v.debt.status == DebtStatus.open;
+    return Loaded(
+      [
+        ...all.where(isOpen).toList()
+          ..sort((a, b) => compareDebts(a.debt, b.debt)),
+        ...all.where((v) => !isOpen(v)).toList()
+          ..sort((a, b) => _newestFirst(a.debt, b.debt)),
+      ],
+      fromCache: books.any((b) => b.fromCache),
+      skipped: books.fold(0, (n, b) => n + b.skipped),
+    );
+  }
+
+  Future<Loaded<List<DebtView>>> _readBookForClient(
+    String ws,
+    String bookId,
+    String clientId,
+  ) async {
+    final (:snap, :confirmed) = await readOnce(
+      _debts(ws, bookId).where('clientId', isEqualTo: clientId),
+    );
+    final debts = [
+      for (final d in snap.docs) ?_readable(bookId, d.id, d.data()),
+    ];
+    final groups = await Future.wait([
+      for (final ids in stableChunks(const [], [
+        for (final d in debts) d.id,
+      ], size: OperationRepository.maxIds))
+        _readGroup(ws, bookId, ids, cacheOnly: !confirmed),
+    ]);
+    final links = <String, List<DebtPayment>>{};
+    final ops = <String, Operation>{};
+    for (final g in groups) {
+      for (final p in g.links.value) {
+        (links[p.debtId] ??= []).add(p);
+      }
+      for (final o in g.ops) {
+        ops[o.id] = o;
+      }
+    }
+    final sure = groups.every((g) => g.confirmed && g.links.skipped == 0);
+    DebtView view(Debt d) {
+      final linked = links[d.id] ?? const <DebtPayment>[];
+      return DebtView(
+        d,
+        debtStateOf(d, [
+          for (final p in linked) ?ops[p.opId],
+        ], complete: sure && linked.every((p) => ops.containsKey(p.opId))),
+      );
+    }
+
+    return Loaded(
+      [for (final d in debts) view(d)],
+      fromCache: !confirmed,
+      skipped: snap.docs.length - debts.length,
+    );
+  }
+
   /// Opérations rattachées à [d], supprimées comprises, lues une fois.
   /// [cacheOnly] n'essaie pas le serveur.
   Future<Loaded<List<Operation>>> _readLinked(
@@ -285,8 +359,29 @@ class DebtRepository {
     Debt d, {
     bool cacheOnly = false,
   }) async {
+    final (:links, :ops, :confirmed) = await _readGroup(ws, d.bookId, [
+      d.id,
+    ], cacheOnly: cacheOnly);
+    return Loaded(
+      ops,
+      fromCache: !confirmed,
+      incomplete: ops.length < links.value.length,
+      skipped: links.skipped,
+    );
+  }
+
+  /// Rattachements des dettes [debtIds], 30 au plus, et leurs opérations.
+  Future<
+    ({Loaded<List<DebtPayment>> links, List<Operation> ops, bool confirmed})
+  >
+  _readGroup(
+    String ws,
+    String bookId,
+    List<String> debtIds, {
+    required bool cacheOnly,
+  }) async {
     final (:snap, :confirmed) = await readOnce(
-      _linksOf(ws, d.bookId, [d.id]),
+      _linksOf(ws, bookId, debtIds),
       cacheOnly: cacheOnly,
     );
     final links = _linkPage(snap, fromCache: !confirmed);
@@ -297,17 +392,15 @@ class DebtRepository {
         // Inutile d'attendre une seconde fois un serveur muet.
         _operations.readByIds(
           ws,
-          d.bookId,
+          bookId,
           ids,
           cacheOnly: cacheOnly || !confirmed,
         ),
     ]);
-    final ops = [for (final p in pages) ...p.value];
-    return Loaded(
-      ops,
-      fromCache: links.fromCache || pages.any((p) => p.fromCache),
-      incomplete: ops.length < links.value.length,
-      skipped: links.skipped,
+    return (
+      links: links,
+      ops: [for (final p in pages) ...p.value],
+      confirmed: confirmed && !pages.any((p) => p.fromCache),
     );
   }
 

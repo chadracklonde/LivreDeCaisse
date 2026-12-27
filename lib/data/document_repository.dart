@@ -215,6 +215,36 @@ class DocumentRepository {
     );
   }
 
+  /// Les [limit] documents les plus récents du tiers [clientId], lus une fois,
+  /// annulés compris ; mêmes réponses que [readPeriod].
+  ///
+  /// La limite s'applique ici, pas dans la requête : sans `orderBy`, qui
+  /// demanderait un index composé, le serveur choisirait par identifiant, et des
+  /// factures récentes manqueraient.
+  Future<Loaded<List<Document>>> readForClient(
+    String ws,
+    String clientId, {
+    int limit = 100,
+  }) async {
+    final (:snap, :confirmed) = await readOnce(
+      _documents(ws).where('clientId', isEqualTo: clientId),
+    );
+    final list = [for (final d in snap.docs) ?_readable(d.id, d.data())]
+      ..sort(_newestFirst);
+    return Loaded(
+      list.take(limit).toList(),
+      fromCache: !confirmed,
+      skipped: snap.docs.length - list.length,
+    );
+  }
+
+  static int _newestFirst(Document a, Document b) {
+    final byDay = b.dateMs.compareTo(a.dateMs);
+    return byDay != 0
+        ? byDay
+        : (dateToMs(b.createdAt) ?? 0).compareTo(dateToMs(a.createdAt) ?? 0);
+  }
+
   /// Un seul document, suivi en direct, avec sa provenance. `fromCache` est vrai
   /// aussi tant qu'une écriture de cet appareil attend : le serveur peut encore
   /// la refuser, et aucun code QR ne s'imprime sur une telle lecture. `null` avec

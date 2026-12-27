@@ -1217,6 +1217,78 @@ void main() {
     });
   });
 
+  group('documents d\'un tiers', () {
+    Future<void> putFor(String? clientId, Document d) =>
+        db.doc('$_docs/${d.id}').set({...d.toMap(), 'clientId': clientId});
+
+    test('les siens seulement, du plus récent au plus ancien', () async {
+      DateTime at(int h) => DateTime.utc(2026, 12, 20, h);
+      final d20 = day(2026, 12, 20);
+      await putFor('c1', doc(id: 'vieux', dateMs: day(2026, 1, 1)));
+      await putFor('c1', doc(id: 'soir', dateMs: d20, createdAt: at(18)));
+      await putFor('c1', doc(id: 'matin', dateMs: d20, createdAt: at(8)));
+      await putFor(
+        'c1',
+        doc(id: 'devis', type: DocType.quote, dateMs: day(2026, 12, 21)),
+      );
+      await putFor('c2', doc(id: 'autre'));
+      await putFor(null, doc(id: 'nom seul'));
+      final l = await repo.readForClient(_ws, 'c1');
+      expect(l.value.map((d) => d.id), ['devis', 'soir', 'matin', 'vieux']);
+      expect((l.fromCache, l.skipped), (false, 0));
+    });
+
+    test('au-delà de la limite : les plus récents, pas les premiers '
+        'identifiants', () async {
+      for (var i = 1; i <= 4; i++) {
+        // L'ordre des identifiants est l'inverse de celui des dates.
+        await putFor('c1', doc(id: 'd${5 - i}', dateMs: day(2026, 12, i)));
+      }
+      final l = await repo.readForClient(_ws, 'c1', limit: 2);
+      expect(l.value.map((d) => d.id), ['d1', 'd2']);
+    });
+
+    test('un document illisible est compté', () async {
+      await putFor('c1', doc(id: 'a'));
+      await db.doc('$_docs/z').set({
+        ...doc().toMap(),
+        'clientId': 'c1',
+        'type': 'futur',
+      });
+      final l = await repo.readForClient(_ws, 'c1');
+      expect((l.value.single.id, l.skipped), ('a', 1));
+    });
+
+    test(
+      'une égalité sur clientId, rien d\'autre ; serveur puis cache',
+      () async {
+        final f = ScriptedFirestore()
+          ..onGet = (path, source) => source == Source.server
+              ? throw FirebaseException(
+                  plugin: 'firestore',
+                  code: 'unavailable',
+                )
+              : {'a': doc().toMap()};
+        final l = await build(f).readForClient(_ws, 'c1');
+        expect(f.filters, [('clientId', 'c1')]);
+        expect((l.value.length, l.fromCache), (1, true));
+      },
+    );
+
+    test('un refus ressort, sans se rabattre sur le cache', () async {
+      final f = ScriptedFirestore()
+        ..onGet = (_, _) => throw FirebaseException(
+          plugin: 'firestore',
+          code: 'permission-denied',
+        );
+      await expectLater(
+        build(f).readForClient(_ws, 'c1'),
+        throwsA(isA<FirebaseException>()),
+      );
+      expect(f.gets, hasLength(1));
+    });
+  });
+
   group('envoi', () {
     test('onSent suit la remise du lot, sans attendre le serveur', () async {
       final scripted = ScriptedFirestore()..getData = doc(id: 'd1').toMap();
