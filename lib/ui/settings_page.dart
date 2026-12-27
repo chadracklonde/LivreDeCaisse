@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/app_lock.dart';
+import '../data/biometrics.dart';
 import '../domain/pin_code.dart';
 import 'text_dialog.dart' show answerDialog;
 
@@ -37,21 +38,30 @@ class SettingsPage extends StatelessWidget {
   );
 }
 
-enum _LockState { loading, off, on, unreadable }
-
-/// « Code de l'application » : choisir, changer, retirer.
+/// « Code de l'application » : choisir, changer, retirer, et l'empreinte.
 class LockSection extends StatefulWidget {
-  const LockSection({required this.uid, required this.lock, super.key});
+  const LockSection({
+    required this.uid,
+    required this.lock,
+    required this.biometrics,
+    super.key,
+  });
 
   final String uid;
   final AppLock lock;
+  final Biometrics biometrics;
 
   @override
   State<LockSection> createState() => _LockSectionState();
 }
 
 class _LockSectionState extends State<LockSection> {
-  _LockState _state = _LockState.loading;
+  /// `null` tant que rien n'est lu.
+  LockStatus? _state;
+
+  /// Empreinte : possible sur cet appareil, voulue, et réglage en cours.
+  bool _canBiometrics = false, _biometrics = false, _switching = false;
+  String? _biometricsProblem;
 
   @override
   void initState() {
@@ -66,7 +76,8 @@ class _LockSectionState extends State<LockSection> {
     if (old.lock == widget.lock && old.uid == widget.uid) return;
     old.lock.removeListener(_reload);
     widget.lock.addListener(_reload);
-    _state = _LockState.loading;
+    _state = null;
+    _biometricsProblem = null;
     unawaited(_load());
   }
 
@@ -80,13 +91,41 @@ class _LockSectionState extends State<LockSection> {
 
   Future<void> _load() async {
     final lock = widget.lock, uid = widget.uid;
-    final next = await lock.isUnreadable(uid)
-        ? _LockState.unreadable
-        : await lock.isEnabled(uid)
-        ? _LockState.on
-        : _LockState.off;
-    if (!mounted || lock != widget.lock || uid != widget.uid) return;
-    setState(() => _state = next);
+    final next = await lock.status(uid);
+    final wanted = await lock.biometricsWanted(uid);
+    bool stale() => !mounted || lock != widget.lock || uid != widget.uid;
+    if (stale()) return;
+    setState(() {
+      _state = next;
+      _biometrics = wanted;
+    });
+    // À part : le code ne dépend pas d'un lecteur qui tarde à répondre.
+    final can = await widget.biometrics.available();
+    if (!stale()) setState(() => _canBiometrics = can);
+  }
+
+  /// Un essai réussi d'abord : le réglage ne promet que ce qui marche.
+  Future<void> _setBiometrics(bool on) async {
+    if (_switching) return;
+    setState(() {
+      _switching = true;
+      _biometricsProblem = null;
+    });
+    String? problem;
+    if (on && !await widget.biometrics.ask()) {
+      problem = "L'empreinte n'a pas été reconnue. Rien n'est changé.";
+    } else {
+      try {
+        await widget.lock.setBiometrics(widget.uid, on);
+      } on LockException catch (e) {
+        problem = e.message;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _switching = false;
+      _biometricsProblem = problem;
+    });
   }
 
   Future<void> _ask({
@@ -129,13 +168,7 @@ class _LockSectionState extends State<LockSection> {
     done: 'Code changé.',
     current: true,
     next: true,
-    save: (current, next) async {
-      final result = await widget.lock.tryPin(widget.uid, current);
-      if (unlockProblem(result) case final problem?) {
-        throw LockException(problem);
-      }
-      await widget.lock.enable(widget.uid, next);
-    },
+    save: (current, next) => widget.lock.change(widget.uid, current, next),
   );
 
   Future<void> _remove() => _ask(
@@ -167,13 +200,13 @@ class _LockSectionState extends State<LockSection> {
         ),
         const SizedBox(height: 12),
         ...switch (_state) {
-          _LockState.loading => const [
+          null => const [
             SizedBox.square(
               dimension: 24,
               child: CircularProgressIndicator(strokeWidth: 3),
             ),
           ],
-          _LockState.off => [
+          LockStatus.off => [
             FilledButton(
               key: const Key('lock-enable'),
               style: _minButton,
@@ -181,8 +214,11 @@ class _LockSectionState extends State<LockSection> {
               child: const Text('Choisir un code'),
             ),
           ],
-          _LockState.on => [
+          LockStatus.on => [
             const Text('Code actif sur cet appareil.'),
+            const Text(
+              "Demandé à l'ouverture, et après 1 minute hors de l'application.",
+            ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -202,8 +238,47 @@ class _LockSectionState extends State<LockSection> {
                 ),
               ],
             ),
+            if (_canBiometrics) ...[
+              const SizedBox(height: 12),
+              SwitchListTile(
+                key: const Key('lock-biometrics-switch'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Ouvrir aussi par empreinte'),
+                subtitle: const Text(
+                  'Toute empreinte enregistrée sur cet appareil ouvrira '
+                  "l'application, même celle d'une autre personne.",
+                ),
+                value: _biometrics,
+                onChanged: _switching
+                    ? null
+                    : (on) => unawaited(_setBiometrics(on)),
+              ),
+              if (_biometricsProblem case final problem?)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    problem,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ),
+            ],
           ],
-          _LockState.unreadable => [
+          LockStatus.unavailable => [
+            Text(
+              "Le code n'a pas pu être vérifié sur cet appareil : sa mémoire "
+              "est inaccessible. L'application s'ouvre sans le demander, même "
+              "s'il y en a un.",
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              key: const Key('lock-retry'),
+              style: _minButton,
+              onPressed: _reload,
+              child: const Text('Réessayer'),
+            ),
+          ],
+          LockStatus.unreadable => [
             Text(
               'Le code enregistré sur cet appareil est illisible. Il se retire '
               "par « Code oublié », sur l'écran de verrouillage.",

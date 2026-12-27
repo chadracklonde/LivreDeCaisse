@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app.dart';
 import 'data/app_lock.dart';
 import 'data/auth_service.dart';
+import 'data/biometrics.dart';
 import 'data/cash_services.dart';
 import 'data/member_session.dart';
 import 'data/organization_repository.dart';
@@ -18,6 +19,7 @@ import 'data/workspace_repository.dart';
 import 'firebase_options.dart';
 import 'startup.dart';
 import 'ui/app_root.dart';
+import 'ui/lock_gate.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -66,18 +68,28 @@ Future<void> main() async {
     outbox: outbox,
     documentOutbox: documentOutbox,
   );
+  final auth = FirebaseAuthService();
+  final lock = AppLock();
+  const biometrics = LocalAuthBiometrics();
   runApp(
     LivreDeCaisseApp(
+      guard: (child) => LockLayer(
+        auth: auth,
+        lock: lock,
+        biometrics: biometrics,
+        child: child,
+      ),
       home: AppRoot(
         services: AppServices(
-          auth: FirebaseAuthService(),
+          auth: auth,
           workspaces: WorkspaceRepository(db),
           session: FirestoreMemberSession(db),
           wipe: FirestoreLocalWipe(db, onWiped: cash.onWiped),
           organizations: OrganizationRepository(db),
           team: TeamRepository(db),
           cash: cash,
-          lock: AppLock(),
+          lock: lock,
+          biometrics: biometrics,
           link: linkStateStream,
           pendingWrites: () => cash.pendingWrites.count,
           waitForPendingWrites: db.waitForPendingWrites,

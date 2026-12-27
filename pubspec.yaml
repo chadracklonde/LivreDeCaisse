@@ -45,6 +45,10 @@ dependencies:
   crypto: ^3.0.7
   archive: ^4.7.1
   share_plus: ^13.3.1
+  local_auth: ^3.0.4
+  # Textes français des fenêtres d'empreinte.
+  local_auth_android: ^2.4.0
+  local_auth_darwin: ^2.2.0
 
 dev_dependencies:
   flutter_test:

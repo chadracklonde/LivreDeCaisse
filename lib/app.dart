@@ -2,30 +2,48 @@ import 'package:material_ui/material_ui.dart';
 
 import 'data/app_lock.dart';
 import 'data/auth_service.dart';
+import 'data/biometrics.dart';
 import 'data/cash_services.dart';
 import 'data/member_session.dart';
 import 'data/organization_repository.dart';
 import 'data/team_repository.dart';
 import 'data/workspace_repository.dart';
 import 'domain/link_state.dart';
+import 'ui/lock_gate.dart' show BackGuard;
 import 'ui/organization_page.dart' show PickImage;
 import 'ui/team_page.dart' show PickDate;
 
 /// Racine de l'application : thème, langue française et écran d'accueil fourni.
 class LivreDeCaisseApp extends StatelessWidget {
-  const LivreDeCaisseApp({required this.home, super.key});
+  const LivreDeCaisseApp({required this.home, this.guard, super.key});
 
   final Widget home;
 
+  /// Ce qui se pose au-dessus de toutes les pages : le verrou.
+  final Widget Function(Widget child)? guard;
+
+  /// Les transitions habituelles, sauf l'aperçu du geste Retour d'Android :
+  /// chaque page l'écoute directement, même sous le verrou, et se fermerait.
+  static final _transitions = PageTransitionsTheme(
+    builders: {
+      ...const PageTransitionsTheme().builders,
+      TargetPlatform.android: const FadeForwardsPageTransitionsBuilder(),
+    },
+  );
+
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    final guard = this.guard;
+    final app = MaterialApp(
       title: 'Livre de Caisse',
+      theme: ThemeData(pageTransitionsTheme: _transitions),
       locale: const Locale('fr'),
       supportedLocales: const [Locale('fr')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      builder: guard == null ? null : (_, child) => guard(child!),
       home: home,
     );
+    return BackGuard(child: app);
   }
 }
 
@@ -44,6 +62,7 @@ class AppServices {
     required this.link,
     required this.pendingWrites,
     required this.waitForPendingWrites,
+    this.biometrics = const LocalAuthBiometrics(),
     this.pickImage,
     this.pickDate,
   });
@@ -58,6 +77,7 @@ class AppServices {
 
   /// Code de l'application, sur cet appareil.
   final AppLock lock;
+  final Biometrics biometrics;
 
   /// Fabriques : chaque bandeau s'abonne à son propre flux.
   final Stream<LinkState> Function() link;

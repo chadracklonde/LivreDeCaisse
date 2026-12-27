@@ -11,6 +11,8 @@ import '../domain/pin_code.dart';
 
 const _msgNotSaved = "Cet appareil ne permet pas d'enregistrer un code.";
 const _msgUnreadable = 'Le code enregistré sur cet appareil est illisible.';
+const _msgNoCode = "Choisissez d'abord un code.";
+const _msgHasCode = 'Un code existe déjà sur cet appareil.';
 
 /// Refus dont le message est à montrer tel quel.
 class LockException implements Exception {
@@ -19,6 +21,18 @@ class LockException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// Ce que l'appareil sait du code d'une personne.
+enum LockStatus {
+  off,
+  on,
+
+  /// Enregistré mais illisible : seul [AppLock.forget] en sort.
+  unreadable,
+
+  /// Mémoire de l'appareil inaccessible : y a-t-il un code, personne ne le sait.
+  unavailable,
 }
 
 /// Réponse à un code essayé.
@@ -120,6 +134,9 @@ class _Entry {
         biometrics: biometrics ?? this.biometrics,
       );
 
+  bool sameCode(_Entry other) =>
+      pin != null && pin!.hashBase64 == other.pin?.hashBase64;
+
   String encode() => jsonEncode({
     'pin': pin!.toMap(),
     'failures': failures.count,
@@ -147,21 +164,33 @@ class AppLock extends ChangeNotifier {
   final int _rounds;
   final Compute _compute;
 
-  /// Erreurs que l'appareil n'a pas voulu écrire : elles comptent quand même.
-  final _unsaved = <String, _Failures>{};
+  /// Erreurs que l'appareil n'a pas voulu écrire : elles comptent quand même,
+  /// contre le code qui les a reçues.
+  final _unsaved = <String, ({String hash, _Failures failures})>{};
 
   String _key(String uid) => 'lock.$uid';
 
   // ------------------------------------------------------------------ Lecture
 
-  Future<bool> isEnabled(String uid) =>
-      _inTurn(() async => await _read(uid) != null);
+  Future<LockStatus> status(String uid) => _inTurn(() async {
+    try {
+      await _prefs();
+    } catch (_) {
+      return LockStatus.unavailable;
+    }
+    final entry = await _read(uid);
+    if (entry == null) return LockStatus.off;
+    return entry.pin == null ? LockStatus.unreadable : LockStatus.on;
+  });
+
+  Future<bool> isEnabled(String uid) async => switch (await status(uid)) {
+    LockStatus.on || LockStatus.unreadable => true,
+    LockStatus.off || LockStatus.unavailable => false,
+  };
 
   /// Un code est enregistré, mais illisible : aucun code ne l'ouvrira.
-  Future<bool> isUnreadable(String uid) => _inTurn(() async {
-    final entry = await _read(uid);
-    return entry != null && entry.pin == null;
-  });
+  Future<bool> isUnreadable(String uid) async =>
+      await status(uid) == LockStatus.unreadable;
 
   Future<bool> biometricsWanted(String uid) =>
       _inTurn(() async => (await _read(uid))?.biometrics ?? false);
@@ -174,23 +203,47 @@ class AppLock extends ChangeNotifier {
 
   // ----------------------------------------------------------------- Écriture
 
-  /// Pose le code, ou remplace celui en place : c'est à l'appelant d'avoir
-  /// demandé l'ancien.
+  /// Pose le premier code. Celui en place ne se remplace que par [change].
   Future<void> enable(String uid, String pin) => _inTurn(() async {
     if (pinProblem(pin) case final problem?) throw LockException(problem);
+    if (await _readable(uid) != null) throw const LockException(_msgHasCode);
+    final hash = await _newHash(pin);
+    // Un autre onglet a pu poser le sien pendant le calcul.
+    if (await _readable(uid) != null) throw const LockException(_msgHasCode);
+    await _replace(uid, null, _Entry(hash), problem: _msgNotSaved);
+  });
+
+  /// Remplace [old] par [next], d'un seul tenant : une erreur sur [old] compte
+  /// comme à l'ouverture, et rien ne change.
+  Future<void> change(String uid, String old, String next) => _inTurn(() async {
+    if (pinProblem(next) case final problem?) throw LockException(problem);
     final before = await _readable(uid);
+    if (before == null) throw const LockException(_msgNoCode);
+    if (unlockProblem(await _try(uid, old)) case final problem?) {
+      throw LockException(problem);
+    }
+    final hash = await _newHash(next);
+    final now = await _readable(uid);
+    if (now == null || !now.sameCode(before)) {
+      throw const LockException(
+        "Le code vient d'être changé ailleurs. Réessayez.",
+      );
+    }
+    await _replace(
+      uid,
+      now,
+      _Entry(hash, biometrics: now.biometrics),
+      problem: _msgNotSaved,
+    );
+  });
+
+  Future<PinHash> _newHash(String pin) {
     final random = Random.secure();
     final salt = Uint8List.fromList([
       for (var i = 0; i < pinSaltBytes; i++) random.nextInt(256),
     ]);
-    final hash = await _compute(_hash, (pin, salt, _rounds));
-    await _replace(
-      uid,
-      before,
-      _Entry(hash, biometrics: before?.biometrics ?? false),
-      problem: _msgNotSaved,
-    );
-  });
+    return _compute(_hash, (pin, salt, _rounds));
+  }
 
   Future<void> disable(String uid, String pin) => _inTurn(() async {
     await _readable(uid);
@@ -210,7 +263,7 @@ class AppLock extends ChangeNotifier {
   Future<void> setBiometrics(String uid, bool on) => _inTurn(() async {
     final before = await _readable(uid);
     if (before == null) {
-      throw const LockException("Choisissez d'abord un code.");
+      throw const LockException(_msgNoCode);
     }
     await _replace(
       uid,
@@ -244,14 +297,17 @@ class AppLock extends ChangeNotifier {
     final left = await _waitLeft(uid, entry);
     if (left > Duration.zero) return MustWait(left);
 
-    if (await _compute(_verify, (pin, hash))) {
-      if (entry.failures.count > 0) {
-        await _saveFailures(uid, entry, _noFailures);
-      }
+    final right = await _compute(_verify, (pin, hash));
+    // Un autre onglet a pu, pendant le calcul, compter une erreur, ou changer
+    // le code : la réponse vaut alors pour le code maintenant en place.
+    final now = await _read(uid);
+    if (now == null || !now.sameCode(entry)) return _try(uid, pin);
+    if (right) {
+      if (now.failures.count > 0) await _saveFailures(uid, now, _noFailures);
       return const Unlocked();
     }
-    final count = entry.failures.count + 1;
-    await _saveFailures(uid, entry, (
+    final count = now.failures.count + 1;
+    await _saveFailures(uid, now, (
       count: count,
       atMs: _now().millisecondsSinceEpoch,
     ));
@@ -277,11 +333,12 @@ class AppLock extends ChangeNotifier {
     return left > Duration.zero ? left : Duration.zero;
   }
 
+  /// [entry] vient d'être relue : rien d'un autre onglet n'est écrasé.
   Future<void> _saveFailures(String uid, _Entry entry, _Failures next) async {
     if (await _write(uid, entry.copyWith(failures: next).encode())) {
       _unsaved.remove(uid);
     } else {
-      _unsaved[uid] = next;
+      _unsaved[uid] = (hash: entry.pin!.hashBase64, failures: next);
     }
   }
 
@@ -308,9 +365,9 @@ class AppLock extends ChangeNotifier {
     if (text == null) return null;
     final entry = _Entry.parse(text);
     final unsaved = _unsaved[uid];
-    return unsaved == null || entry.pin == null
+    return unsaved == null || entry.pin?.hashBase64 != unsaved.hash
         ? entry
-        : entry.copyWith(failures: unsaved);
+        : entry.copyWith(failures: unsaved.failures);
   }
 
   /// Comme [_read], mais refuse un code illisible.

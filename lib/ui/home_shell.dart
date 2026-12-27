@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/app_lock.dart';
+import '../data/biometrics.dart';
 import '../data/cash_services.dart';
 import '../data/document_outbox.dart';
 import '../data/due_recurrences.dart';
@@ -91,6 +92,7 @@ class HomeShell extends StatefulWidget {
     required this.cash,
     required this.workspaces,
     required this.lock,
+    this.biometrics = const LocalAuthBiometrics(),
     required this.link,
     required this.pendingWrites,
     required this.waitForPendingWrites,
@@ -110,6 +112,7 @@ class HomeShell extends StatefulWidget {
   final CashServices cash;
   final WorkspaceRepository workspaces;
   final AppLock lock;
+  final Biometrics biometrics;
   final Stream<LinkState> Function() link;
   final Stream<int> Function() pendingWrites;
   final Future<void> Function() waitForPendingWrites;
@@ -510,7 +513,13 @@ class _HomeShellState extends State<HomeShell> {
       _navigator.push(
         MaterialPageRoute<void>(
           builder: (_) => SettingsPage(
-            sections: [LockSection(uid: widget.me.uid, lock: widget.lock)],
+            sections: [
+              LockSection(
+                uid: widget.me.uid,
+                lock: widget.lock,
+                biometrics: widget.biometrics,
+              ),
+            ],
           ),
         ),
       ),

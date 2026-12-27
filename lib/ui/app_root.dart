@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../app.dart';
+import '../data/app_lock.dart';
 import '../data/auth_service.dart';
 import '../data/member_session.dart';
 import 'account_flow.dart';
@@ -12,6 +13,7 @@ import 'brand_logo.dart';
 import 'claim_invite_page.dart';
 import 'home_shell.dart';
 import 'join_page.dart';
+import 'lock_gate.dart';
 import 'session_guard.dart';
 import 'setup_page.dart';
 import 'sign_in_page.dart';
@@ -35,6 +37,9 @@ String _beforeRetry({required bool isWeb}) => isWeb
 
 /// Au-delà, l'effacement est tenu pour échoué : la déconnexion n'attend plus.
 const _wipeTimeout = Duration(seconds: 10);
+const _msgCodeKept =
+    "Le code n'a pas pu être retiré de cet appareil. S'il vous est demandé de "
+    'nouveau, touchez encore « Code oublié ».';
 const _msgUnreachable =
     'Impossible de joindre le service pour le moment. Vérifiez votre connexion.';
 
@@ -56,6 +61,43 @@ class _NotifyingWipe implements LocalWipe {
       onDone(erased: erased);
     }
   }
+}
+
+/// Prévient quand un mot de passe est donné, avant la connexion qui en résulte :
+/// le verrou ne demande pas le code en plus.
+class _PasswordWatch implements AuthService {
+  _PasswordWatch(this.inner, this.onPassword);
+
+  final AuthService inner;
+  final void Function({required bool given}) onPassword;
+
+  Future<AuthUser> _watch(Future<AuthUser> Function() signIn) async {
+    onPassword(given: true);
+    try {
+      return await signIn();
+    } catch (_) {
+      onPassword(given: false);
+      rethrow;
+    }
+  }
+
+  @override
+  Future<AuthUser> signInWithEmail(String email, String password) =>
+      _watch(() => inner.signInWithEmail(email, password));
+
+  @override
+  Future<AuthUser> createAccountWithEmail(String email, String password) =>
+      _watch(() => inner.createAccountWithEmail(email, password));
+
+  @override
+  Stream<AuthUser?> authStateChanges() => inner.authStateChanges();
+  @override
+  Future<void> sendPasswordReset(String email) =>
+      inner.sendPasswordReset(email);
+  @override
+  Future<void> deleteCurrentUser() => inner.deleteCurrentUser();
+  @override
+  Future<void> signOut() => inner.signOut();
 }
 
 /// Parcours complet : connexion (ou adhésion / première installation), puis
@@ -92,11 +134,41 @@ class _AppRootState extends State<AppRoot> {
   /// Vrai si l'effacement en cours vient de « Se déconnecter ».
   bool _voluntary = false;
 
+  /// Vrai une fois les données de l'appareil effacées.
+  bool _erased = false;
+
+  /// « Code oublié », mais l'appareil a refusé d'effacer le code.
+  bool _codeKept = false;
+
+  /// Espace de la radio, une fois trouvé.
+  String? _workspaceId;
+
+  LockLayerState? _lockLayer;
+
+  /// Pour les pages où un mot de passe est donné.
+  late final AuthService _passwordAuth = _PasswordWatch(
+    widget.services.auth,
+    ({required given}) => _lockLayer?.enteringPassword = given,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _lockLayer = LockLayer.maybeOf(context)?..onForgotten = _leaveForgotten;
+  }
+
+  @override
+  void dispose() {
+    _lockLayer?.onForgotten = null;
+    super.dispose();
+  }
+
   late final LocalWipe _wipe = _NotifyingWipe(widget.services.wipe, ({
     required erased,
   }) {
     // La file des saisies n'est jamais effacée : elle est le seul indice d'une
     // saisie perdue, et chacun n'y voit que les siennes.
+    _erased = _erased || erased;
     if (mounted) {
       setState(
         () => _endMessage = _voluntary
@@ -117,20 +189,70 @@ class _AppRootState extends State<AppRoot> {
         );
       });
 
-  /// Déconnexion volontaire : efface les données locales, puis déconnecte.
-  Future<void> _signOut() async {
-    if (_voluntary) return;
+  Future<bool>? _leaving;
+
+  /// Déconnexion volontaire : efface les données locales, puis déconnecte. Vrai
+  /// si la déconnexion a eu lieu ; sinon, on peut la redemander.
+  Future<bool> _signOut() async {
+    final done = await (_leaving ??= _leave());
+    if (!done) _leaving = null;
+    return done;
+  }
+
+  Future<bool> _leave() async {
     _voluntary = true;
-    final auth = widget.services.auth;
-    try {
-      await _wipe.wipe();
-    } catch (_) {
-      // Un autre onglet ouvert, le plus souvent. La déconnexion a lieu quand
-      // même, et [_wipe] l'a dit à l'écran.
+    if (!_erased) {
+      try {
+        await _wipe.wipe();
+      } catch (_) {
+        // Un autre onglet ouvert, le plus souvent. La déconnexion a lieu quand
+        // même, et [_wipe] l'a dit à l'écran.
+      }
     }
     try {
-      await auth.signOut();
-    } catch (_) {}
+      await widget.services.auth.signOut();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// « Code oublié », depuis le verrou : la même question, la même déconnexion,
+  /// et le code n'est retiré qu'une fois [uid] déconnecté.
+  Future<void> _leaveForgotten(BuildContext lockContext, String uid) async {
+    final s = widget.services;
+    final leave = await confirmSignOut(
+      lockContext,
+      cash: s.cash,
+      waitForPendingWrites: s.waitForPendingWrites,
+      uid: uid,
+      workspaceId: _workspaceId,
+    );
+    if (!leave || !mounted) return;
+    _dropPagesAbove();
+    if (!await _signOut()) {
+      throw const LockException("La déconnexion n'a pas abouti. Réessayez.");
+    }
+    try {
+      await s.lock.forget(uid);
+    } on LockException {
+      if (mounted) setState(() => _codeKept = true);
+    }
+  }
+
+  /// Retire d'un coup, sans animation, ce qui est ouvert au-dessus de l'accueil :
+  /// le verrou se lève à la déconnexion et ne doit rien en laisser voir.
+  void _dropPagesAbove() {
+    final navigator = Navigator.of(context);
+    while (true) {
+      late Route<void> top;
+      navigator.popUntil((route) {
+        top = route;
+        return true;
+      });
+      if (top.isFirst) return;
+      navigator.removeRoute(top);
+    }
   }
 
   /// Adhésion par code du compte déjà connecté, sans fiche de membre.
@@ -172,7 +294,7 @@ class _AppRootState extends State<AppRoot> {
   void _openJoin() => _openFlow(
     "Rejoindre l'équipe",
     (onDone) => JoinPage(
-      auth: widget.services.auth,
+      auth: _passwordAuth,
       repo: widget.services.workspaces,
       onDone: onDone,
     ),
@@ -181,7 +303,7 @@ class _AppRootState extends State<AppRoot> {
   void _openSetup() => _openFlow(
     'Première installation',
     (onDone) => SetupPage(
-      auth: widget.services.auth,
+      auth: _passwordAuth,
       repo: widget.services.workspaces,
       onDone: onDone,
     ),
@@ -201,6 +323,10 @@ class _AppRootState extends State<AppRoot> {
                 const BrandLogo(size: 72),
                 const SizedBox(height: 16),
                 Text(end, textAlign: TextAlign.center),
+                if (_codeKept) ...[
+                  const SizedBox(height: 16),
+                  const Text(_msgCodeKept, textAlign: TextAlign.center),
+                ],
                 if (_leftDocuments > 0) ...[
                   const SizedBox(height: 16),
                   Text(
@@ -227,7 +353,7 @@ class _AppRootState extends State<AppRoot> {
       signedOut: Scaffold(
         body: SafeArea(
           child: SignInPage(
-            auth: s.auth,
+            auth: _passwordAuth,
             onJoin: _openJoin,
             onSetup: _openSetup,
           ),
@@ -240,7 +366,8 @@ class _AppRootState extends State<AppRoot> {
               user: user,
               services: s,
               revokedWipe: _revokedWipe,
-              onSignOut: _signOut,
+              onWorkspace: (id) => _workspaceId = id,
+              onSignOut: () => unawaited(_signOut()),
               onClaim: _openClaim,
             ),
     );
@@ -253,6 +380,7 @@ class _SignedIn extends StatefulWidget {
     required this.user,
     required this.services,
     required this.revokedWipe,
+    required this.onWorkspace,
     required this.onSignOut,
     required this.onClaim,
     super.key,
@@ -261,6 +389,7 @@ class _SignedIn extends StatefulWidget {
   final AuthUser user;
   final AppServices services;
   final LocalWipe Function(String uid, String workspaceId) revokedWipe;
+  final void Function(String? id) onWorkspace;
   final VoidCallback onSignOut;
   final void Function(AuthUser user, String workspaceId) onClaim;
 
@@ -269,8 +398,13 @@ class _SignedIn extends StatefulWidget {
 }
 
 class _SignedInState extends State<_SignedIn> {
-  late Future<String?> _workspaceId = widget.services.workspaces
-      .currentWorkspaceId();
+  late Future<String?> _workspaceId = _find();
+
+  Future<String?> _find() async {
+    final id = await widget.services.workspaces.currentWorkspaceId();
+    if (mounted) widget.onWorkspace(id);
+    return id;
+  }
 
   bool _signingOut = false;
 
@@ -329,9 +463,7 @@ class _SignedInState extends State<_SignedIn> {
         if (snap.hasError) {
           return _message(
             _msgUnreachable,
-            retry: () => setState(
-              () => _workspaceId = s.workspaces.currentWorkspaceId(),
-            ),
+            retry: () => setState(() => _workspaceId = _find()),
           );
         }
         final ws = snap.data;
@@ -354,6 +486,7 @@ class _SignedInState extends State<_SignedIn> {
               team: s.team,
               cash: s.cash,
               lock: s.lock,
+              biometrics: s.biometrics,
               workspaces: s.workspaces,
               link: s.link,
               pendingWrites: s.pendingWrites,

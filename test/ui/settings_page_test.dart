@@ -18,6 +18,7 @@ import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/settings_page.dart';
 
+import '../helpers/fake_biometrics.dart';
 import '../helpers/flaky_prefs.dart';
 
 const _pin = '482915', _other = '730264', _bad = '905731';
@@ -29,10 +30,12 @@ Future<R> _here<M, R>(FutureOr<R> Function(M) work, M message) async =>
 void main() {
   late FlakyPrefs prefs;
   late AppLock lock;
+  late FakeBiometrics biometrics;
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     prefs = FlakyPrefs();
+    biometrics = FakeBiometrics();
     lock = AppLock(prefs: () async => prefs, rounds: 2, compute: _here);
   });
 
@@ -53,7 +56,9 @@ void main() {
     await tester.pumpWidget(
       LivreDeCaisseApp(
         home: SettingsPage(
-          sections: [LockSection(uid: 'awa', lock: lock)],
+          sections: [
+            LockSection(uid: 'awa', lock: lock, biometrics: biometrics),
+          ],
         ),
       ),
     );
@@ -65,6 +70,7 @@ void main() {
 
   Future<void> tap(WidgetTester tester, String key) async {
     await tester.ensureVisible(k(key));
+    await tester.pumpAndSettle();
     await tester.tap(k(key));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -235,6 +241,96 @@ void main() {
       expect(k('lock-enable'), findsNothing);
       expect(k('lock-change'), findsNothing);
       expect(k('lock-remove'), findsNothing);
+    });
+  });
+
+  testWidgets("mémoire inaccessible : invérifiable, jamais « aucun code »", (
+    tester,
+  ) async {
+    var broken = true;
+    lock = AppLock(
+      prefs: () async => broken ? throw StateError('refusé') : prefs,
+      rounds: 2,
+      compute: _here,
+    );
+    await pumpPage(tester);
+    expect(
+      find.textContaining("n'a pas pu être vérifié sur cet appareil"),
+      findsOneWidget,
+    );
+    expect(k('lock-enable'), findsNothing);
+    expect(k('lock-change'), findsNothing);
+
+    broken = false;
+    await lock.enable('awa', _pin);
+    await tester.pumpAndSettle();
+    await pumpPage(tester);
+    expect(k('lock-change'), findsOneWidget);
+  });
+
+  testWidgets('mémoire revenue : « Réessayer » relit', (tester) async {
+    var broken = true;
+    lock = AppLock(
+      prefs: () async => broken ? throw StateError('refusé') : prefs,
+    );
+    await pumpPage(tester);
+    broken = false;
+    await tap(tester, 'lock-retry');
+    expect(k('lock-enable'), findsOneWidget);
+  });
+
+  group('Empreinte', () {
+    testWidgets('sans code ou sans capteur : pas proposée', (tester) async {
+      await pumpPage(tester);
+      expect(k('lock-biometrics-switch'), findsNothing);
+      await lock.enable('awa', _pin);
+      biometrics.isAvailable = false;
+      await tester.pumpWidget(const SizedBox());
+      await pumpPage(tester);
+      expect(k('lock-biometrics-switch'), findsNothing);
+    });
+
+    testWidgets("allumée après un essai réussi, puis éteinte", (tester) async {
+      await lock.enable('awa', _pin);
+      await pumpPage(tester);
+      bool on() =>
+          tester.widget<SwitchListTile>(k('lock-biometrics-switch')).value;
+      expect(on(), isFalse);
+
+      biometrics.answers = [false];
+      await tap(tester, 'lock-biometrics-switch');
+      expect(on(), isFalse);
+      expect(await lock.biometricsWanted('awa'), isFalse);
+      expect(find.textContaining("n'a pas été reconnue"), findsOneWidget);
+
+      biometrics.answers = [true];
+      await tap(tester, 'lock-biometrics-switch');
+      expect(on(), isTrue);
+      expect(await lock.biometricsWanted('awa'), isTrue);
+      expect(find.textContaining("n'a pas été reconnue"), findsNothing);
+
+      await tap(tester, 'lock-biometrics-switch');
+      expect(on(), isFalse);
+      expect(biometrics.asked, 2);
+      expect(await lock.biometricsWanted('awa'), isFalse);
+    });
+
+    testWidgets("réglage que l'appareil refuse : dit, et inchangé", (
+      tester,
+    ) async {
+      await lock.enable('awa', _pin);
+      await pumpPage(tester);
+      prefs.refuses = true;
+      biometrics.answers = [true];
+      await tap(tester, 'lock-biometrics-switch');
+      expect(
+        find.text("Cet appareil n'a pas pu enregistrer ce réglage."),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<SwitchListTile>(k('lock-biometrics-switch')).value,
+        isFalse,
+      );
     });
   });
 

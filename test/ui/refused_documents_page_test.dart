@@ -30,10 +30,12 @@ import 'package:livre_de_caisse/ui/app_root.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
 import 'package:livre_de_caisse/ui/document_form.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
+import 'package:livre_de_caisse/ui/lock_gate.dart';
 import 'package:livre_de_caisse/ui/refused_documents_page.dart';
 
 import '../domain/doc_fixtures.dart';
 import '../helpers/fake_auth_service.dart';
+import '../helpers/fake_biometrics.dart';
 import '../helpers/flaky_prefs.dart';
 import '../helpers/gated_firestore.dart';
 
@@ -834,6 +836,8 @@ void main() {
       Size size = const Size(1000, 900),
       double scale = 1,
       bool memory = true,
+      AppLock? lock,
+      DateTime Function() now = DateTime.now,
     }) async {
       cash = CashServices.fromFirestore(
         db,
@@ -842,6 +846,15 @@ void main() {
       setView(tester, size, scale);
       await tester.pumpWidget(
         LivreDeCaisseApp(
+          guard: lock == null
+              ? null
+              : (child) => LockLayer(
+                  auth: auth,
+                  lock: lock,
+                  biometrics: FakeBiometrics()..isAvailable = false,
+                  now: now,
+                  child: child,
+                ),
           home: AppRoot(
             services: AppServices(
               auth: auth,
@@ -851,7 +864,7 @@ void main() {
               organizations: OrganizationRepository(db),
               team: TeamRepository(db),
               cash: cash,
-              lock: AppLock(),
+              lock: lock ?? AppLock(),
               link: () => Stream.multi((l) {
                 l.add(link);
                 final sub = links.stream.listen(l.add);
@@ -1022,6 +1035,45 @@ void main() {
           findsOneWidget,
         );
       });
+    });
+
+    testWidgets('« Code oublié » : dit aussi que le document sera perdu', (
+      tester,
+    ) async {
+      box = DocumentOutbox(FlakyPrefs()..refuses = true);
+      final codes = FlakyPrefs();
+      final lock = AppLock(
+        prefs: () async => codes,
+        rounds: 2,
+        compute: <M, R>(work, message) async => work(message),
+      );
+      var now = DateTime(2026, 12, 27, 9);
+      await pumpApp(tester, lock: lock, now: () => now);
+      db.gate = Completer<void>();
+      unawaited(
+        cash.documents
+            .create(ws, _dir, lost.copyWith(number: '0146/DR-RTC-MALI/2026'))
+            .then<void>((_) {}, onError: (Object _) {}),
+      );
+      await tester.pump(const Duration(seconds: 2));
+      await lock.enable('dir', '482915');
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      now = now.add(const Duration(minutes: 2));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      await tester.tap(key('lock-forgotten'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('forgotten-yes'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining("1 document n'est pas gardé sur l'appareil"),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Rester connecté'));
+      await tester.pumpAndSettle();
+      expect(key('lock-screen'), findsOneWidget);
+      expect(auth.signOutCalls, 0);
     });
 
     testWidgets('déconnexion : la copie des documents reste', (tester) async {

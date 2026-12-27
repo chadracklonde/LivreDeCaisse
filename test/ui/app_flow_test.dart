@@ -25,11 +25,14 @@ import 'package:livre_de_caisse/ui/claim_invite_page.dart';
 import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/join_page.dart';
+import 'package:livre_de_caisse/ui/lock_gate.dart';
 import 'package:livre_de_caisse/ui/receipts_page.dart';
 import 'package:livre_de_caisse/ui/setup_page.dart';
 import 'package:livre_de_caisse/ui/sign_in_page.dart';
 
 import '../helpers/fake_auth_service.dart';
+import '../helpers/fake_biometrics.dart';
+import '../helpers/flaky_prefs.dart';
 
 const _director = AuthUser(uid: 'dir', email: 'directeur@radio.cd');
 
@@ -48,10 +51,12 @@ class _FakeWipe implements LocalWipe {
 class _LoggingAuth extends FakeAuthService {
   _LoggingAuth(this.log);
   final List<String> log;
+  bool signOutFails = false;
 
   @override
-  Future<void> signOut() {
+  Future<void> signOut() async {
     log.add('signOut');
+    if (signOutFails) throw const AuthFailure('Une erreur est survenue.');
     return super.signOut();
   }
 }
@@ -100,7 +105,7 @@ class _GatedRepo extends WorkspaceRepository {
 
 void main() {
   late FakeFirebaseFirestore db;
-  late FakeAuthService auth;
+  late _LoggingAuth auth;
   late WorkspaceRepository workspaces;
   late _FakeWipe wipe;
   late List<String> log;
@@ -719,4 +724,212 @@ void main() {
       expect(find.text('Billet refusé'), findsOneWidget);
     },
   );
+
+  group('verrou', () {
+    const pin = '482915';
+    late FlakyPrefs prefs;
+    late AppLock lock;
+    late DateTime now;
+    late CashServices cash;
+    late Future<void> Function() waitForServer;
+
+    setUp(() {
+      prefs = FlakyPrefs();
+      now = DateTime(2026, 12, 27, 9);
+      lock = AppLock(
+        prefs: () async => prefs,
+        now: () => now,
+        rounds: 2,
+        compute: <M, R>(work, message) async => work(message),
+      );
+      cash = CashServices.fromFirestore(db);
+      waitForServer = () async {};
+    });
+
+    Finder k(String key) => find.byKey(Key(key));
+
+    Future<void> pumpLocked(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1000, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final biometrics = FakeBiometrics()..isAvailable = false;
+      await tester.pumpWidget(
+        LivreDeCaisseApp(
+          guard: (child) => LockLayer(
+            auth: auth,
+            lock: lock,
+            biometrics: biometrics,
+            now: () => now,
+            child: child,
+          ),
+          home: AppRoot(
+            services: AppServices(
+              auth: auth,
+              workspaces: workspaces,
+              session: FirestoreMemberSession(db),
+              wipe: wipe,
+              organizations: OrganizationRepository(db),
+              team: TeamRepository(db),
+              cash: cash,
+              lock: lock,
+              biometrics: biometrics,
+              link: () => Stream.value(LinkState.online),
+              pendingWrites: () => Stream.value(0),
+              waitForPendingWrites: () => waitForServer(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    Future<void> tap(WidgetTester tester, Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    Future<void> openDirector(WidgetTester tester) async {
+      await makeWorkspace();
+      auth.signedInUser = _director;
+      await lock.enable('dir', pin);
+      await pumpLocked(tester);
+      expect(k('lock-screen'), findsOneWidget);
+      expect(find.byType(HomeShell), findsNothing);
+    }
+
+    Future<void> forgot(WidgetTester tester) async {
+      await tap(tester, k('lock-forgotten'));
+      await tap(tester, k('forgotten-yes'));
+    }
+
+    testWidgets('le bon code ouvre l\'accueil', (tester) async {
+      await openDirector(tester);
+      await tester.enterText(k('lock-pin'), pin);
+      await tap(tester, k('lock-open'));
+      expect(find.byType(HomeShell), findsOneWidget);
+    });
+
+    testWidgets("sans connexion : l'écran de connexion, sans verrou", (
+      tester,
+    ) async {
+      await makeWorkspace();
+      await lock.enable('dir', pin);
+      auth.signedInUser = null;
+      await pumpLocked(tester);
+      expect(k('lock-screen'), findsNothing);
+      expect(find.byType(SignInPage), findsOneWidget);
+    });
+
+    testWidgets("connecté à l'instant par mot de passe : pas de code en plus", (
+      tester,
+    ) async {
+      final ws = await makeWorkspace();
+      const user = AuthUser(uid: 'uid-awa@radio.cd', email: 'awa@radio.cd');
+      await addMember(ws, user, Role.caissier);
+      await lock.enable(user.uid, pin);
+      auth.signedInUser = null;
+      await pumpLocked(tester);
+      await tester.enterText(find.byType(TextField).at(0), user.email);
+      await tester.enterText(find.byType(TextField).at(1), 'secret-2026');
+      await tap(tester, find.widgetWithText(FilledButton, 'Se connecter'));
+      expect(k('lock-screen'), findsNothing);
+      expect(find.byType(HomeShell), findsOneWidget);
+    });
+
+    testWidgets('« Code oublié » : efface, déconnecte, puis retire le code', (
+      tester,
+    ) async {
+      await openDirector(tester);
+      await forgot(tester);
+      expect(log, ['wipe', 'signOut']);
+      expect(k('lock-screen'), findsNothing);
+      expect(find.textContaining('Vous êtes déconnecté.'), findsOneWidget);
+      expect(prefs.device, isEmpty);
+    });
+
+    testWidgets('« Code oublié » avec des saisies non envoyées : la question', (
+      tester,
+    ) async {
+      waitForServer = () async => throw StateError('hors ligne');
+      await openDirector(tester);
+      await forgot(tester);
+      expect(find.text('Se déconnecter ?'), findsOneWidget);
+      expect(find.textContaining('perdues définitivement'), findsOneWidget);
+      await tap(tester, find.text('Rester connecté'));
+      expect(log, isEmpty);
+      expect(k('lock-screen'), findsOneWidget);
+      expect(await lock.isEnabled('dir'), isTrue);
+
+      await forgot(tester);
+      await tap(tester, find.text('Me déconnecter quand même'));
+      expect(log, ['wipe', 'signOut']);
+      expect(await lock.isEnabled('dir'), isFalse);
+    });
+
+    testWidgets("déconnexion refusée : le code reste, et on peut refaire", (
+      tester,
+    ) async {
+      await openDirector(tester);
+      auth.signOutFails = true;
+      await forgot(tester);
+      expect(k('lock-screen'), findsOneWidget);
+      expect(
+        find.text("La déconnexion n'a pas abouti. Réessayez."),
+        findsOneWidget,
+      );
+      expect(await lock.isEnabled('dir'), isTrue);
+
+      auth.signOutFails = false;
+      await forgot(tester);
+      // Les données sont déjà effacées : pas une seconde fois.
+      expect(log, ['wipe', 'signOut', 'signOut']);
+      expect(k('lock-screen'), findsNothing);
+      expect(await lock.isEnabled('dir'), isFalse);
+    });
+
+    testWidgets("code que l'appareil refuse d'effacer : dit", (tester) async {
+      await openDirector(tester);
+      prefs.keeps = true;
+      await forgot(tester);
+      expect(auth.signOutCalls, 1);
+      expect(k('lock-screen'), findsNothing);
+      expect(
+        find.textContaining("code n'a pas pu être retiré"),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('page ouverte sous le verrou : rien n\'en ressort', (
+      tester,
+    ) async {
+      await openDirector(tester);
+      await tester.enterText(k('lock-pin'), pin);
+      await tap(tester, k('lock-open'));
+      await tap(tester, find.byTooltip('Réglages'));
+      expect(find.text('Réglages'), findsOneWidget);
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      now = now.add(const Duration(seconds: 61));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      await tester.tap(k('lock-forgotten'));
+      await tester.pumpAndSettle();
+      await tester.tap(k('forgotten-yes'));
+      // Dès la première image sans verrou, la page n'y est plus.
+      for (var i = 0; i < 40 && k('lock-screen').evaluate().isNotEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(k('lock-screen'), findsNothing);
+      expect(find.text('Réglages'), findsNothing);
+      expect(find.textContaining('Vous êtes déconnecté.'), findsOneWidget);
+      await tester.pumpAndSettle();
+    });
+  });
 }

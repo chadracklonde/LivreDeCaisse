@@ -1,5 +1,6 @@
 package cd.maniemalibertes.livredecaisse
 
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 
-class MainActivity : FlutterActivity()
+// « Fragment » : la fenêtre d'empreinte l'exige.
+class MainActivity : FlutterFragmentActivity()
