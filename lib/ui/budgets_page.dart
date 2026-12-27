@@ -554,8 +554,8 @@ class _BudgetsPageState extends State<BudgetsPage> {
           const Padding(
             padding: EdgeInsets.only(top: 8),
             child: Text(
-              'Dépensé : les sorties du mois, sans les transferts ni les '
-              'changes. Dépasser un budget n\'empêche pas une dépense.',
+              'Dépensé : les sorties du mois, sans les transferts, les changes '
+              'ni les paiements de facture annulés. Dépasser un budget n\'empêche pas une dépense.',
             ),
           ),
         ],
@@ -591,7 +591,11 @@ class _BudgetsPageState extends State<BudgetsPage> {
           _BudgetCard(
             u.budget,
             use: u,
-            sure: !budgets.fromCache && !ops.fromCache && ops.skipped == 0,
+            sure:
+                !budgets.fromCache &&
+                !ops.fromCache &&
+                !ops.pending &&
+                ops.skipped == 0,
             onTap: onTap(u.budget),
           ),
     ];

@@ -173,6 +173,22 @@ void main() {
       expect(saying('1 opération illisible'), findsOneWidget);
     });
 
+    testWidgets('dépense encore en cours d’envoi : à confirmer', (
+      tester,
+    ) async {
+      await world.putBudget(budget());
+      await world.putOp(spending('o1', 5000));
+      world.operations.cut.sending = true;
+      await open(tester);
+      expect(inCard('(50 %) — à confirmer'), findsOneWidget);
+      expect(saying('Hors ligne'), findsNothing);
+      world.operations.cut.sending = false;
+      await world.putOp(spending('o2', 1000));
+      await settle(tester);
+      expect(inCard('(60 %)'), findsOneWidget);
+      expect(saying('à confirmer'), findsNothing);
+    });
+
     testWidgets('lecture des opérations coupée : ancien consommé retiré', (
       tester,
     ) async {
@@ -464,6 +480,17 @@ void main() {
       expect(saying('2 budgets repris de novembre 2026'), findsOneWidget);
       expect(k(_usd), findsOneWidget);
       expect(enabled(tester, 'budgets-copy'), isTrue);
+    });
+
+    testWidgets('mois précédent illisible : pas dit sans budget', (
+      tester,
+    ) async {
+      await db.doc('$root/books/b1/budgets/x').set({'year': 2026, 'month': 11});
+      await open(tester);
+      press(tester, 'budgets-copy');
+      await settle(tester);
+      expect(saying('Rien à reprendre'), findsNothing);
+      expect(saying('1 budget illisible en novembre 2026'), findsOneWidget);
     });
 
     testWidgets('rien à reprendre : dit', (tester) async {

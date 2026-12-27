@@ -7,6 +7,7 @@ import '../domain/budget.dart';
 import '../domain/categories.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
+import '../domain/month_labels.dart' show monthNames;
 import '../domain/permission.dart';
 import '../domain/role.dart';
 import 'loaded.dart';
@@ -123,7 +124,9 @@ class PlanningRepository {
   /// dit ce qui existe, donc il faut une connexion.
   ///
   /// Un envoi par budget : ensemble, ils dépasseraient les lectures permises aux
-  /// règles pour un lot. Coupée en route, la reprise peut être relancée.
+  /// règles pour un lot. Coupée en route, la reprise peut être relancée. Un
+  /// budget illisible le mois d'avant est dit par une [OperationException], une
+  /// fois les autres repris.
   Future<int> copyPreviousMonth(
     String ws,
     Member by,
@@ -146,9 +149,9 @@ class PlanningRepository {
       throw _copyFailure(e, 0, 0);
     }
     final taken = {for (final d in snaps[1].docs) d.id};
+    final previous = _readable(bookId, snaps[0]);
     final missing = [
-      for (final b in _readable(bookId, snaps[0]))
-        _signed(b, by, now, year: year, month: month),
+      for (final b in previous) _signed(b, by, now, year: year, month: month),
     ]..removeWhere((b) => taken.contains(b.id));
     missing.forEach(_check);
 
@@ -167,6 +170,15 @@ class PlanningRepository {
       ]),
     );
     if (failure case final e?) throw _copyFailure(e, copied, missing.length);
+    final unreadable = snaps[0].docs.length - previous.length;
+    if (unreadable > 0) {
+      final one = unreadable == 1;
+      throw OperationException(
+        '$unreadable ${one ? 'budget illisible' : 'budgets illisibles'} en '
+        '${monthNames[from.month - 1]} ${from.year} : '
+        'pas repris.${_done(copied, missing.length)}',
+      );
+    }
     return copied;
   }
 
@@ -180,11 +192,13 @@ class PlanningRepository {
     return true;
   }, timeout: serverReadLimit);
 
+  static String _done(int copied, int wanted) => copied == 0
+      ? ''
+      : ' $copied ${copied == 1 ? 'budget repris' : 'budgets repris'} sur '
+            '$wanted.';
+
   static Object _copyFailure(Object error, int copied, int wanted) {
-    final done = copied == 0
-        ? ''
-        : ' $copied ${copied == 1 ? 'budget repris' : 'budgets repris'} sur '
-              '$wanted.';
+    final done = _done(copied, wanted);
     if (error is FirebaseException && error.code == 'permission-denied') {
       return OperationException('Reprise refusée : $_refused$done');
     }

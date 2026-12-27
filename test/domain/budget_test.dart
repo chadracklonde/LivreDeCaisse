@@ -3,6 +3,7 @@ import 'package:livre_de_caisse/domain/budget.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 
+import '../helpers/debt_screens.dart' show repayment;
 import '../helpers/planning_screens.dart' show budget, spending;
 
 void main() {
@@ -46,15 +47,24 @@ void main() {
     expect(spentCents(month, 'loyerLocaux', Currency.usd), 0);
   });
 
-  test('un remboursement versé compte', () {
+  test('un paiement de facture annulé ne compte pas', () {
     expect(
       spentCents(
-        [spending('o1', 5000, paymentId: 'p1')],
-        'fournitures',
+        [
+          spending('o1', 5000, categoryId: 'ventesRecettes', paymentId: 'p1'),
+          spending('o2', 300, categoryId: 'ventesRecettes'),
+        ],
+        'ventesRecettes',
         Currency.usd,
       ),
-      5000,
+      300,
     );
+  });
+
+  test('un remboursement de dette versé compte', () {
+    // Une sortie ordinaire : seul `debtPayments` la rattache à la dette.
+    final paid = repayment('o1', 5000, kind: OpKind.sortie);
+    expect(spentCents([paid], paid.categoryId, Currency.usd), 5000);
   });
 
   for (final (amount, spent, percent, level, left) in [

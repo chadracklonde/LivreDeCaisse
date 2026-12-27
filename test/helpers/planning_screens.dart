@@ -80,6 +80,9 @@ class Cut {
   /// Tout vient du cache, sans confirmation du serveur.
   bool offline = false;
 
+  /// Une écriture de cet appareil attend encore le serveur.
+  bool sending = false;
+
   /// La lecture ne répond jamais, ou est refusée.
   bool silent = false, failing = false;
 
@@ -97,6 +100,7 @@ class Cut {
         Loaded(
           l.value,
           fromCache: l.fromCache || offline,
+          pending: l.pending || sending,
           skipped: l.skipped + skipped,
         ),
       ),

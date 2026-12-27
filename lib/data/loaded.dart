@@ -7,6 +7,7 @@ class Loaded<T> {
   const Loaded(
     this.value, {
     this.fromCache = false,
+    this.pending = false,
     this.incomplete = false,
     this.skipped = 0,
   });
@@ -15,6 +16,11 @@ class Loaded<T> {
 
   /// Vrai tant que le serveur n'a pas confirmé [value].
   final bool fromCache;
+
+  /// Vrai si une écriture de cet appareil, comprise dans [value], attend encore
+  /// le serveur, là où la lecture la distingue de [fromCache]. Beaucoup de
+  /// lectures la comptent dans [fromCache] et laissent ceci à faux.
+  final bool pending;
 
   /// Vrai s'il manque à coup sûr un élément attendu, pas encore reçu.
   final bool incomplete;

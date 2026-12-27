@@ -243,6 +243,16 @@ void main() {
       expect(await read('2027-01-fournitures-USD'), isNotNull);
     });
 
+    test('budget illisible : les autres sont repris, et c’est dit', () async {
+      await put(budget(month: 11));
+      await db.doc('$_budgets/x').set({'year': 2026, 'month': 11});
+      await expectLater(
+        repo.copyPreviousMonth(ws, fin, 'b1', 2026, 12),
+        refusal('1 budget illisible en novembre 2026 : pas repris. 1 budget'),
+      );
+      expect(await read(budget().id), isNotNull);
+    });
+
     test('rien à reprendre : zéro', () async {
       expect(await repo.copyPreviousMonth(ws, fin, 'b1', 2026, 12), 0);
       expect(db.transactions, 0);

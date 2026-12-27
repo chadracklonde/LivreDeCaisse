@@ -170,7 +170,8 @@ class OperationRepository {
     int month,
   ) => watchMonthLoaded(ws, bookId, year, month).map((l) => l.value);
 
-  /// Comme [watchMonth], en disant si la liste vient du cache.
+  /// Comme [watchMonth], en disant si la liste vient du cache et, à part, si une
+  /// opération attend encore le serveur ([Loaded.pending]).
   Stream<Loaded<List<Operation>>> watchMonthLoaded(
     String ws,
     String bookId,
@@ -194,6 +195,7 @@ class OperationRepository {
           return Loaded(
             list,
             fromCache: snap.metadata.isFromCache,
+            pending: snap.metadata.hasPendingWrites,
             skipped: snap.docs.length - list.length,
           );
         });

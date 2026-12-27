@@ -91,8 +91,9 @@ class BudgetUse {
       : BudgetLevel.ok;
 }
 
-/// Sorties actives de [month] dans [categoryId] et [c], remboursements versés
-/// compris, sans transferts ni changes.
+/// Sorties actives de [month] dans [categoryId] et [c], remboursements de
+/// dettes compris, sans transferts ni changes. L'annulation d'un paiement de
+/// facture rend une recette : ce n'est pas une dépense.
 int spentCents(Iterable<Operation> month, String categoryId, Currency c) =>
     month
         .where(
@@ -100,6 +101,7 @@ int spentCents(Iterable<Operation> month, String categoryId, Currency c) =>
               o.kind == OpKind.sortie &&
               o.status == OpStatus.active &&
               o.transferId == null &&
+              o.paymentId == null &&
               o.categoryId == categoryId &&
               o.currency == c,
         )

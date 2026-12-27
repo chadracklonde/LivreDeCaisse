@@ -81,6 +81,22 @@ void main() {
     expect(await rate(), ['null cache', 'null']);
   });
 
+  test(
+    'opérations : un envoi en cours est dit, sans passer pour le cache',
+    () async {
+      final seen = <(bool, bool)>[];
+      final sub = OperationRepository(db, AuditLog(db))
+          .watchMonthLoaded('w1', 'b1', 2026, 12)
+          .listen((l) => seen.add((l.fromCache, l.pending)));
+      addTearDown(sub.cancel);
+      db
+        ..emitQuery('$_books/b1/operations', {}, pending: true)
+        ..emitQuery('$_books/b1/operations', {});
+      await pumpEventQueue();
+      expect(seen, [(false, true), (false, false)]);
+    },
+  );
+
   test('livres du Directeur : provenance de la liste', () async {
     final seen = listen(
       BookRepository(
