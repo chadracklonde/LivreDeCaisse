@@ -23,6 +23,13 @@ const _msgRevoked =
     "Votre accès a été retiré. Fermez puis rouvrez l'application.";
 const _msgSignedOut =
     "Vous êtes déconnecté. Fermez puis rouvrez l'application pour vous reconnecter.";
+const _msgSigningOut = 'Déconnexion en cours…';
+const _msgNotSignedOut =
+    'Les données ont été effacées de cet appareil, mais la déconnexion '
+    "n'a pas abouti.";
+const _msgNotWipedNorSignedOut =
+    "Des données n'ont pas pu être effacées de cet appareil, et la déconnexion "
+    "n'a pas abouti.";
 String _msgNotWiped({required bool isWeb}) =>
     "Déconnecté, mais des données n'ont pas pu être effacées de cet appareil. "
     '${_beforeRetry(isWeb: isWeb)}, puis reconnectez-vous et '
@@ -137,6 +144,9 @@ class _AppRootState extends State<AppRoot> {
   /// Vrai une fois les données de l'appareil effacées.
   bool _erased = false;
 
+  /// Vrai si la dernière déconnexion demandée a échoué : à refaire.
+  bool _signOutFailed = false;
+
   /// « Code oublié », mais l'appareil a refusé d'effacer le code.
   bool _codeKept = false;
 
@@ -154,12 +164,16 @@ class _AppRootState extends State<AppRoot> {
   @override
   void initState() {
     super.initState();
-    _lockLayer = LockLayer.maybeOf(context)?..onForgotten = _leaveForgotten;
+    _lockLayer = LockLayer.maybeOf(context)
+      ?..onForgotten = _leaveForgotten
+      ..onUserGone = _onUserGone;
   }
 
   @override
   void dispose() {
-    _lockLayer?.onForgotten = null;
+    _lockLayer
+      ?..onForgotten = null
+      ..onUserGone = null;
     super.dispose();
   }
 
@@ -172,7 +186,8 @@ class _AppRootState extends State<AppRoot> {
     if (mounted) {
       setState(
         () => _endMessage = _voluntary
-            ? (erased ? _msgSignedOut : _msgNotWiped(isWeb: widget.isWeb))
+            // Pas encore déconnecté : [_leave] dira la suite.
+            ? _msgSigningOut
             : (erased ? _msgRevoked : _msgRevokedNotWiped(isWeb: widget.isWeb)),
       );
     }
@@ -201,6 +216,12 @@ class _AppRootState extends State<AppRoot> {
 
   Future<bool> _leave() async {
     _voluntary = true;
+    if (_signOutFailed) {
+      setState(() {
+        _signOutFailed = false;
+        _endMessage = _msgSigningOut;
+      });
+    }
     if (!_erased) {
       try {
         await _wipe.wipe();
@@ -209,12 +230,22 @@ class _AppRootState extends State<AppRoot> {
         // même, et [_wipe] l'a dit à l'écran.
       }
     }
+    var done = false;
     try {
       await widget.services.auth.signOut();
-      return true;
+      done = true;
     } catch (_) {
-      return false;
+      // Dit à l'écran, avec de quoi recommencer.
     }
+    if (mounted) {
+      setState(() {
+        _signOutFailed = !done;
+        _endMessage = done
+            ? (_erased ? _msgSignedOut : _msgNotWiped(isWeb: widget.isWeb))
+            : (_erased ? _msgNotSignedOut : _msgNotWipedNorSignedOut);
+      });
+    }
+    return done;
   }
 
   /// « Code oublié », depuis le verrou : la même question, la même déconnexion,
@@ -238,6 +269,12 @@ class _AppRootState extends State<AppRoot> {
     } on LockException {
       if (mounted) setState(() => _codeKept = true);
     }
+  }
+
+  void _onUserGone() {
+    // Une adhésion manquée supprime le compte qu'elle vient de créer : sa page
+    // reste, pour en dire le motif.
+    if (mounted && !_flowOpen) _dropPagesAbove();
   }
 
   /// Retire d'un coup, sans animation, ce qui est ouvert au-dessus de l'accueil :
@@ -323,6 +360,16 @@ class _AppRootState extends State<AppRoot> {
                 const BrandLogo(size: 72),
                 const SizedBox(height: 16),
                 Text(end, textAlign: TextAlign.center),
+                if (_signOutFailed) ...[
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    style: const ButtonStyle(
+                      minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+                    ),
+                    onPressed: () => unawaited(_signOut()),
+                    child: const Text('Réessayer'),
+                  ),
+                ],
                 if (_codeKept) ...[
                   const SizedBox(height: 16),
                   const Text(_msgCodeKept, textAlign: TextAlign.center),

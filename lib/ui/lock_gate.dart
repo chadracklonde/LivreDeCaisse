@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/app_lock.dart';
+import '../data/app_preview.dart';
 import '../data/auth_service.dart';
 import '../data/biometrics.dart';
 import '../domain/pin_code.dart';
@@ -79,6 +81,10 @@ class LockLayerState extends State<LockLayer> {
   /// puis retire son code. Fourni par la page d'accueil, qui sait déconnecter.
   Future<void> Function(BuildContext context, String uid)? onForgotten;
 
+  /// La personne connectée ne l'est plus, quelle qu'en soit la cause : retire
+  /// les pages ouvertes, avant que le verrou ou le logo ne se lève.
+  VoidCallback? onUserGone;
+
   /// Un mot de passe est donné à cet instant : la connexion qui suit ne
   /// redemande pas le code. Sinon un code oublié que l'appareil refuse
   /// d'effacer enfermerait la personne pour de bon.
@@ -99,6 +105,7 @@ class LockLayerState extends State<LockLayer> {
 
   void _onUser(AuthUser? user) {
     if (!mounted) return;
+    if (_uid != null && user?.uid != _uid) onUserGone?.call();
     setState(() {
       _ready = true;
       if (user?.uid == _uid) return;
@@ -143,6 +150,7 @@ class LockGate extends StatefulWidget {
     this.relockAfter = const Duration(minutes: 1),
     this.ready = true,
     this.justSignedIn = false,
+    this.isWeb = kIsWeb,
     super.key,
   });
 
@@ -166,6 +174,9 @@ class LockGate extends StatefulWidget {
   /// absence.
   final bool justSignedIn;
 
+  /// Dans un navigateur, « inactive » veut seulement dire : sans le focus.
+  final bool isWeb;
+
   @override
   State<LockGate> createState() => _LockGateState();
 }
@@ -181,6 +192,9 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
   /// Depuis quand l'application n'est plus devant ; `null` si elle l'est.
   DateTime? _awaySince;
 
+  /// Android ne montre pas l'application parmi les applications ouvertes.
+  bool _previewHidden = false;
+
   /// Rend caduques les lectures commencées avant.
   int _run = 0;
 
@@ -192,7 +206,7 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     final state = WidgetsBinding.instance.lifecycleState;
-    if (state != null && state != AppLifecycleState.resumed) {
+    if (state != null && _isAway(state)) {
       _awaySince = widget.now();
     }
     widget.lock.addListener(_refresh);
@@ -233,7 +247,10 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
       _locked = false;
       WidgetsBinding.instance.addPostFrameCallback((_) => _tellSystem());
     }
-    if (widget.uid == null) return;
+    if (widget.uid == null) {
+      unawaited(_syncPreview());
+      return;
+    }
     if (widget.justSignedIn) {
       _refresh();
     } else {
@@ -267,7 +284,33 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
       then(enabled);
     });
     _tellSystem();
+    unawaited(_syncPreview());
   }
+
+  /// Aperçu caché tant qu'un code est en place, et seulement alors. Un refus
+  /// d'Android est retenté à la lecture suivante.
+  Future<void> _syncPreview() async {
+    final hide = _enabled;
+    if (hide == _previewHidden) return;
+    _previewHidden = hide;
+    if (!await hideAppPreview(hide) && _previewHidden == hide) {
+      _previewHidden = !hide;
+    }
+  }
+
+  /// Sur un téléphone, « inactive » précède l'aperçu des applications ouvertes.
+  /// Sur un ordinateur ou dans un navigateur, une autre fenêtre a seulement
+  /// pris le focus : la page reste sous les yeux de la personne.
+  bool _isAway(AppLifecycleState state) => switch (state) {
+    AppLifecycleState.resumed => false,
+    AppLifecycleState.inactive =>
+      !widget.isWeb &&
+          switch (defaultTargetPlatform) {
+            TargetPlatform.android || TargetPlatform.iOS => true,
+            _ => false,
+          },
+    _ => true,
+  };
 
   void _open() {
     if (!_locked) return;
@@ -281,8 +324,13 @@ class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) {
-      if (_awaySince == null) setState(() => _awaySince = widget.now());
+    if (_isAway(state)) {
+      if (_awaySince == null) {
+        setState(() => _awaySince = widget.now());
+        // Une application cachée ne dessine plus d'elle-même : sans cela, la
+        // dernière image, au retour, serait encore celle de la page.
+        WidgetsBinding.instance.scheduleForcedFrame();
+      }
       return;
     }
     final since = _awaySince;
@@ -692,7 +740,8 @@ class _ForgottenDialog extends StatelessWidget {
     scrollable: true,
     title: const Text('Code oublié ?'),
     content: const Text(
-      'Vous serez déconnecté et le code sera retiré de cet appareil. Pour '
+      'Vous serez déconnecté et le code sera retiré de cet appareil. Un '
+      'formulaire en cours de saisie sera perdu. Pour '
       'revenir, il faudra votre adresse e-mail, votre mot de passe et une '
       'connexion internet.',
     ),

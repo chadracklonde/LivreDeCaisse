@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/app_lock.dart';
+import 'package:livre_de_caisse/data/app_preview.dart';
 import 'package:livre_de_caisse/ui/brand_logo.dart';
 import 'package:livre_de_caisse/ui/lock_gate.dart';
 
@@ -85,6 +86,7 @@ void main() {
     String? uid = 'awa',
     bool ready = true,
     bool justSignedIn = false,
+    bool isWeb = false,
     Size size = const Size(400, 800),
     double textScale = 1.6,
   }) async {
@@ -104,6 +106,7 @@ void main() {
           uid: uid,
           ready: ready,
           justSignedIn: justSignedIn,
+          isWeb: isWeb,
           lock: lock,
           biometrics: biometrics,
           onForgotten: (context) => onForgotten(context),
@@ -346,6 +349,114 @@ void main() {
       await awayFor(tester, const Duration(seconds: 61));
       expect(find.text(_amount), findsOneWidget);
     });
+  });
+
+  group('ordinateur et navigateur', () {
+    Future<void> check(WidgetTester tester, {bool isWeb = false}) async {
+      await lock.enable('awa', _pin);
+      await pumpGate(tester, isWeb: isWeb);
+      await tryCode(tester, _pin);
+
+      // Une autre fenêtre devant : rien ne se cache, rien ne se compte.
+      go(tester, [AppLifecycleState.inactive]);
+      await tester.pump();
+      expect(find.text(_amount), findsOneWidget);
+      now = now.add(const Duration(hours: 1));
+      go(tester, [AppLifecycleState.resumed]);
+      await tester.pumpAndSettle();
+      expect(find.text(_amount), findsOneWidget);
+
+      // Cachée : le logo, et la minute part de là.
+      go(tester, [AppLifecycleState.inactive]);
+      now = now.add(const Duration(hours: 1));
+      go(tester, [AppLifecycleState.hidden]);
+      await tester.pump();
+      expect(find.text(_amount), findsNothing);
+      now = now.add(const Duration(seconds: 59));
+      // De nouveau visible, sans être au premier plan.
+      go(tester, [AppLifecycleState.inactive]);
+      await tester.pumpAndSettle();
+      expect(find.text(_amount), findsOneWidget);
+
+      go(tester, [AppLifecycleState.hidden]);
+      now = now.add(const Duration(seconds: 61));
+      go(tester, [AppLifecycleState.inactive]);
+      await tester.pumpAndSettle();
+      expectLocked(tester);
+    }
+
+    testWidgets(
+      'fenêtre sans le focus : ni logo ni minute',
+      check,
+      variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+    );
+
+    testWidgets(
+      'navigateur, même sur Android : pareil',
+      (tester) => check(tester, isWeb: true),
+    );
+  });
+
+  group('aperçu des applications ouvertes', () {
+    late List<Object?> hidden;
+
+    void listen(WidgetTester tester, {bool fails = false}) {
+      hidden = [];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(appPreviewChannel, (call) async {
+        hidden.add(call.method == 'hide' ? call.arguments : call.method);
+        if (fails) throw PlatformException(code: 'non');
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(appPreviewChannel, null),
+      );
+    }
+
+    testWidgets('caché tant que le code existe, et seulement alors', (
+      tester,
+    ) async {
+      listen(tester);
+      await pumpGate(tester);
+      expect(hidden, isEmpty);
+      await lock.enable('awa', _pin);
+      await tester.pumpAndSettle();
+      expect(hidden, [true]);
+      await awayFor(tester, const Duration(seconds: 61));
+      await tryCode(tester, _pin);
+      expect(hidden, [true]);
+      await lock.disable('awa', _pin);
+      await tester.pumpAndSettle();
+      expect(hidden, [true, false]);
+    });
+
+    testWidgets("rendu à la déconnexion", (tester) async {
+      listen(tester);
+      await lock.enable('awa', _pin);
+      await pumpGate(tester);
+      expect(hidden, [true]);
+      await pumpGate(tester, uid: null);
+      expect(hidden, [true, false]);
+    });
+
+    testWidgets("refus d'Android : sans effet sur le verrou, et retenté", (
+      tester,
+    ) async {
+      listen(tester, fails: true);
+      await lock.enable('awa', _pin);
+      await pumpGate(tester);
+      await tryCode(tester, _pin);
+      expect(find.text(_amount), findsOneWidget);
+      await awayFor(tester, const Duration(seconds: 61));
+      expect(hidden, [true, true]);
+    });
+
+    testWidgets('Mac : rien à demander', (tester) async {
+      listen(tester);
+      await lock.enable('awa', _pin);
+      await pumpGate(tester);
+      expect(hidden, isEmpty);
+    }, variant: const TargetPlatformVariant({TargetPlatform.macOS}));
   });
 
   group('saisie en cours', () {
@@ -633,6 +744,10 @@ void main() {
       await tapForgotten(tester);
       expect(find.text('Code oublié ?'), findsOneWidget);
       expect(find.textContaining('mot de passe'), findsOneWidget);
+      expect(
+        find.textContaining('Un formulaire en cours de saisie sera perdu.'),
+        findsOneWidget,
+      );
       await tester.tap(k('forgotten-no'));
       await tester.pumpAndSettle();
       expect(forgotten, isEmpty);

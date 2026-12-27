@@ -880,6 +880,10 @@ void main() {
         findsOneWidget,
       );
       expect(await lock.isEnabled('dir'), isTrue);
+      expect(
+        find.textContaining('Vous êtes déconnecté', skipOffstage: false),
+        findsNothing,
+      );
 
       auth.signOutFails = false;
       await forgot(tester);
@@ -930,6 +934,90 @@ void main() {
       expect(find.text('Réglages'), findsNothing);
       expect(find.textContaining('Vous êtes déconnecté.'), findsOneWidget);
       await tester.pumpAndSettle();
+    });
+
+    /// La page « Réglages » ouverte au-dessus de l'accueil, déverrouillé.
+    Future<void> openSettings(WidgetTester tester) async {
+      await openDirector(tester);
+      await tester.enterText(k('lock-pin'), pin);
+      await tap(tester, k('lock-open'));
+      await tap(tester, find.byTooltip('Réglages'));
+      expect(find.text('Réglages'), findsOneWidget);
+    }
+
+    for (final locked in [true, false]) {
+      testWidgets('session fermée ailleurs, ${locked ? 'verrouillé' : 'caché'} '
+          ': la page dessous ne se montre jamais', (tester) async {
+        await openSettings(tester);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        addTearDown(
+          () => tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          ),
+        );
+        if (locked) {
+          now = now.add(const Duration(seconds: 61));
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(k(locked ? 'lock-screen' : 'lock-cover'), findsOneWidget);
+
+        auth.signedInUser = null;
+        for (var i = 0; i < 60; i++) {
+          await tester.pump(const Duration(milliseconds: 10));
+          expect(find.text('Réglages'), findsNothing, reason: 'image $i');
+          expect(find.byType(HomeShell), findsNothing, reason: 'image $i');
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(SignInPage), findsOneWidget);
+      });
+    }
+
+    testWidgets("adhésion manquée : sa page reste, avec le motif", (
+      tester,
+    ) async {
+      await makeWorkspace();
+      auth.signedInUser = null;
+      await pumpLocked(tester);
+      await tap(tester, find.text("J'ai un code d'invitation"));
+      final fields = find.descendant(
+        of: find.byType(JoinPage),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(fields.at(0), 'Awa');
+      await tester.enterText(fields.at(1), 'awa@radio.cd');
+      await tester.enterText(fields.at(2), 'motdepasse');
+      await tester.enterText(fields.at(3), 'ZZZZZZZZ');
+      await tap(tester, find.text('Rejoindre'));
+      // Le compte créé pour rien est supprimé : une déconnexion, elle aussi.
+      expect(auth.deleteCurrentUserCalls, 1);
+      expect(find.byType(JoinPage), findsOneWidget);
+      expect(find.text('Awa'), findsOneWidget);
+    });
+
+    testWidgets("sans verrou, déconnexion manquée : dite, et à refaire", (
+      tester,
+    ) async {
+      await makeWorkspace();
+      auth.signedInUser = _director;
+      await pumpLocked(tester);
+      auth.signOutFails = true;
+      await tap(tester, find.text('Se déconnecter'));
+      expect(find.textContaining('Vous êtes déconnecté'), findsNothing);
+      expect(
+        find.textContaining("la déconnexion n'a pas abouti"),
+        findsOneWidget,
+      );
+      expect(find.byType(HomeShell), findsNothing);
+
+      auth.signOutFails = false;
+      await tap(tester, find.text('Réessayer'));
+      expect(find.textContaining('Vous êtes déconnecté.'), findsOneWidget);
+      expect(log, ['wipe', 'signOut', 'signOut']);
     });
   });
 }
