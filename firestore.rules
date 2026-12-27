@@ -1455,12 +1455,16 @@ service cloud.firestore {
     }
 
     // Corriger, suspendre, reprendre, valider ou passer une échéance. Le rang ne
-    // recule jamais, et avance d'un au plus.
+    // recule jamais, et avance d'un au plus. Dès la première échéance traitée,
+    // départ et fréquence sont figés : un même jour reviendrait sinon sous un
+    // autre rang, et se paierait deux fois.
     function isRecurrenceEdit(ws, b) {
       let d = request.resource.data;
       let old = resource.data;
       return d.rev == old.rev + 1
         && (d.nextIndex == old.nextIndex || d.nextIndex == old.nextIndex + 1)
+        && (old.nextIndex == 0
+            || (d.startMs == old.startMs && d.frequency == old.frequency))
         && isRecurrenceWrite(ws, b);
     }
 

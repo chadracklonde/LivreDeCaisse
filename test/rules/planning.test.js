@@ -665,6 +665,29 @@ describe('Récurrences : écriture', () => {
     await assertSucceeds(editRec('fin', { nextIndex: 4, rev: 3 }));
   });
 
+  it('départ et fréquence libres au rang 0, figés ensuite', async () => {
+    const changes = [
+      { startMs: 20010 * DAY }, { startMs: 19990 * DAY },
+      { frequency: 'weekly' }, { frequency: 'quarterly' },
+    ];
+    const setRec = (nextIndex) => admin((db) =>
+      db.doc(recPath('b1', 'r1')).set(recurrence('fin', { nextIndex })));
+    for (const change of changes) {
+      await setRec(0);
+      await assertSucceeds(editRec('fin', change));
+      await setRec(1);
+      for (const uid of ['fin', 'dir']) {
+        await assertFails(editRec(uid, { nextIndex: 1, ...change }));
+        await assertFails(editRec(uid, { nextIndex: 2, ...change }));
+      }
+    }
+    // Le reste se corrige toujours, et le rang avance.
+    await assertSucceeds(
+      editRec('fin', { nextIndex: 1, title: 'Autre', amountCents: 7 }),
+    );
+    await assertSucceeds(editRec('fin', { nextIndex: 2, rev: 3 }));
+  });
+
   it('passer une échéance ne touche ni au solde ni aux opérations', async () => {
     await assertSucceeds(editRec('fin', { nextIndex: 1 }));
     const { book: b, ops } = await state();
