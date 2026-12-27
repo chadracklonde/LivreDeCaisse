@@ -11,6 +11,7 @@ import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/data/planning_repository.dart';
 import 'package:livre_de_caisse/data/recurrence_repository.dart';
+import 'package:livre_de_caisse/data/report_source.dart';
 import 'package:livre_de_caisse/domain/alert_settings.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/budget.dart';
@@ -253,6 +254,28 @@ class ScreenPlanning extends PlanningRepository {
     int month,
   ) => cut.on(super.watchBudgets(ws, bookId, year, month));
 
+  /// Appels à [readBudgets], refus de la lecture, et réponse du cache seul.
+  int budgetReads = 0;
+  Object? budgetError;
+  bool unconfirmedBudgets = false;
+
+  @override
+  Future<Loaded<List<Budget>>> readBudgets(
+    String ws,
+    String bookId,
+    int year,
+    int month,
+  ) async {
+    budgetReads++;
+    if (budgetError case final e?) throw e;
+    final read = await super.readBudgets(ws, bookId, year, month);
+    return Loaded(
+      read.value,
+      fromCache: read.fromCache || unconfirmedBudgets,
+      skipped: read.skipped,
+    );
+  }
+
   @override
   Stream<Loaded<List<GoalView>>> watchGoals(String ws, String bookId) =>
       goalsCut.on(
@@ -440,7 +463,11 @@ class ScreenAlertSettings extends AlertSettingsRepository {
 
 /// Les dépôts des écrans de budgets, d'objectifs et de récurrences, tous sur la même base.
 class PlanningWorld {
-  PlanningWorld(this.db, {Outbox? outbox}) {
+  PlanningWorld(
+    this.db, {
+    Outbox? outbox,
+    ReportSource Function(OperationRepository, BookRepository)? reports,
+  }) {
     final real = CashServices.fromFirestore(db);
     bookReads = RefusedReads(db);
     books = ScreenBooks(bookReads, AuditLog(db));
@@ -470,6 +497,7 @@ class PlanningWorld {
       publicProfiles: real.publicProfiles,
       audit: real.audit,
       pendingWrites: real.pendingWrites,
+      reports: reports?.call(operations, books),
     );
   }
 

@@ -1,9 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
 import 'package:flutter/foundation.dart' show listEquals, setEquals;
-import 'package:intl/intl.dart' show NumberFormat;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/cash_services.dart';
@@ -27,6 +25,7 @@ import '../pdf/pdf_inputs.dart';
 import '../pdf/report_pdf.dart';
 import 'offline_notice.dart' show msgNotReceived;
 import 'pdf_export.dart';
+import 'report_reading.dart';
 import 'team_page.dart' show PickDate;
 
 const _minButton = ButtonStyle(
@@ -43,13 +42,6 @@ const _msgNoBooks =
 const _msgFileFailed = "Le fichier n'a pas pu être préparé. Réessayez.";
 const _msgDownloaded =
     "Le partage n'est pas possible ici : le fichier a été téléchargé.";
-
-/// Au-delà, la lecture de la caisse demande une confirmation (décision D7).
-const _monthsWithoutWarning = 12;
-
-/// Au-delà, la lecture de la caisse demande une confirmation : la limite
-/// gratuite du jour est commune à toute la radio.
-const _operationsWithoutWarning = 3000;
 
 enum _Kind {
   day('Jour'),
@@ -292,70 +284,23 @@ class _ReportPageState extends State<ReportPage> {
       _work == _Work.none &&
       (_documents || (_books?.value.isNotEmpty ?? false));
 
-  bool _isOld(ReportPeriod period) => period.from.isBefore(
-    DateTime.utc(_today.year, _today.month - _monthsWithoutWarning, _today.day),
-  );
-
-  Future<bool> _confirmOld() => _confirm(
-    'report-old',
-    "Ce rapport relit tout l'historique depuis cette date. Continuer ?",
-  );
-
   /// Compte d'abord les opérations de [ids] et demande si elles sont trop
-  /// nombreuses. Sans réponse du serveur, on lit sans demander ; la limite du
-  /// jour, elle, ressort.
+  /// nombreuses.
   Future<bool> _confirmMany(
     List<String> ids,
     ReportPeriod period,
     bool Function() current,
   ) async {
-    final int count;
-    try {
-      count = await widget.cash.reports.countOperations(
-        widget.workspaceId,
-        ids,
-        period,
-      );
-    } on Object catch (e) {
-      if (_isQuota(e)) rethrow;
-      return true;
-    }
-    if (count <= _operationsWithoutWarning || !current()) return true;
-    setState(() => _work = _Work.asking);
-    final shown = NumberFormat('#,##0', 'fr').format(count);
-    return _confirm(
-      'report-many',
-      'Ce rapport a $shown opérations à lire. Elles comptent dans la limite '
-          'gratuite du jour, commune à toute la radio. Continuer ?',
+    final count = await operationsToConfirm(
+      widget.cash.reports,
+      widget.workspaceId,
+      ids,
+      period,
     );
+    if (count == null || !mounted || !current()) return true;
+    setState(() => _work = _Work.asking);
+    return confirmManyOperations(context, 'report', 'Ce rapport', count);
   }
-
-  static bool _isQuota(Object e) =>
-      e is FirebaseException && e.code == 'resource-exhausted';
-
-  Future<bool> _confirm(String keyPrefix, String question) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true,
-          content: Text(question),
-          actions: [
-            TextButton(
-              key: Key('$keyPrefix-no'),
-              style: _minButton,
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Annuler'),
-            ),
-            FilledButton(
-              key: Key('$keyPrefix-yes'),
-              style: _minButton,
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Continuer'),
-            ),
-          ],
-        ),
-      ) ??
-      false;
 
   Future<void> _show() async {
     if (!_canShow) return;
@@ -371,7 +316,11 @@ class _ReportPageState extends State<ReportPage> {
     String? error;
     try {
       // Les factures et les reçus ne se lisent que dans leur période.
-      if (!_documents && _isOld(period) && !await _confirmOld()) return;
+      if (!_documents &&
+          isOldReading(period.from, _today) &&
+          !await confirmOldReading(context, 'report', 'Ce rapport')) {
+        return;
+      }
       if (!current()) return;
       setState(() => _work = _Work.reading);
       final ids = _documents ? const <String>[] : _chosenBooks();
@@ -391,16 +340,8 @@ class _ReportPageState extends State<ReportPage> {
               widget.now().toLocal(),
             )
           : _Result.cash(await _readBooks(ids, period), widget.now().toLocal());
-    } on OperationException catch (e) {
-      error = e.messageFr;
-    } on FirebaseException catch (e) {
-      error = _isQuota(e)
-          ? _msgQuota
-          : e.code == 'permission-denied'
-          ? 'Accès refusé par le serveur. Vérifiez vos droits sur ces livres.'
-          : _msgReadFailed;
-    } on Object {
-      error = _msgReadFailed;
+    } on Object catch (e) {
+      error = readFailure(e, quota: _msgQuota, failed: _msgReadFailed);
     } finally {
       if (current()) {
         setState(() {
@@ -555,9 +496,8 @@ class _ReportPageState extends State<ReportPage> {
                       label: const Text('Afficher le rapport'),
                     ),
                     if (_work == _Work.reading)
-                      const _Progress(
-                        'Lecture en cours. Si le réseau est lent, elle peut '
-                        'durer une trentaine de secondes.',
+                      const ReadProgress(
+                        ReadProgress.reading,
                         key: Key('report-loading'),
                       ),
                     if (_error case final error?)
@@ -810,34 +750,12 @@ class _ReportPageState extends State<ReportPage> {
         ],
       ),
       if (_work == _Work.exporting)
-        const _Progress(
+        const ReadProgress(
           'Préparation du fichier…',
           key: Key('report-exporting'),
         ),
     ];
   }
-}
-
-class _Progress extends StatelessWidget {
-  const _Progress(this.text, {super.key});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 16),
-    child: Semantics(
-      liveRegion: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const LinearProgressIndicator(),
-          const SizedBox(height: 8),
-          Text(text),
-        ],
-      ),
-    ),
-  );
 }
 
 /// Totaux d'un rapport, avec tout ce qui en limite la lecture. Mêmes phrases que

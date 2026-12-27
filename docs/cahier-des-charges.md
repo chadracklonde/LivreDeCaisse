@@ -98,7 +98,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 ### 4.2 Identité de la radio
 - Nom légal (« Radio Télé Communautaire Maniema Libertés — RTC-MALI asbl »), pays, province, ville, **fréquence** (105.1 MHz), slogan, adresse du siège (une ligne par ligne du pied de page), **boîte postale**, **plusieurs téléphones**, **plusieurs adresses e-mail**, site web, RCCM, numéro d'impôt, ID NAT, mention de bas de page, logo.
 - **Signataires** : jusqu'à deux signataires, chacun avec nom et fonction (dans les modèles : l'Assistant Financier et le Directeur de la Radio), avec signature ; cachet de la radio.
-- Seuils d'alerte de solde bas, en USD et en CDF.
+- Seuils d'alerte de solde bas, en USD et en CDF. **Fait (plan 6c)**, mais **par livre** et non pour toute la radio (D26, §4.11).
 
 ### 4.3 Taux de change
 - Taux du jour CDF/USD, avec **historique** (qui, quand, note).
@@ -163,12 +163,41 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
   - **D17** : un remboursement n'écrit rien dans le journal, car un Caissier ne peut pas y écrire ; l'opération garde qui et quand. Corriger ou annuler une dette s'écrit au journal.
   - **D18** : déplacer l'opération d'un remboursement vers un autre livre la détache de la dette ; l'écran prévient.
 
-### 4.9 Opérations récurrentes
+### 4.9 Opérations récurrentes — **fait (plan 6c)**, sauf les rappels (§4.15)
 - Hebdomadaire, mensuelle, trimestrielle ; activer/suspendre ; **valider l'occurrence échue** pour créer l'opération ; suppression.
+- Depuis l'accueil, « Pilotage », « Récurrences », livre par livre, avec le nombre d'échéances à valider. Réservé au Directeur et au Chargé des finances.
+- Les échéances oubliées se traitent **une par une, dans l'ordre** : valider, ou passer. Reprendre une récurrence suspendue demande ce qu'il faut faire des échéances manquées.
+- **Décisions du plan 6c — [PROPOSITION]** :
+  - **D23** : une échéance validée s'enregistre à la date du jour ; le montant et la date se modifient avant. Rien ne s'enregistre tout seul. La note de l'opération garde la date de l'échéance.
+  - **D24** : les échéances se comptent depuis la date de départ : le 31 donne le 28 février, puis le 31 mars.
+  - **Départ et fréquence figés** dès la première échéance traitée, sinon une même échéance pourrait être payée deux fois. Pour changer de rythme : suspendre, puis créer une autre récurrence.
+  - **Pas de doublon** : l'opération a un identifiant calculé. Validée sur deux appareils, même hors ligne, l'échéance n'est enregistrée qu'une fois, et le second appareil lit « Cette échéance était déjà enregistrée. »
+  - Une échéance ne se valide pas tant qu'une correction de la même récurrence, faite sur cet appareil, attend le serveur.
+- **Limites connues** :
+  - au-delà de 24 échéances en retard, l'écran dit « 24 ou plus » ;
+  - une validation partie hors ligne passe même si un collègue a, entre-temps, suspendu la récurrence ou changé son montant : l'application l'empêche quand elle le sait, pas le serveur ;
+  - après un redémarrage hors ligne, une récurrence déjà corrigée une fois attend la connexion pour être validée ;
+  - passer, suspendre ou corriger hors ligne : un refus reçu après la fermeture de l'application n'est pas signalé ;
+  - sur un appareil partagé, deux personnes qui valident la même échéance hors ligne n'ont qu'une ligne dans la file d'attente : celle de la seconde ;
+  - le nombre de l'accueil n'est pas recompté à minuit, mais au prochain changement affiché.
 
-### 4.10 Budgets et objectifs
+### 4.10 Budgets et objectifs — **fait (plan 6c)**
 - Budget par catégorie et par devise, avec jauge de consommation.
 - Objectifs d'épargne : cible, montant mis de côté, apports.
+- Depuis l'accueil, « Pilotage », « Budgets » et « Objectifs », livre par livre. Réservés au Directeur et au Chargé des finances. Dans un livre archivé, ils se lisent seulement.
+- **Décisions du plan 6c — [PROPOSITION]** :
+  - **D19** : un budget vaut pour un livre, un mois, une catégorie et une devise. « Reprendre le mois précédent » recopie ceux qui manquent, sans rien écraser ; il faut une connexion.
+  - **D20** : le dépensé est la somme des sorties actives du mois, remboursements de dettes compris, sans transferts ni changes. **L'annulation d'un paiement de facture n'est pas une dépense** : elle rend une recette.
+  - **D21** : la jauge prévient dès 80 %, puis au dépassement ; elle n'empêche aucune dépense.
+  - **D22** : un apport à un objectif **ne bouge pas la caisse** : il réserve une part du solde. L'écran montre « Mis de côté » et « Disponible », qui peut devenir négatif ; l'application demande alors une confirmation. Archiver un objectif rend son montant disponible.
+  - **D25** : budgets, objectifs et récurrences n'écrivent rien au journal (§4.12).
+- **Limites connues** :
+  - **chaque ouverture de la page « Objectifs » lit tous les apports et retraits du livre**, objectifs archivés compris : le coût en lectures grandit avec l'historique ;
+  - deux personnes qui fixent le même budget, ou corrigent la même valeur d'un objectif, en même temps : la dernière reçue gagne, sans avertissement ;
+  - deux retraits hors ligne sur deux appareils peuvent dépasser le montant mis de côté ; l'objectif s'affiche alors « à examiner » ;
+  - si le montant mis de côté n'est pas connu, un apport inférieur au solde part sans question ;
+  - un seul mouvement illisible rend tous les objectifs du livre « à confirmer » ;
+  - un refus reçu après la fermeture de l'application n'est pas signalé, et l'écran le dit.
 
 ### 4.11 Tableau de bord
 - Solde consolidé, indicateurs, répartition des dépenses, **comparaison mensuelle** (graphique), **alertes intelligentes** (trésorerie basse, échéances, récurrences à valider).
@@ -187,12 +216,27 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - **Écart de taux déjà vu — [DÉCIDÉ, plan 4c]** : sur la fiche de la facture, le Directeur ou le Chargé des finances marque l'écart comme vu ; l'accueil n'en parle plus. « Vu » est retenu **par personne et par appareil** : l'autre responsable, ou la même personne sur un autre appareil, garde son alerte. L'écart reste écrit sur la ligne du paiement, un lien de l'accueil rouvre les écarts vus, et « Signaler à nouveau » rallume l'alerte. Au plus 300 marques ; une marque s'efface après 30 jours si son paiement n'est plus parmi les factures chargées.
 - **Paiements annulés — [DÉCIDÉ, D1 du plan 4]** : un bouton **permanent** à l'accueil, « Voir les paiements annulés », ouvre leur page pour le Directeur et le Chargé des finances, même sans nouvelle annulation (plan 4c). L'alerte, avec une pastille sur l'onglet, mène à la même page, qui dit qui a annulé, quand, combien, sur quelle facture et pour quel motif. Elle couvre les **30 derniers jours** et les **300 annulations les plus récentes** ; à 300, l'application écrit « Au moins … ». Les plus anciennes restent sur la fiche de leur facture. « Vu » est retenu **par personne et par appareil** ; on n'est pas averti de ses propres annulations. La date retenue pour l'alerte est celle du **serveur** : une horloge fausse ne la cache pas.
 - **Ces alertes se voient seulement dans l'application ouverte et connectée** : l'offre gratuite n'a pas de serveur pour prévenir un téléphone éteint ou une application fermée. Les rappels en notification sur l'appareil sont au plan 6 (§4.15).
-- **Reste (plan 6)** : répartition des dépenses, comparaison mensuelle, budgets, trésorerie basse, récurrences.
+- **Solde bas et échéances — fait (plan 6c)** : deux alertes de plus à l'accueil.
+
+| Alerte | Qui la voit |
+|---|---|
+| Solde passé **sous** son seuil, une ligne par livre et par devise ; ouvre le livre | Toute personne qui a ce livre |
+| Échéances à valider, une ligne par livre ; ouvre les récurrences de ce livre | Directeur, Chargé des finances |
+
+  - **D26 — [PROPOSITION]** : les seuils se fixent par livre et par devise, dans le formulaire du livre, par le Directeur. Seuls ceux qui ont le livre les lisent. Un livre archivé n'alerte jamais.
+  - Ce que le serveur n'a pas confirmé est suivi de « à confirmer ». Si une lecture échoue, l'accueil dit que des alertes n'ont pas pu être vérifiées.
+  - **Limites connues** : deux personnes qui changent le même seuil en même temps, la dernière reçue gagne ; sur Android, les seuils d'un livre à peine créé hors ligne peuvent être refusés s'ils arrivent avant lui ; la liste des livres, les rapports et les totaux des dettes ne signalent pas encore, pour un membre autre que le Directeur, un livre dont la lecture a échoué.
+- **Analyse — fait (plan 6c)** : depuis l'accueil, « Pilotage », « Analyse », pour un livre et un mois. Réservée au Directeur et au Chargé des finances, comme les rapports.
+  - Budgets dépassés du mois, dans toutes les devises ; dépenses par catégorie (cinq, puis « Autres catégories ») ; entrées et sorties du mois et des cinq mois d'avant, en barres, une devise à la fois. Chaque montant est aussi écrit.
+  - **D27 — [PROPOSITION]** : elle se lit **à la demande** ; l'accueil garde les soldes et les alertes. La charger à l'accueil coûterait plusieurs centaines de lectures par ouverture, sur les 50 000 du jour. Mêmes confirmations que les rapports au-delà de 12 mois en arrière ou de 3 000 opérations (D1 et D7 du plan 6a).
+  - **Paiement de facture annulé** : ni son entrée ni la sortie qui la rend ne comptent, même s'il est annulé un autre mois. Les barres diffèrent donc du rapport de caisse, qui montre les deux mouvements ; l'écran l'explique. Annuler un paiement change ainsi un mois déjà analysé.
+  - Sans confirmation du serveur, l'analyse est dite incomplète, et un zéro s'écrit « à confirmer ».
 
 ### 4.12 Journal d'audit
-- Toute action sensible est tracée : qui, quand, quoi (clôtures, corrections et annulations de dettes, récurrences, profil de l'organisation, lancement d'un import CashBook, etc.).
+- Toute action sensible est tracée : qui, quand, quoi (clôtures, corrections et annulations de dettes, profil de l'organisation, lancement d'un import CashBook, etc.).
 - **Exception — [PROPOSITION, D12 du plan 4]** : les **paiements de factures** n'écrivent rien dans le journal, quel que soit le rôle, car un Caissier ne peut pas y écrire. Le paiement porte lui-même, sans changement possible, qui l'a encaissé, qui l'a annulé, quand, pourquoi, et si c'était en intérim ; un excédent accepté garde qui l'a accepté et quand. La fiche de la facture montre tout cela.
 - **Même exception pour les reçus — [PROPOSITION, D9 du plan 5]** : émettre un reçu, ou l'annuler avec son paiement, n'écrit rien dans le journal ; le reçu garde lui-même ces traces. Annuler un reçu seul, corriger son numéro, retirer une fiche de la vérification ou l'y rétablir s'écrivent dans le journal (I8).
+- **Budgets, objectifs, récurrences et seuils — [PROPOSITION, D25 du plan 6c]** : rien au journal ; chacun porte son dernier auteur et l'heure. L'opération créée par une échéance garde qui l'a validée et quand.
 
 ### 4.13 Rapports et exports — **fait (plan 6a)**, sauf la création en ligne d'une feuille Google Sheets
 - Depuis l'accueil, « Pilotage », « Rapports » : pour un livre ou pour « Tous mes livres » (archivés compris). Réservé au Directeur et au Chargé des finances, dans les livres qui leur sont ouverts.
@@ -215,13 +259,13 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 
 ### 4.15 Sécurité et fonctionnement
 - **Verrouillage par code PIN** (haché avec sel) et **empreinte** ; écran de verrouillage.
-- **Rappels** en notification : créances et dettes à échéance, récurrences à valider, seuil bas, et, depuis les décisions D1 et D6 du plan 4, factures en retard et paiements annulés. *Reste à faire (plan 6) : le plan 4 n'a construit que les alertes dans l'application (§4.11).*
+- **Rappels** en notification : créances et dettes à échéance, récurrences à valider, seuil bas, et, depuis les décisions D1 et D6 du plan 4, factures en retard et paiements annulés. *Reste à faire (plan 6) : les plans 4 et 6c n'ont construit que les alertes dans l'application (§4.11).*
 - **Hors ligne** : les écritures sont conservées localement puis synchronisées ; bandeau d'état de connexion.
 - Règles de sécurité serveur par espace de travail et par rôle (règles Firestore, test fourni).
 
 ## 5. Fonctions reprises de MPS Invoices (toutes conservées)
 
-> **État au 24 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique ; le plan 5, les reçus, le code QR et la page publique de vérification. Aucun des trois n'est **publié** (seul le plan 1 est en ligne). Le plan 6a a ensuite construit les rapports et leurs exports (§4.13), et le plan 6b les dettes et créances sans facture (§4.8). Restent : assistant de saisie, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles des plans 4 et 5, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`, `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md` et `docs/superpowers/plans/2026-12-24-05b-bilan-decisions.md`.
+> **État au 24 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique ; le plan 5, les reçus, le code QR et la page publique de vérification. Aucun des trois n'est **publié** (seul le plan 1 est en ligne). Le plan 6a a ensuite construit les rapports et leurs exports (§4.13), le plan 6b les dettes et créances sans facture (§4.8), et le plan 6c les budgets, objectifs, récurrences, alertes et l'analyse (§4.9 à 4.11). Restent : assistant de saisie, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles des plans 4 et 5, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`, `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md` et `docs/superpowers/plans/2026-12-24-05b-bilan-decisions.md`.
 
 ### 5.1 Documents — **fait (plans 3, 4 et 5)**
 - Trois types : **Facture**, **Facture pro forma**, **Devis / État de besoin**.
@@ -375,7 +419,7 @@ Une seule base de données, un seul tableau de bord.
 | I3 | **Facture = créance.** Une facture émise et non payée apparaît dans « À encaisser » sans double saisie. **Fait (plan 4).** Les créances libres (sans facture) sont suivies à part, par livre. **Fait (plan 6b, §4.8).** |
 | I4 | **Chaque paiement = un reçu** proposé automatiquement, lié au paiement et à la facture. **Fait (plan 5)** : proposé, jamais imposé ; le serveur refuse un second reçu actif pour le même paiement. |
 | I5 | **Chaîne commerciale** : devis → pro forma → facture → paiement(s) → reçu(s), chaque étape gardant sa référence à la précédente. **Fait (plans 3 à 5).** |
-| I6 | **Tableau de bord unique** : soldes des caisses, encaissé et à encaisser des factures, budgets, alertes (factures impayées, devis expirés). **Fait (plan 4)**, sauf les budgets (plan 6). |
+| I6 | **Tableau de bord unique** : soldes des caisses, encaissé et à encaisser des factures, budgets, alertes (factures impayées, devis expirés). **Fait (plan 4)** ; budgets à part, dans « Pilotage » (plan 6c, §4.10). |
 | I7 | **Rapports et exports** incluant factures et reçus. **Fait (plan 6a)** : rapport séparé de celui de la caisse, pour toute la radio (§4.13). |
 | I8 | **Journal d'audit unique** : création, modification, annulation de documents et de reçus tracées au même titre que la caisse. **Fait, avec un écart assumé (D9 du plan 5)** : émettre un reçu et l'annuler avec son paiement ne s'écrivent pas dans le journal, car un Caissier ne peut pas y écrire et un journal partiel tromperait. Le reçu garde, sans changement possible, qui l'a émis ou annulé, quand, en intérim ou non, et le motif ; la liste des reçus en est le registre. S'écrivent dans le journal : l'annulation d'un reçu seul, la correction d'un numéro, le retrait et le rétablissement d'une fiche publique. |
 | I9 | **Annulation** : annuler un paiement annule le reçu (conservé, marqué annulé) et passe une **contre-écriture** en caisse ; rien ne disparaît. **Fait (plans 4 et 5)** : le paiement, la contre-écriture, le solde, le reçu et sa fiche publique changent **ensemble**, ou pas du tout. |
@@ -440,5 +484,5 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 3. **Documents** : factures, pro forma, devis, PDF aux modèles de la radio, clients et articles. **Construit (plan 3), pas encore publié.**
 4. **Liens** : paiements, créances automatiques, écritures de caisse liées, tableau de bord unique. **Construit (plan 4), pas encore publié.**
 5. **Reçus** : modèles, numérotation, annulation, QR, page publique de vérification. **Construit (plan 5), pas encore publié.**
-6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde. **Rapports (plan 6a) et dettes (plan 6b) construits, pas encore publiés** ; version `0.3.0+3`. Les dettes demandent de publier d'abord les nouvelles règles de sécurité. La dernière tâche de chaque phase du plan 6 monte la version d'un cran (`0.4.0+4`…).
+6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde. **Rapports (plan 6a) et dettes (plan 6b) construits**, version `0.3.0+3` ; **budgets, objectifs, récurrences, alertes et analyse (plan 6c) construits, pas encore publiés**, version `0.4.0+4`. Les dettes, puis le plan 6c, demandent de publier d'abord les nouvelles règles de sécurité. La dernière tâche de chaque phase du plan 6 monte la version d'un cran.
 7. **Diffusion** : installateurs Android, Windows, Mac, mises à jour, accès web par lien.

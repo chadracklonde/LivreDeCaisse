@@ -41,6 +41,7 @@ import 'package:livre_de_caisse/domain/recurrence.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
+import 'package:livre_de_caisse/ui/analysis_page.dart';
 import 'package:livre_de_caisse/ui/app_root.dart';
 import 'package:livre_de_caisse/ui/audit_page.dart';
 import 'package:livre_de_caisse/ui/book_page.dart';
@@ -700,6 +701,47 @@ void main() {
       await putMember(Role.caissier, bookIds: []);
       await tester.pumpAndSettle();
       expect(find.byType(DebtsPage), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('analyse', () {
+    final entry = find.byKey(const Key('pilotage-analysis'));
+
+    setUp(() => putBook('b1', 'Caisse principale', usd: 123400));
+
+    for (final (label, role, bookIds, shown) in [
+      ('Chargé', Role.chargeFinances, ['b1'], true),
+      ('Caissier', Role.caissier, ['b1'], false),
+      ('Intérim', Role.caissierInterim, ['b1'], false),
+      ('Chargé sans livre', Role.chargeFinances, <String>[], false),
+    ]) {
+      testWidgets('$label : ${shown ? 'entrée' : 'pas d’entrée'}', (
+        tester,
+      ) async {
+        await putMember(
+          role,
+          bookIds: bookIds,
+          from: yesterday,
+          until: tomorrow,
+        );
+        await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+        expect(entry, shown ? findsOneWidget : findsNothing);
+        expect(find.text('Analyse'), shown ? findsOneWidget : findsNothing);
+      });
+    }
+
+    testWidgets('s’ouvre, puis se ferme si le dernier livre est retiré', (
+      tester,
+    ) async {
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.byType(AnalysisPage), findsOneWidget);
+      await putMember(Role.chargeFinances, bookIds: []);
+      await tester.pumpAndSettle();
+      expect(find.byType(AnalysisPage), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

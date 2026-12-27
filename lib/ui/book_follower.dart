@@ -58,6 +58,10 @@ mixin BookFollower<W extends StatefulWidget> on State<W> {
   String get formClosedText;
   String get booksFailedText;
 
+  /// Vrai si la page ouvre d'elle-même le premier livre ; sinon, seulement s'il
+  /// est le seul.
+  bool get opensFirstBook => true;
+
   /// Le livre affiché a changé ([bookId], peut-être nul) : oublier ce qui était
   /// lu, et suivre le nouveau.
   void followContent();
@@ -164,7 +168,8 @@ mixin BookFollower<W extends StatefulWidget> on State<W> {
             if (bookId != null && !ids.contains(bookId) && !l.fromCache) {
               showBook(null);
             }
-            if (bookId == null && l.value.isNotEmpty) {
+            if (bookId == null &&
+                (l.value.length == 1 || opensFirstBook && l.value.isNotEmpty)) {
               showBook(
                 l.value
                     .firstWhere((b) => !b.archived, orElse: () => l.value.first)
@@ -296,6 +301,7 @@ mixin BookFollower<W extends StatefulWidget> on State<W> {
     final l = books;
     if (booksFailed) return null;
     if (l == null) return const Center(child: CircularProgressIndicator());
+    if (l.value.isNotEmpty) return message('Choisissez un livre.');
     return message(
       l.fromCache || l.incomplete || l.skipped > 0
           ? msgNotReceived

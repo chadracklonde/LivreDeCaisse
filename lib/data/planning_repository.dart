@@ -77,6 +77,23 @@ class PlanningRepository {
         );
       });
 
+  /// Comme [watchBudgets], lus une fois. Sans réponse du serveur, le cache
+  /// répond, avec [Loaded.fromCache] ; un refus ressort.
+  Future<Loaded<List<Budget>>> readBudgets(
+    String ws,
+    String bookId,
+    int year,
+    int month,
+  ) async {
+    final (:snap, :confirmed) = await readOnce(_month(ws, bookId, year, month));
+    final list = _readable(bookId, snap)..sort(_byCategory);
+    return Loaded(
+      list,
+      fromCache: !confirmed,
+      skipped: snap.docs.length - list.length,
+    );
+  }
+
   static int _byCategory(Budget a, Budget b) {
     int rank(Budget x) => categories.indexWhere((c) => c.id == x.categoryId);
     final byCategory = rank(a).compareTo(rank(b));

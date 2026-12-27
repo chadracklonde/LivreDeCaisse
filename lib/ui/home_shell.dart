@@ -31,6 +31,7 @@ import 'audit_page.dart';
 import 'book_page.dart';
 import 'books_page.dart';
 import 'brand_logo.dart';
+import 'analysis_page.dart';
 import 'budgets_page.dart';
 import 'cancelled_payments_page.dart';
 import 'connection_banner.dart';
@@ -541,6 +542,25 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  void _openAnalysis() {
+    if (!(_route?.isCurrent ?? true)) return;
+    unawaited(
+      _navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => ValueListenableBuilder<Member>(
+            valueListenable: _me,
+            builder: (_, me, _) => AnalysisPage(
+              me: me,
+              workspaceId: widget.workspaceId,
+              cash: widget.cash,
+              now: widget.now,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openBudgets() {
     if (!(_route?.isCurrent ?? true)) return;
     unawaited(
@@ -847,6 +867,7 @@ class _HomeShellState extends State<HomeShell> {
           onOpenCancellations: _openCancellations,
           onOpenReports: _openReports,
           onOpenDebts: _openDebts,
+          onOpenAnalysis: _openAnalysis,
           onOpenBudgets: _openBudgets,
           onOpenGoals: _openGoals,
           onOpenRecurrences: _openRecurrences,
@@ -1044,6 +1065,7 @@ class _Home extends StatelessWidget {
     required this.onOpenCancellations,
     required this.onOpenReports,
     required this.onOpenDebts,
+    required this.onOpenAnalysis,
     required this.onOpenBudgets,
     required this.onOpenGoals,
     required this.onOpenRecurrences,
@@ -1065,6 +1087,7 @@ class _Home extends StatelessWidget {
   final SeenRateGaps seenRateGaps;
   final VoidCallback onOpenCancellations, onOpenReports, onOpenDocuments;
   final VoidCallback onOpenDebts;
+  final VoidCallback onOpenAnalysis;
   final VoidCallback onOpenBudgets;
   final VoidCallback onOpenGoals;
 
@@ -1142,6 +1165,7 @@ class _Home extends StatelessWidget {
                   onOpenCancellations: onOpenCancellations,
                   onOpenReports: onOpenReports,
                   onOpenDebts: onOpenDebts,
+                  onOpenAnalysis: onOpenAnalysis,
                   onOpenBudgets: onOpenBudgets,
                   onOpenGoals: onOpenGoals,
                   onOpenRecurrences: onOpenRecurrences,
@@ -1175,6 +1199,7 @@ class _HomeBooks extends StatefulWidget {
     required this.onOpenCancellations,
     required this.onOpenReports,
     required this.onOpenDebts,
+    required this.onOpenAnalysis,
     required this.onOpenBudgets,
     required this.onOpenGoals,
     required this.onOpenRecurrences,
@@ -1196,6 +1221,7 @@ class _HomeBooks extends StatefulWidget {
   final SeenRateGaps seenRateGaps;
   final VoidCallback onOpenCancellations, onOpenReports, onOpenDocuments;
   final VoidCallback onOpenDebts;
+  final VoidCallback onOpenAnalysis;
   final VoidCallback onOpenBudgets;
   final VoidCallback onOpenGoals;
 
@@ -1392,6 +1418,13 @@ class _HomeBooksState extends State<_HomeBooks> {
                   icon: Icons.summarize_outlined,
                   label: 'Rapports',
                   onOpen: widget.onOpenReports,
+                ),
+              if (maySeeAnalysis(me, now()))
+                PilotageEntry(
+                  keyName: 'pilotage-analysis',
+                  icon: Icons.bar_chart,
+                  label: 'Analyse',
+                  onOpen: widget.onOpenAnalysis,
                 ),
               if (maySeeDebts(me, now()))
                 PilotageEntry(

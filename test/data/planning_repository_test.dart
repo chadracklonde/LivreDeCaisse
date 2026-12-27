@@ -118,6 +118,40 @@ void main() {
     });
   });
 
+  group('lire une fois', () {
+    test(
+      'ce mois seul, dans l’ordre des catégories ; illisible compté',
+      () async {
+        await put(budget(categoryId: 'autre'));
+        await put(budget());
+        await put(budget(month: 11));
+        await db.doc('$_budgets/x').set({'year': 2026, 'month': 12});
+        final l = await repo.readBudgets(ws, 'b1', 2026, 12);
+        expect(
+          [for (final b in l.value) b.categoryId],
+          ['fournitures', 'autre'],
+        );
+        expect((l.fromCache, l.skipped), (false, 1));
+      },
+    );
+
+    test('hors ligne : le cache, pas confirmé ; un refus ressort', () async {
+      var code = 'unavailable';
+      final scripted = ScriptedFirestore()
+        ..onGet = (_, source) => source == Source.server
+            ? throw FirebaseException(plugin: 'f', code: code)
+            : {budget().id: budget().toMap()};
+      final repo = PlanningRepository(scripted, pending);
+      final l = await repo.readBudgets(ws, 'b1', 2026, 12);
+      expect((l.value.length, l.fromCache), (1, true));
+      code = 'permission-denied';
+      await expectLater(
+        repo.readBudgets(ws, 'b1', 2026, 12),
+        throwsA(isA<FirebaseException>()),
+      );
+    });
+  });
+
   group('enregistrer et supprimer', () {
     test(
       'porte son auteur et l’heure, quoi que dise le budget donné',

@@ -91,19 +91,20 @@ class BudgetUse {
       : BudgetLevel.ok;
 }
 
-/// Sorties actives de [month] dans [categoryId] et [c], remboursements de
-/// dettes compris, sans transferts ni changes. L'annulation d'un paiement de
-/// facture rend une recette : ce n'est pas une dépense.
+/// Vrai si [o] est une dépense : une sortie active, remboursements de dettes
+/// compris, sans transferts ni changes. L'annulation d'un paiement de facture
+/// rend une recette : ce n'est pas une dépense.
+bool isSpending(Operation o) =>
+    o.kind == OpKind.sortie &&
+    o.status == OpStatus.active &&
+    o.transferId == null &&
+    o.paymentId == null;
+
+/// Dépenses ([isSpending]) de [month] dans [categoryId] et [c].
 int spentCents(Iterable<Operation> month, String categoryId, Currency c) =>
     month
         .where(
-          (o) =>
-              o.kind == OpKind.sortie &&
-              o.status == OpStatus.active &&
-              o.transferId == null &&
-              o.paymentId == null &&
-              o.categoryId == categoryId &&
-              o.currency == c,
+          (o) => isSpending(o) && o.categoryId == categoryId && o.currency == c,
         )
         .fold(0, (sum, o) => sum + o.amountCents);
 
