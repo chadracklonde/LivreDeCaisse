@@ -26,6 +26,10 @@ const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
 );
 
+/// Pourquoi un formulaire de dette s'est fermé seul.
+const msgDebtFormClosed =
+    'Formulaire fermé : vous ne pouvez plus enregistrer de dette dans ce livre.';
+
 /// Lance [write] et se termine dès que l'écriture est remise à Firestore, avec
 /// `null`, ou dès qu'elle est refusée avant cela, avec le motif : le formulaire
 /// reste ouvert jusque-là. Hors ligne, la réponse du serveur vient bien après.

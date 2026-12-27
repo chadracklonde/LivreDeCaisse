@@ -67,6 +67,9 @@ class _DebtsPageState extends State<DebtsPage>
   /// Livre affiché, gardé tant qu'il est ouvert au membre.
   String? _bookId;
   Loaded<List<DebtView>>? _open, _closed;
+
+  /// Livre du formulaire « Nouvelle dette » ouvert.
+  String? _formBookId;
   bool _openFailed = false, _closedFailed = false, _showClosed = false;
 
   Book? get _book {
@@ -99,7 +102,10 @@ class _DebtsPageState extends State<DebtsPage>
       }
       _open = _closed = null;
       _closeSoon();
-    } else if (old.me.uid != widget.me.uid ||
+      return;
+    }
+    _checkFormSoon();
+    if (old.me.uid != widget.me.uid ||
         old.me.role != widget.me.role ||
         !listEquals(old.me.bookIds, widget.me.bookIds)) {
       _followBooks();
@@ -128,6 +134,26 @@ class _DebtsPageState extends State<DebtsPage>
     messenger?.showSnackBar(const SnackBar(content: Text(_msgClosed)));
   });
 
+  /// Ferme « Nouvelle dette » si son livre ou le droit d'y écrire est retiré.
+  void _checkFormSoon() {
+    if (_formBookId == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final id = _formBookId;
+      if (!mounted || id == null) return;
+      // Absent du cache n'est pas « retiré » : [_bookId] ne change pas alors.
+      if (_bookId == id &&
+          !(_book?.archived ?? false) &&
+          mayManageDebts(widget.me, widget.now())) {
+        return;
+      }
+      final route = ModalRoute.of(context);
+      if (route == null || !route.isActive) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      Navigator.of(context).popUntil((r) => r == route);
+      messenger?.showSnackBar(const SnackBar(content: Text(msgDebtFormClosed)));
+    });
+  }
+
   // --------------------------------------------------------------- Lectures
 
   void _followBooks() {
@@ -151,6 +177,7 @@ class _DebtsPageState extends State<DebtsPage>
                     .id,
               );
             }
+            _checkFormSoon();
           }),
           onError: (Object _) => setState(() => _booksFailed = true),
         );
@@ -219,17 +246,22 @@ class _DebtsPageState extends State<DebtsPage>
       setState(() {});
       return;
     }
-    await showDebtForm(
-      context,
-      me: widget.me,
-      workspaceId: widget.workspaceId,
-      book: _book!,
-      debts: widget.cash.debts,
-      directory: widget.cash.directory,
-      side: side,
-      pickDate: widget.pickDate,
-      now: widget.now,
-    );
+    _formBookId = _bookId;
+    try {
+      await showDebtForm(
+        context,
+        me: widget.me,
+        workspaceId: widget.workspaceId,
+        book: _book!,
+        debts: widget.cash.debts,
+        directory: widget.cash.directory,
+        side: side,
+        pickDate: widget.pickDate,
+        now: widget.now,
+      );
+    } finally {
+      _formBookId = null;
+    }
   }
 
   void _openDebt(Debt d) {

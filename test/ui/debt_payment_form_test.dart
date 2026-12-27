@@ -135,6 +135,50 @@ void main() {
     await tester.pumpAndSettle(const Duration(seconds: 4));
   });
 
+  testWidgets('reste qui n\'est plus confirmé : montant proposé retiré', (
+    tester,
+  ) async {
+    await world.put(debt());
+    await open(tester);
+    await tapKey(tester, 'debt-pay');
+    expect(amount(tester), '80');
+    // Le réseau tombe ; un remboursement d'un collègue peut manquer.
+    world.debts.offline = true;
+    await world.put(debt(phone: '099'));
+    await settle(tester);
+    expect(k('repay-unconfirmed'), findsOneWidget);
+    expect(amount(tester), isEmpty);
+    await tapKey(tester, 'repay-save');
+    expect(find.text('Saisissez le montant.'), findsOneWidget);
+    expect(world.debts.pays, 0);
+    // Confirmé à nouveau : proposé à nouveau.
+    world.debts.offline = false;
+    await world.put(debt(phone: '098'));
+    await settle(tester);
+    expect(amount(tester), '80');
+    // Un montant saisi, lui, reste.
+    await enter(tester, '25');
+    world.debts.offline = true;
+    await world.put(debt(phone: '097'));
+    await settle(tester);
+    expect(amount(tester), '25');
+  });
+
+  testWidgets('correction en attente : question au-delà, puis enregistré', (
+    tester,
+  ) async {
+    await world.put(debt());
+    world.debts.editPending = true;
+    await open(tester);
+    await tapKey(tester, 'debt-pay');
+    await enter(tester, '90');
+    await tapKey(tester, 'repay-save');
+    await tapKey(tester, 'repay-over-save');
+    expect(k('repay-save'), findsNothing);
+    expect((await world.all('operations')).single['amountCents'], 9000);
+    await tester.pumpAndSettle(const Duration(seconds: 4));
+  });
+
   testWidgets('sans taux du jour : rien ne s\'enregistre, et c\'est dit', (
     tester,
   ) async {

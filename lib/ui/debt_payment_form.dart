@@ -187,17 +187,18 @@ class _DebtPaymentFormState extends State<_DebtPaymentForm> {
     });
   }
 
+  /// Un montant proposé, jamais relu, s'efface si le reste n'est plus confirmé.
   void _propose() {
-    if (_amountTyped || !_confirmed) return;
-    _amount.text = _due > 0 ? plainAmount(_due) : '';
+    if (_amountTyped) return;
+    _amount.text = _confirmed && _due > 0 ? plainAmount(_due) : '';
   }
 
-  /// Le plafond n'est sûr que si tous les remboursements sont connus.
+  /// Le plafond n'est sûr que confirmé ; sinon, [_submit] pose la question.
   String? _validateAmount(String? value) {
     if (amountError(value ?? '', _debt.currency) case final error?) {
       return error;
     }
-    if (!_view.state.complete || parseAmount(value!, _debt.currency)! <= _due) {
+    if (!_confirmed || parseAmount(value!, _debt.currency)! <= _due) {
       return null;
     }
     return _due == 0
@@ -248,7 +249,7 @@ class _DebtPaymentFormState extends State<_DebtPaymentForm> {
     final amount = parseAmount(_amount.text, _debt.currency)!;
     // Le reste peut changer pendant la question : on redemande alors.
     int? asked;
-    while (!_view.state.complete && amount > _due && asked != _due) {
+    while (!_confirmed && amount > _due && asked != _due) {
       asked = _due;
       _asking = true;
       final accepted = await showDialog<bool>(
@@ -268,7 +269,8 @@ class _DebtPaymentFormState extends State<_DebtPaymentForm> {
       _error = null;
     });
     final error = await widget.save((
-      view: _view,
+      // Dépassement accepté sur un reste non confirmé : sans plafond.
+      view: asked != null && !_confirmed ? _unconfirmed(_view) : _view,
       amountCents: amount,
       rateX100: _rateX100,
       date: _date,
@@ -286,6 +288,9 @@ class _DebtPaymentFormState extends State<_DebtPaymentForm> {
     });
     _onDebt();
   }
+
+  static DebtView _unconfirmed(DebtView v) =>
+      DebtView(v.debt, debtStateOf(v.debt, v.state.payments, complete: false));
 
   void _cancel() {
     if (_busy || !(ModalRoute.of(context)?.isCurrent ?? true)) return;

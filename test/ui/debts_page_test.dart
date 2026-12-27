@@ -249,6 +249,68 @@ void main() {
     }
   });
 
+  group('formulaire ouvert', () {
+    final pay = member(Role.caissier, books: const ['b1', 'b2']);
+    final other = member(Role.chargeFinances, books: const ['b2']);
+
+    setUp(() async {
+      me.value = member(Role.chargeFinances, books: const ['b1', 'b2']);
+      await world.putBook(book('b2', 'Studio'));
+      await world.put(debt());
+    });
+
+    for (final (name, lost) in [
+      ('droit retiré', pay),
+      ('livre retiré', other),
+    ]) {
+      testWidgets('création, $name : formulaire fermé, et dit', (tester) async {
+        await open(tester);
+        await tapKey(tester, 'debts-add');
+        await tester.enterText(
+          find.descendant(
+            of: k('debt-party'),
+            matching: find.byType(EditableText),
+          ),
+          'Jean',
+        );
+        me.value = lost;
+        await settle(tester);
+        await tester.pumpAndSettle();
+        expect(k('debt-save'), findsNothing);
+        expect(find.byType(DebtsPage), findsOneWidget);
+        expect(saying('Formulaire fermé'), findsOneWidget);
+      });
+
+      testWidgets('correction, $name : formulaire fermé', (tester) async {
+        await open(tester);
+        await openDebt(tester);
+        await tapKey(tester, 'debt-edit');
+        expect(k('debt-save'), findsOneWidget);
+        me.value = lost;
+        await settle(tester);
+        await tester.pumpAndSettle();
+        expect(k('debt-save'), findsNothing);
+        expect(find.byType(DebtsPage, skipOffstage: false), findsOneWidget);
+        // Le droit perdu ferme le formulaire, le livre perdu la fiche aussi.
+        expect(
+          find.text('Rembourser'),
+          identical(lost, pay) ? findsOneWidget : findsNothing,
+        );
+      });
+    }
+  });
+
+  testWidgets('fiche, livre illisible : pas dit retiré', (tester) async {
+    await world.put(debt());
+    await open(tester);
+    await openDebt(tester);
+    await db.doc('$root/books/b1').set({'name': 5});
+    await settle(tester);
+    await tester.pumpAndSettle();
+    expect(saying('ne vous est plus accessible'), findsNothing);
+    expect(saying('Ce livre ne peut pas être lu'), findsOneWidget);
+  });
+
   group('fiche', () {
     testWidgets('remboursements avec date, montant et auteur', (tester) async {
       await world.put(debt(phone: '099 000', dueMs: day(2026, 12, 30)));
@@ -329,6 +391,9 @@ void main() {
       );
       await openDebt(tester);
       expect(saying('Reste à confirmer'), findsOneWidget);
+      await tapKey(tester, 'debt-close');
+      expect(saying('Ce reste est à confirmer'), findsOneWidget);
+      await tapKey(tester, 'debt-close-no');
       await tapKey(tester, 'debt-pay');
       expect(k('repay-unconfirmed'), findsOneWidget);
     });

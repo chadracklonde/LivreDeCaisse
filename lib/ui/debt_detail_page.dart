@@ -25,6 +25,7 @@ import 'team_page.dart' show PickDate;
 import 'text_dialog.dart' show answerDialog;
 
 const _msgBookGone = 'Ce livre ne vous est plus accessible.';
+const _msgBookUnreadable = 'Ce livre ne peut pas être lu pour le moment.';
 
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
@@ -125,6 +126,9 @@ class _DebtDetailPageState extends State<DebtDetailPage>
   /// Une feuille est ouverte : un double appui n'en ouvre pas une seconde.
   bool _opening = false;
 
+  /// La feuille ouverte est « Corriger ».
+  bool _editing = false;
+
   @override
   String get requestKeyPrefix => 'debt';
 
@@ -152,6 +156,7 @@ class _DebtDetailPageState extends State<DebtDetailPage>
   void _onMember() {
     final old = _me;
     setState(() => _me = widget.member.value);
+    if (_editing && !mayManageDebts(_me, widget.now())) _closeEdit();
     if (old.uid != _me.uid ||
         old.role != _me.role ||
         !listEquals(old.bookIds, _me.bookIds)) {
@@ -163,7 +168,7 @@ class _DebtDetailPageState extends State<DebtDetailPage>
     unawaited(_booksSub?.cancel());
     _booksSub = widget.cash.books
         .watchBooksLoaded(widget.workspaceId, _me)
-        .listen(_onBooks, onError: (Object _) => _close());
+        .listen(_onBooks, onError: (Object _) => _close(_msgBookUnreadable));
   }
 
   void _onBooks(Loaded<List<Book>> books) {
@@ -177,11 +182,21 @@ class _DebtDetailPageState extends State<DebtDetailPage>
     final granted =
         _me.role == Role.directeur || _me.bookIds.contains(widget.bookId);
     if (books.fromCache && granted) return;
-    _close();
+    _close(granted && books.skipped > 0 ? _msgBookUnreadable : _msgBookGone);
   }
 
-  /// Ferme la page et tout ce qu'elle a ouvert, une seule fois.
-  void _close() {
+  /// Ferme « Corriger » et ce qui est posé dessus.
+  void _closeEdit() {
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    Navigator.of(context).popUntil((r) => r == route);
+    messenger?.showSnackBar(const SnackBar(content: Text(msgDebtFormClosed)));
+  }
+
+  /// Ferme la page et tout ce qu'elle a ouvert, une seule fois, en disant
+  /// [why].
+  void _close(String why) {
     if (!mounted) return;
     final route = ModalRoute.of(context);
     if (route == null || !route.isActive) return;
@@ -189,7 +204,7 @@ class _DebtDetailPageState extends State<DebtDetailPage>
     Navigator.of(context)
       ..popUntil((r) => r == route)
       ..pop();
-    messenger?.showSnackBar(const SnackBar(content: Text(_msgBookGone)));
+    messenger?.showSnackBar(SnackBar(content: Text(why)));
   }
 
   void _followDebt() {
@@ -270,20 +285,25 @@ class _DebtDetailPageState extends State<DebtDetailPage>
     ),
   );
 
-  Future<void> _edit(Debt d) => _open(
-    mayManageDebts(_me, widget.now()),
-    () => showDebtForm(
-      context,
-      me: _me,
-      workspaceId: widget.workspaceId,
-      book: _book!,
-      debts: widget.cash.debts,
-      directory: widget.cash.directory,
-      existing: d,
-      pickDate: widget.pickDate,
-      now: widget.now,
-    ),
-  );
+  Future<void> _edit(Debt d) =>
+      _open(mayManageDebts(_me, widget.now()), () async {
+        _editing = true;
+        try {
+          await showDebtForm(
+            context,
+            me: _me,
+            workspaceId: widget.workspaceId,
+            book: _book!,
+            debts: widget.cash.debts,
+            directory: widget.cash.directory,
+            existing: d,
+            pickDate: widget.pickDate,
+            now: widget.now,
+          );
+        } finally {
+          _editing = false;
+        }
+      });
 
   Future<void> _issue(Debt d, Operation op) =>
       _open(mayIssueReceipt(_me, widget.bookId, widget.now()), () {
@@ -328,7 +348,8 @@ class _DebtDetailPageState extends State<DebtDetailPage>
 
   Future<void> _closeDebt(DebtView v) async {
     final due = v.state.dueCents;
-    if (due > 0 || !v.state.complete) {
+    final confirmed = isDebtConfirmed(_debt.value!);
+    if (due > 0 || !confirmed) {
       final yes = await askRequest<bool>(
         _StatusDialog(
           keyName: 'debt-close',
@@ -336,7 +357,7 @@ class _DebtDetailPageState extends State<DebtDetailPage>
           text:
               '${due > 0 ? 'Il reste ${formatMoney(due, v.debt.currency)} à '
                         'rembourser. ' : ''}'
-              '${v.state.complete ? '' : 'Ce reste est à confirmer. '}'
+              '${confirmed ? '' : 'Ce reste est à confirmer. '}'
               'Une dette classée ne reçoit plus de remboursement ; vous '
               'pourrez la rouvrir.',
           confirm: 'Classer',
