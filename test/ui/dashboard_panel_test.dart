@@ -143,6 +143,7 @@ void main() {
       closures: closures,
       debts: real.debts,
       planning: real.planning,
+      recurrences: real.recurrences,
       rates: real.rates,
       directory: real.directory,
       documents: docs,

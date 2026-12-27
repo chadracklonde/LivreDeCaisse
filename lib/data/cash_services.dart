@@ -16,6 +16,7 @@ import 'planning_repository.dart';
 import 'public_profile_repository.dart';
 import 'rate_repository.dart';
 import 'receipt_repository.dart';
+import 'recurrence_repository.dart';
 import 'report_source.dart';
 import 'transfer_repository.dart';
 import 'verification_repository.dart';
@@ -32,6 +33,7 @@ class CashServices {
     required this.closures,
     required this.debts,
     required this.planning,
+    required this.recurrences,
     required this.rates,
     required this.directory,
     required this.documents,
@@ -95,6 +97,7 @@ class CashServices {
       closures: ClosureRepository(db, audit, pending, outbox),
       debts: DebtRepository(db, audit, pending, operations: operations),
       planning: PlanningRepository(db, pending),
+      recurrences: RecurrenceRepository(db, pending, operations: operations),
       rates: RateRepository(db, audit, pending: pending),
       directory: directory,
       documents: DocumentRepository(
@@ -127,6 +130,9 @@ class CashServices {
   /// Ce qui est prévu dans un livre, sans effet sur son solde : budgets et
   /// objectifs d'épargne.
   final PlanningRepository planning;
+
+  /// Entrées et sorties régulières ; valider une échéance crée une opération.
+  final RecurrenceRepository recurrences;
   final RateRepository rates;
   final DirectoryRepository directory;
   final DocumentRepository documents;
@@ -151,6 +157,7 @@ class CashServices {
   /// partira plus.
   void onWiped() {
     payments.forgetCancellations();
+    recurrences.forgetSending();
     outbox?.releaseAll();
     documents.outbox.releaseAll();
   }

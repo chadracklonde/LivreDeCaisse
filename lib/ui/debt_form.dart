@@ -36,7 +36,8 @@ const msgDebtFormClosed =
 ///
 /// La suite passe par [messenger] : [confirmed] si le serveur répond aussitôt,
 /// sinon [queued], et un refus, même tardif, nommé par [label]. Rien n'est
-/// annoncé si [write] n'a rien eu à écrire.
+/// annoncé si [write] n'a rien eu à écrire. [instead] : voir
+/// [confirmWhenAcknowledged].
 Future<String?> handOver(
   Future<void> Function(void Function() onSent) write, {
   required ScaffoldMessengerState? messenger,
@@ -45,6 +46,7 @@ Future<String?> handOver(
   required String queued,
   required String done,
   String subject = "L'opération",
+  String? Function()? instead,
 }) async {
   final handed = Completer<String?>();
   var sent = false;
@@ -70,6 +72,7 @@ Future<String?> handOver(
       messenger,
       confirmed: confirmed,
       queued: queued,
+      instead: instead,
     );
     reportOperationFailure(
       pending,

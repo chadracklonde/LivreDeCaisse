@@ -3,6 +3,7 @@ import 'money.dart';
 import 'month_labels.dart';
 import 'operation.dart';
 import 'strict_reader.dart';
+import 'truncate.dart';
 
 /// Longueurs maximales du titre et de la note (celles d'une opération).
 const int maxRecurrenceTitleLength = 120, maxRecurrenceNoteLength = 500;
@@ -68,6 +69,27 @@ class Recurrence {
 
   /// Jour de la prochaine échéance à traiter, même suspendue.
   int get nextDueMs => occurrenceMs(startMs, frequency, nextIndex);
+
+  /// La même, avec un autre rang, état ou révision ; sert à suivre plusieurs écritures
+  /// de suite sans attendre le serveur.
+  Recurrence copyWith({int? nextIndex, bool? active, int? rev}) => Recurrence(
+    id: id,
+    bookId: bookId,
+    title: title,
+    kind: kind,
+    categoryId: categoryId,
+    currency: currency,
+    amountCents: amountCents,
+    note: note,
+    frequency: frequency,
+    startMs: startMs,
+    nextIndex: nextIndex ?? this.nextIndex,
+    active: active ?? this.active,
+    updatedByUid: updatedByUid,
+    updatedByName: updatedByName,
+    updatedAt: updatedAt,
+    rev: rev ?? this.rev,
+  );
 
   /// Document Firestore (sans `id` ni `bookId`, portés par le chemin).
   Map<String, Object?> toMap() => {
@@ -136,9 +158,12 @@ int occurrenceMs(int startMs, Frequency f, int index) => switch (f) {
   Frequency.quarterly => addMonthsUtc(startMs, 3 * index),
 };
 
+/// Nombre d'échéances au-delà duquel [dueIndexes] ne compte plus.
+const int maxDueIndexes = 24;
+
 /// Rangs à traiter au jour [todayMs] (minuit UTC, compris), du plus ancien au
 /// plus récent, [max] au plus. Vide si [r] est suspendue.
-List<int> dueIndexes(Recurrence r, int todayMs, {int max = 24}) => [
+List<int> dueIndexes(Recurrence r, int todayMs, {int max = maxDueIndexes}) => [
   if (r.active)
     for (
       var i = r.nextIndex;
@@ -148,6 +173,20 @@ List<int> dueIndexes(Recurrence r, int todayMs, {int max = 24}) => [
     )
       i,
 ];
+
+/// Note de l'opération d'une échéance : celle de la récurrence, raccourcie s'il
+/// le faut, puis `Échéance du 31/01/2027`.
+String occurrenceNote(String note, int dueMs) {
+  final day = DateTime.fromMillisecondsSinceEpoch(dueMs, isUtc: true);
+  final end = 'Échéance du ${formatDay(day)}';
+  final text = note.trim();
+  if (text.isEmpty) return end;
+  final room = maxRecurrenceNoteLength - end.length - 1;
+  final head = text.length <= room
+      ? text
+      : '${truncate(text, room - 1).trimRight()}…';
+  return '$head\n$end';
+}
 
 /// Identifiant de l'opération d'une échéance : le même sur tous les appareils,
 /// donc une échéance ne s'enregistre pas deux fois.

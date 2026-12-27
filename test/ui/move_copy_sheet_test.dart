@@ -395,6 +395,7 @@ void main() {
       closures: cash.closures,
       debts: cash.debts,
       planning: cash.planning,
+      recurrences: cash.recurrences,
       rates: cash.rates,
       directory: cash.directory,
       documents: cash.documents,
@@ -486,6 +487,7 @@ void main() {
       closures: cash.closures,
       debts: cash.debts,
       planning: cash.planning,
+      recurrences: cash.recurrences,
       rates: cash.rates,
       directory: cash.directory,
       documents: cash.documents,
@@ -555,6 +557,7 @@ class _FailingDelete extends OperationRepository {
     OutboxMove? move,
     String? docId,
     String? details,
+    Future<bool> Function()? exists,
   }) async {
     await super.commitCreation(
       batch,

@@ -309,6 +309,7 @@ class DebtWorld {
       closures: real.closures,
       debts: debts,
       planning: real.planning,
+      recurrences: real.recurrences,
       rates: real.rates,
       directory: real.directory,
       documents: documents,

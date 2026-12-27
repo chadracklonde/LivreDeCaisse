@@ -511,6 +511,10 @@ class OperationRepository {
   /// [docId] : facture que l'opération encaisse ou rembourse
   /// (`PaymentRepository`), pour l'ouvrir depuis un refus. [details] : ce qu'il
   /// faudrait ressaisir en plus du libellé.
+  ///
+  /// [exists] remplace [existsOnServer] après un échec, pour qui doit savoir
+  /// **quelle** opération le serveur a sous un identifiant prévisible. Mêmes
+  /// promesses : jamais d'après le cache, une erreur si l'on ne peut pas savoir.
   Future<void> commitCreation(
     WriteBatch batch,
     String ws,
@@ -522,6 +526,7 @@ class OperationRepository {
     OutboxMove? move,
     String? docId,
     String? details,
+    Future<bool> Function()? exists,
   }) async {
     final outbox = _outbox;
     Future<void> enqueue(String name) async {
@@ -572,7 +577,7 @@ class OperationRepository {
         onSent?.call();
         return sent;
       },
-      existsOnServer: () => existsOnServer(ws, op.bookId, op.id),
+      existsOnServer: exists ?? () => existsOnServer(ws, op.bookId, op.id),
     );
     if (move == null) await outbox?.acknowledge(op.id);
   }

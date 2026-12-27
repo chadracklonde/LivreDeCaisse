@@ -222,9 +222,12 @@ class Outbox {
         _live.contains(e.opId),
   );
 
-  /// À appeler avant l'envoi de la saisie.
+  /// À appeler avant l'envoi de la saisie. Refaite sous le même identifiant
+  /// (échéance d'une récurrence), elle remplace son refus : resté affiché, il la
+  /// ferait saisir une fois de plus.
   Future<void> add(OutboxEntry e) {
     _live.add(e.opId);
+    if (_refused.remove(e.opId) != null) _changes.add(refused);
     _pending[e.opId] = e;
     return _write(e, refused: false);
   }

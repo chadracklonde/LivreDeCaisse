@@ -37,6 +37,7 @@ import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/receipt.dart';
+import 'package:livre_de_caisse/domain/recurrence.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
 import 'package:livre_de_caisse/pdf/pdf_actions.dart';
@@ -57,6 +58,7 @@ import 'package:livre_de_caisse/ui/organization_page.dart';
 import 'package:livre_de_caisse/ui/party_page.dart';
 import 'package:livre_de_caisse/ui/rate_sheet.dart';
 import 'package:livre_de_caisse/ui/receivables_page.dart';
+import 'package:livre_de_caisse/ui/recurrences_page.dart';
 import 'package:livre_de_caisse/ui/refused_documents_page.dart';
 import 'package:livre_de_caisse/ui/refused_entries_page.dart';
 import 'package:livre_de_caisse/ui/report_page.dart';
@@ -65,6 +67,7 @@ import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
 import '../helpers/fake_auth_service.dart';
 import '../helpers/gated_firestore.dart';
+import '../helpers/planning_screens.dart' show recurrence;
 
 const _dir = AuthUser(uid: 'dir', email: 'directeur@radio.cd');
 const _cai = AuthUser(uid: 'cai', email: 'caissier@radio.cd');
@@ -321,6 +324,7 @@ void main() {
       closures: real.closures,
       debts: real.debts,
       planning: real.planning,
+      recurrences: real.recurrences,
       rates: rates,
       directory: real.directory,
       documents: documents,
@@ -777,6 +781,101 @@ void main() {
       await putMember(Role.chargeFinances, bookIds: []);
       await tester.pumpAndSettle();
       expect(find.byType(GoalsPage), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('récurrences', () {
+    final entry = find.byKey(const Key('pilotage-recurrences'));
+
+    setUp(() async {
+      await putBook('b1', 'Caisse principale', usd: 123400);
+      // Quatre semaines : hier moins 21 jours, puis chaque semaine.
+      final first = DateTime.utc(
+        yesterday.year,
+        yesterday.month,
+        yesterday.day - 21,
+      );
+      await db
+          .doc('workspaces/$ws/books/b1/recurrences/r1')
+          .set(
+            recurrence(
+              frequency: Frequency.weekly,
+              startMs: first.millisecondsSinceEpoch,
+            ).toMap(),
+          );
+    });
+
+    for (final (label, role, bookIds, shown) in [
+      ('Chargé', Role.chargeFinances, ['b1'], true),
+      ('Caissier', Role.caissier, ['b1'], false),
+      ('Intérim', Role.caissierInterim, ['b1'], false),
+      ('Chargé sans livre', Role.chargeFinances, <String>[], false),
+    ]) {
+      testWidgets('$label : ${shown ? 'entrée et pastille' : 'pas d’entrée'}', (
+        tester,
+      ) async {
+        await putMember(
+          role,
+          bookIds: bookIds,
+          from: yesterday,
+          until: tomorrow,
+        );
+        await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+        expect(entry, shown ? findsOneWidget : findsNothing);
+        expect(
+          find.descendant(of: entry, matching: find.text('4')),
+          shown ? findsOneWidget : findsNothing,
+        );
+      });
+    }
+
+    testWidgets('24 ou plus, et à confirmer si une récurrence est '
+        'illisible', (tester) async {
+      final list = db.collection('workspaces/$ws/books/b1/recurrences');
+      await list
+          .doc('r1')
+          .set(
+            recurrence(
+              frequency: Frequency.weekly,
+              startMs: DateTime.utc(2020).millisecondsSinceEpoch,
+            ).toMap(),
+          );
+      await list.doc('x').set({'title': 'abîmée'});
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+      for (final text in ['24 ou plus', 'Échéances à confirmer']) {
+        expect(
+          find.descendant(of: entry, matching: find.text(text)),
+          findsOneWidget,
+          reason: text,
+        );
+      }
+    });
+
+    testWidgets('la pastille suit, puis disparaît à zéro', (tester) async {
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+      final doc = db.doc('workspaces/$ws/books/b1/recurrences/r1');
+      await doc.update({'nextIndex': 4});
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: entry, matching: find.byType(Badge)),
+        findsNothing,
+      );
+    });
+
+    testWidgets('s’ouvre, puis se ferme si le dernier livre est retiré', (
+      tester,
+    ) async {
+      await putMember(Role.chargeFinances, bookIds: ['b1']);
+      await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.byType(RecurrencesPage), findsOneWidget);
+      await putMember(Role.chargeFinances, bookIds: []);
+      await tester.pumpAndSettle();
+      expect(find.byType(RecurrencesPage), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });
@@ -1890,6 +1989,7 @@ void main() {
         closures: real.closures,
         debts: real.debts,
         planning: real.planning,
+        recurrences: real.recurrences,
         rates: real.rates,
         directory: real.directory,
         documents: documents ?? real.documents,
@@ -2596,6 +2696,7 @@ void main() {
         closures: cash.closures,
         debts: cash.debts,
         planning: cash.planning,
+        recurrences: cash.recurrences,
         rates: rates,
         directory: directory,
         documents: docs,
@@ -2836,6 +2937,7 @@ void main() {
         closures: cash.closures,
         debts: cash.debts,
         planning: cash.planning,
+        recurrences: cash.recurrences,
         rates: rates,
         directory: cash.directory,
         documents: documents,

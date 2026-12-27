@@ -8,6 +8,8 @@ class PilotageEntry {
     required this.label,
     required this.onOpen,
     this.badge = 0,
+    this.badgeAtLeast = false,
+    this.note,
   });
 
   final String keyName, label;
@@ -16,6 +18,12 @@ class PilotageEntry {
 
   /// Nombre d'éléments à voir ; rien n'est montré à zéro.
   final int badge;
+
+  /// Vrai s'il peut y en avoir plus que [badge].
+  final bool badgeAtLeast;
+
+  /// Sous le nom : ce qu'il faut savoir du nombre, s'il n'est pas sûr.
+  final String? note;
 }
 
 /// Pages de pilotage ouvertes à ce membre. Rien si [entries] est vide.
@@ -45,8 +53,16 @@ class PilotagePanel extends StatelessWidget {
               minTileHeight: 48,
               leading: Icon(e.icon),
               title: Text(e.label),
+              subtitle: switch (e.note) {
+                final note? => Text(note),
+                null => null,
+              },
               trailing: e.badge > 0
-                  ? Badge(label: Text('${e.badge}'))
+                  ? Badge(
+                      label: Text(
+                        '${e.badge}${e.badgeAtLeast ? ' ou plus' : ''}',
+                      ),
+                    )
                   : const Icon(Icons.chevron_right),
               onTap: e.onOpen,
             ),

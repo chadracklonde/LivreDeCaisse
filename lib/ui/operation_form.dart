@@ -265,11 +265,15 @@ void showOperationConfirmation(
 /// serveur répond tout de suite, sinon [queued] (en attente du réseau). Rien en
 /// cas d'échec : [reportOperationFailure] s'en charge. Rien non plus après
 /// [discardOperationBars], pour ne pas parler au compte suivant.
+///
+/// [instead], lu une fois [pending] réussi, remplace [confirmed] ; il est dit
+/// même si la réponse tarde, après [queued].
 void confirmWhenAcknowledged(
   Future<void> pending,
   ScaffoldMessengerState? messenger, {
   required String confirmed,
   required String queued,
+  String? Function()? instead,
 }) {
   if (messenger == null) return;
   final bars = _bars[messenger] ??= _Bars();
@@ -281,9 +285,10 @@ void confirmWhenAcknowledged(
   final timer = Timer(acknowledgementGrace, () => show(queued));
   unawaited(
     pending.then<void>((_) {
-      if (!timer.isActive) return;
+      final other = instead?.call();
+      if (!timer.isActive && other == null) return;
       timer.cancel();
-      show(confirmed);
+      show(other ?? confirmed);
     }, onError: (Object _) => timer.cancel()),
   );
 }

@@ -58,6 +58,32 @@ void main() {
     });
   });
 
+  group('occurrenceNote', () {
+    final due = _day(2027, 1, 31);
+
+    test('finit par l\'échéance, seule si la note est vide', () {
+      expect(occurrenceNote('  ', due), 'Échéance du 31/01/2027');
+      expect(
+        occurrenceNote(' Bailleur ', due),
+        'Bailleur\nÉchéance du 31/01/2027',
+      );
+    });
+
+    test('note au maximum : raccourcie, jamais plus de 500', () {
+      final exact = 'n' * (500 - '\nÉchéance du 31/01/2027'.length);
+      expect(occurrenceNote(exact, due), '$exact\nÉchéance du 31/01/2027');
+      for (final long in ['${exact}n', 'n' * 500, '🙂' * 250]) {
+        final note = occurrenceNote(long, due);
+        expect(note.length, lessThanOrEqualTo(500));
+        expect(note.length, greaterThan(496));
+        expect(note, endsWith('…\nÉchéance du 31/01/2027'));
+        // Aucun émoji coupé en deux.
+        expect(String.fromCharCodes(note.runes), note);
+        expect(note.runes.any((c) => c >= 0xD800 && c < 0xE000), isFalse);
+      }
+    });
+  });
+
   group('dueIndexes', () {
     test('oubliée depuis trois mois : trois rangs croissants', () {
       expect(dueIndexes(_recurrence(), _day(2027, 3, 31)), [0, 1, 2]);

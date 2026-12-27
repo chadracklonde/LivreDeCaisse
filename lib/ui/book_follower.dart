@@ -365,7 +365,7 @@ mixin SheetForm<T extends StatefulWidget> on State<T> {
     required String cancelKey,
     required String saveKey,
     required String saveLabel,
-    required VoidCallback onSave,
+    required VoidCallback? onSave,
   }) => PopScope(
     // `leave` décide : fermer, demander, ou rien pendant l'envoi.
     canPop: false,

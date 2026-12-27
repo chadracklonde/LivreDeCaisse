@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/cash_services.dart';
 import '../data/document_outbox.dart';
+import '../data/due_recurrences.dart';
 import '../data/invoices_source.dart';
 import '../data/loaded.dart';
 import '../data/organization_repository.dart';
@@ -20,7 +21,7 @@ import '../domain/document.dart';
 import '../domain/exchange_rate.dart';
 import '../domain/link_state.dart';
 import '../domain/member.dart';
-import '../domain/operation.dart' show formatDay;
+import '../domain/operation.dart' show dayStart, formatDay;
 import '../domain/organization.dart';
 import '../domain/payment.dart';
 import '../domain/permission.dart';
@@ -47,6 +48,7 @@ import 'pilotage_panel.dart';
 import 'rate_sheet.dart';
 import 'receipt_detail_page.dart';
 import 'receivables_page.dart';
+import 'recurrences_page.dart';
 import 'refused_documents_page.dart';
 import 'refused_entries_page.dart';
 import 'report_page.dart';
@@ -576,6 +578,26 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  void _openRecurrences() {
+    if (!(_route?.isCurrent ?? true)) return;
+    unawaited(
+      _navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => ValueListenableBuilder<Member>(
+            valueListenable: _me,
+            builder: (_, me, _) => RecurrencesPage(
+              me: me,
+              workspaceId: widget.workspaceId,
+              cash: widget.cash,
+              pickDate: widget.pickDate,
+              now: widget.now,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openRefused(Outbox outbox) {
     if (!(_route?.isCurrent ?? true)) return;
     unawaited(
@@ -824,6 +846,7 @@ class _HomeShellState extends State<HomeShell> {
           onOpenDebts: _openDebts,
           onOpenBudgets: _openBudgets,
           onOpenGoals: _openGoals,
+          onOpenRecurrences: _openRecurrences,
           onOpenDocuments: () => setState(() => _selected = _Dest.documents),
           onOpenInvoice: _openDocument,
           onPushInvoice: _pushDocument,
@@ -1020,6 +1043,7 @@ class _Home extends StatelessWidget {
     required this.onOpenDebts,
     required this.onOpenBudgets,
     required this.onOpenGoals,
+    required this.onOpenRecurrences,
     required this.onOpenDocuments,
     required this.onOpenInvoice,
     required this.onPushInvoice,
@@ -1040,6 +1064,7 @@ class _Home extends StatelessWidget {
   final VoidCallback onOpenDebts;
   final VoidCallback onOpenBudgets;
   final VoidCallback onOpenGoals;
+  final VoidCallback onOpenRecurrences;
 
   /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
   final void Function(Document) onOpenInvoice, onPushInvoice;
@@ -1114,6 +1139,7 @@ class _Home extends StatelessWidget {
                   onOpenDebts: onOpenDebts,
                   onOpenBudgets: onOpenBudgets,
                   onOpenGoals: onOpenGoals,
+                  onOpenRecurrences: onOpenRecurrences,
                   onOpenDocuments: onOpenDocuments,
                   onOpenInvoice: onOpenInvoice,
                   onPushInvoice: onPushInvoice,
@@ -1146,6 +1172,7 @@ class _HomeBooks extends StatefulWidget {
     required this.onOpenDebts,
     required this.onOpenBudgets,
     required this.onOpenGoals,
+    required this.onOpenRecurrences,
     required this.onOpenDocuments,
     required this.onOpenInvoice,
     required this.onPushInvoice,
@@ -1166,6 +1193,7 @@ class _HomeBooks extends StatefulWidget {
   final VoidCallback onOpenDebts;
   final VoidCallback onOpenBudgets;
   final VoidCallback onOpenGoals;
+  final VoidCallback onOpenRecurrences;
 
   /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
   final void Function(Document) onOpenInvoice, onPushInvoice;
@@ -1178,15 +1206,67 @@ class _HomeBooks extends StatefulWidget {
 class _HomeBooksState extends State<_HomeBooks> {
   late InvoicesSource _invoices;
 
+  /// Échéances à traiter, pour la pastille ; `null` pour qui ne tient pas les
+  /// récurrences : rien n'est alors demandé.
+  DueRecurrences? _due;
+
   @override
   void initState() {
     super.initState();
     _invoices = _newInvoices();
+    _due = _newDue();
+  }
+
+  DueRecurrences? _newDue() {
+    if (!maySeeRecurrences(widget.me, widget.now())) return null;
+    return DueRecurrences(
+        books: widget.cash.books,
+        recurrences: widget.cash.recurrences,
+        workspaceId: widget.workspaceId,
+        me: widget.me,
+      )
+      ..addListener(_redraw)
+      ..start();
+  }
+
+  void _redraw() {
+    if (mounted) setState(() {});
+  }
+
+  /// Ouvrir la page refait aussi les lectures en erreur de la pastille.
+  void _openRecurrences() {
+    _due?.retry();
+    widget.onOpenRecurrences();
+  }
+
+  PilotageEntry _recurrencesEntry() {
+    final due = _due?.at(
+      dayStart(widget.now().toLocal()).millisecondsSinceEpoch,
+    );
+    return PilotageEntry(
+      keyName: 'pilotage-recurrences',
+      icon: Icons.event_repeat_outlined,
+      label: 'Récurrences',
+      badge: due?.count ?? 0,
+      badgeAtLeast: due?.more ?? false,
+      note: due == null || !due.answered || due.sure
+          ? null
+          : 'Échéances à confirmer',
+      onOpen: _openRecurrences,
+    );
   }
 
   @override
   void didUpdateWidget(_HomeBooks old) {
     super.didUpdateWidget(old);
+    if (old.cash != widget.cash ||
+        old.workspaceId != widget.workspaceId ||
+        old.me.uid != widget.me.uid ||
+        old.me.role != widget.me.role ||
+        !listEquals(old.me.bookIds, widget.me.bookIds)) {
+      _due?.dispose();
+      _due = _newDue();
+    }
     if (old.cash.documents != widget.cash.documents ||
         old.cash.payments != widget.cash.payments ||
         old.workspaceId != widget.workspaceId) {
@@ -1199,6 +1279,7 @@ class _HomeBooksState extends State<_HomeBooks> {
 
   @override
   void dispose() {
+    _due?.dispose();
     _invoices.dispose();
     super.dispose();
   }
@@ -1323,6 +1404,7 @@ class _HomeBooksState extends State<_HomeBooks> {
                   label: 'Objectifs',
                   onOpen: widget.onOpenGoals,
                 ),
+              if (maySeeRecurrences(me, now())) _recurrencesEntry(),
             ],
           ),
         ],

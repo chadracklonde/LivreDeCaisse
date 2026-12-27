@@ -6,14 +6,17 @@ import 'package:livre_de_caisse/data/book_repository.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
+import 'package:livre_de_caisse/data/outbox.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/data/planning_repository.dart';
+import 'package:livre_de_caisse/data/recurrence_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/budget.dart';
 import 'package:livre_de_caisse/domain/goal.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
 import 'package:livre_de_caisse/domain/operation.dart';
+import 'package:livre_de_caisse/domain/recurrence.dart';
 
 import 'receipt_screens.dart';
 
@@ -107,6 +110,43 @@ GoalMove goalMove(String id, int cents, {String goalId = 'g1'}) => GoalMove(
   at: DateTime.utc(2026, 12, 4, 12).millisecondsSinceEpoch,
 );
 
+int dayMs(int year, int month, int day) =>
+    DateTime.utc(year, month, day).millisecondsSinceEpoch;
+
+/// « Loyer du studio », sortie de 120,00 $ chaque mois depuis le 30 septembre
+/// 2026 : trois échéances dues à l'heure des écrans.
+Recurrence recurrence({
+  String id = 'r1',
+  String bookId = 'b1',
+  String title = 'Loyer du studio',
+  OpKind kind = OpKind.sortie,
+  Currency currency = Currency.usd,
+  int amountCents = 12000,
+  String note = '',
+  Frequency frequency = Frequency.monthly,
+  int? startMs,
+  int nextIndex = 0,
+  bool active = true,
+  int rev = 1,
+}) => Recurrence(
+  id: id,
+  bookId: bookId,
+  title: title,
+  kind: kind,
+  categoryId: 'loyerLocaux',
+  currency: currency,
+  amountCents: amountCents,
+  note: note,
+  frequency: frequency,
+  startMs: startMs ?? dayMs(2026, 9, 30),
+  nextIndex: nextIndex,
+  active: active,
+  updatedByUid: 'dir',
+  updatedByName: 'Bola',
+  updatedAt: DateTime.utc(2026, 12, 3, 12).millisecondsSinceEpoch,
+  rev: rev,
+);
+
 /// Ce qu'un test peut faire subir à une lecture suivie.
 class Cut {
   final _errors = StreamController<void>.broadcast();
@@ -150,7 +190,7 @@ class Cut {
 
 /// Les opérations réelles, dont le test peut couper la lecture du mois.
 class ScreenOperations extends OperationRepository {
-  ScreenOperations(super.db, super.audit);
+  ScreenOperations(super.db, super.audit, {super.outbox});
 
   final cut = Cut();
 
@@ -274,13 +314,80 @@ class ScreenPlanning extends PlanningRepository {
   }
 }
 
-/// Les dépôts des écrans de budgets et d'objectifs, tous sur la même base.
+/// Le dépôt réel, dont le test peut couper la lecture.
+class ScreenRecurrences extends RecurrenceRepository {
+  ScreenRecurrences(super.db, super.pending, {required super.operations})
+    : super(now: () => receiptNow);
+
+  final cut = Cut();
+
+  /// Appels à chaque écriture.
+  int saves = 0, validations = 0, skips = 0;
+
+  @override
+  Stream<Loaded<List<Recurrence>>> watch(String ws, String bookId) =>
+      cut.on(super.watch(ws, bookId));
+
+  @override
+  Future<String> save(
+    String ws,
+    Member by,
+    Recurrence r, {
+    Recurrence? before,
+    void Function()? onSent,
+  }) {
+    saves++;
+    return super.save(ws, by, r, before: before, onSent: onSent);
+  }
+
+  @override
+  Future<OccurrenceOutcome> validate(
+    String ws,
+    Member by,
+    Recurrence r, {
+    required Book book,
+    required int amountCents,
+    required int rateX100,
+    required DateTime date,
+    void Function()? onSent,
+  }) {
+    validations++;
+    return super.validate(
+      ws,
+      by,
+      r,
+      book: book,
+      amountCents: amountCents,
+      rateX100: rateX100,
+      date: date,
+      onSent: onSent,
+    );
+  }
+
+  @override
+  Future<void> skip(
+    String ws,
+    Member by,
+    Recurrence r, {
+    void Function()? onSent,
+  }) {
+    skips++;
+    return super.skip(ws, by, r, onSent: onSent);
+  }
+}
+
+/// Les dépôts des écrans de budgets, d'objectifs et de récurrences, tous sur la même base.
 class PlanningWorld {
-  PlanningWorld(this.db) {
+  PlanningWorld(this.db, {Outbox? outbox}) {
     final real = CashServices.fromFirestore(db);
     books = ScreenBooks(db, AuditLog(db));
-    operations = ScreenOperations(db, AuditLog(db));
+    operations = ScreenOperations(db, AuditLog(db), outbox: outbox);
     planning = ScreenPlanning(db, PendingWrites());
+    recurrences = ScreenRecurrences(
+      db,
+      PendingWrites(),
+      operations: operations,
+    );
     cash = CashServices(
       books: books,
       operations: operations,
@@ -290,6 +397,7 @@ class PlanningWorld {
       closures: real.closures,
       debts: real.debts,
       planning: planning,
+      recurrences: recurrences,
       rates: real.rates,
       directory: real.directory,
       documents: real.documents,
@@ -304,6 +412,7 @@ class PlanningWorld {
   late final ScreenBooks books;
   late final ScreenOperations operations;
   late final ScreenPlanning planning;
+  late final ScreenRecurrences recurrences;
   late final CashServices cash;
 
   Future<void> putBook(Book b) =>
@@ -317,6 +426,18 @@ class PlanningWorld {
 
   Future<void> putMove(GoalMove m, [String bookId = 'b1']) =>
       db.doc('$root/books/$bookId/goalMoves/${m.id}').set(m.toMap());
+
+  Future<void> putRecurrence(Recurrence r) =>
+      db.doc('$root/books/${r.bookId}/recurrences/${r.id}').set(r.toMap());
+
+  Future<void> putRate() => db.collection('$root/rates').add({
+    'at': DateTime.utc(2026, 12, 20),
+    'rateX100': 284550,
+    'setByUid': 'dir',
+    'setByName': 'Awa',
+    'note': '',
+    'lastAuditId': 'a',
+  });
 
   Future<List<Map<String, dynamic>>> docs(String name) async => [
     for (final d in (await db.collection('$root/books/b1/$name').get()).docs)
