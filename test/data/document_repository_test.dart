@@ -1209,6 +1209,14 @@ void main() {
       expect(l.skipped, 2);
     });
 
+    test('écriture de cet appareil en attente : signalée à part', () async {
+      final scripted = ScriptedFirestore();
+      final first = build(scripted).watch(_ws).first;
+      scripted.emitQuery(_docs, {}, pending: true);
+      final l = await first;
+      expect((l.pending, l.fromCache), (true, false));
+    });
+
     test('la provenance est rendue', () async {
       final scripted = ScriptedFirestore();
       final first = build(scripted).watch(_ws).first;

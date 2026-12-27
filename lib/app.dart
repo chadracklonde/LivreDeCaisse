@@ -4,6 +4,7 @@ import 'data/app_lock.dart';
 import 'data/auth_service.dart';
 import 'data/biometrics.dart';
 import 'data/cash_services.dart';
+import 'data/device_reminders.dart';
 import 'data/member_session.dart';
 import 'data/organization_repository.dart';
 import 'data/team_repository.dart';
@@ -59,6 +60,7 @@ class AppServices {
     required this.team,
     required this.cash,
     required this.lock,
+    required this.reminders,
     required this.link,
     required this.pendingWrites,
     required this.waitForPendingWrites,
@@ -78,6 +80,9 @@ class AppServices {
   /// Code de l'application, sur cet appareil.
   final AppLock lock;
   final Biometrics biometrics;
+
+  /// Rappels programmés sur cet appareil.
+  final DeviceReminders reminders;
 
   /// Fabriques : chaque bandeau s'abonne à son propre flux.
   final Stream<LinkState> Function() link;

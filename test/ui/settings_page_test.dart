@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/app_lock.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
+import 'package:livre_de_caisse/data/device_reminders.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/team_repository.dart';
 import 'package:livre_de_caisse/data/workspace_repository.dart';
@@ -19,6 +20,7 @@ import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/settings_page.dart';
 
 import '../helpers/fake_biometrics.dart';
+import '../helpers/fake_reminders.dart';
 import '../helpers/flaky_prefs.dart';
 
 const _pin = '482915', _other = '730264', _bad = '905731';
@@ -332,6 +334,244 @@ void main() {
         isFalse,
       );
     });
+  });
+
+  group('Rappels', () {
+    const refused =
+        'Les notifications sont coupées pour cette application dans les '
+        "réglages de l'appareil.";
+    const always =
+        "Les rappels datent de la dernière ouverture de l'application avec "
+        'une connexion.';
+    const me = Member(
+      uid: 'awa',
+      displayName: 'Awa',
+      email: 'awa@radio.cd',
+      role: Role.directeur,
+    );
+    late FakeNotifications platform;
+    late FakeReminderSource source;
+    late DeviceReminders reminders;
+    late DateTime now;
+
+    setUp(() {
+      platform = FakeNotifications();
+      source = FakeReminderSource();
+      now = DateTime(2026, 12, 27, 9, 5);
+      reminders = DeviceReminders(
+        source: source,
+        platform: platform,
+        prefs: () async => prefs,
+      );
+    });
+
+    Future<void> compute() => reminders.refresh('ws', me, now, force: true);
+
+    Future<void> pumpReminders(
+      WidgetTester tester, {
+      bool isWeb = false,
+    }) async {
+      screen(tester, const Size(400, 800), 1.6);
+      await tester.pumpWidget(
+        LivreDeCaisseApp(
+          home: SettingsPage(
+            sections: [
+              ReminderSection(
+                uid: 'awa',
+                reminders: reminders,
+                compute: compute,
+                isWeb: isWeb,
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    /// La personne passe par les réglages du téléphone, puis revient.
+    Future<void> comeBack(WidgetTester tester) async {
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets("éteints : rien n'est demandé avant « Activer les rappels »", (
+      tester,
+    ) async {
+      await pumpReminders(tester);
+      expect(platform.requests, 0);
+      expect(find.text(refused), findsNothing);
+      expect(find.text(always), findsOneWidget);
+      expect(find.textContaining('150 documents les plus'), findsOneWidget);
+      expect(find.textContaining('Rappels activés'), findsNothing);
+      expect(
+        tester.getSize(k('reminders-on')).height,
+        greaterThanOrEqualTo(48),
+      );
+
+      await tap(tester, 'reminders-on');
+      expect(platform.requests, 1);
+      expect(platform.scheduled, hasLength(1));
+      expect(
+        find.text('Rappels activés. Calculés le 27/12/2026 à 09:05.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('désactiver : tout est retiré', (tester) async {
+      await pumpReminders(tester);
+      await tap(tester, 'reminders-on');
+      await tap(tester, 'reminders-off');
+      expect(platform.scheduled, isEmpty);
+      expect(k('reminders-on'), findsOneWidget);
+      expect(find.textContaining('Rappels activés'), findsNothing);
+    });
+
+    testWidgets('refusés : dit, et toujours éteints', (tester) async {
+      platform.answer = ReminderAccess.denied;
+      await pumpReminders(tester);
+      await tap(tester, 'reminders-on');
+      expect(find.text(refused), findsOneWidget);
+      expect(k('reminders-on'), findsOneWidget);
+      expect(await reminders.isOn('awa'), isFalse);
+      expect(source.reads, isEmpty);
+
+      // Rendus dans les réglages du téléphone : le message part.
+      platform.now = ReminderAccess.granted;
+      await comeBack(tester);
+      expect(find.text(refused), findsNothing);
+    });
+
+    testWidgets('autorisation retirée ensuite : dit au retour', (tester) async {
+      await pumpReminders(tester);
+      await tap(tester, 'reminders-on');
+      platform.now = ReminderAccess.denied;
+      await comeBack(tester);
+      expect(find.text(refused), findsOneWidget);
+      expect(find.textContaining('Rappels activés'), findsNothing);
+      expect(k('reminders-off'), findsOneWidget);
+
+      platform.now = ReminderAccess.granted;
+      await comeBack(tester);
+      expect(find.text(refused), findsNothing);
+      expect(find.textContaining('Rappels activés'), findsOneWidget);
+    });
+
+    testWidgets('jamais calculés : dit, jamais donnés pour actifs', (
+      tester,
+    ) async {
+      source.answer = null;
+      await pumpReminders(tester);
+      await tap(tester, 'reminders-on');
+      expect(find.textContaining('Rappels activés'), findsNothing);
+      expect(find.textContaining("n'ont pas pu être calculés"), findsOneWidget);
+      expect(
+        find.textContaining("Aucun n'est programmé sur cet appareil."),
+        findsOneWidget,
+      );
+
+      source.answer = [reminder()];
+      await tap(tester, 'reminders-retry');
+      expect(find.textContaining('Rappels activés'), findsOneWidget);
+      expect(k('reminders-retry'), findsNothing);
+    });
+
+    testWidgets('recalcul manqué : la date des derniers, et réessayer', (
+      tester,
+    ) async {
+      await pumpReminders(tester);
+      await tap(tester, 'reminders-on');
+      source.answer = null;
+      now = DateTime(2026, 12, 29, 18, 40);
+      await compute();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Rappels activés'), findsNothing);
+      expect(
+        find.textContaining(
+          "n'ont pas pu être recalculés le 29/12/2026 à "
+          '18:40.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('datent du 27/12/2026 à 09:05'),
+        findsOneWidget,
+      );
+      expect(k('reminders-retry'), findsOneWidget);
+    });
+
+    testWidgets('calcul en cours : indiqué, sans second bouton', (
+      tester,
+    ) async {
+      source.gate = Completer();
+      await pumpReminders(tester);
+      await tester.ensureVisible(k('reminders-on'));
+      await tester.pumpAndSettle();
+      await tester.tap(k('reminders-on'));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.textContaining('Calcul des rappels en cours'),
+        findsOneWidget,
+      );
+      expect(k('reminders-on'), findsNothing);
+      expect(k('reminders-retry'), findsNothing);
+      source.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Rappels activés'), findsOneWidget);
+    });
+
+    testWidgets("réglage que l'appareil refuse : dit, et éteint", (
+      tester,
+    ) async {
+      prefs.refuses = true;
+      await pumpReminders(tester);
+      await tap(tester, 'reminders-on');
+      expect(
+        find.text("Cet appareil n'a pas pu enregistrer ce réglage."),
+        findsOneWidget,
+      );
+      expect(k('reminders-on'), findsOneWidget);
+    });
+
+    testWidgets('navigateur : impossible, sans bouton', (tester) async {
+      platform.now = ReminderAccess.unsupported;
+      await pumpReminders(tester, isWeb: true);
+      expect(
+        find.text(
+          'Les rappels ne sont pas possibles dans un navigateur. Installez '
+          "l'application Android.",
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(always), findsOneWidget);
+      expect(find.byType(FilledButton), findsNothing);
+      expect(find.byType(OutlinedButton), findsNothing);
+    });
+
+    testWidgets(
+      'autre appareil sans rappels : dit, sans parler de navigateur',
+      (tester) async {
+        platform.now = ReminderAccess.unsupported;
+        await pumpReminders(tester);
+        expect(
+          find.textContaining('ne sont pas possibles sur cet appareil'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('navigateur'), findsNothing);
+        expect(find.byType(FilledButton), findsNothing);
+      },
+    );
   });
 
   group("depuis l'accueil", () {

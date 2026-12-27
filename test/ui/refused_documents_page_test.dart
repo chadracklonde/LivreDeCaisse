@@ -36,6 +36,7 @@ import 'package:livre_de_caisse/ui/refused_documents_page.dart';
 import '../domain/doc_fixtures.dart';
 import '../helpers/fake_auth_service.dart';
 import '../helpers/fake_biometrics.dart';
+import '../helpers/fake_reminders.dart';
 import '../helpers/flaky_prefs.dart';
 import '../helpers/gated_firestore.dart';
 
@@ -865,6 +866,7 @@ void main() {
               team: TeamRepository(db),
               cash: cash,
               lock: lock ?? AppLock(),
+              reminders: noReminders(cash),
               link: () => Stream.multi((l) {
                 l.add(link);
                 final sub = links.stream.listen(l.add);

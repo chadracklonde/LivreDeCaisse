@@ -189,6 +189,7 @@ class DocumentRepository {
             return Loaded(
               list,
               fromCache: snap.metadata.isFromCache,
+              pending: snap.metadata.hasPendingWrites,
               skipped: snap.docs.length - list.length,
             );
           });

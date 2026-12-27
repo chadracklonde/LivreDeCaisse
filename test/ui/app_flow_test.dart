@@ -10,6 +10,7 @@ import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/app_lock.dart';
 import 'package:livre_de_caisse/data/auth_service.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
+import 'package:livre_de_caisse/data/device_reminders.dart';
 import 'package:livre_de_caisse/data/document_outbox.dart';
 import 'package:livre_de_caisse/data/member_session.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
@@ -32,6 +33,7 @@ import 'package:livre_de_caisse/ui/sign_in_page.dart';
 
 import '../helpers/fake_auth_service.dart';
 import '../helpers/fake_biometrics.dart';
+import '../helpers/fake_reminders.dart';
 import '../helpers/flaky_prefs.dart';
 
 const _director = AuthUser(uid: 'dir', email: 'directeur@radio.cd');
@@ -40,11 +42,17 @@ class _FakeWipe implements LocalWipe {
   _FakeWipe(this.log);
   final List<String> log;
   int calls = 0;
+  bool fails = false;
+
+  /// Si renseigné, l'effacement attend ce signal.
+  Completer<void>? gate;
 
   @override
   Future<void> wipe() async {
     calls++;
     log.add('wipe');
+    await gate?.future;
+    if (fails) throw StateError('un autre onglet');
   }
 }
 
@@ -109,8 +117,23 @@ void main() {
   late WorkspaceRepository workspaces;
   late _FakeWipe wipe;
   late List<String> log;
+  late FlakyPrefs reminderPrefs;
+  late FakeNotifications notifications;
+  late FakeReminderSource reminderSource;
+  late DeviceReminders reminders;
+
+  /// L'application rouverte : seul ce que l'appareil a gardé reste.
+  DeviceReminders reopenReminders() => DeviceReminders(
+    source: reminderSource,
+    platform: notifications,
+    prefs: () async => reminderPrefs,
+  );
 
   setUp(() {
+    reminderPrefs = FlakyPrefs();
+    notifications = FakeNotifications();
+    reminderSource = FakeReminderSource();
+    reminders = reopenReminders();
     SharedPreferences.setMockInitialValues({});
     log = [];
     db = FakeFirebaseFirestore();
@@ -140,6 +163,7 @@ void main() {
             team: TeamRepository(db),
             cash: cash ?? CashServices.fromFirestore(db),
             lock: AppLock(),
+            reminders: reminders,
             link: () => Stream.value(link),
             pendingWrites: () => Stream.value(0),
             waitForPendingWrites: () async {},
@@ -725,6 +749,225 @@ void main() {
     },
   );
 
+  group('déconnexion en cours', () {
+    Future<void> start(WidgetTester tester) async {
+      await makeWorkspace();
+      auth.signedInUser = _director;
+      await pumpApp(tester, size: const Size(400, 800));
+      wipe.gate = Completer();
+      await tester.ensureVisible(find.byTooltip('Se déconnecter'));
+      await tester.tap(find.byTooltip('Se déconnecter'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    testWidgets('dite, avec un indicateur et sans bouton', (tester) async {
+      await start(tester);
+      expect(find.text('Déconnexion en cours…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(HomeShell), findsNothing);
+      expect(find.byType(FilledButton), findsNothing);
+      expect(log, ['wipe']);
+
+      wipe.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.textContaining('Vous êtes déconnecté.'), findsOneWidget);
+      expect(log, ['wipe', 'signOut']);
+    });
+
+    testWidgets('un second appui ne relance rien', (tester) async {
+      await makeWorkspace();
+      auth.signedInUser = _director;
+      await pumpApp(tester);
+      wipe.gate = Completer();
+      final again = tester.widget<HomeShell>(find.byType(HomeShell)).onSignOut;
+      await tester.tap(find.text('Se déconnecter'));
+      await tester.pump();
+      again();
+      await tester.pump();
+      wipe.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(log, ['wipe', 'signOut']);
+    });
+  });
+
+  group('rappels', () {
+    const cai = AuthUser(uid: 'cai', email: 'cai@radio.cd');
+    late String ws;
+
+    /// L'accueil d'un Caissier, un rappel programmé.
+    Future<void> open(WidgetTester tester) async {
+      ws = await makeWorkspace();
+      await addMember(ws, cai, Role.caissier);
+      auth.signedInUser = cai;
+      await reminders.turnOn('cai');
+      await pumpApp(tester);
+      expect(find.byType(HomeShell), findsOneWidget);
+      expect(notifications.scheduled, hasLength(1));
+    }
+
+    testWidgets("éteints : rien n'est demandé ni lu à l'ouverture", (
+      tester,
+    ) async {
+      await makeWorkspace();
+      auth.signedInUser = _director;
+      await pumpApp(tester);
+      expect(notifications.requests, 0);
+      expect(reminderSource.reads, isEmpty);
+    });
+
+    testWidgets("l'accueil n'attend pas le calcul", (tester) async {
+      ws = await makeWorkspace();
+      await addMember(ws, cai, Role.caissier);
+      auth.signedInUser = cai;
+      await reminders.turnOn('cai');
+      reminderSource.gate = Completer();
+      await pumpApp(tester);
+      expect(find.byType(HomeShell), findsOneWidget);
+      reminderSource.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(notifications.scheduled, hasLength(1));
+    });
+
+    testWidgets("accès retiré : aucune erreur à l'accueil", (tester) async {
+      ws = await makeWorkspace();
+      await addMember(ws, cai, Role.caissier);
+      auth.signedInUser = cai;
+      await reminders.turnOn('cai');
+      notifications.now = ReminderAccess.denied;
+      await pumpApp(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.textContaining('notifications'), findsNothing);
+      expect(reminderSource.reads, isEmpty);
+    });
+
+    testWidgets('au retour au premier plan, recalculés si besoin', (
+      tester,
+    ) async {
+      reminderSource.answer = null;
+      ws = await makeWorkspace();
+      await addMember(ws, cai, Role.caissier);
+      auth.signedInUser = cai;
+      await reminders.turnOn('cai');
+      await pumpApp(tester);
+      expect(reminderSource.reads, hasLength(1));
+      // Un vieil échec : la reprise du premier plan suffit à réessayer.
+      reminderPrefs.device['reminders.state'] =
+          (reminderPrefs.device['reminders.state']! as String).replaceFirst(
+            RegExp(r'"failedMs":\d+'),
+            '"failedMs":1',
+          );
+      await reminderPrefs.reload();
+      reminders = reopenReminders();
+      await tester.pumpWidget(const SizedBox());
+      reminderSource.answer = [reminder()];
+      notifications.now = ReminderAccess.denied;
+      await pumpApp(tester);
+      expect(reminderSource.reads, hasLength(1));
+      notifications.now = ReminderAccess.granted;
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpAndSettle();
+      expect(reminderSource.reads, hasLength(2));
+      expect(notifications.scheduled, hasLength(1));
+    });
+
+    testWidgets('depuis « Réglages » : activés avec les droits du moment', (
+      tester,
+    ) async {
+      await makeWorkspace();
+      auth.signedInUser = _director;
+      await pumpApp(tester);
+      await tester.tap(find.byTooltip('Réglages'));
+      await tester.pumpAndSettle();
+      final button = find.byKey(const Key('reminders-on'));
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(reminderSource.reads.single.uid, 'dir');
+      expect(notifications.scheduled, hasLength(1));
+    });
+
+    for (final fails in [false, true]) {
+      final how = fails ? ', même effacement manqué' : '';
+      testWidgets('déconnexion : retirés$how', (tester) async {
+        await open(tester);
+        wipe.fails = fails;
+        await tester.tap(find.text('Se déconnecter'));
+        await tester.pumpAndSettle();
+        expect(notifications.scheduled, isEmpty);
+        expect(auth.signOutCalls, 1);
+      });
+
+      testWidgets('révocation : retirés$how', (tester) async {
+        await open(tester);
+        wipe.fails = fails;
+        await db.doc('workspaces/$ws/members/cai').update({
+          'status': 'revoked',
+        });
+        await tester.pumpAndSettle();
+        expect(notifications.scheduled, isEmpty);
+        expect(auth.signOutCalls, 1);
+      });
+    }
+
+    testWidgets("retrait bloqué : la déconnexion n'attend pas sans fin", (
+      tester,
+    ) async {
+      await open(tester);
+      notifications.clearGate = Completer();
+      await tester.tap(find.text('Se déconnecter'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Vous êtes déconnecté.'), findsOneWidget);
+      // Tenté encore une fois à la fermeture de la session, sans plus attendre.
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('dernier livre perdu : retirés', (tester) async {
+      await open(tester);
+      reminderSource.answer = null;
+      await db.doc('workspaces/$ws/members/cai').update({
+        'bookIds': <String>[],
+      });
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeShell), findsOneWidget);
+      expect(notifications.scheduled, isEmpty);
+    });
+
+    testWidgets('fiche supprimée : retirés', (tester) async {
+      await open(tester);
+      await db.doc('workspaces/$ws/members/cai').delete();
+      await tester.pumpAndSettle();
+      expect(notifications.scheduled, isEmpty);
+    });
+
+    testWidgets('session finie ailleurs, puis une autre personne', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.pumpWidget(const SizedBox());
+      reminders = reopenReminders();
+      auth.signedInUser = null;
+      await pumpApp(tester);
+      expect(find.byType(SignInPage), findsOneWidget);
+      expect(notifications.scheduled, isEmpty);
+
+      auth.signedInUser = _director;
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeShell), findsOneWidget);
+      expect(notifications.scheduled, isEmpty);
+      expect(await reminders.isOn('dir'), isFalse);
+    });
+  });
+
   group('verrou', () {
     const pin = '482915';
     late FlakyPrefs prefs;
@@ -773,6 +1016,7 @@ void main() {
               cash: cash,
               lock: lock,
               biometrics: biometrics,
+              reminders: reminders,
               link: () => Stream.value(LinkState.online),
               pendingWrites: () => Stream.value(0),
               waitForPendingWrites: () => waitForServer(),

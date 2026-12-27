@@ -37,6 +37,7 @@ import 'package:livre_de_caisse/ui/receivables_page.dart';
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
 import '../helpers/fake_auth_service.dart';
+import '../helpers/fake_reminders.dart';
 import '../helpers/gated_firestore.dart';
 
 // L'encaissement de bout en bout, par l'écran : chaque parcours vérifie ce que
@@ -291,6 +292,7 @@ void main() {
           team: TeamRepository(db),
           cash: cash,
           lock: AppLock(),
+          reminders: noReminders(cash),
           link: () => Stream.value(link),
           pendingWrites: () => cash.pendingWrites.count,
           waitForPendingWrites: waitForPending,

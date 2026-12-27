@@ -22,6 +22,7 @@ import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/operation_form.dart';
 
 import '../helpers/fake_auth_service.dart';
+import '../helpers/fake_reminders.dart';
 import '../helpers/gated_firestore.dart';
 
 const _dir = AuthUser(uid: 'dir', email: 'directeur@radio.cd');
@@ -124,6 +125,7 @@ void main() {
             team: TeamRepository(db),
             cash: cash,
             lock: AppLock(),
+            reminders: noReminders(cash),
             link: () => Stream.value(link),
             pendingWrites: () => cash.pendingWrites.count,
             waitForPendingWrites: () => waitForServer(),
@@ -226,9 +228,14 @@ void main() {
   ) async {
     wipe.hangs = true;
     await pumpApp(tester);
-    await tapSignOut(tester);
+    await tester.tap(find.text('Se déconnecter'));
+    // Sans attendre que l'écran se fige : l'indicateur tourne.
+    for (var i = 0; i < 9; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
     expect(auth.signOutCalls, 0);
-    await tester.pump(const Duration(seconds: 10));
+    expect(find.text('Déconnexion en cours…'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expectSignedOut();
     expect(find.text(_notWiped), findsOneWidget);

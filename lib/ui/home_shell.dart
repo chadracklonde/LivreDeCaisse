@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/app_lock.dart';
 import '../data/biometrics.dart';
 import '../data/cash_services.dart';
+import '../data/device_reminders.dart';
 import '../data/document_outbox.dart';
 import '../data/due_recurrences.dart';
 import '../data/invoices_source.dart';
@@ -93,6 +94,7 @@ class HomeShell extends StatefulWidget {
     required this.workspaces,
     required this.lock,
     this.biometrics = const LocalAuthBiometrics(),
+    this.reminders,
     required this.link,
     required this.pendingWrites,
     required this.waitForPendingWrites,
@@ -113,6 +115,9 @@ class HomeShell extends StatefulWidget {
   final WorkspaceRepository workspaces;
   final AppLock lock;
   final Biometrics biometrics;
+
+  /// Absents : ni recalcul, ni réglage.
+  final DeviceReminders? reminders;
   final Stream<LinkState> Function() link;
   final Stream<int> Function() pendingWrites;
   final Future<void> Function() waitForPendingWrites;
@@ -164,7 +169,21 @@ class _HomeShellState extends State<HomeShell> {
     }, onError: (Object _) {});
     _followCancellations();
     _seenRateGaps = _newSeenRateGaps();
+    _lifecycle = AppLifecycleListener(onResume: _refreshReminders);
+    // L'accueil d'abord : le calcul peut durer.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refreshReminders());
   }
+
+  late final AppLifecycleListener _lifecycle;
+
+  /// À l'ouverture, au retour au premier plan et quand les droits ou les livres
+  /// changent. [DeviceReminders] décide s'il y a lieu de recalculer.
+  void _refreshReminders() {
+    if (mounted) unawaited(_computeReminders());
+  }
+
+  Future<void> _computeReminders({bool force = false}) async => widget.reminders
+      ?.refresh(widget.workspaceId, widget.me, widget.now(), force: force);
 
   /// Écarts de taux que ce membre a marqués vus sur cet appareil. Créée pour
   /// tous les rôles : les boutons vérifient le droit.
@@ -422,6 +441,7 @@ class _HomeShellState extends State<HomeShell> {
       _seenRateGaps = _newSeenRateGaps();
     }
     if (old.me == widget.me) return;
+    _refreshReminders();
     // Après l'image en cours : prévenir la page du livre pendant une
     // construction est interdit.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -448,6 +468,7 @@ class _HomeShellState extends State<HomeShell> {
         navigator.popUntil((r) => r == route);
       }
     });
+    _lifecycle.dispose();
     unawaited(_brandingSub?.cancel());
     unawaited(_outboxLinkSub?.cancel());
     unawaited(_outboxPendingSub?.cancel());
@@ -519,6 +540,14 @@ class _HomeShellState extends State<HomeShell> {
                 lock: widget.lock,
                 biometrics: widget.biometrics,
               ),
+              if (widget.reminders case final reminders?)
+                ReminderSection(
+                  uid: widget.me.uid,
+                  reminders: reminders,
+                  compute: () async {
+                    if (mounted) await _computeReminders(force: true);
+                  },
+                ),
             ],
           ),
         ),

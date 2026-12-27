@@ -23,6 +23,7 @@ class SessionGuard extends StatefulWidget {
     required this.onSignOut,
     this.retryDelay = const Duration(seconds: 5),
     this.onClaimInvite,
+    this.onNoMember,
     super.key,
   });
 
@@ -43,6 +44,9 @@ class SessionGuard extends StatefulWidget {
   /// Si fourni, l'écran « accès pas encore accordé » propose de saisir un
   /// code d'invitation (adhésion du compte déjà connecté).
   final VoidCallback? onClaimInvite;
+
+  /// La personne n'a pas, ou plus, de fiche de membre.
+  final VoidCallback? onNoMember;
 
   @override
   State<SessionGuard> createState() => _SessionGuardState();
@@ -107,6 +111,7 @@ class _SessionGuardState extends State<SessionGuard> {
         _phase = _Phase.noMember;
         _member = null;
       });
+      widget.onNoMember?.call();
     } else if (member.status == MemberStatus.active) {
       if (_phase == _Phase.ending) return;
       setState(() {

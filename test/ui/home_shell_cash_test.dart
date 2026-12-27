@@ -68,6 +68,7 @@ import 'package:livre_de_caisse/ui/report_page.dart';
 import '../domain/doc_fixtures.dart';
 import '../domain/payment_fixtures.dart';
 import '../helpers/fake_auth_service.dart';
+import '../helpers/fake_reminders.dart';
 import '../helpers/gated_firestore.dart';
 import '../helpers/planning_screens.dart' show recurrence, spending;
 
@@ -367,6 +368,7 @@ void main() {
             team: TeamRepository(db),
             cash: cash,
             lock: AppLock(),
+            reminders: noReminders(cash),
             link: links ?? () => Stream.value(link),
             pendingWrites: () => cash.pendingWrites.count,
             waitForPendingWrites: () async {},

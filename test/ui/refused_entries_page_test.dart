@@ -25,6 +25,7 @@ import 'package:livre_de_caisse/ui/refused_entries_page.dart';
 
 import '../helpers/checked_operations.dart';
 import '../helpers/fake_auth_service.dart';
+import '../helpers/fake_reminders.dart';
 import '../helpers/gated_firestore.dart';
 
 const _dir = AuthUser(uid: 'dir', email: 'directeur@radio.cd');
@@ -529,6 +530,7 @@ void main() {
               team: TeamRepository(db),
               cash: cash,
               lock: AppLock(),
+              reminders: noReminders(cash),
               link: () => Stream.multi((l) {
                 l.add(link);
                 final sub = links.stream.listen(l.add);

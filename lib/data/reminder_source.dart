@@ -6,7 +6,7 @@ import '../domain/alert_settings.dart';
 import '../domain/debt.dart';
 import '../domain/document.dart';
 import '../domain/member.dart';
-import '../domain/operation.dart' show dayStart, localTimeOn;
+import '../domain/operation.dart' show localTimeOn, localToday;
 import '../domain/payment.dart';
 import '../domain/permission.dart';
 import '../domain/recurrence.dart';
@@ -14,6 +14,7 @@ import '../domain/reminders.dart';
 import '../domain/settlement.dart';
 import 'alert_settings_repository.dart';
 import 'book_repository.dart';
+import 'cash_services.dart';
 import 'debt_repository.dart';
 import 'document_repository.dart';
 import 'invoices_source.dart';
@@ -25,8 +26,10 @@ import 'recurrence_repository.dart';
 /// Ce que l'appareil doit rappeler à un membre, lu une fois.
 ///
 /// Livres, documents, paiements, récurrences et seuils se lisent par les mêmes
-/// requêtes que l'accueil : tant qu'il est ouvert, Firestore n'en refait aucune.
-/// Seules les dettes proches coûtent des lectures.
+/// requêtes que l'onglet « Accueil ». Tant qu'il est affiché, Firestore devrait
+/// les partager ; c'est déduit de son fonctionnement, pas mesuré. Ailleurs, ou
+/// quand les requêtes diffèrent (voir [_invoices]), elles coûtent des lectures.
+/// Les dettes proches en coûtent toujours.
 class ReminderSource {
   const ReminderSource({
     required this.books,
@@ -37,6 +40,16 @@ class ReminderSource {
     required this.alertSettings,
     this.limit = serverReadLimit,
   });
+
+  ReminderSource.of(CashServices cash)
+    : this(
+        books: cash.books,
+        documents: cash.documents,
+        payments: cash.payments,
+        debts: cash.debts,
+        recurrences: cash.recurrences,
+        alertSettings: cash.alertSettings,
+      );
 
   final BookRepository books;
   final DocumentRepository documents;
@@ -68,7 +81,7 @@ class ReminderSource {
   }
 
   Future<List<Reminder>> _read(String ws, Member me, DateTime now) async {
-    final today = dayStart(now.toLocal()).millisecondsSinceEpoch;
+    final today = localToday(now);
     final all = await _confirmed(books.watchBooksLoaded(ws, me));
     final open = [
       for (final b in all)
@@ -105,8 +118,9 @@ class ReminderSource {
   ) async {
     const size = InvoicesSource.pageSize;
     final docs = await _confirmed(documents.watch(ws, limit: size));
-    // Les mêmes groupes que l'accueil, factures annulées comprises : d'autres
-    // seraient relus en entier.
+    // Formés comme à l'accueil, factures annulées comprises. Une facture créée
+    // depuis son ouverture, ou « Voir plus », y donne d'autres groupes : ceux
+    // d'ici sont alors relus.
     final paid = await Future.wait([
       for (final ids in stableChunks(const [], [
         for (final d in docs)

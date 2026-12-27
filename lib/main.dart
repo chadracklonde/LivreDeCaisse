@@ -10,10 +10,12 @@ import 'data/app_lock.dart';
 import 'data/auth_service.dart';
 import 'data/biometrics.dart';
 import 'data/cash_services.dart';
+import 'data/device_reminders.dart';
 import 'data/member_session.dart';
 import 'data/organization_repository.dart';
 import 'data/document_outbox.dart';
 import 'data/outbox.dart';
+import 'data/reminder_source.dart';
 import 'data/team_repository.dart';
 import 'data/workspace_repository.dart';
 import 'firebase_options.dart';
@@ -90,6 +92,10 @@ Future<void> main() async {
           cash: cash,
           lock: lock,
           biometrics: biometrics,
+          reminders: DeviceReminders(
+            source: ReminderSource.of(cash),
+            platform: const LocalNotifications(),
+          ),
           link: linkStateStream,
           pendingWrites: () => cash.pendingWrites.count,
           waitForPendingWrites: db.waitForPendingWrites,

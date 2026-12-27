@@ -166,6 +166,10 @@ class Operation {
 /// Jour du calendrier de [d] (tel que [d] l'affiche), à minuit UTC.
 DateTime dayStart(DateTime d) => DateTime.utc(d.year, d.month, d.day);
 
+/// Le jour de l'instant [now] sur l'appareil, à minuit UTC en millisecondes,
+/// comme les jours stockés.
+int localToday(DateTime now) => dayStart(now.toLocal()).millisecondsSinceEpoch;
+
 /// [hour] heures, à l'heure de l'appareil, le jour [dayMs] (minuit UTC). Le jour
 /// du calendrier reste le même quel que soit le fuseau.
 DateTime localTimeOn(int dayMs, int hour) {

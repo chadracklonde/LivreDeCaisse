@@ -266,6 +266,7 @@ void main() {
       'livres muets': () => world.books.cut.silent = true,
       'un livre refusé': () => world.bookReads.refuse('$root/books/b2'),
       'documents du cache': () => documents.cut.offline = true,
+      'document en attente d’envoi': () => documents.cut.sending = true,
       'document illisible': () => documents.cut.skipped = 1,
       'documents refusés': () => documents.cut.failing = true,
       'paiements du cache': () => payments.cut.offline = true,

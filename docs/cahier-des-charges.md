@@ -144,7 +144,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - Statut « soumis » puis **validation** par un responsable ; suppression. La **validation** et la **suppression** sont tracées dans l'audit ; la **soumission** ne l'est pas (un caissier ne peut pas écrire dans l'audit) : la clôture porte elle-même qui l'a soumise, quand, et si c'était en intérim, sans changement possible ensuite.
 - **Clôture — [PROPOSITION, D5]** : un document par livre, qui **ne change aucun solde** ; l'écart n'est jamais régularisé automatiquement. Le valideur (Directeur ou Chargé des finances ayant accès au livre) est **un autre membre** que celui qui soumet, sauf le Directeur. Une clôture validée ne se supprime plus. À la validation, le **solde réel** du livre est enregistré à côté de la valeur « attendue » saisie, pour qu'un « attendu » trafiqué se voie ; la validation est refusée si le solde a bougé entre-temps.
 
-### 4.8 Créances et dettes — **fait (plans 4 et 6b)**, sauf les rappels (§4.15)
+### 4.8 Créances et dettes — **fait (plans 4 et 6b ; rappels : plan 6d, §4.15)**
 - **Fait** : une facture non réglée est une créance ; elle apparaît d'elle-même dans « À encaisser » (§5.4). Ce qui suit concerne les créances et dettes **sans facture**.
 - **À encaisser** (client) et **à payer** (fournisseur) : tiers, téléphone, devise, montant, échéance, description.
 - **Paiements partiels** ; reste à payer calculé ; statut ouvert/soldé.
@@ -163,7 +163,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
   - **D17** : un remboursement n'écrit rien dans le journal, car un Caissier ne peut pas y écrire ; l'opération garde qui et quand. Corriger ou annuler une dette s'écrit au journal.
   - **D18** : déplacer l'opération d'un remboursement vers un autre livre la détache de la dette ; l'écran prévient.
 
-### 4.9 Opérations récurrentes — **fait (plan 6c)**, sauf les rappels (§4.15)
+### 4.9 Opérations récurrentes — **fait (plan 6c ; rappels : plan 6d, §4.15)**
 - Hebdomadaire, mensuelle, trimestrielle ; activer/suspendre ; **valider l'occurrence échue** pour créer l'opération ; suppression.
 - Depuis l'accueil, « Pilotage », « Récurrences », livre par livre, avec le nombre d'échéances à valider. Réservé au Directeur et au Chargé des finances.
 - Les échéances oubliées se traitent **une par une, dans l'ordre** : valider, ou passer. Reprendre une récurrence suspendue demande ce qu'il faut faire des échéances manquées.
@@ -216,7 +216,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - **Factures à examiner — [DÉCIDÉ, plan 4c]** : chaque ligne donne le numéro, le total, le client et **tous** les motifs de la facture, et ouvre la facture. L'accueil en montre **cinq** au plus, puis « Voir tout », qui ouvre la page « Factures à examiner ». La facture annulée qui garde un paiement passe en premier : son argent est dans la caisse pour une facture qui n'existe plus.
 - **Écart de taux déjà vu — [DÉCIDÉ, plan 4c]** : sur la fiche de la facture, le Directeur ou le Chargé des finances marque l'écart comme vu ; l'accueil n'en parle plus. « Vu » est retenu **par personne et par appareil** : l'autre responsable, ou la même personne sur un autre appareil, garde son alerte. L'écart reste écrit sur la ligne du paiement, un lien de l'accueil rouvre les écarts vus, et « Signaler à nouveau » rallume l'alerte. Au plus 300 marques ; une marque s'efface après 30 jours si son paiement n'est plus parmi les factures chargées.
 - **Paiements annulés — [DÉCIDÉ, D1 du plan 4]** : un bouton **permanent** à l'accueil, « Voir les paiements annulés », ouvre leur page pour le Directeur et le Chargé des finances, même sans nouvelle annulation (plan 4c). L'alerte, avec une pastille sur l'onglet, mène à la même page, qui dit qui a annulé, quand, combien, sur quelle facture et pour quel motif. Elle couvre les **30 derniers jours** et les **300 annulations les plus récentes** ; à 300, l'application écrit « Au moins … ». Les plus anciennes restent sur la fiche de leur facture. « Vu » est retenu **par personne et par appareil** ; on n'est pas averti de ses propres annulations. La date retenue pour l'alerte est celle du **serveur** : une horloge fausse ne la cache pas.
-- **Ces alertes se voient seulement dans l'application ouverte et connectée** : l'offre gratuite n'a pas de serveur pour prévenir un téléphone éteint ou une application fermée. Les rappels en notification sur l'appareil sont au plan 6 (§4.15).
+- **Ces alertes se voient seulement dans l'application ouverte et connectée** : l'offre gratuite n'a pas de serveur pour prévenir un téléphone éteint ou une application fermée. Les rappels que l'appareil programme lui-même (plan 6d, §4.15) couvrent les échéances et les soldes bas, pas ces alertes-ci.
 - **Solde bas et échéances — fait (plan 6c)** : deux alertes de plus à l'accueil.
 
 | Alerte | Qui la voit |
@@ -259,14 +259,37 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - Analyse des finances du tableau de bord par Gemini, réponse en flux, avec modèle de secours en cas d'échec ou de lenteur.
 
 ### 4.15 Sécurité et fonctionnement
-- **Verrouillage par code PIN** (haché avec sel) et **empreinte** ; écran de verrouillage.
-- **Rappels** en notification : créances et dettes à échéance, récurrences à valider, seuil bas, et, depuis les décisions D1 et D6 du plan 4, factures en retard et paiements annulés. *Reste à faire (plan 6) : les plans 4 et 6c n'ont construit que les alertes dans l'application (§4.11).*
+- **Verrouillage par code et empreinte — fait (plan 6d)**, dans « Réglages » (l'engrenage de l'accueil). Décisions — **[PROPOSITION]** :
+  - **D28** : le code est **facultatif**, choisi par chaque personne sur chaque appareil.
+  - **D29** : **6 chiffres**, gardés hachés avec un sel dans la mémoire de l'application. Il arrête un curieux, pas quelqu'un qui copie les fichiers d'un appareil volé et déverrouillé ; l'écran le dit. La sauvegarde Android de l'application, quand elle est active, contient ce code haché.
+  - **D30** : après 5 erreurs, attente de 30 secondes, doublée à chaque erreur, 15 minutes au plus. Jamais d'effacement automatique.
+  - **D31** : « Code oublié » déconnecte, avec la question habituelle sur les saisies non envoyées ; on revient par son mot de passe. Le code n'est retiré qu'une fois la déconnexion réussie.
+  - **D32** : code demandé à l'ouverture, puis après **1 minute** hors de l'application. Sur ordinateur et dans un navigateur, une fenêtre laissée **visible** ne se verrouille pas, même sans le focus.
+  - **Empreinte** : facultative, en plus du code, sur Android et Mac. Toute empreinte enregistrée sur l'appareil ouvre l'application, même celle d'une autre personne ; l'écran le dit. Pas de Windows Hello.
+  - Tant qu'un code est actif, Android cache l'application dans la liste des applications ouvertes ; avant Android 13, les captures d'écran sont aussi bloquées.
+- **Rappels en notification — fait (plan 6d)** : factures à échéance ou en retard, dettes et créances à échéance, récurrences à valider, soldes bas. Chacun ne reçoit que ce que ses droits et ses livres lui montrent. C'est l'appareil qui les programme, pour les 30 prochains jours : aucun serveur n'est nécessaire. Décisions — **[PROPOSITION]** :
+  - **D33** : **éteints par défaut**, activés par chaque personne sur chaque appareil ; l'autorisation n'est demandée qu'à ce moment. Une notification ne donne **ni montant ni nom**.
+  - **D34** : vers **8 h**, à l'heure de l'appareil. Sans alarme exacte : l'heure peut glisser.
+  - **D35** : ils datent de la dernière ouverture avec une connexion. Une facture payée depuis un autre appareil peut donc encore être rappelée.
+  - **D36** : un **paiement annulé** reste une alerte dans l'application (§4.11) : le rappeler demanderait un serveur.
+  - **Recalcul** à l'ouverture et au retour dans l'application, au plus toutes les **6 heures** ; après un échec, au plus tous les quarts d'heure ; tout de suite si les droits ou les livres changent. Chaque calcul remplace tous les rappels.
+  - **Retirés** à la déconnexion, à la révocation, à la perte du dernier livre et quand une autre personne se connecte. Si l'appareil refuse de les retirer, l'application réessaie à l'ouverture suivante. Un appareil resté hors ligne garde les siens jusqu'à sa prochaine synchronisation (§9).
+  - **Limites connues** : seules les factures parmi les **150 documents les plus récents** sont rappelées, une facture impayée plus ancienne ne l'est pas. **Une seule donnée illisible** (un document, par exemple) empêche tout recalcul. « Réglages » dit la date du dernier calcul, ou que le calcul n'a pas pu se faire, et ne donne jamais dans ce cas les rappels pour actifs.
+
+| Appareil | Code | Empreinte | Rappels |
+|---|---|---|---|
+| Android | oui | oui | oui |
+| Mac | oui | oui (Touch ID) | oui ; à essayer, l'application n'étant pas signée par Apple |
+| Windows | oui | non | non |
+| Navigateur | oui | non | non |
+
+- **Déconnexion** : pendant l'effacement, l'écran n'affiche plus que « Déconnexion en cours… » et un indicateur.
 - **Hors ligne** : les écritures sont conservées localement puis synchronisées ; bandeau d'état de connexion.
 - Règles de sécurité serveur par espace de travail et par rôle (règles Firestore, test fourni).
 
 ## 5. Fonctions reprises de MPS Invoices (toutes conservées)
 
-> **État au 27 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique ; le plan 5, les reçus, le code QR et la page publique de vérification. Le plan 6a a ensuite construit les rapports et leurs exports (§4.13), le plan 6b les dettes et créances sans facture (§4.8), et le plan 6c les budgets, objectifs, récurrences, alertes et l'analyse (§4.9 à 4.11). **Publication** : le 27 décembre 2026, l'application web et les règles de sécurité de la version 0.3.0 ont été publiées (jusqu'au plan 6b compris : retours d'essai, rapports, dettes). Les applications Android et Mac déjà installées sont plus anciennes. Le plan 6c (version 0.4.0) n'est pas publié. Restent : assistant de saisie, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles des plans 4 et 5, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`, `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md` et `docs/superpowers/plans/2026-12-24-05b-bilan-decisions.md`.
+> **État au 27 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique ; le plan 5, les reçus, le code QR et la page publique de vérification. Le plan 6a a ensuite construit les rapports et leurs exports (§4.13), le plan 6b les dettes et créances sans facture (§4.8), le plan 6c les budgets, objectifs, récurrences, alertes et l'analyse (§4.9 à 4.11), et le plan 6d le verrouillage et les rappels sur l'appareil (§4.15). **Publication** : le 27 décembre 2026, l'application web et les règles de sécurité de la version 0.3.0 ont été publiées (jusqu'au plan 6b compris : retours d'essai, rapports, dettes). Les applications Android et Mac déjà installées sont plus anciennes. Les plans 6c (version 0.4.0) et 6d (version 0.5.0) ne sont pas publiés. Restent : assistant de saisie et sauvegarde (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles des plans 4 et 5, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`, `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md` et `docs/superpowers/plans/2026-12-24-05b-bilan-decisions.md`.
 
 ### 5.1 Documents — **fait (plans 3, 4 et 5)**
 - Trois types : **Facture**, **Facture pro forma**, **Devis / État de besoin**.
@@ -341,8 +364,8 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 ### 5.7 Réglages — *fait en partie (plan 3)*
 - Signataire, fonction, mention légale de l'en-tête, logo et cachet/signature personnalisés (fond blanc rendu transparent), montant en lettres par défaut.
 - **Sauvegarde et restauration** (fichier JSON), **export Excel (CSV)**.
-- Verrouillage par empreinte ou code du téléphone, Windows Hello sur Windows, Touch ID sur Mac, reverrouillage après 1 minute.
-- **Fait — [PROPOSITION, D9 du plan 3]** : trois réglages communs à toute la radio (montant en lettres par défaut, trait de clôture, mention de signature « POUR LA RADIO MALI »), modifiables par le Directeur et le Chargé des finances ; signataires, logo, cachet et signatures viennent du profil de la radio (plan 1). **Reste (plan 6)** : fond blanc rendu transparent, sauvegarde, export, verrouillage.
+- Verrouillage par code de l'application et empreinte (Touch ID sur Mac), reverrouillage après 1 minute : **fait (plan 6d, §4.15)**. Le code du téléphone et Windows Hello ne servent pas.
+- **Fait — [PROPOSITION, D9 du plan 3]** : trois réglages communs à toute la radio (montant en lettres par défaut, trait de clôture, mention de signature « POUR LA RADIO MALI »), modifiables par le Directeur et le Chargé des finances ; signataires, logo, cachet et signatures viennent du profil de la radio (plan 1). **Reste (plan 6)** : fond blanc rendu transparent, sauvegarde, export.
 
 ### 5.8 Plateformes et diffusion — *reste à faire pour l'essentiel (plan 7)*
 - **Android, Windows, Mac** et **version web sécurisée** (connexion obligatoire ; cachet et signatures **absents du code et des fichiers publics** de la version web ; téléchargés, après connexion, seulement quand la personne coche « Mettre le cachet » ou « Mettre les signatures » (ou ouvre le profil de la radio, pour qui en a le droit) ; effacés du navigateur à la déconnexion, tous onglets fermés ; rien ne reste dans le navigateur après déconnexion, **sauf** les écritures que le serveur n'a pas confirmées, voir §9 ; en-têtes de sécurité).
@@ -485,5 +508,5 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 3. **Documents** : factures, pro forma, devis, PDF aux modèles de la radio, clients et articles. **Construit (plan 3), en ligne.**
 4. **Liens** : paiements, créances automatiques, écritures de caisse liées, tableau de bord unique. **Construit (plan 4), en ligne.**
 5. **Reçus** : modèles, numérotation, annulation, QR, page publique de vérification. **Construit (plan 5), en ligne.**
-6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde. **Rapports (plan 6a) et dettes (plan 6b) construits**, version `0.3.0+3`, **application web et règles publiées le 27 décembre 2026** (les applications Android et Mac installées sont plus anciennes) ; **budgets, objectifs, récurrences, alertes et analyse (plan 6c) construits, pas encore publiés**, version `0.4.0+4`. Le plan 6c demande de publier d'abord ses nouvelles règles de sécurité. La dernière tâche de chaque phase du plan 6 monte la version d'un cran.
+6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde. **Rapports (plan 6a) et dettes (plan 6b) construits**, version `0.3.0+3`, **application web et règles publiées le 27 décembre 2026** (les applications Android et Mac installées sont plus anciennes) ; **budgets, objectifs, récurrences, alertes et analyse (plan 6c) construits, pas encore publiés**, version `0.4.0+4`. Le plan 6c demande de publier d'abord ses nouvelles règles de sécurité. **Verrouillage et rappels sur l'appareil (plan 6d) construits, pas encore publiés**, version `0.5.0+5`, sans nouvelle règle de sécurité. La dernière tâche de chaque phase du plan 6 monte la version d'un cran.
 7. **Diffusion** : installateurs Android, Windows, Mac, mises à jour, accès web par lien.

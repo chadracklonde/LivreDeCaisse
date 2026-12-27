@@ -60,6 +60,28 @@ List<(ReminderKind, DateTime)> _when(List<Reminder> l) => [
   for (final r in l) (r.kind, r.at),
 ];
 
+/// Un instant lu dans un autre fuseau que celui de la machine de test.
+class _Elsewhere implements DateTime {
+  _Elsewhere(this._instant, {required this._local});
+
+  final DateTime _instant, _local;
+
+  @override
+  DateTime toLocal() => _local;
+
+  @override
+  int get year => _instant.year;
+  @override
+  int get month => _instant.month;
+  @override
+  int get day => _instant.day;
+  @override
+  int get microsecondsSinceEpoch => _instant.microsecondsSinceEpoch;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   test('rien à rappeler', () {
     expect(_plan(), isEmpty);
@@ -297,12 +319,25 @@ void main() {
     }
   });
 
-  test('même jour du calendrier à UTC+2 et à UTC−5', () async {
+  test("« aujourd'hui » est le jour de l'appareil, pas celui de l'instant "
+      'reçu', () {
+    // Le 21 pour qui le lit tel quel, le 22 sur l'appareil.
+    final now = _Elsewhere(
+      DateTime.utc(2026, 12, 21, 23, 30),
+      local: DateTime(2026, 12, 22, 1, 30),
+    );
+    final l = _plan(debts: [_debt(day(2026, 12, 22))], now: now, days: 0);
+    expect(l, hasLength(1));
+  });
+
+  test('même jour du calendrier, et « aujourd’hui » de l’appareil, à UTC+2 '
+      'et à UTC−5', () async {
     final dart =
         '${Platform.environment['FLUTTER_ROOT']}/bin/cache/dart-sdk/bin/dart';
-    for (final (zone, offset) in [
-      ('Africa/Lubumbashi', 2),
-      ('America/Bogota', -5),
+    // 23 h 30 le 27 en UTC, puis 3 h le 28 : quel jour sur l'appareil ?
+    for (final (zone, expected) in [
+      ('Africa/Lubumbashi', '2026-12-28 08:00:00.000|2|28|28'),
+      ('America/Bogota', '2026-12-28 08:00:00.000|-5|27|27'),
     ]) {
       final run = await Process.run(
         dart,
@@ -312,11 +347,7 @@ void main() {
         ],
         environment: {'TZ': zone},
       );
-      expect(
-        '${run.stdout}'.trim(),
-        '2026-12-28 08:00:00.000|$offset',
-        reason: '${run.stderr}',
-      );
+      expect('${run.stdout}'.trim(), expected, reason: '${run.stderr}');
     }
     // Windows ne tient pas compte de `TZ`.
   }, skip: Platform.isWindows);

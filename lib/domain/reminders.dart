@@ -59,7 +59,7 @@ List<Reminder> planReminders({
   int max = maxReminders,
 }) {
   const dayMs = Duration.millisecondsPerDay;
-  final today = dayStart(now.toLocal()).millisecondsSinceEpoch;
+  final today = localToday(now);
   final last = today + days * dayMs;
   final counts = <(int, ReminderKind), int>{};
   void add(int day, ReminderKind kind, [int n = 1]) =>

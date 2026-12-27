@@ -1,11 +1,14 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/app_lock.dart';
 import '../data/biometrics.dart';
+import '../data/device_reminders.dart';
 import '../domain/pin_code.dart';
+import 'rate_sheet.dart' show formatRateDate;
 import 'text_dialog.dart' show answerDialog;
 
 const _minButton = ButtonStyle(
@@ -286,6 +289,264 @@ class _LockSectionState extends State<LockSection> {
             ),
           ],
         },
+      ],
+    );
+  }
+}
+
+/// « Rappels » : les activer, et dire ce qu'ils valent en ce moment.
+class ReminderSection extends StatefulWidget {
+  const ReminderSection({
+    required this.uid,
+    required this.reminders,
+    required this.compute,
+    this.isWeb = kIsWeb,
+    super.key,
+  });
+
+  final String uid;
+  final DeviceReminders reminders;
+
+  /// Recalcule tout de suite, avec les droits du moment.
+  final Future<void> Function() compute;
+  final bool isWeb;
+
+  @override
+  State<ReminderSection> createState() => _ReminderSectionState();
+}
+
+class _ReminderSectionState extends State<ReminderSection> {
+  /// `null` tant que rien n'est lu.
+  ReminderStatus? _status;
+
+  /// La personne ou l'appareil vient de refuser l'autorisation. Avant toute
+  /// demande, Android la dit déjà refusée : ce n'est pas à annoncer.
+  bool _refused = false;
+  bool _busy = false;
+  String? _problem;
+  int _reads = 0;
+
+  /// La personne revient peut-être des réglages de l'appareil.
+  late final _lifecycle = AppLifecycleListener(onResume: _reload);
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle;
+    widget.reminders.addListener(_reload);
+    _reload();
+  }
+
+  @override
+  void didUpdateWidget(ReminderSection old) {
+    super.didUpdateWidget(old);
+    if (old.reminders == widget.reminders && old.uid == widget.uid) return;
+    old.reminders.removeListener(_reload);
+    widget.reminders.addListener(_reload);
+    _status = null;
+    _refused = false;
+    _problem = null;
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    widget.reminders.removeListener(_reload);
+    super.dispose();
+  }
+
+  void _reload() => unawaited(_load());
+
+  Future<void> _load() async {
+    final read = ++_reads;
+    final next = await widget.reminders.status(widget.uid);
+    if (!mounted || read != _reads) return;
+    setState(() {
+      _status = next;
+      if (next.access == ReminderAccess.granted) _refused = false;
+    });
+  }
+
+  Future<void> _change(Future<void> Function() change) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _problem = null;
+    });
+    String? problem;
+    try {
+      await change();
+    } on RemindersException catch (e) {
+      problem = e.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _problem = problem;
+    });
+    _reload();
+  }
+
+  Future<void> _turnOn() => _change(() async {
+    final access = await widget.reminders.turnOn(widget.uid);
+    if (!mounted) return;
+    setState(() => _refused = access == ReminderAccess.denied);
+    // Sans l'attendre : la lecture peut durer, et se dit d'elle-même.
+    if (access == ReminderAccess.granted) unawaited(widget.compute());
+  });
+
+  Future<void> _turnOff() =>
+      _change(() => widget.reminders.turnOff(widget.uid));
+
+  Widget _error(String text) => Semantics(
+    liveRegion: true,
+    child: Text(
+      text,
+      style: TextStyle(color: Theme.of(context).colorScheme.error),
+    ),
+  );
+
+  static const _denied =
+      'Les notifications sont coupées pour cette application dans les '
+      "réglages de l'appareil.";
+
+  Widget _onButton(String label) => FilledButton(
+    key: const Key('reminders-on'),
+    style: _minButton,
+    onPressed: _busy ? null : () => unawaited(_turnOn()),
+    child: Text(label),
+  );
+
+  /// Ce que valent les rappels activés et permis.
+  Widget _account(ReminderStatus s) {
+    if (s.computing) {
+      return const Row(
+        children: [
+          SizedBox.square(
+            dimension: 24,
+            child: CircularProgressIndicator(strokeWidth: 3),
+          ),
+          SizedBox(width: 12),
+          Expanded(child: Text('Calcul des rappels en cours…')),
+        ],
+      );
+    }
+    final computed = s.computedAt, failed = s.failedAt;
+    if (failed == null) {
+      return Text(
+        computed == null
+            ? "Les rappels n'ont pas encore été calculés. Aucun n'est "
+                  'programmé sur cet appareil.'
+            : 'Rappels activés. Calculés le ${formatRateDate(computed)}.',
+      );
+    }
+    final when = formatRateDate(failed);
+    const why =
+        'Il faut une connexion, et que toutes les données soient lisibles.';
+    return _error(
+      computed == null
+          ? "Les rappels n'ont pas pu être calculés le $when. $why Aucun n'est "
+                'programmé sur cet appareil.'
+          : "Les rappels n'ont pas pu être recalculés le $when. $why Ceux de "
+                'cet appareil datent du ${formatRateDate(computed)}.',
+    );
+  }
+
+  List<Widget> _controls(ReminderStatus s) {
+    if (widget.isWeb) {
+      return const [
+        Text(
+          'Les rappels ne sont pas possibles dans un navigateur. Installez '
+          "l'application Android.",
+        ),
+      ];
+    }
+    if (s.access == ReminderAccess.unsupported) {
+      return const [
+        Text(
+          'Les rappels ne sont pas possibles sur cet appareil. Installez '
+          "l'application Android.",
+        ),
+      ];
+    }
+    final denied = s.access == ReminderAccess.denied;
+    if (!s.on) {
+      return [
+        if (_refused) ...[_error(_denied), const SizedBox(height: 12)],
+        _onButton('Activer les rappels'),
+      ];
+    }
+    return [
+      denied ? _error(_denied) : _account(s),
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          if (denied)
+            _onButton("Redemander l'autorisation")
+          else if (!s.computing && (s.failedAt != null || s.computedAt == null))
+            FilledButton(
+              key: const Key('reminders-retry'),
+              style: _minButton,
+              onPressed: _busy ? null : () => unawaited(widget.compute()),
+              child: const Text('Réessayer'),
+            ),
+          OutlinedButton(
+            key: const Key('reminders-off'),
+            style: _minButton,
+            onPressed: _busy ? null : () => unawaited(_turnOff()),
+            child: const Text('Désactiver les rappels'),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = _status;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            'Rappels',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          "Une notification vers 8 h, l'heure peut glisser, pour les échéances "
+          'des 30 prochains jours et les soldes bas. Elle ne donne ni montant '
+          'ni nom.',
+        ),
+        const SizedBox(height: 12),
+        if (status == null)
+          const SizedBox.square(
+            dimension: 24,
+            child: CircularProgressIndicator(strokeWidth: 3),
+          )
+        else
+          ..._controls(status),
+        if (_problem case final problem?) ...[
+          const SizedBox(height: 12),
+          _error(problem),
+        ],
+        const SizedBox(height: 12),
+        const Text(
+          "Les rappels datent de la dernière ouverture de l'application avec "
+          'une connexion.',
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          "Une facture payée depuis un autre appareil peut donc encore être "
+          'rappelée. Seules les factures parmi les 150 documents les plus '
+          'récents sont rappelées : une facture impayée plus ancienne ne '
+          "l'est pas.",
+        ),
       ],
     );
   }

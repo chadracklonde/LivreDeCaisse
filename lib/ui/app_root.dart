@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app.dart';
 import '../data/app_lock.dart';
 import '../data/auth_service.dart';
+import '../data/device_reminders.dart';
 import '../data/member_session.dart';
 import 'account_flow.dart';
 import 'auth_gate.dart';
@@ -66,6 +67,26 @@ class _NotifyingWipe implements LocalWipe {
       erased = true;
     } finally {
       onDone(erased: erased);
+    }
+  }
+}
+
+/// Efface comme `inner`, et retire les rappels programmés sur l'appareil, même
+/// si l'effacement échoue.
+class _WipeWithReminders implements LocalWipe {
+  _WipeWithReminders(this.inner, this.reminders);
+
+  final LocalWipe inner;
+  final DeviceReminders reminders;
+
+  @override
+  Future<void> wipe() async {
+    // Commencé tout de suite : un effacement bloqué ne le retarde pas.
+    final cleared = reminders.clear();
+    try {
+      await inner.wipe();
+    } finally {
+      await cleared;
     }
   }
 }
@@ -154,6 +175,7 @@ class _AppRootState extends State<AppRoot> {
   String? _workspaceId;
 
   LockLayerState? _lockLayer;
+  StreamSubscription<AuthUser?>? _userSub;
 
   /// Pour les pages où un mot de passe est donné.
   late final AuthService _passwordAuth = _PasswordWatch(
@@ -167,31 +189,41 @@ class _AppRootState extends State<AppRoot> {
     _lockLayer = LockLayer.maybeOf(context)
       ?..onForgotten = _leaveForgotten
       ..onUserGone = _onUserGone;
+    // Session fermée ailleurs, ou autre personne : les rappels de la précédente
+    // ne restent pas.
+    _userSub = widget.services.auth.authStateChanges().listen(
+      (user) => unawaited(widget.services.reminders.keepOnlyFor(user?.uid)),
+      onError: (Object _) {},
+    );
   }
 
   @override
   void dispose() {
+    unawaited(_userSub?.cancel());
     _lockLayer
       ?..onForgotten = null
       ..onUserGone = null;
     super.dispose();
   }
 
-  late final LocalWipe _wipe = _NotifyingWipe(widget.services.wipe, ({
-    required erased,
-  }) {
-    // La file des saisies n'est jamais effacée : elle est le seul indice d'une
-    // saisie perdue, et chacun n'y voit que les siennes.
-    _erased = _erased || erased;
-    if (mounted) {
-      setState(
-        () => _endMessage = _voluntary
-            // Pas encore déconnecté : [_leave] dira la suite.
-            ? _msgSigningOut
-            : (erased ? _msgRevoked : _msgRevokedNotWiped(isWeb: widget.isWeb)),
-      );
-    }
-  });
+  late final LocalWipe _wipe = _NotifyingWipe(
+    _WipeWithReminders(widget.services.wipe, widget.services.reminders),
+    ({required erased}) {
+      // La file des saisies n'est jamais effacée : elle est le seul indice d'une
+      // saisie perdue, et chacun n'y voit que les siennes.
+      _erased = _erased || erased;
+      if (mounted) {
+        setState(
+          () => _endMessage = _voluntary
+              // Pas encore déconnecté : [_leave] dira la suite.
+              ? _msgSigningOut
+              : (erased
+                    ? _msgRevoked
+                    : _msgRevokedNotWiped(isWeb: widget.isWeb)),
+        );
+      }
+    },
+  );
 
   /// L'effacement de la garde de session : [uid] n'a plus accès à
   /// [workspaceId].
@@ -216,12 +248,12 @@ class _AppRootState extends State<AppRoot> {
 
   Future<bool> _leave() async {
     _voluntary = true;
-    if (_signOutFailed) {
-      setState(() {
-        _signOutFailed = false;
-        _endMessage = _msgSigningOut;
-      });
-    }
+    // L'accueil part aussitôt : plus aucun bouton, et rien n'y relit de données
+    // ni n'y programme de rappel pendant l'effacement.
+    setState(() {
+      _signOutFailed = false;
+      _endMessage = _msgSigningOut;
+    });
     if (!_erased) {
       try {
         await _wipe.wipe();
@@ -359,7 +391,14 @@ class _AppRootState extends State<AppRoot> {
               children: [
                 const BrandLogo(size: 72),
                 const SizedBox(height: 16),
-                Text(end, textAlign: TextAlign.center),
+                if (end == _msgSigningOut) ...[
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16),
+                ],
+                Semantics(
+                  liveRegion: true,
+                  child: Text(end, textAlign: TextAlign.center),
+                ),
                 if (_signOutFailed) ...[
                   const SizedBox(height: 16),
                   FilledButton(
@@ -525,6 +564,7 @@ class _SignedInState extends State<_SignedIn> {
             user: widget.user,
             onSignOut: () => unawaited(_signOut(workspaceId: ws)),
             onClaimInvite: () => widget.onClaim(widget.user, ws),
+            onNoMember: () => unawaited(s.reminders.clear()),
             child: (me) => HomeShell(
               me: me,
               workspaceId: ws,
@@ -534,6 +574,7 @@ class _SignedInState extends State<_SignedIn> {
               cash: s.cash,
               lock: s.lock,
               biometrics: s.biometrics,
+              reminders: s.reminders,
               workspaces: s.workspaces,
               link: s.link,
               pendingWrites: s.pendingWrites,
