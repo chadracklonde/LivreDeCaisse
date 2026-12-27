@@ -100,6 +100,9 @@ class _PartyPageState extends State<PartyPage> {
   /// Une relecture est en cours : ce qui est affiché n'est plus sûr.
   bool _readingDocs = false, _readingDebts = false;
 
+  /// Heure de la lecture affichée ; sans objet si rien n'est affiché.
+  DateTime? _docsAt, _debtsAt;
+
   /// Numéro de la dernière lecture : une réponse plus ancienne est ignorée.
   int _docsTurn = 0, _debtsTurn = 0;
 
@@ -196,6 +199,7 @@ class _PartyPageState extends State<PartyPage> {
     setState(() {
       _payments = payments;
       _paymentsFailed = payments == null;
+      _docsAt = widget.now();
       _readingDocs = false;
     });
   }
@@ -258,6 +262,7 @@ class _PartyPageState extends State<PartyPage> {
     setState(() {
       _debts = debts;
       _debtsFailed = debts == null;
+      _debtsAt = widget.now();
       _readingDebts = false;
     });
   }
@@ -322,6 +327,16 @@ class _PartyPageState extends State<PartyPage> {
       if (p.docId == d.id) p,
   ]);
 
+  /// Heure de la plus ancienne des lectures affichées ; `null` sans aucune.
+  String? get _readAt {
+    final times = [if (_docs != null) ?_docsAt, if (_debts != null) ?_debtsAt]
+      ..sort();
+    if (times.isEmpty) return null;
+    final t = times.first.toLocal();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return 'Lu à ${two(t.hour)}:${two(t.minute)}';
+  }
+
   // -------------------------------------------------------------- Affichage
 
   @override
@@ -359,6 +374,8 @@ class _PartyPageState extends State<PartyPage> {
                         padding: EdgeInsets.only(top: 8),
                         child: Text(_msgFromDevice),
                       ),
+                    if (_readAt case final text?)
+                      Text(text, style: Theme.of(context).textTheme.bodySmall),
                     ..._totals(),
                     ..._documentSections(),
                     ..._debtSection(),
@@ -442,7 +459,7 @@ class _PartyPageState extends State<PartyPage> {
     for (final v in debts.value) {
       if (v.debt.status != DebtStatus.open) continue;
       add(v.debt.side, v.debt.currency, v.state.dueCents);
-      if (!_debtConfirmed(v)) sure = false;
+      if (!_debtConfirmed(v) || v.state.toReview) sure = false;
     }
     if (due.values.every((m) => m.isEmpty)) {
       return [

@@ -106,6 +106,24 @@ void main() {
       expect(world.debts.asked, [('b1', false), ('b2', false)]);
     });
 
+    for (final (what, op) in [
+      ('de devise', repayment('o1', 3000, currency: Currency.cdf)),
+      ('de sens', repayment('o1', 3000, kind: OpKind.sortie)),
+    ]) {
+      testWidgets('remboursement qui a changé $what : total à confirmer', (
+        tester,
+      ) async {
+        await world.put(debt());
+        await world.putPaid('d1', op);
+        await open(tester);
+        expect(saying('a changé $what'), findsOneWidget);
+        expect(
+          saying('Total restant à encaisser (à confirmer)'),
+          findsOneWidget,
+        );
+      });
+    }
+
     testWidgets('total restant par devise, retards en premier', (tester) async {
       await world.put(debt(id: 'plus-tard', dueMs: day(2026, 12, 30)));
       // Échéance la plus ancienne, mais déjà remboursée : pas en retard.

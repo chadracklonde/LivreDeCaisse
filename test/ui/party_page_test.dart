@@ -9,6 +9,7 @@ import 'package:livre_de_caisse/domain/debt.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/money.dart';
+import 'package:livre_de_caisse/domain/operation.dart' show OpKind;
 import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/debt_detail_page.dart';
@@ -38,6 +39,7 @@ void main() {
   late DebtWorld world;
   late ValueNotifier<Member> me;
   late List<String> opened;
+  late DateTime clock;
   Future<void> Function()? whileOpen;
 
   setUp(() async {
@@ -45,6 +47,7 @@ void main() {
     world = DebtWorld(db);
     me = ValueNotifier(member(Role.chargeFinances));
     opened = [];
+    clock = receiptNow;
     whileOpen = null;
     await world.putBook(book('b1', 'Caisse'));
     await world.putBook(book('b2', 'Studio'));
@@ -66,7 +69,7 @@ void main() {
       opened.add(d.id);
       await whileOpen?.call();
     },
-    now: () => receiptNow,
+    now: () => clock,
   );
 
   Future<void> open(
@@ -447,6 +450,40 @@ void main() {
       expect(saying('Un livre est illisible'), findsOneWidget);
       expect(saying('Dû par ce tiers (à confirmer)'), findsOneWidget);
     });
+
+    for (final (what, op) in [
+      ('de devise', repayment('o1', 3000, currency: Currency.cdf)),
+      ('de sens', repayment('o1', 3000, kind: OpKind.sortie)),
+    ]) {
+      testWidgets('remboursement qui a changé $what : total à confirmer', (
+        tester,
+      ) async {
+        await world.putPaid('d1', op);
+        await open(tester);
+        expect(within('debt-d1', 'a changé $what'), findsOneWidget);
+        expect(saying('Dû par ce tiers (à confirmer)'), findsOneWidget);
+      });
+    }
+
+    testWidgets(
+      'heure de lecture : la plus ancienne des deux ; absente si rien '
+      "n'est lu",
+      (tester) async {
+        clock = DateTime(2026, 12, 22, 9, 5);
+        await open(tester);
+        expect(find.text('Lu à 09:05'), findsOneWidget);
+        // Seuls les documents sont relus.
+        clock = DateTime(2026, 12, 22, 9, 30);
+        await tapKey(tester, 'party-doc-f1');
+        await settle(tester);
+        expect(find.text('Lu à 09:05'), findsOneWidget);
+        await tapKey(tester, 'party-refresh');
+        expect(find.text('Lu à 09:30'), findsOneWidget);
+        world.documents.failing = world.debts.failing = true;
+        await tapKey(tester, 'party-refresh');
+        expect(saying('Lu à'), findsNothing);
+      },
+    );
 
     testWidgets('paiement dans une autre devise : à vérifier, total à '
         'confirmer', (tester) async {

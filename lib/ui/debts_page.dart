@@ -506,7 +506,9 @@ class _DebtsPageState extends State<DebtsPage>
       sums[d.currency] = (sums[d.currency] ?? 0) + s.dueCents;
     }
     final sure =
-        !l.fromCache && l.skipped == 0 && list.every((v) => v.state.complete);
+        !l.fromCache &&
+        l.skipped == 0 &&
+        list.every((v) => v.state.complete && !v.state.toReview);
     final text = Theme.of(context).textTheme;
     return [
       Text(

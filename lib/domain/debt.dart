@@ -190,6 +190,9 @@ class DebtState {
   /// Opérations actives corrigées depuis dans une autre devise, ou dans l'autre
   /// sens : pas comptées, à examiner.
   final int otherCurrency, wrongSide;
+
+  /// Une opération est mise de côté : le reste dû est peut-être faux.
+  bool get toReview => otherCurrency > 0 || wrongSide > 0;
 }
 
 /// État de [d]. [linked] : ses opérations rattachées, supprimées comprises ;
