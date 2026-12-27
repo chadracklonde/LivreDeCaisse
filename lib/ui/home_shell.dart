@@ -32,6 +32,7 @@ import 'brand_logo.dart';
 import 'cancelled_payments_page.dart';
 import 'connection_banner.dart';
 import 'dashboard_panel.dart';
+import 'debts_page.dart';
 import 'document_detail_page.dart';
 import 'documents_page.dart';
 import 'invoices_to_review_page.dart';
@@ -511,6 +512,27 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  void _openDebts() {
+    if (!(_route?.isCurrent ?? true)) return;
+    unawaited(
+      _navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => ValueListenableBuilder<Member>(
+            valueListenable: _me,
+            builder: (_, me, _) => DebtsPage(
+              me: me,
+              workspaceId: widget.workspaceId,
+              cash: widget.cash,
+              organizations: widget.organizations,
+              pickDate: widget.pickDate,
+              now: widget.now,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openRefused(Outbox outbox) {
     if (!(_route?.isCurrent ?? true)) return;
     unawaited(
@@ -741,6 +763,7 @@ class _HomeShellState extends State<HomeShell> {
           seenRateGaps: _seenRateGaps,
           onOpenCancellations: _openCancellations,
           onOpenReports: _openReports,
+          onOpenDebts: _openDebts,
           onOpenDocuments: () => setState(() => _selected = _Dest.documents),
           onOpenInvoice: _openDocument,
           onPushInvoice: _pushDocument,
@@ -933,6 +956,7 @@ class _Home extends StatelessWidget {
     required this.seenRateGaps,
     required this.onOpenCancellations,
     required this.onOpenReports,
+    required this.onOpenDebts,
     required this.onOpenDocuments,
     required this.onOpenInvoice,
     required this.onPushInvoice,
@@ -950,6 +974,7 @@ class _Home extends StatelessWidget {
   final bool cancellationsUnavailable, cancellationsCapped;
   final SeenRateGaps seenRateGaps;
   final VoidCallback onOpenCancellations, onOpenReports, onOpenDocuments;
+  final VoidCallback onOpenDebts;
 
   /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
   final void Function(Document) onOpenInvoice, onPushInvoice;
@@ -1021,6 +1046,7 @@ class _Home extends StatelessWidget {
                   seenRateGaps: seenRateGaps,
                   onOpenCancellations: onOpenCancellations,
                   onOpenReports: onOpenReports,
+                  onOpenDebts: onOpenDebts,
                   onOpenDocuments: onOpenDocuments,
                   onOpenInvoice: onOpenInvoice,
                   onPushInvoice: onPushInvoice,
@@ -1050,6 +1076,7 @@ class _HomeBooks extends StatefulWidget {
     required this.seenRateGaps,
     required this.onOpenCancellations,
     required this.onOpenReports,
+    required this.onOpenDebts,
     required this.onOpenDocuments,
     required this.onOpenInvoice,
     required this.onPushInvoice,
@@ -1067,6 +1094,7 @@ class _HomeBooks extends StatefulWidget {
   final bool cancellationsUnavailable, cancellationsCapped;
   final SeenRateGaps seenRateGaps;
   final VoidCallback onOpenCancellations, onOpenReports, onOpenDocuments;
+  final VoidCallback onOpenDebts;
 
   /// Ouvre une facture depuis l'accueil, ou depuis une page posée dessus.
   final void Function(Document) onOpenInvoice, onPushInvoice;
@@ -1202,6 +1230,13 @@ class _HomeBooksState extends State<_HomeBooks> {
                   icon: Icons.summarize_outlined,
                   label: 'Rapports',
                   onOpen: widget.onOpenReports,
+                ),
+              if (maySeeDebts(me, now()))
+                PilotageEntry(
+                  keyName: 'pilotage-debts',
+                  icon: Icons.handshake_outlined,
+                  label: 'Dettes et créances',
+                  onOpen: widget.onOpenDebts,
                 ),
             ],
           ),
@@ -1394,6 +1429,7 @@ class _BookScreenState extends State<_BookScreen> {
               closures: widget.cash.closures,
               rates: widget.cash.rates,
               receipts: widget.cash.receipts,
+              debts: widget.cash.debts,
               onOpenReceipt: widget.onOpenReceipt,
               pickImage: widget.pickImage,
               pickDate: widget.pickDate,

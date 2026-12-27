@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/book_repository.dart';
 import '../data/closure_repository.dart';
+import '../data/debt_repository.dart';
 import '../data/loaded.dart';
 import '../data/operation_repository.dart';
 import '../data/rate_repository.dart';
@@ -50,7 +51,13 @@ const _msgReceiptIssued =
 const _msgReceiptCancelPending =
     "L'annulation du reçu de cette entrée n'est pas encore confirmée par le "
     "serveur. L'entrée reste bloquée jusque-là.";
+const _msgRepayment =
+    "Cette opération est le remboursement d'une dette : son reste dû va "
+    'changer.';
 const _msgArchived = 'Livre archivé : lecture seule.';
+
+/// Attente de [DebtRepository.isRepayment] avant de se passer de la réponse.
+const _repaymentCheckLimit = Duration(milliseconds: 500);
 
 const _months = [
   'janvier',
@@ -158,6 +165,7 @@ class BookPage extends StatefulWidget {
     required this.closures,
     required this.rates,
     required this.receipts,
+    required this.debts,
     required this.onOpenReceipt,
     this.pickImage,
     this.pickDate,
@@ -174,6 +182,7 @@ class BookPage extends StatefulWidget {
   final ClosureRepository closures;
   final RateRepository rates;
   final ReceiptRepository receipts;
+  final DebtRepository debts;
 
   /// Ouvre la fiche d'un reçu, par son id.
   final void Function(String receiptId) onOpenReceipt;
@@ -471,6 +480,19 @@ class _BookPageState extends State<BookPage> {
     return true;
   }
 
+  /// L'avertissement d'une opération qui rembourse une dette. Sans réponse
+  /// rapide, rien : le geste ne doit pas attendre le réseau.
+  Future<String?> _repaymentWarning(Operation op) async {
+    try {
+      final linked = await widget.debts
+          .isRepayment(widget.workspaceId, op.bookId, op.id)
+          .timeout(_repaymentCheckLimit);
+      return linked ? _msgRepayment : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _issueReceipt(Operation op) => _open(null, () async {
     if (!mayIssueReceipt(widget.me, widget.book.id, widget.now())) {
       setState(() {});
@@ -526,9 +548,12 @@ class _BookPageState extends State<BookPage> {
         // La copie, sans reçu, reste possible.
         final refusal = await _receiptRefusal(op);
         if (!mounted) return;
+        final warning = await _repaymentWarning(op);
+        if (!mounted) return;
         await showMoveCopySheet(
           context,
           moveRefusal: refusal,
+          moveWarning: warning,
           op: op,
           from: widget.book,
           me: widget.me,
@@ -541,13 +566,15 @@ class _BookPageState extends State<BookPage> {
   Future<void> _delete(Operation op) =>
       _open(Permission.editOrDeleteCash, () async {
         if (await _heldByReceipt(op) || !mounted) return;
+        final warning = await _repaymentWarning(op);
+        if (!mounted) return;
         final messenger = ScaffoldMessenger.maybeOf(context);
         final repository = widget.operations;
         final workspaceId = widget.workspaceId;
         final me = widget.me;
         final confirmed = await showDialog<bool>(
           context: context,
-          builder: (_) => _DeleteDialog(op: op),
+          builder: (_) => _DeleteDialog(op: op, warning: warning),
         );
         if (confirmed != true) return;
         reportOperationFailure(
@@ -1285,9 +1312,12 @@ class _BottomNote extends StatelessWidget {
 }
 
 class _DeleteDialog extends StatefulWidget {
-  const _DeleteDialog({required this.op});
+  const _DeleteDialog({required this.op, required this.warning});
 
   final Operation op;
+
+  /// Conséquence à dire avant de confirmer.
+  final String? warning;
 
   @override
   State<_DeleteDialog> createState() => _DeleteDialogState();
@@ -1314,7 +1344,8 @@ class _DeleteDialogState extends State<_DeleteDialog> {
       title: const Text("Supprimer l'opération ?"),
       content: Text(
         '« ${op.title} » (${op.amountText}) ne '
-        'comptera plus dans le solde du livre. Cette action est définitive.',
+        'comptera plus dans le solde du livre. Cette action est définitive.'
+        '${widget.warning == null ? '' : '\n\n${widget.warning}'}',
       ),
       actions: [
         TextButton(

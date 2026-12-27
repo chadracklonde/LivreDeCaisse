@@ -11,6 +11,7 @@ import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/book_repository.dart';
 import 'package:livre_de_caisse/data/closure_repository.dart';
+import 'package:livre_de_caisse/data/debt_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/operation_repository.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
@@ -218,6 +219,19 @@ class _UnsureReceipts implements ReceiptRepository {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// Une dette dont la lecture ne répond jamais, ou échoue.
+class _UnsureDebts implements DebtRepository {
+  _UnsureDebts(this.answer);
+
+  final Future<bool> Function() answer;
+
+  @override
+  Future<bool> isRepayment(String ws, String bookId, String opId) => answer();
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 void main() {
   late FakeFirebaseFirestore db;
   late _RecordingOps ops;
@@ -226,6 +240,7 @@ void main() {
   late DateTime clock;
   late ReceiptRepository receipts;
   late List<String> opened;
+  late DebtRepository debts;
 
   Future<void> seed(List<Operation> list) async {
     for (final o in list) {
@@ -245,6 +260,7 @@ void main() {
     transfers = TransferRepository(db, audit, PendingWrites(), null);
     receipts = ReceiptRepos(db).receipts;
     opened = [];
+    debts = DebtRepository(db, audit, PendingWrites(), operations: ops);
     rates = _Rates(db, audit)
       ..answer = () => Stream.value(
         ExchangeRate(
@@ -270,6 +286,7 @@ void main() {
         closures: ClosureRepository(db, ops.audit, PendingWrites()),
         rates: rates,
         receipts: receipts,
+        debts: debts,
         onOpenReceipt: opened.add,
         now: () => clock,
       ),
@@ -969,6 +986,60 @@ void main() {
       expect(ops.deleted.map((o) => o.id), ['a']);
       expect(k('delete-confirm'), findsNothing);
       expect(k('op-a'), findsOneWidget);
+    });
+
+    group('remboursement d\'une dette', () {
+      final warning = find.textContaining(
+        'Cette opération est le remboursement d\'une dette : son reste dû va '
+        'changer.',
+      );
+
+      testWidgets('dit avant de supprimer, seulement s\'il est lié', (
+        tester,
+      ) async {
+        await seed([_op('a')]);
+        await pumpPage(tester);
+        await askDelete(tester);
+        expect(warning, findsNothing);
+        await tapKey(tester, 'delete-cancel');
+        await db.doc('workspaces/$_ws/books/b1/debtPayments/a').set({
+          'debtId': 'd1',
+          'createdByUid': 'u',
+          'createdAt': 1,
+        });
+        await askDelete(tester);
+        expect(warning, findsOneWidget);
+        await tapKey(tester, 'delete-confirm');
+        expect(ops.deleted.map((o) => o.id), ['a']);
+      });
+
+      testWidgets('sans réponse en 500 ms : demandé sans avertissement', (
+        tester,
+      ) async {
+        debts = _UnsureDebts(() => Completer<bool>().future);
+        await seed([_op('a')]);
+        await pumpPage(tester);
+        await tapKey(tester, 'menu-a');
+        await tester.tap(find.text('Supprimer'));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(k('delete-confirm'), findsNothing);
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+        expect(k('delete-confirm'), findsOneWidget);
+        expect(warning, findsNothing);
+      });
+
+      testWidgets('lecture refusée : demandé sans avertissement', (
+        tester,
+      ) async {
+        debts = _UnsureDebts(() async => throw StateError('refusé'));
+        await seed([_op('a')]);
+        await pumpPage(tester);
+        await askDelete(tester);
+        expect(k('delete-confirm'), findsOneWidget);
+        expect(warning, findsNothing);
+      });
     });
 
     testWidgets('suppression refusée : messages en français', (tester) async {

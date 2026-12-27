@@ -33,7 +33,8 @@ typedef _Run = Future<void> Function(
 /// annoncée à ce moment-là.
 ///
 /// [moveRefusal] dit pourquoi l'opération ne peut pas être déplacée : il ne
-/// reste alors que la copie.
+/// reste alors que la copie. [moveWarning] se dit avant de confirmer un
+/// déplacement.
 Future<void> showMoveCopySheet(
   BuildContext context, {
   required Operation op,
@@ -43,6 +44,7 @@ Future<void> showMoveCopySheet(
   required BookRepository books,
   required OperationRepository operations,
   String? moveRefusal,
+  String? moveWarning,
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final label = operationLabel(
@@ -121,6 +123,7 @@ Future<void> showMoveCopySheet(
       books: () => books.watchBooksLoaded(workspaceId, me),
       run: run,
       moveRefusal: moveRefusal,
+      moveWarning: moveWarning,
     ),
   );
 }
@@ -132,13 +135,14 @@ class _MoveCopySheet extends StatefulWidget {
     required this.books,
     required this.run,
     required this.moveRefusal,
+    required this.moveWarning,
   });
 
   final String label;
   final Book from;
   final Stream<Loaded<List<Book>>> Function() books;
   final _Run run;
-  final String? moveRefusal;
+  final String? moveRefusal, moveWarning;
 
   @override
   State<_MoveCopySheet> createState() => _MoveCopySheetState();
@@ -174,6 +178,7 @@ class _MoveCopySheetState extends State<_MoveCopySheet> {
         from: widget.from,
         target: target,
         move: move,
+        warning: move ? widget.moveWarning : null,
       ),
     );
     _asking = false;
@@ -340,11 +345,13 @@ class _ConfirmDialog extends StatefulWidget {
     required this.from,
     required this.target,
     required this.move,
+    required this.warning,
   });
 
   final String label;
   final Book from, target;
   final bool move;
+  final String? warning;
 
   @override
   State<_ConfirmDialog> createState() => _ConfirmDialogState();
@@ -377,6 +384,7 @@ class _ConfirmDialogState extends State<_ConfirmDialog> {
         widget.move
             ? '${widget.label}. Elle comptera dans « $target » et sera '
                   'supprimée de « $from ».'
+                  '${widget.warning == null ? '' : '\n\n${widget.warning}'}'
             : '${widget.label}. Elle comptera dans les deux livres : '
                   '« $from » et « $target ».',
       ),

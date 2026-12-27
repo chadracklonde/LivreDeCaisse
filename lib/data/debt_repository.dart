@@ -147,6 +147,11 @@ class DebtRepository {
         ),
       );
 
+  /// Vrai si l'opération [opId] est le remboursement d'une dette. Une seule
+  /// lecture, qui échoue si on ne peut pas le savoir.
+  Future<bool> isRepayment(String ws, String bookId, String opId) async =>
+      (await _links(ws, bookId).doc(opId).get()).exists;
+
   /// Ajoute à [debts] l'état de chaque dette, d'après ses rattachements puis
   /// leurs opérations, suivis par groupes de 30 au plus.
   Stream<Loaded<List<DebtView>>> _withStates(

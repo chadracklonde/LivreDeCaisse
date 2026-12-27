@@ -45,6 +45,7 @@ import 'package:livre_de_caisse/ui/audit_page.dart';
 import 'package:livre_de_caisse/ui/book_page.dart';
 import 'package:livre_de_caisse/ui/books_page.dart';
 import 'package:livre_de_caisse/ui/cancelled_payments_page.dart';
+import 'package:livre_de_caisse/ui/debts_page.dart';
 import 'package:livre_de_caisse/ui/document_detail_page.dart';
 import 'package:livre_de_caisse/ui/documents_page.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
@@ -598,7 +599,6 @@ void main() {
         );
         await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
         expect(entry, findsNothing);
-        expect(find.text('Pilotage'), findsNothing);
       });
     }
 
@@ -628,6 +628,60 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+  });
+
+  group('dettes', () {
+    final entry = find.byKey(const Key('pilotage-debts'));
+
+    setUp(() => putBook('b1', 'Caisse principale', usd: 123400));
+
+    for (final (label, role, bookIds, from, until, shown) in [
+      ('Chargé', Role.chargeFinances, ['b1'], yesterday, tomorrow, true),
+      ('Caissier', Role.caissier, ['b1'], yesterday, tomorrow, true),
+      ('Intérim', Role.caissierInterim, ['b1'], yesterday, tomorrow, true),
+      (
+        'Intérim hors période',
+        Role.caissierInterim,
+        ['b1'],
+        lastWeek,
+        yesterday,
+        false,
+      ),
+      (
+        'Chargé sans livre',
+        Role.chargeFinances,
+        <String>[],
+        yesterday,
+        tomorrow,
+        false,
+      ),
+    ]) {
+      testWidgets('$label : ${shown ? 'entrée' : 'pas d’entrée'}', (
+        tester,
+      ) async {
+        await putMember(role, bookIds: bookIds, from: from, until: until);
+        await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+        expect(entry, shown ? findsOneWidget : findsNothing);
+        expect(
+          find.text('Dettes et créances'),
+          shown ? findsOneWidget : findsNothing,
+        );
+      });
+    }
+
+    testWidgets('s’ouvre, puis se ferme si le dernier livre est retiré', (
+      tester,
+    ) async {
+      await putMember(Role.caissier, bookIds: ['b1']);
+      await pumpApp(tester, user: _cai, size: const Size(1200, 4000));
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.byType(DebtsPage), findsOneWidget);
+      await putMember(Role.caissier, bookIds: []);
+      await tester.pumpAndSettle();
+      expect(find.byType(DebtsPage), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('saisie selon les droits', () {

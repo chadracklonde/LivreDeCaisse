@@ -143,6 +143,7 @@ void main() {
             closures: cash.closures,
             rates: cash.rates,
             receipts: cash.receipts,
+            debts: cash.debts,
             onOpenReceipt: (_) {},
             now: () => DateTime(2026, 12, 21, 10),
           ),
@@ -196,6 +197,33 @@ void main() {
     expect(find.text('Supprimer'), findsOneWidget);
     expect(find.text('Déplacer ou copier'), findsNothing);
   });
+
+  testWidgets(
+    'remboursement d\'une dette : dit au déplacement, pas à la copie',
+    (tester) async {
+      final warning = find.textContaining(
+        'Cette opération est le remboursement d\'une dette : son reste dû va '
+        'changer.',
+      );
+      await seed(_op('a'));
+      await db.doc('$_books/b1/debtPayments/a').set({
+        'debtId': 'd1',
+        'createdByUid': 'u',
+        'createdAt': 1,
+      });
+      await pumpPage(tester);
+      await openSheet(tester);
+      await choose(tester, 'Studio');
+      await tap(tester, k('mc-copy'));
+      expect(k('mc-confirm'), findsOneWidget);
+      expect(warning, findsNothing);
+      await tap(tester, k('mc-confirm-cancel'));
+      await tap(tester, k('mc-move'));
+      expect(warning, findsOneWidget);
+      await tap(tester, k('mc-confirm-cancel'));
+      expect(await copies(), 0);
+    },
+  );
 
   testWidgets('liste les autres livres ouverts et non archivés', (
     tester,
