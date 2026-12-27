@@ -250,6 +250,19 @@ void main() {
       expect(within('goal-g1', '(60 %)'), findsOneWidget);
     });
 
+    testWidgets('livre illisible : pas « aucun livre », et à réessayer', (
+      tester,
+    ) async {
+      world.bookReads.refuse('$root/books/b1');
+      await open(tester);
+      expect(saying('Aucun livre'), findsNothing);
+      expect(saying('Impossible de charger les livres'), findsOneWidget);
+      world.bookReads.allow('$root/books/b1');
+      await tapKey(tester, 'goals-books-retry');
+      await settle(tester);
+      expect(saying('Livre : Caisse'), findsOneWidget);
+    });
+
     testWidgets('livres coupés : ancien solde retiré, même en réessayant', (
       tester,
     ) async {

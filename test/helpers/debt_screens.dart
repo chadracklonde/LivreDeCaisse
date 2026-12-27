@@ -225,9 +225,14 @@ class ScreenBooks extends BookRepository {
 
   bool silent = false;
 
+  /// La lecture de chaque livre du membre échoue.
+  bool failing = false;
+
   @override
   Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) => silent
       ? StreamController<Loaded<List<Book>>>().stream
+      : failing
+      ? Stream.value(Loaded(const [], failed: me.bookIds.toSet()))
       : super.watchBooksLoaded(ws, me);
 }
 

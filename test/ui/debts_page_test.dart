@@ -185,6 +185,19 @@ void main() {
       expect(saying('Aucune dette à encaisser'), findsOneWidget);
     });
 
+    testWidgets('livre illisible : pas « aucun livre », et à réessayer', (
+      tester,
+    ) async {
+      world.books.failing = true;
+      await open(tester);
+      expect(saying('Aucun livre'), findsNothing);
+      expect(saying('Impossible de charger les livres'), findsOneWidget);
+      world.books.failing = false;
+      await tapKey(tester, 'debts-retry');
+      await settle(tester);
+      expect(saying('Livre : Caisse'), findsOneWidget);
+    });
+
     testWidgets('dettes classées : lues seulement à la demande', (
       tester,
     ) async {

@@ -279,6 +279,9 @@ void main() {
     c.add(const Loaded([], fromCache: true));
     await tester.pumpAndSettle();
     expect(find.text(msgNotReceived), findsOneWidget);
+    c.add(const Loaded([], failed: {'b2'}));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Impossible de charger'), findsOneWidget);
     c.addError(StateError('boom'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Impossible de charger'), findsOneWidget);

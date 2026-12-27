@@ -499,6 +499,7 @@ class _PaymentFormState extends State<_PaymentForm> {
   String? get _noBookReason {
     final books = _books;
     if (books == null) return _booksFailed ? _msgBooksError : null;
+    if (books.failed.isNotEmpty) return _msgBooksError;
     return books.fromCache || books.incomplete ? msgNotReceived : _msgNoBook;
   }
 

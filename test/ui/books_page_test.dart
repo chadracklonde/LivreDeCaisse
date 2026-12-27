@@ -329,6 +329,41 @@ void main() {
     });
   });
 
+  group('livre dont la lecture échoue', () {
+    final cai = _m('cai', Role.caissier, bookIds: ['b1', 'b2']);
+
+    testWidgets('total partiel, dit, puis réessayé', (tester) async {
+      books.loaded = Stream.value(
+        Loaded([_book('b1', 'Caisse principale', usd: 10000)], failed: {'b2'}),
+      );
+      await pumpPage(tester, cai, size: const Size(400, 1000));
+      expect(find.text('Solde consolidé (total partiel)'), findsOneWidget);
+      expect(find.textContaining("n'a pas pu être lu"), findsOneWidget);
+      expect(find.text('Caisse principale'), findsOneWidget);
+
+      books.loaded = null;
+      await tester.tap(find.byKey(const Key('books-retry')));
+      await tester.pumpAndSettle();
+      expect(find.text('Solde consolidé'), findsOneWidget);
+      expect(find.text('Réserve secrète'), findsOneWidget);
+      expect(find.byKey(const Key('books-retry')), findsNothing);
+    });
+
+    testWidgets('le seul livre : ni « aucun livre », ni total à zéro', (
+      tester,
+    ) async {
+      books.loaded = Stream.value(const Loaded([], failed: {'b1'}));
+      await pumpPage(tester, cai);
+      expect(find.textContaining('Aucun livre'), findsNothing);
+      expect(find.textContaining('Solde consolidé'), findsNothing);
+      expect(
+        find.text('Impossible de charger les livres. Réessayez.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('books-retry')), findsOneWidget);
+    });
+  });
+
   testWidgets('état vide pour un membre sans livre', (tester) async {
     await pumpPage(tester, _m('cai', Role.caissier));
     expect(

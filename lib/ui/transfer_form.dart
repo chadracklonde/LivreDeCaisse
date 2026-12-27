@@ -285,9 +285,9 @@ class _TransferFormState extends State<_TransferForm> {
             const Center(child: CircularProgressIndicator())
           else
             Text(
-              snap.hasError
+              snap.hasError || loaded!.failed.isNotEmpty
                   ? _msgBooksError
-                  : loaded!.fromCache
+                  : loaded.fromCache
                   ? msgNotReceived
                   : _msgNoOtherBook,
               key: const Key('tr-no-book'),

@@ -286,6 +286,9 @@ class _AnalysisPageState extends State<AnalysisPage> with BookFollower {
     ],
   );
 
+  bool _isThisMonth(MonthPoint p) =>
+      p.year == _thisMonth.year && p.month == _thisMonth.month;
+
   static String _capital(String s) => '${s[0].toUpperCase()}${s.substring(1)}';
 
   Widget _analysis(_Result result) {
@@ -348,7 +351,7 @@ class _AnalysisPageState extends State<AnalysisPage> with BookFollower {
           Text(
             report.partial
                 ? 'Dépenses du mois à confirmer'
-                : 'Aucune dépense ce mois-ci',
+                : 'Aucune dépense en ${currency.code} ce mois-ci',
           )
         else
           for (final s in shares)
@@ -454,7 +457,8 @@ class _AnalysisPageState extends State<AnalysisPage> with BookFollower {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  _monthText(p.year, p.month),
+                  '${_monthText(p.year, p.month)}'
+                  '${_isThisMonth(p) ? ' (en cours)' : ''}',
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 for (final (key, label, cents, color) in [

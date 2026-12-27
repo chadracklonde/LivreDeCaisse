@@ -326,9 +326,9 @@ class _MoveCopySheetState extends State<_MoveCopySheet> {
           const Center(child: CircularProgressIndicator())
         else
           Text(
-            snap.hasError
+            snap.hasError || loaded!.failed.isNotEmpty
                 ? _msgBooksError
-                : loaded!.fromCache
+                : loaded.fromCache
                 ? msgNotReceived
                 : _msgNoOtherBook,
             key: const Key('mc-no-book'),

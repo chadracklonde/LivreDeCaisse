@@ -255,12 +255,7 @@ mixin BookFollower<W extends StatefulWidget> on State<W> {
                   child: Text(intro),
                 ),
               ..._bookChoice(),
-              if (booksFailed)
-                failure(
-                  booksFailedText,
-                  '$keyPrefix-books-retry',
-                  () => setState(followBooks),
-                ),
+              if (booksFailed) _booksFailure(),
               if (bookId != null) ...rows() else ?_noBook(),
             ],
           ),
@@ -302,12 +297,19 @@ mixin BookFollower<W extends StatefulWidget> on State<W> {
     if (booksFailed) return null;
     if (l == null) return const Center(child: CircularProgressIndicator());
     if (l.value.isNotEmpty) return message('Choisissez un livre.');
+    if (l.failed.isNotEmpty) return _booksFailure();
     return message(
       l.fromCache || l.incomplete || l.skipped > 0
           ? msgNotReceived
           : 'Aucun livre ne vous est ouvert.',
     );
   }
+
+  Widget _booksFailure() => failure(
+    booksFailedText,
+    '$keyPrefix-books-retry',
+    () => setState(followBooks),
+  );
 
   Widget message(String text, {Key? key}) => Padding(
     key: key,

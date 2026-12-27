@@ -30,6 +30,8 @@ const _msgNoBookDirector =
 const _msgNoRate = 'Taux du jour non fixé';
 const _msgRateError = 'Taux indisponible';
 const _msgLoadError = 'Impossible de charger les livres. Réessayez.';
+const _msgSomeFailed =
+    "Un livre au moins n'a pas pu être lu : il manque à la liste et au total.";
 const _msgTransfersError = 'Argent en transit : total indisponible.';
 
 /// Accueil : livres visibles du membre et solde consolidé.
@@ -192,22 +194,40 @@ class _BooksPageState extends State<BooksPage> {
     AsyncSnapshot<Loaded<List<Transfer>>> transit,
   ) {
     final canManage = _canManage;
-    // Rien dans le cache ne veut pas dire « aucun livre », ni un solde nul.
+    final failed = loaded.failed.isNotEmpty;
+    // Ni un échec ni un cache vide ne veulent dire « aucun livre », ou un solde
+    // nul.
+    final unread = failed && shown.isEmpty;
     final unknown = loaded.fromCache && shown.isEmpty;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         if (loaded.fromCache) const OfflineNotice(),
-        if (!unknown)
+        if (!unknown && !unread)
           _Consolidated(
             rate: rate,
             books: shown,
-            partial: loaded.incomplete || loaded.skipped > 0,
+            partial: loaded.incomplete || loaded.skipped > 0 || failed,
             display: _display,
             onCurrency: _setCurrency,
           ),
+        if (failed) ...[
+          _Message(shown.isEmpty ? _msgLoadError : _msgSomeFailed),
+          Center(
+            child: OutlinedButton(
+              key: const Key('books-retry'),
+              style: const ButtonStyle(
+                minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+              ),
+              onPressed: () => setState(_subscribeBooks),
+              child: const Text('Réessayer'),
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
-        if (unknown)
+        if (unread)
+          const SizedBox.shrink() // Dit au-dessus.
+        else if (unknown)
           const _Message(msgNotReceived)
         else if (shown.isEmpty)
           _Message(
@@ -305,7 +325,7 @@ class _Consolidated extends StatelessWidget {
   final AsyncSnapshot<Loaded<ExchangeRate?>> rate;
   final List<Book> books;
 
-  /// Un livre au moins n'a pas encore été reçu.
+  /// Un livre au moins n'a pas été reçu, ou pas pu être lu.
   final bool partial;
   final Currency display;
   final ValueChanged<Currency> onCurrency;

@@ -266,6 +266,9 @@ void main() {
         final key = 'analysis-month-2026-${'$m'.padLeft(2, '0')}';
         expect(within(key, '$name 2026'), findsOneWidget);
       }
+      // Le mois en cours n'est pas fini : le comparer tel quel tromperait.
+      expect(find.text('décembre 2026 (en cours)'), findsOneWidget);
+      expect(saying('(en cours)'), findsOneWidget);
       expect(
         within('analysis-month-2026-12', 'Entrées : 200,00 \$'),
         findsOneWidget,
@@ -362,7 +365,9 @@ void main() {
 
     testWidgets('aucune dépense, confirmé puis incomplet', (tester) async {
       await analyse(tester);
-      expect(find.text('Aucune dépense ce mois-ci'), findsOneWidget);
+      expect(find.text('Aucune dépense en CDF ce mois-ci'), findsOneWidget);
+      await tapKey(tester, 'analysis-currency-USD');
+      expect(find.text('Aucune dépense en USD ce mois-ci'), findsOneWidget);
       expect(k('analysis-partial'), findsNothing);
       reports.partial = true;
       await show(tester);

@@ -547,13 +547,19 @@ void main() {
     expect(canSave(tester), isFalse);
     await tapKey(tester, 'pay-cancel');
 
-    books.answer = () => Stream.error(StateError('boom'));
-    await openForm(tester);
-    expect(
-      find.text('Impossible de charger les livres. Réessayez.'),
-      findsOneWidget,
-    );
-    expect(canSave(tester), isFalse);
+    for (final failure in [
+      Stream.value(const Loaded(<Book>[], failed: {'b1'})),
+      Stream<Loaded<List<Book>>>.error(StateError('boom')),
+    ]) {
+      books.answer = () => failure;
+      await openForm(tester);
+      expect(
+        find.text('Impossible de charger les livres. Réessayez.'),
+        findsOneWidget,
+      );
+      expect(canSave(tester), isFalse);
+      await tapKey(tester, 'pay-cancel');
+    }
   });
 
   testWidgets('en francs : montant proposé, imputation du reste exact', (

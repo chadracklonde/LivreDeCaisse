@@ -356,7 +356,7 @@ class _DebtsPageState extends State<DebtsPage>
 
   Widget _noBook() {
     final books = _books;
-    if (_booksFailed) {
+    if (_booksFailed || (books?.failed.isNotEmpty ?? false)) {
       return _failure(
         'Impossible de charger les livres.',
         () => setState(_followBooks),

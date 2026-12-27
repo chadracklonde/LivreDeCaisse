@@ -280,6 +280,10 @@ void main() {
     for (final (loaded, text) in [
       (const Loaded<List<Book>>([]), 'Aucun autre livre'),
       (const Loaded<List<Book>>([], fromCache: true), msgNotReceived),
+      (
+        const Loaded<List<Book>>([], failed: {'b2'}),
+        'Impossible de charger les livres',
+      ),
     ]) {
       books.loaded = Stream.value(loaded);
       await pumpPage(tester);

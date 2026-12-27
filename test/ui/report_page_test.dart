@@ -593,6 +593,18 @@ void main() {
       await tap(tester, 'report-books-retry');
       expect(enabled(tester, 'report-show'), isTrue);
     });
+
+    testWidgets('seul livre illisible : pas « aucun livre », et réessayé', (
+      tester,
+    ) async {
+      me.value = _member(Role.chargeFinances, ['b1']);
+      books.last = const Loaded([], failed: {'b1'});
+      await open(tester);
+      expect(find.textContaining('Aucun livre'), findsNothing);
+      books.last = Loaded([_book('b1', 'Caisse')]);
+      await tap(tester, 'report-books-retry');
+      expect(enabled(tester, 'report-show'), isTrue);
+    });
   });
 
   testWidgets(

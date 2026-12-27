@@ -590,7 +590,8 @@ class _ReportPageState extends State<ReportPage> {
 
   List<Widget> _bookChoice() {
     final books = _books;
-    if (_booksFailed) {
+    if (_booksFailed ||
+        books != null && books.value.isEmpty && books.failed.isNotEmpty) {
       return [
         const Text("La liste des livres n'a pas pu être lue."),
         Align(
