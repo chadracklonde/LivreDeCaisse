@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/alert_settings_repository.dart';
 import '../data/book_repository.dart';
 import '../data/loaded.dart';
 import '../data/rate_repository.dart';
@@ -39,6 +40,7 @@ class BooksPage extends StatefulWidget {
     required this.books,
     required this.transfers,
     required this.rates,
+    required this.alertSettings,
     required this.onOpenBook,
     this.now = DateTime.now,
     this.summary,
@@ -50,6 +52,7 @@ class BooksPage extends StatefulWidget {
   final BookRepository books;
   final TransferRepository transfers;
   final RateRepository rates;
+  final AlertSettingsRepository alertSettings;
   final void Function(Book) onOpenBook;
   final DateTime Function() now;
 
@@ -230,6 +233,7 @@ class _BooksPageState extends State<BooksPage> {
                           ) ??
                           false,
                       books: widget.books,
+                      alertSettings: widget.alertSettings,
                       workspaceId: widget.workspaceId,
                       me: widget.me,
                     )
@@ -255,6 +259,7 @@ class _BooksPageState extends State<BooksPage> {
               onPressed: () => showBookForm(
                 context,
                 books: widget.books,
+                alertSettings: widget.alertSettings,
                 workspaceId: widget.workspaceId,
                 me: widget.me,
               ),

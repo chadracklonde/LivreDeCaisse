@@ -1354,6 +1354,7 @@ class _HomeBooksState extends State<_HomeBooks> {
       books: cash.books,
       transfers: cash.transfers,
       rates: cash.rates,
+      alertSettings: cash.alertSettings,
       onOpenBook: widget.onOpenBook,
       now: now,
       summary: Column(

@@ -1,5 +1,5 @@
 // Tests des règles du pilotage (firestore.rules) : budgets, objectifs
-// d'épargne et récurrences d'un livre.
+// d'épargne, récurrences et seuils de solde bas d'un livre.
 //
 // Même lancement que rules.test.js. Chaque refus part d'un document complet et
 // bien formé, accepté tel quel (premier test de chaque groupe), dont une seule
@@ -106,6 +106,18 @@ const recurrence = (uid, over = {}) => ({
   startMs: 20000 * DAY, nextIndex: 0, active: true, updatedByUid: uid,
   updatedByName: 'Nom', updatedAt: 1700000000000, rev: 1, ...over,
 });
+/** Seuils de solde bas ; le livre `b2` n'en a pas encore. */
+const alerts = (uid, over = {}) => ({
+  lowUsdCents: 5000, lowCdfCents: null, updatedByUid: uid,
+  updatedByName: 'Nom', updatedAt: 1700000000000, ...over,
+});
+const alertPath = (b) => `${WS}/alertSettings/${b}`;
+function saveAlerts(uid, over = {}, { b = 'b1', omit } = {}) {
+  const d = alerts(uid, over);
+  delete d[omit];
+  return as(uid).doc(alertPath(b)).set(d);
+}
+
 const recPath = (b, id) => `${bookPath(b)}/recurrences/${id}`;
 
 /** Écrit une récurrence : nouvelle, ou `r1` déjà en place (révision 1). */
@@ -190,6 +202,7 @@ beforeEach(async () => {
       await db.doc(goalPath(b, 'gArch')).set(goal('fin', { archived: true }));
       await db.doc(movePath(b, 'm1')).set(move('fin'));
       await db.doc(recPath(b, 'r1')).set(recurrence('fin'));
+      if (b !== 'b2') await db.doc(alertPath(b)).set(alerts('dir'));
     }
   });
 });
@@ -798,5 +811,97 @@ describe('Récurrences : valider une échéance', () => {
       );
       assert.deepEqual((await state()).book, book(false));
     });
+  }
+});
+
+describe('Seuils de solde bas : lecture', () => {
+  for (const uid of ['dir', 'fin', 'cai', 'intIn', 'intPast']) {
+    it(`permise à ${uid}`, () =>
+      assertSucceeds(as(uid).doc(alertPath('b1')).get()));
+  }
+  for (const uid of ['finOther', 'finNone', 'none', 'revFin']) {
+    it(`refusée à ${uid}`, () =>
+      assertFails(as(uid).doc(alertPath('b1')).get()));
+  }
+  it('refusée sans compte', () =>
+    assertFails(anon().doc(alertPath('b1')).get()));
+  it('livre sans seuil encore fixé : lu comme absent', () =>
+    assertSucceeds(as('finOther').doc(alertPath('b2')).get()));
+  it('livre archivé : permise', () =>
+    assertSucceeds(as('fin').doc(alertPath('bArch')).get()));
+  it('liste entière : le Directeur seul', async () => {
+    await assertSucceeds(as('dir').collection(`${WS}/alertSettings`).get());
+    await assertFails(as('fin').collection(`${WS}/alertSettings`).get());
+  });
+});
+
+describe('Seuils de solde bas : écriture', () => {
+  it('cas de base : le Directeur les fixe et les corrige', async () => {
+    await assertSucceeds(saveAlerts('dir', {}, { b: 'b2' }));
+    await assertSucceeds(saveAlerts('dir', { lowUsdCents: 1 }));
+    await assertSucceeds(saveAlerts('dir', {}, { b: 'bArch' }));
+  });
+
+  it('bornes comprises, et vides', async () => {
+    for (const v of [null, 0, 1, MAX]) {
+      await assertSucceeds(saveAlerts('dir', { lowUsdCents: v }));
+      await assertSucceeds(saveAlerts('dir', { lowCdfCents: v }));
+    }
+  });
+
+  it('une devise seule, l\'autre gardée', async () => {
+    const { lowUsdCents, ...cdfOnly } = alerts('dir', { lowCdfCents: 7 });
+    for (const b of ['b1', 'b2']) {
+      await assertSucceeds(
+        as('dir').doc(alertPath(b)).set(cdfOnly, { merge: true }),
+      );
+    }
+    await admin(async (db) => {
+      const data = (await db.doc(alertPath('b1')).get()).data();
+      assert.equal(data.lowUsdCents, lowUsdCents);
+      assert.equal(data.lowCdfCents, 7);
+    });
+  });
+
+  for (const uid of ['fin', 'cai', 'intIn', 'none', 'revFin']) {
+    it(`refusée pour ${uid}`, async () => {
+      await assertFails(saveAlerts(uid));
+      await assertFails(saveAlerts(uid, {}, { b: 'b2' }));
+    });
+  }
+
+  it('refusée sans compte, ou pour un livre absent', async () => {
+    await assertFails(anon().doc(alertPath('b1')).set(alerts('dir')));
+    await assertFails(saveAlerts('dir', {}, { b: 'inconnu' }));
+  });
+
+  it('suppression refusée à tous', async () => {
+    for (const uid of ['dir', 'fin']) {
+      await assertFails(as(uid).doc(alertPath('b1')).delete());
+    }
+  });
+
+  const REFUSED = {
+    'dollars négatifs': { lowUsdCents: -1 },
+    'francs négatifs': { lowCdfCents: -1 },
+    'dollars énormes': { lowUsdCents: MAX + 1 },
+    'francs énormes': { lowCdfCents: MAX + 1 },
+    'dollars non entiers': { lowUsdCents: 10.5 },
+    'francs en texte': { lowCdfCents: '100' },
+    'clé en trop': { autre: true },
+    'auteur d\'un autre': { updatedByUid: 'fin' },
+    'nom d\'un autre': { updatedByName: 'Autre' },
+    'heure absente': { updatedAt: null },
+    'heure en texte': { updatedAt: 'hier' },
+  };
+  for (const [name, over] of Object.entries(REFUSED)) {
+    it(`refusée, à la création et à la correction : ${name}`, async () => {
+      await assertFails(saveAlerts('dir', over));
+      await assertFails(saveAlerts('dir', over, { b: 'b2' }));
+    });
+  }
+  for (const omit of ['updatedByUid', 'updatedByName', 'updatedAt']) {
+    it(`refusée : sans la clé ${omit}`, () =>
+      assertFails(saveAlerts('dir', {}, { omit })));
   }
 });

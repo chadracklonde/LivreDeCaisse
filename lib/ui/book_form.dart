@@ -1,10 +1,16 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/alert_settings_repository.dart';
 import '../data/book_repository.dart';
+import '../data/loaded.dart';
+import '../domain/alert_settings.dart';
 import '../domain/book.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
+import 'text_dialog.dart' show answerDialog;
 
 /// Palette proposée pour la couleur d'un livre (ARVB).
 const List<int> bookColors = [
@@ -21,12 +27,19 @@ const List<int> bookColors = [
 /// Longueur maximale du nom d'un livre (imposée aussi par les règles).
 const int maxBookNameLength = 60;
 
+const _minButton = ButtonStyle(
+  minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+);
+
 const _msgNameRequired = 'Saisissez le nom du livre.';
 const _msgNameTooLong = 'Le nom ne peut pas dépasser 60 caractères.';
 const _msgAmountInvalid = 'Montant invalide.';
 const _msgTransfersInTransit =
     'Des transferts sont en transit depuis ce livre : ils ne pourront plus '
     "être annulés tant qu'il est archivé.";
+const _msgThresholdsLost =
+    'Le livre est enregistré, mais pas ses seuils. Réessayez.';
+const _msgThresholdsOnly = "Les seuils n'ont pas été enregistrés. Réessayez.";
 const _msgOpeningFinal =
     "Les soldes d'ouverture ne peuvent plus être modifiés après la création "
     'du livre.';
@@ -38,6 +51,13 @@ int? parseOpening(String input, Currency currency) {
   if (text.isEmpty) return 0;
   if (RegExp(r'^0+(?:[.,]0{1,2})?$').hasMatch(text)) return 0;
   return parseAmount(text, currency);
+}
+
+/// Seuil saisi : vide = pas d'alerte. [ok] est faux si la saisie est invalide.
+({bool ok, int? cents}) _parseThreshold(String input, Currency currency) {
+  if (input.trim().isEmpty) return (ok: true, cents: null);
+  final cents = parseUnitPrice(input, currency);
+  return (ok: cents != null, cents: cents);
 }
 
 /// Message français pour une erreur d'enregistrement.
@@ -61,6 +81,9 @@ class _BookDraft {
     required this.usd,
     required this.cdf,
     required this.archived,
+    required this.lowUsd,
+    required this.lowCdf,
+    required this.before,
   });
 
   final String name;
@@ -68,6 +91,11 @@ class _BookDraft {
   final int color;
   final int usd, cdf;
   final bool archived;
+
+  /// Seuils voulus, et ceux d'où ils partent. À la modification, [before] nul :
+  /// seuils inconnus, à ne pas toucher.
+  final int? lowUsd, lowCdf;
+  final BookThresholds? before;
 }
 
 /// Ouvre le formulaire d'un livre (création, ou modification si [existing]).
@@ -78,10 +106,14 @@ class _BookDraft {
 ///
 /// [hasOutgoingTransfers] : de l'argent envoyé depuis [existing] n'est pas
 /// encore reçu ; l'archivage en avertit.
+///
+/// Les seuils de solde bas partent à part, juste après le livre. Ils ne sont pas
+/// écrits s'ils n'ont pas pu être lus.
 Future<void> showBookForm(
   BuildContext context, {
   Book? existing,
   required BookRepository books,
+  required AlertSettingsRepository alertSettings,
   required String workspaceId,
   required Member me,
   bool hasOutgoingTransfers = false,
@@ -92,13 +124,41 @@ Future<void> showBookForm(
     builder: (_) => _BookFormDialog(
       existing: existing,
       hasOutgoingTransfers: hasOutgoingTransfers,
+      alertSettings: alertSettings,
+      workspaceId: workspaceId,
     ),
   );
   if (draft == null) return;
 
-  final Future<void> pending;
+  // Vrai si les seuils sont enregistrés ; nul s'il n'y a rien à écrire.
+  Future<bool>? thresholds;
+  void sendThresholds(String bookId) {
+    final before = draft.before;
+    final changed = existing == null
+        ? draft.lowUsd != null || draft.lowCdf != null
+        : before != null &&
+              (draft.lowUsd != before.lowUsdCents ||
+                  draft.lowCdf != before.lowCdfCents);
+    if (!changed) return;
+    thresholds = alertSettings
+        .save(
+          workspaceId,
+          me,
+          BookThresholds(
+            bookId: bookId,
+            lowUsdCents: draft.lowUsd,
+            lowCdfCents: draft.lowCdf,
+          ),
+          before: before,
+        )
+        .then((_) => true, onError: (Object _) => false);
+  }
+
+  // Le livre est remis à Firestore d'abord : les règles refusent les seuils d'un
+  // livre qui n'existe pas. Aucun des deux n'attend le réseau.
+  Future<void>? book;
   if (existing == null) {
-    pending = books.createBook(
+    book = books.createBook(
       workspaceId,
       me,
       name: draft.name,
@@ -106,41 +166,55 @@ Future<void> showBookForm(
       color: draft.color,
       openingUsdCents: draft.usd,
       openingCdfCents: draft.cdf,
+      onSent: sendThresholds,
     );
   } else {
     final changedName = draft.name != existing.name;
     final changedColor = draft.color != existing.color;
     final changedArchived = draft.archived != existing.archived;
-    if (!changedName && !changedColor && !changedArchived) return;
-    pending = books.updateBook(
-      workspaceId,
-      me,
-      existing.id,
-      name: changedName ? draft.name : null,
-      color: changedColor ? draft.color : null,
-      archived: changedArchived ? draft.archived : null,
-    );
-  }
-  // Non bloquant : on n'attend pas la réponse du serveur.
-  pending.then<void>(
-    (_) {},
-    onError: (Object error) {
-      if (messenger == null || !messenger.mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: Text(bookSaveErrorMessage(error))),
+    if (changedName || changedColor || changedArchived) {
+      book = books.updateBook(
+        workspaceId,
+        me,
+        existing.id,
+        name: changedName ? draft.name : null,
+        color: changedColor ? draft.color : null,
+        archived: changedArchived ? draft.archived : null,
       );
-    },
-  );
+    }
+    sendThresholds(existing.id);
+  }
+
+  // Non bloquant : on n'attend pas la réponse du serveur.
+  Future<void> report() async {
+    String? failure;
+    try {
+      await book;
+      if (!(await thresholds ?? true)) {
+        failure = book == null ? _msgThresholdsOnly : _msgThresholdsLost;
+      }
+    } catch (error) {
+      failure = bookSaveErrorMessage(error);
+    }
+    if (failure == null || messenger == null || !messenger.mounted) return;
+    messenger.showSnackBar(SnackBar(content: Text(failure)));
+  }
+
+  unawaited(report());
 }
 
 class _BookFormDialog extends StatefulWidget {
   const _BookFormDialog({
     required this.existing,
     required this.hasOutgoingTransfers,
+    required this.alertSettings,
+    required this.workspaceId,
   });
 
   final Book? existing;
   final bool hasOutgoingTransfers;
+  final AlertSettingsRepository alertSettings;
+  final String workspaceId;
 
   @override
   State<_BookFormDialog> createState() => _BookFormDialogState();
@@ -157,10 +231,61 @@ class _BookFormDialogState extends State<_BookFormDialog> {
   late int _color = widget.existing?.color ?? bookColors.first;
   late bool _archived = widget.existing?.archived ?? false;
 
+  /// Champ du seuil de chaque devise, et le texte mis par la dernière lecture :
+  /// une saisie en diffère, et la lecture suivante n'y touche pas.
+  final _low = {for (final c in Currency.values) c: TextEditingController()};
+  final _lowRead = {for (final c in Currency.values) c: ''};
+  StreamSubscription<Object?>? _lowSub;
+
+  /// Dernière réponse ; nulle avant la première, et après une erreur.
+  Loaded<Map<String, BookThresholds>>? _thresholds;
+  bool _thresholdsFailed = false;
+
   bool get _editing => widget.existing != null;
+
+  /// Seuils connus du livre modifié ; nuls s'ils n'ont pas pu être lus.
+  BookThresholds? get _known => _thresholds?.value[widget.existing?.id];
+
+  @override
+  void initState() {
+    super.initState();
+    _followThresholds();
+  }
+
+  void _followThresholds() {
+    final id = widget.existing?.id;
+    if (id == null) return;
+    unawaited(_lowSub?.cancel());
+    _thresholdsFailed = false;
+    _lowSub = widget.alertSettings
+        .watch(widget.workspaceId, [id])
+        .listen(
+          (l) => setState(() {
+            _thresholds = l;
+            _thresholdsFailed = false;
+            final known = _known;
+            if (known == null) return;
+            for (final c in Currency.values) {
+              final field = _low[c]!;
+              final low = known.lowIn(c);
+              final text = low == null ? '' : plainAmount(low);
+              if (field.text == _lowRead[c]) field.text = text;
+              _lowRead[c] = text;
+            }
+          }),
+          onError: (Object _) => setState(() {
+            _thresholds = null;
+            _thresholdsFailed = true;
+          }),
+        );
+  }
 
   @override
   void dispose() {
+    unawaited(_lowSub?.cancel());
+    for (final field in _low.values) {
+      field.dispose();
+    }
     _name.dispose();
     _usd.dispose();
     _cdf.dispose();
@@ -177,9 +302,13 @@ class _BookFormDialogState extends State<_BookFormDialog> {
   String? _validateAmount(String? value, Currency c) =>
       parseOpening(value ?? '', c) == null ? _msgAmountInvalid : null;
 
+  int? _threshold(Currency c) => _parseThreshold(_low[c]!.text, c).cents;
+
   void _submit() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    Navigator.of(context).pop(
+    // Sans effet au deuxième appui : le formulaire est déjà fermé.
+    answerDialog(
+      context,
       _BookDraft(
         name: _name.text.trim(),
         type: _type,
@@ -187,15 +316,70 @@ class _BookFormDialogState extends State<_BookFormDialog> {
         usd: _editing ? 0 : parseOpening(_usd.text, Currency.usd)!,
         cdf: _editing ? 0 : parseOpening(_cdf.text, Currency.cdf)!,
         archived: _archived,
+        lowUsd: _threshold(Currency.usd),
+        lowCdf: _threshold(Currency.cdf),
+        before: _known,
       ),
     );
   }
 
+  List<Widget> _thresholdFields(ThemeData theme) {
+    final l = _thresholds;
+    final unknown = !_editing || _known != null
+        ? null
+        : _thresholdsFailed
+        ? 'Seuils impossibles à lire : ils ne changeront pas.'
+        : l != null && l.skipped > 0
+        ? 'Seuils illisibles : ils ne changeront pas.'
+        : 'Seuils pas encore reçus : ils ne changeront pas.';
+    return [
+      Text(
+        'Prévenir si le solde passe sous',
+        style: theme.textTheme.labelLarge,
+      ),
+      const SizedBox(height: 4),
+      if (unknown != null) ...[
+        Semantics(liveRegion: true, child: Text(unknown)),
+        if (_thresholdsFailed)
+          OutlinedButton(
+            key: const Key('alert-retry'),
+            style: _minButton,
+            onPressed: () => setState(_followThresholds),
+            child: const Text('Réessayer'),
+          ),
+      ] else ...[
+        if (l != null && l.fromCache)
+          Text(
+            'Seuils connus de cet appareil, à confirmer par le serveur.',
+            style: theme.textTheme.bodySmall,
+          ),
+        // Francs d'abord, comme les soldes d'ouverture.
+        for (final (c, label) in [
+          (Currency.cdf, 'Seuil en francs (FC)'),
+          (Currency.usd, 'Seuil en dollars (\$)'),
+        ])
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: TextFormField(
+              key: Key('alert-${c.name}'),
+              controller: _low[c],
+              decoration: InputDecoration(
+                labelText: label,
+                helperText: "Vide : pas d'alerte",
+              ),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              validator: (v) =>
+                  _parseThreshold(v ?? '', c).ok ? null : _msgAmountInvalid,
+            ),
+          ),
+      ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    const minButton = ButtonStyle(
-      minimumSize: WidgetStatePropertyAll(Size(64, 48)),
-    );
     return AlertDialog(
       title: Text(_editing ? 'Modifier le livre' : 'Nouveau livre'),
       content: SizedBox(
@@ -268,6 +452,8 @@ class _BookFormDialogState extends State<_BookFormDialog> {
                   ),
                 ],
                 const SizedBox(height: 16),
+                ..._thresholdFields(Theme.of(context)),
+                const SizedBox(height: 16),
                 Text('Couleur', style: Theme.of(context).textTheme.labelLarge),
                 const SizedBox(height: 4),
                 Wrap(
@@ -311,13 +497,13 @@ class _BookFormDialogState extends State<_BookFormDialog> {
       ),
       actions: [
         TextButton(
-          style: minButton,
-          onPressed: () => Navigator.of(context).pop(),
+          style: _minButton,
+          onPressed: () => answerDialog(context),
           child: const Text('Annuler'),
         ),
         FilledButton(
           key: const Key('book-save'),
-          style: minButton,
+          style: _minButton,
           onPressed: _submit,
           child: const Text('Enregistrer'),
         ),

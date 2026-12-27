@@ -7,12 +7,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:livre_de_caisse/app.dart';
+import 'package:livre_de_caisse/data/alert_settings_repository.dart';
 import 'package:livre_de_caisse/data/audit_log.dart';
 import 'package:livre_de_caisse/data/book_repository.dart';
 import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/pending_writes.dart';
 import 'package:livre_de_caisse/data/rate_repository.dart';
 import 'package:livre_de_caisse/data/transfer_repository.dart';
+import 'package:livre_de_caisse/domain/alert_settings.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/exchange_rate.dart';
 import 'package:livre_de_caisse/domain/member.dart';
@@ -83,6 +85,7 @@ class _RecordingBooks extends BookRepository {
     required int color,
     int openingUsdCents = 0,
     int openingCdfCents = 0,
+    void Function(String id)? onSent,
   }) async {
     calls.add(
       _Call('create', {
@@ -93,6 +96,7 @@ class _RecordingBooks extends BookRepository {
         'cdf': openingCdfCents,
       }),
     );
+    onSent?.call('new');
     await result();
     return 'new';
   }
@@ -114,6 +118,37 @@ class _RecordingBooks extends BookRepository {
         'archived': archived,
       }),
     );
+    await result();
+  }
+}
+
+/// Seuils dictés par le test ; chaque écoute de [watch] prend le flux suivant.
+class _Alerts extends AlertSettingsRepository {
+  _Alerts(super.db, super.pending);
+
+  final watched = <List<String>>[];
+  final saved = <({BookThresholds t, BookThresholds? before})>[];
+  var streams = <Stream<Loaded<Map<String, BookThresholds>>>>[];
+  Future<void> Function() result = () => Completer<void>().future;
+
+  @override
+  Stream<Loaded<Map<String, BookThresholds>>> watch(
+    String ws,
+    List<String> bookIds,
+  ) {
+    watched.add(bookIds);
+    return streams.isEmpty ? super.watch(ws, bookIds) : streams.removeAt(0);
+  }
+
+  @override
+  Future<void> save(
+    String ws,
+    Member by,
+    BookThresholds t, {
+    BookThresholds? before,
+    void Function()? onSent,
+  }) async {
+    saved.add((t: t, before: before));
     await result();
   }
 }
@@ -144,6 +179,7 @@ void main() {
   late FakeFirebaseFirestore db;
   late _RecordingBooks books;
   late _Rates rates;
+  late _Alerts alerts;
   late TransferRepository transfers;
   late List<Book> opened;
 
@@ -157,6 +193,7 @@ void main() {
     final audit = AuditLog(db);
     books = _RecordingBooks(db, audit);
     rates = _Rates(db, audit);
+    alerts = _Alerts(db, PendingWrites());
     transfers = TransferRepository(db, audit, PendingWrites(), null);
     opened = [];
     await seed(_book('b1', 'Caisse principale', usd: 10000, cdf: 280000));
@@ -172,6 +209,7 @@ void main() {
         books: books,
         transfers: transfers,
         rates: rates,
+        alertSettings: alerts,
         onOpenBook: opened.add,
         now: () => DateTime.utc(2026, 12, 21),
         summary: summary,
@@ -702,8 +740,12 @@ void main() {
   });
 
   group('formulaire', () {
-    Future<void> openForm(WidgetTester tester, {Book? existing}) async {
-      tester.view.physicalSize = const Size(800, 1400);
+    Future<void> openForm(
+      WidgetTester tester, {
+      Book? existing,
+      Size size = const Size(800, 1400),
+    }) async {
+      tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(
@@ -715,6 +757,7 @@ void main() {
                   context,
                   existing: existing,
                   books: books,
+                  alertSettings: alerts,
                   workspaceId: _ws,
                   me: _dir,
                 ),
@@ -849,6 +892,264 @@ void main() {
         find.text("Action refusée : vous n'avez pas ce droit."),
         findsOneWidget,
       );
+    });
+
+    group('seuils de solde bas', () {
+      const usd = Key('alert-usd'), cdf = Key('alert-cdf');
+      const partial =
+          'Le livre est enregistré, mais pas ses seuils. Réessayez.';
+
+      BookThresholds low({int? usd, int? cdf}) =>
+          BookThresholds(bookId: 'b1', lowUsdCents: usd, lowCdfCents: cdf);
+
+      Loaded<Map<String, BookThresholds>> known(
+        BookThresholds t, {
+        bool cache = false,
+      }) => Loaded({'b1': t}, fromCache: cache);
+
+      StreamController<Loaded<Map<String, BookThresholds>>> script() {
+        final c = StreamController<Loaded<Map<String, BookThresholds>>>();
+        addTearDown(c.close);
+        alerts.streams.add(c.stream);
+        return c;
+      }
+
+      Future<void> enter(WidgetTester tester, Key key, String text) async {
+        await tester.ensureVisible(find.byKey(key));
+        await tester.enterText(find.byKey(key), text);
+      }
+
+      String shown(WidgetTester tester, Key key) => tester
+          .widget<EditableText>(
+            find.descendant(
+              of: find.byKey(key),
+              matching: find.byType(EditableText),
+            ),
+          )
+          .controller
+          .text;
+
+      final refused = FirebaseException(
+        plugin: 'cloud_firestore',
+        code: 'permission-denied',
+      );
+
+      testWidgets('création : envoyés aussitôt après le livre, sans réseau', (
+        tester,
+      ) async {
+        await openForm(tester);
+        expect(alerts.watched, isEmpty);
+        expect(find.text('Prévenir si le solde passe sous'), findsOneWidget);
+        await enter(tester, const Key('book-name'), 'Caisse');
+        await enter(tester, usd, '50');
+        await save(tester);
+        // Le livre attend encore le serveur.
+        expect(find.byKey(usd), findsNothing);
+        final (:t, :before) = alerts.saved.single;
+        expect(t.bookId, 'new');
+        expect(t.lowUsdCents, 5000);
+        expect(t.lowCdfCents, isNull);
+        expect(before, isNull);
+      });
+
+      testWidgets('création sans seuil : rien d\'écrit', (tester) async {
+        await openForm(tester);
+        await enter(tester, const Key('book-name'), 'Caisse');
+        await save(tester);
+        expect(books.calls, hasLength(1));
+        expect(alerts.saved, isEmpty);
+      });
+
+      testWidgets('saisie invalide refusée ; zéro accepté', (tester) async {
+        await openForm(tester);
+        await enter(tester, const Key('book-name'), 'Caisse');
+        for (final bad in ['abc', '-5', '1,234', '2000000000']) {
+          await enter(tester, cdf, bad);
+          await save(tester);
+          expect(find.text('Montant invalide.'), findsOneWidget, reason: bad);
+        }
+        expect(books.calls, isEmpty);
+        await enter(tester, cdf, '0');
+        await save(tester);
+        expect(alerts.saved.single.t.lowCdfCents, 0);
+      });
+
+      testWidgets(
+        'modification : relus, et seuls écrits s\'ils changent seuls',
+        (tester) async {
+          script().add(known(low(usd: 5050, cdf: 900)));
+          await openForm(tester, existing: _book('b1', 'Caisse'));
+          expect(alerts.watched, [
+            ['b1'],
+          ]);
+          expect(shown(tester, usd), '50,50');
+          expect(shown(tester, cdf), '9');
+          await enter(tester, usd, '');
+          await save(tester);
+          expect(books.calls, isEmpty);
+          final (:t, :before) = alerts.saved.single;
+          expect((t.lowUsdCents, t.lowCdfCents), (null, 900));
+          expect((before!.lowUsdCents, before.lowCdfCents), (5050, 900));
+        },
+      );
+
+      testWidgets('rien de changé : rien d\'écrit', (tester) async {
+        script().add(known(low(usd: 5050)));
+        await openForm(tester, existing: _book('b1', 'Caisse'));
+        await enter(tester, usd, '50,5');
+        await save(tester);
+        expect(books.calls, isEmpty);
+        expect(alerts.saved, isEmpty);
+      });
+
+      testWidgets('pas encore reçus ou illisibles : dits, jamais effacés', (
+        tester,
+      ) async {
+        for (final (loaded, text) in [
+          (null, 'Seuils pas encore reçus : ils ne changeront pas.'),
+          (
+            const Loaded(
+              <String, BookThresholds>{},
+              fromCache: true,
+              incomplete: true,
+            ),
+            'Seuils pas encore reçus : ils ne changeront pas.',
+          ),
+          (
+            const Loaded(<String, BookThresholds>{}, skipped: 1),
+            'Seuils illisibles : ils ne changeront pas.',
+          ),
+        ]) {
+          books.calls.clear();
+          final c = script();
+          if (loaded != null) c.add(loaded);
+          await openForm(tester, existing: _book('b1', 'Caisse'));
+          expect(find.text(text), findsOneWidget);
+          expect(find.byKey(usd), findsNothing);
+          await enter(tester, const Key('book-name'), 'Autre');
+          await save(tester);
+          expect(books.calls, hasLength(1));
+          expect(alerts.saved, isEmpty);
+        }
+      });
+
+      testWidgets('valeur du cache : à confirmer, puis mise à jour sans '
+          'toucher à la saisie', (tester) async {
+        final c = script()..add(known(low(usd: 100, cdf: 200), cache: true));
+        await openForm(tester, existing: _book('b1', 'Caisse'));
+        final unsure = find.text(
+          'Seuils connus de cet appareil, à confirmer par le serveur.',
+        );
+        expect(unsure, findsOneWidget);
+        await enter(tester, usd, '7');
+        c.add(known(low(usd: 300, cdf: 400)));
+        await tester.pumpAndSettle();
+        expect(unsure, findsNothing);
+        expect(shown(tester, usd), '7');
+        expect(shown(tester, cdf), '4');
+        await save(tester);
+        final (:t, :before) = alerts.saved.single;
+        expect((t.lowUsdCents, t.lowCdfCents), (700, 400));
+        expect((before!.lowUsdCents, before.lowCdfCents), (300, 400));
+      });
+
+      testWidgets('lecture en échec : rien d\'ancien, puis « Réessayer »', (
+        tester,
+      ) async {
+        final c = script()..add(known(low(usd: 100)));
+        script().add(known(low(usd: 300)));
+        await openForm(tester, existing: _book('b1', 'Caisse'));
+        c.addError(StateError('refusé'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Seuils impossibles à lire : ils ne changeront pas.'),
+          findsOneWidget,
+        );
+        expect(find.byKey(usd), findsNothing);
+        final retry = find.byKey(const Key('alert-retry'));
+        expect(tester.getSize(retry).height, greaterThanOrEqualTo(48));
+        await tester.ensureVisible(retry);
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(shown(tester, usd), '3');
+      });
+
+      testWidgets('échec des seuils une fois le livre enregistré', (
+        tester,
+      ) async {
+        books.result = () async {};
+        alerts.result = () async => throw refused;
+        await openForm(tester);
+        await enter(tester, const Key('book-name'), 'Caisse');
+        await enter(tester, usd, '50');
+        await save(tester);
+        expect(find.text(partial), findsOneWidget);
+      });
+
+      testWidgets('échec du livre et des seuils : seul le livre est dit', (
+        tester,
+      ) async {
+        books.result = () async => throw refused;
+        alerts.result = () async => throw refused;
+        await openForm(tester);
+        await enter(tester, const Key('book-name'), 'Caisse');
+        await enter(tester, usd, '50');
+        await save(tester);
+        expect(
+          find.text("Action refusée : vous n'avez pas ce droit."),
+          findsOneWidget,
+        );
+        await tester.pumpAndSettle(const Duration(seconds: 10));
+        expect(find.text(partial), findsNothing);
+      });
+
+      testWidgets('échec des seuils changés seuls', (tester) async {
+        script().add(known(low()));
+        alerts.result = () async => throw refused;
+        await openForm(tester, existing: _book('b1', 'Caisse'));
+        await enter(tester, usd, '50');
+        await save(tester);
+        expect(
+          find.text("Les seuils n'ont pas été enregistrés. Réessayez."),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('double appui : un seul envoi, la page reste', (
+        tester,
+      ) async {
+        await openForm(tester);
+        await enter(tester, const Key('book-name'), 'Caisse');
+        await enter(tester, usd, '50');
+        final button = find.byKey(const Key('book-save'));
+        await tester.tap(button);
+        await tester.tap(button, warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(books.calls, hasLength(1));
+        expect(alerts.saved, hasLength(1));
+        expect(find.text('ouvrir'), findsOneWidget);
+      });
+
+      testWidgets('400 px, texte ×1,6 : aucun débordement', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        for (final fails in [false, true]) {
+          final c = script()..add(known(low(usd: 100), cache: true));
+          if (fails) c.addError(StateError('refusé'));
+          await openForm(
+            tester,
+            existing: _book('b1', 'Caisse'),
+            size: const Size(400, 800),
+          );
+          expect(tester.takeException(), isNull);
+          final last = find.byKey(fails ? const Key('alert-retry') : usd);
+          await tester.ensureVisible(last);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          await tester.tap(find.text('Annuler'));
+          await tester.pumpAndSettle();
+        }
+      });
     });
   });
 }

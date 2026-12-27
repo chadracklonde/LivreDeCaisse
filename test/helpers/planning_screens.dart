@@ -429,6 +429,7 @@ class PlanningWorld {
       debts: real.debts,
       planning: planning,
       recurrences: recurrences,
+      alertSettings: real.alertSettings,
       rates: real.rates,
       directory: real.directory,
       documents: real.documents,

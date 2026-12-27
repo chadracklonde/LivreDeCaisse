@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import 'alert_settings_repository.dart';
 import 'audit_log.dart';
 import 'book_repository.dart';
 import 'closure_repository.dart';
@@ -34,6 +35,7 @@ class CashServices {
     required this.debts,
     required this.planning,
     required this.recurrences,
+    required this.alertSettings,
     required this.rates,
     required this.directory,
     required this.documents,
@@ -98,6 +100,7 @@ class CashServices {
       debts: DebtRepository(db, audit, pending, operations: operations),
       planning: PlanningRepository(db, pending),
       recurrences: RecurrenceRepository(db, pending, operations: operations),
+      alertSettings: AlertSettingsRepository(db, pending),
       rates: RateRepository(db, audit, pending: pending),
       directory: directory,
       documents: DocumentRepository(
@@ -133,6 +136,9 @@ class CashServices {
 
   /// Entrées et sorties régulières ; valider une échéance crée une opération.
   final RecurrenceRepository recurrences;
+
+  /// Seuils de solde bas de chaque livre.
+  final AlertSettingsRepository alertSettings;
   final RateRepository rates;
   final DirectoryRepository directory;
   final DocumentRepository documents;

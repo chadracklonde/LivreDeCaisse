@@ -310,6 +310,7 @@ class DebtWorld {
       debts: debts,
       planning: real.planning,
       recurrences: real.recurrences,
+      alertSettings: real.alertSettings,
       rates: real.rates,
       directory: real.directory,
       documents: documents,

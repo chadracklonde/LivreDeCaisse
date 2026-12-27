@@ -505,6 +505,7 @@ void main() {
         debts: real.debts,
         planning: real.planning,
         recurrences: real.recurrences,
+        alertSettings: real.alertSettings,
         rates: real.rates,
         directory: real.directory,
         documents: real.documents,

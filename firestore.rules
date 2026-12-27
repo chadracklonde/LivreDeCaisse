@@ -31,6 +31,7 @@ rules_version = '2';
 //   - budget : books/{b}/budgets/{id} seul, à l'écriture et à la suppression
 //   - objectif d'épargne : books/{b}/goals/{id} seul ; apport ou retrait :
 //     books/{b}/goalMoves/{id} seul ; jamais de mouvement de solde
+//   - seuils de solde bas : alertSettings/{b} seul (Directeur)
 //   - clôture : books/{b}/closures/{id} seule à la soumission, avec audit/{id}
 //     à la validation et à la suppression ; jamais de mouvement de solde
 //   - document (facture, pro forma, devis) : lot {documents/{id},
@@ -1396,6 +1397,36 @@ service cloud.firestore {
         && get(goalPath(ws, b, d.goalId)).data.archived == false;
     }
 
+    // ----------------------------------------------- Seuils de solde bas
+    //
+    // Un document par livre, sous le même identifiant, hors du profil de la
+    // radio : celui-ci se lit sans aucun livre. Sans audit, comme un budget.
+
+    // Clés de BookThresholds.toMap (test/rules_parity_test.dart).
+    function alertSettingsKeys() {
+      return ['lowUsdCents', 'lowCdfCents',
+              'updatedByUid', 'updatedByName', 'updatedAt'];
+    }
+
+    // Nul : pas d'alerte dans cette devise.
+    function isThreshold(v) {
+      return v == null || isCents(v);
+    }
+
+    // Chaque devise s'écrit seule : l'autre peut n'avoir jamais été fixée. Un
+    // livre archivé garde ses seuils, et son Directeur peut les corriger.
+    function isAlertSettingsWrite(ws, b) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(alertSettingsKeys())
+        && isThreshold(d.get('lowUsdCents', null))
+        && isThreshold(d.get('lowCdfCents', null))
+        && isDateMs(d.updatedAt)
+        && isDirector(ws)
+        && d.updatedByUid == request.auth.uid
+        && isMyName(ws, d.updatedByName)
+        && exists(bookPath(ws, b));
+    }
+
     // -------------------------------------------------------- Récurrences
     //
     // Une entrée ou une sortie régulière d'un livre. Valider une échéance crée,
@@ -2454,6 +2485,14 @@ service cloud.firestore {
           allow update: if isRecurrenceEdit(ws, b);
           allow delete: if canPlanIn(ws, b);
         }
+      }
+
+      // Seuils de solde bas d'un livre, lus un par un par qui a ce livre.
+      match /alertSettings/{b} {
+        allow get: if canReadBook(ws, b);
+        allow list: if isDirector(ws);
+        allow create, update: if isAlertSettingsWrite(ws, b);
+        allow delete: if false;
       }
 
       // Transfert entre deux livres : visible de qui voit l'un des deux. Une

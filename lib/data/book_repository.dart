@@ -179,7 +179,9 @@ class BookRepository {
     }
   }
 
-  /// Crée un livre et l'audit `bookCreated` dans un lot. Renvoie son id.
+  /// Crée un livre et l'audit `bookCreated` dans un lot. Renvoie son id une fois
+  /// le serveur d'accord ; [onSent] le reçoit dès que le lot est remis à
+  /// Firestore, pour ce qui doit partir juste après.
   Future<String> createBook(
     String ws,
     Member by, {
@@ -188,6 +190,7 @@ class BookRepository {
     required int color,
     int openingUsdCents = 0,
     int openingCdfCents = 0,
+    void Function(String id)? onSent,
   }) async {
     final ref = _books(ws).doc();
     final auditId = _audit.newId(ws);
@@ -217,7 +220,9 @@ class BookRepository {
         detail: 'Livre créé : $name',
       ),
     );
-    await _pending.track(batch.commit());
+    final sent = _pending.track(batch.commit());
+    onSent?.call(ref.id);
+    await sent;
     return ref.id;
   }
 

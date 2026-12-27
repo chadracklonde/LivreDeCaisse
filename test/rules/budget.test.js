@@ -645,6 +645,13 @@ const moveGoal = (uid) => (db) =>
     at: 1700000000000,
   });
 
+/** Seuils de solde bas du livre b1. */
+const saveAlerts = (db) =>
+  db.batch().set(db.doc(`${WS}/alertSettings/b1`), {
+    lowUsdCents: 5000, lowCdfCents: null, updatedByUid: 'dir',
+    updatedByName: 'Nom', updatedAt: 1700000000000,
+  });
+
 /** Récurrence du livre b1 ; `rec1` attend sa première échéance. */
 const recurrenceDoc = (uid, over = {}) => ({
   title: 'Loyer', kind: 'out', categoryId: 'loyerLocaux', currency: 'USD',
@@ -1171,6 +1178,13 @@ const BATCHES = [
         batch: validateOccurrence(uid), writes: VALIDATE_WRITES, reads: 13,
       },
     ]),
+  {
+    name: 'le Directeur fixe les seuils de solde bas',
+    uid: 'dir',
+    batch: saveAlerts,
+    writes: [{ match: 'alertSettings', operation: 'create' }],
+    reads: 3,
+  },
   {
     name: 'le Directeur corrige les coordonnées publiques',
     uid: 'dir',

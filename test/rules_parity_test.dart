@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:livre_de_caisse/domain/alert_settings.dart';
 import 'package:livre_de_caisse/domain/audit_entry.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/budget.dart';
@@ -422,6 +423,18 @@ void main() {
     expect(shape, contains('isText(d.note, 0, $maxRecurrenceNoteLength)'));
     expect(operation, contains('d.note.size() <= $maxRecurrenceNoteLength'));
     expect(shape, contains('isPaidCents(d.amountCents)'));
+  });
+
+  test('Seuils de solde bas : clés et bornes des règles', () {
+    const thresholds = BookThresholds(bookId: 'b');
+    expect(
+      thresholds
+          .toMap(updatedByUid: 'u', updatedByName: 'Nom', updatedAt: 1)
+          .keys
+          .toSet(),
+      _strings(_body('alertSettingsKeys')),
+    );
+    expect(_body('isThreshold'), contains('v == null || isCents(v)'));
   });
 
   test('Closure : clés, coupures, états et plafonds des règles', () {

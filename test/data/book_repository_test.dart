@@ -68,6 +68,20 @@ void main() {
     expect(a.single['uid'], 'dir');
   });
 
+  test('createBook : onSent donne l\'id sans attendre le serveur', () async {
+    String? sent;
+    final done = repo.createBook(
+      _ws,
+      dir,
+      name: 'Caisse',
+      type: BookType.caisseBanque,
+      color: 1,
+      onSent: (id) => sent = id,
+    );
+    expect(sent, isNotNull);
+    expect(await done, sent);
+  });
+
   Future<String> make(String name) => repo.createBook(
     _ws,
     dir,

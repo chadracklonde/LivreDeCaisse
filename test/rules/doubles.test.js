@@ -134,6 +134,10 @@ const budgetDoc = (over = {}) => ({
   amountCents: 10000, updatedByUid: 'fin', updatedByName: 'Nom',
   updatedAt: 1700000000000, ...over,
 });
+const alertsDoc = (over = {}) => ({
+  lowUsdCents: 5000, lowCdfCents: 90000, updatedByUid: 'dir',
+  updatedByName: 'Nom', updatedAt: 1700000000000, ...over,
+});
 const goalDoc = (over = {}) => ({
   name: 'Émetteur', currency: 'USD', targetCents: 50000, dueMs: 19730 * DAY,
   archived: false, updatedByUid: 'fin', updatedByName: 'Nom',
@@ -201,6 +205,7 @@ const SEED = {
   [debt('debt1')]: debtDoc(),
   [`${book('b1')}/budgets/2026-11-fournitures-USD`]: budgetDoc({ month: 11 }),
   [`${book('b1')}/goals/g1`]: goalDoc(),
+  [`${WS}/alertSettings/b1`]: alertsDoc(),
   [`${book('b1')}/recurrences/r1`]: recurrenceDoc(),
   // `p3` a un reçu actif ; celui de `p4` a été annulé seul.
   [payment('p3')]: payDoc({ receiptId: 'p3-1' }),
@@ -389,6 +394,10 @@ const STEPS = [
       goalId: 'g1', amountCents: 5000, byUid: 'fin', byName: 'Nom',
       at: 1700000000000,
     },
+  }],
+  ['seuils : création', 'dir', { [`${WS}/alertSettings/b2`]: alertsDoc() }],
+  ['seuils : correction', 'dir', {
+    [`${WS}/alertSettings/b1`]: alertsDoc({ lowUsdCents: 5 }),
   }],
   ['récurrence : création', 'fin', {
     [`${book('b1')}/recurrences/rNew`]: recurrenceDoc(),
