@@ -173,6 +173,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
   - **Départ et fréquence figés** dès la première échéance traitée, sinon une même échéance pourrait être payée deux fois. Pour changer de rythme : suspendre, puis créer une autre récurrence.
   - **Pas de doublon** : l'opération a un identifiant calculé. Validée sur deux appareils, même hors ligne, l'échéance n'est enregistrée qu'une fois, et le second appareil lit « Cette échéance était déjà enregistrée. »
   - Une échéance ne se valide pas tant qu'une correction de la même récurrence, faite sur cet appareil, attend le serveur.
+  - **Échéance pas encore confirmée : ni modifiable, ni déplaçable, ni supprimable.** Son identifiant est le même sur tous les appareils : si un collègue a validé la même échéance avant, notre création est refusée, mais la correction partie derrière elle toucherait la sienne. L'application la refuse donc jusqu'à la réponse du serveur, même après un redémarrage, et le dit. La copier vers un autre livre, ou lui émettre un reçu, reste possible : la copie a son propre identifiant, et le serveur n'accepte le reçu que s'il correspond à l'opération enregistrée.
 - **Limites connues** :
   - au-delà de 24 échéances en retard, l'écran dit « 24 ou plus » ;
   - une validation partie hors ligne passe même si un collègue a, entre-temps, suspendu la récurrence ou changé son montant : l'application l'empêche quand elle le sait, pas le serveur ;
@@ -265,7 +266,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 
 ## 5. Fonctions reprises de MPS Invoices (toutes conservées)
 
-> **État au 24 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique ; le plan 5, les reçus, le code QR et la page publique de vérification. Aucun des trois n'est **publié** (seul le plan 1 est en ligne). Le plan 6a a ensuite construit les rapports et leurs exports (§4.13), le plan 6b les dettes et créances sans facture (§4.8), et le plan 6c les budgets, objectifs, récurrences, alertes et l'analyse (§4.9 à 4.11). Restent : assistant de saisie, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles des plans 4 et 5, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`, `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md` et `docs/superpowers/plans/2026-12-24-05b-bilan-decisions.md`.
+> **État au 27 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique ; le plan 5, les reçus, le code QR et la page publique de vérification. Le plan 6a a ensuite construit les rapports et leurs exports (§4.13), le plan 6b les dettes et créances sans facture (§4.8), et le plan 6c les budgets, objectifs, récurrences, alertes et l'analyse (§4.9 à 4.11). **Publication** : le 27 décembre 2026, l'application web et les règles de sécurité de la version 0.3.0 ont été publiées (jusqu'au plan 6b compris : retours d'essai, rapports, dettes). Les applications Android et Mac déjà installées sont plus anciennes. Le plan 6c (version 0.4.0) n'est pas publié. Restent : assistant de saisie, sauvegarde et verrouillage (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles des plans 4 et 5, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`, `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md` et `docs/superpowers/plans/2026-12-24-05b-bilan-decisions.md`.
 
 ### 5.1 Documents — **fait (plans 3, 4 et 5)**
 - Trois types : **Facture**, **Facture pro forma**, **Devis / État de besoin**.
@@ -410,7 +411,7 @@ Modèles fournis : **facture** (`assets/source/modele_facture.pdf`, facture n° 
 
 Une seule base de données, un seul tableau de bord.
 
-*Le plan 3 a déjà posé la référence d'un document à son origine (I5, de devis à facture), les traces d'audit des documents (I8) et le répertoire de clients (I10). Le plan 4 a construit les liens avec la caisse : I2, I3 (factures), I10 (répertoire), et I1, I6, I9 sauf ce qui est indiqué dans le tableau. Le plan 5 a ajouté les reçus : I4, I5, I9 et la part des reçus dans I8. Rien de ces trois plans n'est encore publié.*
+*Le plan 3 a déjà posé la référence d'un document à son origine (I5, de devis à facture), les traces d'audit des documents (I8) et le répertoire de clients (I10). Le plan 4 a construit les liens avec la caisse : I2, I3 (factures), I10 (répertoire), et I1, I6, I9 sauf ce qui est indiqué dans le tableau. Le plan 5 a ajouté les reçus : I4, I5, I9 et la part des reçus dans I8. Ces trois plans sont en ligne avec la version 0.3.0, publiée le 27 décembre 2026.*
 
 | # | Règle |
 |---|---|
@@ -481,8 +482,8 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 
 1. **Fondations** : nouveau projet, espace de travail, **connexion obligatoire**, rôles, profil de la radio, règles de sécurité.
 2. **Caisse** : comptes, opérations, taux, transferts et changes, clôtures, audit.
-3. **Documents** : factures, pro forma, devis, PDF aux modèles de la radio, clients et articles. **Construit (plan 3), pas encore publié.**
-4. **Liens** : paiements, créances automatiques, écritures de caisse liées, tableau de bord unique. **Construit (plan 4), pas encore publié.**
-5. **Reçus** : modèles, numérotation, annulation, QR, page publique de vérification. **Construit (plan 5), pas encore publié.**
-6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde. **Rapports (plan 6a) et dettes (plan 6b) construits**, version `0.3.0+3` ; **budgets, objectifs, récurrences, alertes et analyse (plan 6c) construits, pas encore publiés**, version `0.4.0+4`. Les dettes, puis le plan 6c, demandent de publier d'abord les nouvelles règles de sécurité. La dernière tâche de chaque phase du plan 6 monte la version d'un cran.
+3. **Documents** : factures, pro forma, devis, PDF aux modèles de la radio, clients et articles. **Construit (plan 3), en ligne.**
+4. **Liens** : paiements, créances automatiques, écritures de caisse liées, tableau de bord unique. **Construit (plan 4), en ligne.**
+5. **Reçus** : modèles, numérotation, annulation, QR, page publique de vérification. **Construit (plan 5), en ligne.**
+6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde. **Rapports (plan 6a) et dettes (plan 6b) construits**, version `0.3.0+3`, **application web et règles publiées le 27 décembre 2026** (les applications Android et Mac installées sont plus anciennes) ; **budgets, objectifs, récurrences, alertes et analyse (plan 6c) construits, pas encore publiés**, version `0.4.0+4`. Le plan 6c demande de publier d'abord ses nouvelles règles de sécurité. La dernière tâche de chaque phase du plan 6 monte la version d'un cran.
 7. **Diffusion** : installateurs Android, Windows, Mac, mises à jour, accès web par lien.
