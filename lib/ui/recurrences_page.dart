@@ -60,10 +60,6 @@ const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
 );
 
-/// Vrai si « Récurrences » s'ouvre à [me].
-bool maySeeRecurrences(Member me, DateTime now) =>
-    me.hasAnyBook && me.can(Permission.manageBudgets, now);
-
 String _day(int ms) => formatDay(dateFromMs(ms)!);
 
 String _kind(OpKind kind) => kind == OpKind.entree ? 'Entrée' : 'Sortie';

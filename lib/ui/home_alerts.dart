@@ -10,7 +10,6 @@ import '../domain/book.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart' show dayStart;
-import 'recurrences_page.dart' show maySeeRecurrences;
 
 const _toConfirm = ' — à confirmer';
 

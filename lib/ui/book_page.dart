@@ -23,7 +23,6 @@ import '../domain/receipt.dart';
 import '../domain/transfer.dart';
 import 'cashbook_import_page.dart';
 import 'closures_page.dart';
-import 'debts_page.dart' show maySeeDebts;
 import 'offline_notice.dart';
 import 'exchange_form.dart';
 import 'move_copy_sheet.dart';

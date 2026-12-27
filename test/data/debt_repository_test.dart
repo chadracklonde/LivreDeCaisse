@@ -776,6 +776,34 @@ void main() {
       expect(f.gets, isEmpty);
     });
 
+    test('échéances proches : bornes comprises, ouvertes seulement', () async {
+      final from = DateTime.utc(2026, 12, 22).millisecondsSinceEpoch;
+      final to = DateTime.utc(2026, 12, 24).millisecondsSinceEpoch;
+      const day = Duration.millisecondsPerDay;
+      Future<void> put(
+        String bookId,
+        String id,
+        int? dueMs, [
+        DebtStatus status = DebtStatus.open,
+      ]) => db.doc('workspaces/$_ws/books/$bookId/debts/$id').set({
+        ..._debt(id: id, status: status).toMap(),
+        'dueMs': dueMs,
+      });
+      await put('b1', 'avant', from - day);
+      await put('b1', 'fin', to);
+      await put('b2', 'debut', from);
+      await put('b1', 'apres', to + day);
+      await put('b1', 'sans', null);
+      await put('b1', 'classee', from, DebtStatus.closed);
+      await putPaid('b1', 'fin', _op('o1', 3000));
+      final l = await repo.readDue(_ws, ['b1', 'b2'], fromMs: from, toMs: to);
+      expect(
+        [for (final v in l.value) (v.debt.bookId, v.debt.id, v.state.dueCents)],
+        [('b2', 'debut', 8000), ('b1', 'fin', 5000)],
+      );
+      expect((l.fromCache, l.skipped), (false, 0));
+    });
+
     group('requêtes et provenance', () {
       late ScriptedFirestore f;
       late DebtRepository scripted;
@@ -812,6 +840,17 @@ void main() {
 
       Future<Loaded<List<DebtView>>> read() =>
           scripted.readForClient(_ws, ['b1'], 'c1');
+
+      test('échéances proches : les remboursements d’une dette classée ne se '
+          'lisent pas', () async {
+        debts = {
+          'd1': _debt(status: DebtStatus.closed).toMap(),
+          'x': {'side': 'futur'},
+        };
+        final l = await scripted.readDue(_ws, ['b1'], fromMs: 0, toMs: 1);
+        expect((l.value.length, l.skipped), (0, 1));
+        expect(f.gets, hasLength(1));
+      });
 
       test('31 dettes : rattachements par groupes de 30', () async {
         debts = {for (var i = 0; i < 31; i++) 'd$i': _debt(id: 'd$i').toMap()};

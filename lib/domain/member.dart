@@ -106,3 +106,12 @@ class Member {
     return roleCan(role, p, interimActive: interimActiveAt(now));
   }
 }
+
+/// Vrai si « Dettes et créances » s'ouvre à [me].
+bool maySeeDebts(Member me, DateTime now) =>
+    me.hasAnyBook &&
+    (me.can(Permission.payDebts, now) || me.can(Permission.manageDebts, now));
+
+/// Vrai si « Récurrences » s'ouvre à [me].
+bool maySeeRecurrences(Member me, DateTime now) =>
+    me.hasAnyBook && me.can(Permission.manageBudgets, now);

@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/cash_services.dart';
-import '../data/debt_repository.dart';
 import '../data/loaded.dart';
 import '../data/organization_repository.dart';
 import '../domain/book.dart';
@@ -12,7 +11,6 @@ import '../domain/debt.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart' show dayStart, formatDay;
-import '../domain/permission.dart';
 import 'debt_detail_page.dart';
 import 'debt_form.dart';
 import 'offline_notice.dart';
@@ -23,11 +21,6 @@ const _msgClosed = 'Les dettes ne vous sont plus accessibles.';
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
 );
-
-/// Vrai si « Dettes et créances » s'ouvre à [me].
-bool maySeeDebts(Member me, DateTime now) =>
-    me.hasAnyBook &&
-    (me.can(Permission.payDebts, now) || me.can(Permission.manageDebts, now));
 
 /// Dettes et créances sans facture d'un livre, « À encaisser » et « À payer ».
 /// Les classées ne sont lues qu'à la demande : leur liste n'a pas de limite. Se

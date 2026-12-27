@@ -207,6 +207,17 @@ class DebtState {
   ];
 }
 
+/// Une dette et où elle en est.
+class DebtView {
+  const DebtView(this.debt, this.state);
+
+  final Debt debt;
+
+  /// `complete` est faux tant que le serveur n'a pas confirmé tous ses
+  /// remboursements, ou si l'un d'eux est illisible.
+  final DebtState state;
+}
+
 /// État de [d]. [linked] : ses opérations rattachées, supprimées comprises ;
 /// [complete] : elles sont toutes là.
 DebtState debtStateOf(

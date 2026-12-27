@@ -166,6 +166,13 @@ class Operation {
 /// Jour du calendrier de [d] (tel que [d] l'affiche), à minuit UTC.
 DateTime dayStart(DateTime d) => DateTime.utc(d.year, d.month, d.day);
 
+/// [hour] heures, à l'heure de l'appareil, le jour [dayMs] (minuit UTC). Le jour
+/// du calendrier reste le même quel que soit le fuseau.
+DateTime localTimeOn(int dayMs, int hour) {
+  final day = DateTime.fromMillisecondsSinceEpoch(dayMs, isUtc: true);
+  return DateTime(day.year, day.month, day.day, hour);
+}
+
 /// Jour d'une opération en français : `21/12/2026`.
 String formatDay(DateTime day) {
   String two(int n) => n.toString().padLeft(2, '0');

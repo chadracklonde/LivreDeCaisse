@@ -19,17 +19,6 @@ import 'loaded.dart';
 import 'operation_repository.dart';
 import 'pending_writes.dart';
 
-/// Une dette et où elle en est.
-class DebtView {
-  const DebtView(this.debt, this.state);
-
-  final Debt debt;
-
-  /// `complete` est faux tant que le serveur n'a pas confirmé tous ses
-  /// remboursements, ou si l'un d'eux est illisible.
-  final DebtState state;
-}
-
 /// Dettes et créances sans facture (`books/{b}/debts`) et leurs remboursements
 /// (`books/{b}/debtPayments`).
 ///
@@ -291,7 +280,12 @@ class DebtRepository {
     String clientId,
   ) async {
     final books = await Future.wait([
-      for (final id in bookIds) _readBookForClient(ws, id, clientId),
+      for (final id in bookIds)
+        _readStates(
+          ws,
+          id,
+          _debts(ws, id).where('clientId', isEqualTo: clientId),
+        ),
     ]);
     final all = [for (final b in books) ...b.value];
     bool isOpen(DebtView v) => v.debt.status == DebtStatus.open;
@@ -307,17 +301,50 @@ class DebtRepository {
     );
   }
 
-  Future<Loaded<List<DebtView>>> _readBookForClient(
+  /// Dettes ouvertes des livres [bookIds] dont l'échéance va de [fromMs] à
+  /// [toMs] compris, lues une fois, dans l'ordre de [compareDebts].
+  ///
+  /// Même provenance que [readForClient]. Seuls les remboursements de celles-là
+  /// sont lus.
+  Future<Loaded<List<DebtView>>> readDue(
+    String ws,
+    List<String> bookIds, {
+    required int fromMs,
+    required int toMs,
+  }) async {
+    final books = await Future.wait([
+      for (final id in bookIds)
+        _readStates(
+          ws,
+          id,
+          // L'état se trie après : avec lui, il faudrait un index composé.
+          _debts(ws, id)
+              .where('dueMs', isGreaterThanOrEqualTo: fromMs)
+              .where('dueMs', isLessThanOrEqualTo: toMs),
+          keep: (d) => d.status == DebtStatus.open,
+        ),
+    ]);
+    return Loaded(
+      [for (final b in books) ...b.value]
+        ..sort((a, b) => compareDebts(a.debt, b.debt)),
+      fromCache: books.any((b) => b.fromCache),
+      skipped: books.fold(0, (n, b) => n + b.skipped),
+    );
+  }
+
+  /// Dettes de [query], dans le livre [bookId], avec leur état. Celles que
+  /// [keep] écarte ne font rien lire de plus.
+  Future<Loaded<List<DebtView>>> _readStates(
     String ws,
     String bookId,
-    String clientId,
-  ) async {
-    final (:snap, :confirmed) = await readOnce(
-      _debts(ws, bookId).where('clientId', isEqualTo: clientId),
-    );
-    final debts = [
+    Query<Map<String, dynamic>> query, {
+    bool Function(Debt)? keep,
+  }) async {
+    final (:snap, :confirmed) = await readOnce(query);
+    final readable = [
       for (final d in snap.docs) ?_readable(bookId, d.id, d.data()),
     ];
+    final debts = keep == null ? readable : readable.where(keep).toList();
     final groups = await Future.wait([
       for (final ids in stableChunks(const [], [
         for (final d in debts) d.id,
@@ -348,7 +375,7 @@ class DebtRepository {
     return Loaded(
       [for (final d in debts) view(d)],
       fromCache: !confirmed,
-      skipped: snap.docs.length - debts.length,
+      skipped: snap.docs.length - readable.length,
     );
   }
 
