@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show max;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -63,6 +64,34 @@ String withoutControls(String text) =>
 const _maxSheetName = 31;
 const maxCellText = 32767;
 
+/// Lignes et colonnes d'une feuille, au plus.
+const maxSheetRows = 1048576, maxSheetColumns = 16384;
+
+/// Feuille qu'Excel ne lirait pas en entier ; [messageFr] dit laquelle.
+class SheetTooLarge implements Exception {
+  const SheetTooLarge(this.messageFr);
+
+  final String messageFr;
+
+  @override
+  String toString() => messageFr;
+}
+
+/// Lève [SheetTooLarge] si la feuille [name] dépasse ce qu'Excel lit : il en
+/// laisserait le reste de côté.
+void checkSheetSize(String name, {required int rows, required int columns}) {
+  final limit = rows > maxSheetRows
+      ? '1\u202f048\u202f576 lignes'
+      : columns > maxSheetColumns
+      ? '16\u202f384 colonnes'
+      : null;
+  if (limit == null) return;
+  throw SheetTooLarge(
+    "La feuille « $name » dépasse $limit, le plus qu'Excel puisse lire : le "
+    "fichier n'a pas été fait.",
+  );
+}
+
 /// Rang des styles dans `cellXfs` de [_styles].
 const _bold = 1, _money = 2, _moneyBold = 3, _date = 4;
 
@@ -100,10 +129,18 @@ const _styles =
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/>'
     '</cellStyles></styleSheet>';
 
-/// Classeur Excel (`.xlsx`). Lève [ArgumentError] sans aucune feuille.
+/// Classeur Excel (`.xlsx`). Lève [ArgumentError] sans aucune feuille, et
+/// [SheetTooLarge] pour une feuille trop grande.
 Uint8List buildXlsx(List<Sheet> sheets) {
   if (sheets.isEmpty) {
     throw ArgumentError.value(sheets, 'sheets', 'Aucune feuille');
+  }
+  for (final Sheet(:name, :rows) in sheets) {
+    checkSheetSize(
+      name,
+      rows: rows.length,
+      columns: rows.fold(0, (most, row) => max(most, row.length)),
+    );
   }
   final names = _sheetNames([for (final s in sheets) s.name]);
   final ids = [for (var i = 1; i <= sheets.length; i++) i];

@@ -460,6 +460,8 @@ class _ReportPageState extends State<ReportPage> {
       }
     } on OperationException catch (e) {
       message = e.messageFr;
+    } on SheetTooLarge catch (e) {
+      message = e.messageFr;
     } on Object {
       message = _msgFileFailed;
     } finally {

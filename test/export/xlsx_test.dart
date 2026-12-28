@@ -152,6 +152,37 @@ void main() {
     expect(names(['History']), ['History (2)']);
   });
 
+  test("plus de lignes ou de colonnes qu'Excel n'en lit : refusé et dit", () {
+    Matcher refused(String size) => throwsA(
+      isA<SheetTooLarge>().having(
+        (e) => e.messageFr.replaceAll('\u202f', ' '),
+        'message',
+        allOf(contains('« Journal »'), contains(size)),
+      ),
+    );
+    expect(
+      () => buildXlsx([
+        Sheet('Journal', List.filled(maxSheetRows + 1, const [])),
+      ]),
+      refused('1 048 576 lignes'),
+    );
+    expect(
+      () => buildXlsx([
+        Sheet('Journal', [
+          const [],
+          List.filled(maxSheetColumns + 1, const EmptyCell()),
+        ]),
+      ]),
+      refused('16 384 colonnes'),
+    );
+    expect(
+      buildXlsx([
+        Sheet('Journal', [List.filled(maxSheetColumns, const EmptyCell())]),
+      ]),
+      isNotEmpty,
+    );
+  });
+
   test('sans feuille : refusé', () {
     expect(() => buildXlsx(const []), throwsArgumentError);
   });

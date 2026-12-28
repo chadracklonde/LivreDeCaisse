@@ -824,7 +824,8 @@ class OperationRepository {
   }
 
   /// Enregistre [op], tirée d'une ligne de CashBook (`cashbookOperation`) ou
-  /// d'une sauvegarde (`restoredOperation`), et le mouvement du solde. Faux si le serveur l'avait déjà.
+  /// d'une sauvegarde (`restoredOperation`), et le mouvement du solde. Faux si le
+  /// serveur l'avait déjà.
   ///
   /// Une transaction, et non un lot : hors ligne elle échoue au lieu d'attendre
   /// en file, donc rien ne part plus tard sans qu'on le sache. Rien n'entre dans

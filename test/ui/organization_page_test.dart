@@ -36,6 +36,19 @@ class _CtlRepo extends OrganizationRepository {
       brand ?? super.watchBranding(ws, includeSeals: includeSeals);
 }
 
+/// Dépôt dont l'enregistrement du profil attend un signal du test.
+class _SlowRepo extends OrganizationRepository {
+  _SlowRepo(super.db);
+
+  final gate = Completer<void>();
+
+  @override
+  Future<void> save(String ws, Organization org) async {
+    await gate.future;
+    return super.save(ws, org);
+  }
+}
+
 void main() {
   late FakeFirebaseFirestore db;
   late OrganizationRepository repo;
@@ -631,6 +644,29 @@ void main() {
         find.text('Cette image a changé entre-temps. Recommencez.'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('image acceptée pendant un enregistrement lent : pas perdue', (
+      tester,
+    ) async {
+      await seed();
+      removeWhite = (_) async => cleaned;
+      final slow = _SlowRepo(db);
+      await pumpWith(tester, slow);
+      await tap(tester, onStamp);
+      await tester.ensureVisible(saveButton);
+      // L'aperçu s'ouvre avant l'appui, et se ferme pendant l'envoi.
+      final save = tester.widget<FilledButton>(saveButton).onPressed!;
+      save();
+      await tester.pump();
+      await tester.tap(find.text('Utiliser cette image'));
+      await tester.pump(const Duration(milliseconds: 500));
+      slow.gate.complete();
+      await tester.pumpAndSettle();
+      expect(shown(tester, 'preview-stamp'), cleaned);
+      await tap(tester, saveButton);
+      final kept = await stored();
+      expect(kept.stamp, cleaned);
     });
 
     test('hors du fil de l\'interface : même résultat', () async {

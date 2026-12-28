@@ -185,6 +185,8 @@ class _BackupViewPageState extends State<BackupViewPage> {
       }
     } on PdfActionException catch (e) {
       problem = e.messageFr;
+    } on SheetTooLarge catch (e) {
+      problem = e.messageFr;
     } on Object {
       problem = _msgNotBuilt;
     }

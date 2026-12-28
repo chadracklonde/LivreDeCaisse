@@ -233,6 +233,25 @@ void main() {
     expect(_table(sheets.single)[1].sublist(2), ['9000000000000000', '-1']);
   });
 
+  test('beaucoup de colonnes : sans attente, et refusées au-delà de la limite '
+      "d'Excel", () {
+    List<BackupDoc> docs(int fields) => [
+      for (var d = 0; d < 20; d++)
+        (
+          path: 'clients/c$d',
+          data: {for (var i = 0; i < fields; i++) 'x$i': 'v'},
+        ),
+    ];
+    final watch = Stopwatch()..start();
+    final rows = _sheets({'clients': docs(maxSheetColumns - 1)}).single.rows;
+    expect(rows.last, hasLength(maxSheetColumns));
+    expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+    expect(
+      () => _sheets({'clients': docs(maxSheetColumns)}),
+      throwsA(isA<SheetTooLarge>()),
+    );
+  });
+
   test('chaque collection et chaque champ des règles a un titre français', () {
     for (final name in [
       ...backupCollections,

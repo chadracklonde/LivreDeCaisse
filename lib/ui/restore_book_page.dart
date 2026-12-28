@@ -34,7 +34,14 @@ const _msgTooMany =
 String _shown(int n) => NumberFormat('#,##0', 'fr').format(n);
 
 /// Livre déjà commencé, ou rempli, par cette restauration.
-typedef _Target = ({String id, String name, int already, String? problem});
+/// [otherCopy] : date de la sauvegarde dont il vient, si ce n'est pas celle-ci.
+typedef _Target = ({
+  String id,
+  String name,
+  int already,
+  String? problem,
+  String? otherCopy,
+});
 
 typedef _Result = ({String text, bool failed});
 
@@ -105,11 +112,12 @@ class _RestoreBookPageState extends State<RestoreBookPage> {
     String? problem;
     try {
       targets = [
-        for (final (:book, :already) in await widget.backups.restoreTargets(
-          widget.workspaceId,
-          widget.backup,
-          widget.plan.saved.id,
-        ))
+        for (final (:book, :already, :otherCopy)
+            in await widget.backups.restoreTargets(
+              widget.workspaceId,
+              widget.backup,
+              widget.plan.saved.id,
+            ))
           (
             id: book.id,
             name: book.name,
@@ -117,6 +125,7 @@ class _RestoreBookPageState extends State<RestoreBookPage> {
             problem: already < _total
                 ? null
                 : restoredBalanceProblem(book, widget.plan.saved),
+            otherCopy: otherCopy,
           ),
       ];
     } catch (e) {
@@ -148,6 +157,29 @@ class _RestoreBookPageState extends State<RestoreBookPage> {
       if (!again) return;
     }
     await _start(null);
+  }
+
+  Future<void> _resume(_Target t) async {
+    if (_running || _asking) return;
+    if (t.otherCopy case final other?) {
+      final anyway = await _ask(
+        _Question(
+          keyPrefix: 'restore-other',
+          title: 'Reprendre avec une autre sauvegarde ?',
+          text:
+              '« ${t.name} » a été commencé avec la sauvegarde du $other. Vous '
+              'avez ouvert celle du ${formatRateDate(widget.backup.at)}.\n\n'
+              'Les opérations déjà remises ne seront pas corrigées : si elles '
+              "ont changé entre les deux dates, c'est l'autre version qui "
+              'restera. Pour ne reprendre que ce fichier, restaurez dans un '
+              'livre neuf.',
+          yes: 'Reprendre quand même',
+          no: 'Annuler',
+        ),
+      );
+      if (!anyway) return;
+    }
+    await _start(t);
   }
 
   Future<void> _start(_Target? into) async {
@@ -195,6 +227,7 @@ class _RestoreBookPageState extends State<RestoreBookPage> {
             name: r.bookName,
             already: r.added + r.alreadyThere,
             problem: r.balanceProblem,
+            otherCopy: null,
           ),
         ];
       }
@@ -309,7 +342,7 @@ class _RestoreBookPageState extends State<RestoreBookPage> {
           FilledButton(
             key: Key('restore-into-${t.id}'),
             style: _minButton,
-            onPressed: () => unawaited(_start(t)),
+            onPressed: () => unawaited(_resume(t)),
             child: Text(
               'Reprendre dans « ${t.name} »',
               textAlign: TextAlign.center,

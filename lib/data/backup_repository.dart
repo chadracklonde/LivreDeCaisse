@@ -39,8 +39,9 @@ typedef _Source = ({
 });
 
 /// Livre où une restauration peut continuer : il ne contient qu'elle.
-/// [already] compte les opérations déjà remises en place.
-typedef RestoreTarget = ({Book book, int already});
+/// [already] compte les opérations déjà remises en place. [otherCopy] : date
+/// d'une autre sauvegarde dont elles viennent, si c'est le cas.
+typedef RestoreTarget = ({Book book, int already, String? otherCopy});
 
 /// Fin d'une restauration, arrêtée ou non.
 class RestoreResult {
@@ -259,8 +260,38 @@ class BackupRepository {
     return [
       for (final book in await _serverBooks(ws))
         if (await _known(ws, book, plan) case final ids?)
-          (book: book, already: ids.length),
+          (
+            book: book,
+            already: ids.length,
+            otherCopy: ids.isEmpty ? null : await _otherCopy(ws, book.id, b),
+          ),
     ];
+  }
+
+  static const _logStart = 'Restauration de « ', _logDate = ' » du ';
+
+  static String _copyDate(Backup b) {
+    final at = b.at.toLocal();
+    String two(int n) => '$n'.padLeft(2, '0');
+    return '${formatDay(at)} à ${two(at.hour)}:${two(at.minute)}';
+  }
+
+  /// Date d'une sauvegarde autre que [b] déjà servie à remplir le livre
+  /// [bookId], d'après le journal, ou `null`.
+  Future<String?> _otherCopy(String ws, String bookId, Backup b) async {
+    final log = await _workspace(ws)
+        .collection('audit')
+        .where('targetId', isEqualTo: bookId)
+        .get(const GetOptions(source: Source.server))
+        .timeout(serverReadLimit);
+    for (final entry in log.docs) {
+      if (entry.data()['detail'] case final String detail
+          when detail.startsWith(_logStart) && detail.contains(_logDate)) {
+        final date = detail.split(_logDate).last;
+        if (date != _copyDate(b)) return date;
+      }
+    }
+    return null;
   }
 
   /// Remet les opérations actives du livre [oldBookId] de [b] dans un livre neuf,
@@ -342,9 +373,7 @@ class BackupRepository {
           ws,
           by,
           bookId: bookId,
-          detail:
-              'Restauration de « ${plan.saved.name} » du '
-              '${formatDay(b.at.toLocal())}',
+          detail: '$_logStart${plan.saved.name}$_logDate${_copyDate(b)}',
         );
       } catch (e) {
         return result(stopped: importStartFailure(e));

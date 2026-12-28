@@ -220,6 +220,7 @@ const _titles = {
 ///
 /// Un montant dont la devise change d'une ligne à l'autre a une colonne par
 /// devise : en additionner une dans le tableur ne mélange pas USD et CDF.
+/// Lève [SheetTooLarge] si Excel ne lirait pas tout.
 List<Sheet> backupSheets(Backup b) {
   final data = {
     for (final docs in b.collections.values)
@@ -257,13 +258,11 @@ List<List<Cell>> _rows(
       if (doc.data[field] is int) set.add(suffix(doc, field));
     }
   }
-  final titles = _titles.keys.toList();
-  int rank(String field) =>
-      titles.contains(field) ? titles.indexOf(field) : titles.length;
-  final ranks = {for (final f in suffixes.keys) f: rank(f)};
+  final ranks = {for (final (i, field) in _titles.keys.indexed) field: i};
+  int rank(String field) => ranks[field] ?? ranks.length;
   final fields = suffixes.keys.toList()
     ..sort((a, b) {
-      final byRank = ranks[a]!.compareTo(ranks[b]!);
+      final byRank = rank(a).compareTo(rank(b));
       return byRank != 0 ? byRank : a.compareTo(b);
     });
   final columns = <_Column>[
@@ -276,6 +275,15 @@ List<List<Cell>> _rows(
           (field: field, suffix: s),
   ];
   final perBook = docs.first.path.split('/').length == 4;
+  // Avant de remplir les cases : elles seraient déjà trop nombreuses.
+  checkSheetSize(
+    backupLabel(name),
+    rows: docs.length + 1,
+    columns: columns.length + (perBook ? 2 : 1),
+  );
+  // Première colonne de chaque champ.
+  final first = <String>{};
+  final firsts = [for (final c in columns) first.add(c.field)];
   return [
     [
       const TextCell('Emplacement', bold: true),
@@ -287,11 +295,11 @@ List<List<Cell>> _rows(
       [
         TextCell(doc.path),
         if (perBook) _bookName(doc, all),
-        for (final c in columns)
+        for (final (i, c) in columns.indexed)
           // Un texte à la place d'un montant va dans la première colonne.
           if (doc.data[c.field] is int
               ? suffix(doc, c.field) == c.suffix
-              : c == columns.firstWhere((o) => o.field == c.field))
+              : firsts[i])
             _cell(name, c.field, doc.data[c.field])
           else
             const EmptyCell(),

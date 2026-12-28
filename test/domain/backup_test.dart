@@ -315,6 +315,17 @@ void main() {
         (j) => j['withPhotos'] = 'non',
         (j) => j['at'] = 'hier',
         (j) => j['by'] = null,
+        // Une collection que l'application ne connaît pas.
+        for (final (name, path) in [
+          ('invites', 'invites/i1'),
+          ('autres', 'books/b1/autres/x1'),
+        ])
+          (j) {
+            (j['collections']! as Map)[name] = [
+              {'path': path, 'data': <String, Object?>{}},
+            ];
+            (j['counts']! as Map)[name] = 1;
+          },
       ]) {
         expect(() => decodeBackup(edited(edit, sign: true)), refused(damaged));
       }

@@ -241,6 +241,9 @@ void main() {
     buildError = StateError('x');
     await tap(tester, 'backup-view-export');
     expect(saying("n'a pas pu être fait"), findsOneWidget);
+    buildError = const SheetTooLarge('trop de lignes.');
+    await tap(tester, 'backup-view-export');
+    expect(saying('trop de lignes.'), findsOneWidget);
     expect(k('backup-view-export'), findsOneWidget);
   });
 
@@ -417,6 +420,35 @@ void main() {
       await tap(tester, 'restore-new');
       await tap(tester, 'restore-again-yes');
       expect(await count('books'), 2);
+    });
+
+    testWidgets("reprise avec une sauvegarde d'une autre date : demandé", (
+      tester,
+    ) async {
+      final first = copy(3);
+      await backups.restoreBook(
+        'w1',
+        me.value,
+        Backup(
+          at: DateTime(2026, 12, 20, 8, 30),
+          byName: first.byName,
+          withPhotos: false,
+          collections: first.collections,
+        ),
+        'b1',
+        perDay: 1,
+      );
+      final id = await onlyBook();
+      expect(await count('books/$id/operations'), 1);
+      await openBook(tester);
+      await tap(tester, 'restore-into-$id');
+      expect(saying('sauvegarde du 20/12/2026 à 08:30'), findsOneWidget);
+      expect(saying('celle du 24/12/2026 à 10:05'), findsOneWidget);
+      await tap(tester, 'restore-other-no');
+      expect(await count('books/$id/operations'), 1);
+      await tap(tester, 'restore-into-$id');
+      await tap(tester, 'restore-other-yes');
+      expect(await count('books/$id/operations'), 3);
     });
 
     testWidgets('interrompre : question, puis arrêt après la ligne', (

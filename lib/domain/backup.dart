@@ -170,6 +170,9 @@ Backup _checked(Map<Object?, Object?> json) {
     final collections = <String, List<BackupDoc>>{};
     for (final MapEntry(key: name as String, value: docs as List)
         in written.entries) {
+      if (!backupCollections.contains(name) && !_isPerBook(name)) {
+        throw _damaged;
+      }
       if (counts[name] != docs.length) throw _damaged;
       final seen = <String>{};
       collections[name] = [

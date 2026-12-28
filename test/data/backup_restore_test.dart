@@ -128,7 +128,10 @@ void main() {
       expect((await lines('b1')).single.data(), savedOp());
       final entry = (await all('audit'))
           .singleWhere((d) => d['action'] == 'operationsImported');
-      expect(entry['detail'], 'Restauration de « Caisse » du 24/12/2026');
+      expect(
+        entry['detail'],
+        'Restauration de « Caisse » du 24/12/2026 à 10:05',
+      );
       expect(entry['bookId'], r.bookId);
     });
 
@@ -207,6 +210,17 @@ void main() {
 
       final target = (await backups.restoreTargets(_ws, b, 'b1')).single;
       expect((target.book.id, target.already), (first.bookId, 699));
+      expect(target.otherCopy, isNull);
+      final later = Backup(
+        at: b.at.add(const Duration(hours: 1)),
+        byName: b.byName,
+        withPhotos: false,
+        collections: b.collections,
+      );
+      expect(
+        (await backups.restoreTargets(_ws, later, 'b1')).single.otherCopy,
+        '24/12/2026 à 10:05',
+      );
       final before = db.transactions;
       final again = await backups.restoreBook(
         _ws,

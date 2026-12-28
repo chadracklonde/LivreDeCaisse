@@ -336,6 +336,8 @@ class _OrganizationPageState extends State<OrganizationPage> {
     });
     try {
       final changes = _brandError ? <String, Uint8List?>{} : _changes();
+      // Ce qui part : une image acceptée pendant l'envoi reste à enregistrer.
+      final logo = _logo, stamp = _stamp, signatures = List.of(_signatures);
       if (changes.isNotEmpty) {
         // Refus de taille avant toute écriture : rien n'est enregistré.
         await widget.repo.saveBrandingChanges(widget.workspaceId, changes);
@@ -373,9 +375,9 @@ class _OrganizationPageState extends State<OrganizationPage> {
       );
       if (mounted) {
         setState(() {
-          _origLogo = _logo;
-          _origStamp = _stamp;
-          _origSigs = List.of(_signatures);
+          _origLogo = logo;
+          _origStamp = stamp;
+          _origSigs = signatures;
           _dirty = false;
           _info = _msgSaved;
         });
