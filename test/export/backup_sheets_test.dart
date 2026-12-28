@@ -184,7 +184,21 @@ void main() {
           path: 'documents/d1',
           data: {
             'lines': [
-              {'designation': 'Micro', 'unitPriceCents': 100, 'ok': true},
+              {
+                'qtyHundredths': 250,
+                'unit': 'm',
+                'designation': 'Câble',
+                'unitPriceCents': 1205,
+                'ok': true,
+              },
+            ],
+            'sections': [
+              {
+                'name': 'Son',
+                'items': [
+                  {'qtyHundredths': 100, 'unitPriceCents': -5},
+                ],
+              },
             ],
             'cancelStampedAt': Timestamp.fromDate(_moment),
             'ratio': 1.5,
@@ -201,7 +215,9 @@ void main() {
     final [logo, doc, photo] = [for (final s in sheets) _table(s)[1]];
     expect(logo[1], 'Image de 3 Ko, gardée dans la sauvegarde');
     expect(doc.sublist(1), [
-      '[{"designation":"Micro","unitPriceCents":100,"ok":"Oui"}]',
+      '[{"Quantité":"2,50","unit":"m","designation":"Câble",'
+          '"Prix unitaire":"12,05","ok":"Oui"}]',
+      '[{"name":"Son","items":[{"Quantité":"1,00","Prix unitaire":"-0,05"}]}]',
       '24/12/2026 à 09:05',
       '1.5',
     ]);

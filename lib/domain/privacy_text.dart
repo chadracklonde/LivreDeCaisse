@@ -9,14 +9,22 @@ const List<({String title, String body})> privacySections = [
     title: 'Qui tient cette application',
     body:
         'Livre de Caisse est l\'application de la Radio Maniema Libertés. '
-        'Pour toute question sur vos données, écrivez à $privacyContact.',
+        'Pour toute question sur vos données, écrivez à $privacyContact.\n'
+        'Certaines demandes ne peuvent pas se faire dans l\'application : la '
+        'personne qui gère l\'application les traite alors à la main.',
   ),
   (
     title: 'Les données gardées',
     body:
         'Pour chaque membre de l\'équipe : son nom, son adresse e-mail, son '
-        'rôle et les livres qui lui sont attribués. Une invitation garde '
-        'aussi l\'adresse e-mail de la personne invitée.\n'
+        'rôle, les livres qui lui sont attribués et, pour un caissier par '
+        'intérim, les dates de l\'intérim. Une invitation garde aussi '
+        'l\'adresse e-mail de la personne invitée, son rôle et ces dates.\n'
+        'Pour la connexion : l\'adresse e-mail et le mot de passe. Le service '
+        'de connexion de Google Firebase les garde, le mot de passe sous une '
+        'forme illisible, avec les dates de création du compte et de dernière '
+        'connexion, et des données techniques comme l\'adresse IP de '
+        'l\'appareil.\n'
         'Pour les comptes : les écritures de caisse, les dettes, les factures '
         'et autres documents, les paiements, les reçus et les photos de '
         'reçus, avec le nom de la personne qui les a saisis, et un journal '
@@ -54,6 +62,9 @@ const List<({String title, String body})> privacySections = [
         'livres qui leur sont attribués, et ce que leur rôle permet. Les '
         'factures, les paiements et les reçus sont visibles de tout membre '
         'qui a au moins un livre.\n'
+        'Chaque membre dont l\'accès est actif voit aussi le nom, l\'adresse '
+        'e-mail et le rôle de ses collègues, avec les dates d\'un intérim, '
+        'ainsi que le cachet et les signatures de la radio.\n'
         'Toute personne qui scanne le code QR d\'un document ou d\'un reçu '
         'voit la fiche de ce document, sans compte : notamment le nom du '
         'client, l\'objet, le montant, les articles et leurs prix, et le '
@@ -73,7 +84,8 @@ const List<({String title, String body})> privacySections = [
         'Dans l\'application, ouvrez « Réglages », puis « Supprimer mon '
         'compte ». Votre compte de connexion et votre fiche de membre sont '
         'supprimés aussitôt, et l\'application efface la copie des données de '
-        'cet appareil ; si elle n\'y arrive pas, elle le dit.\n'
+        'cet appareil, y compris vos saisies non envoyées ou refusées ; si '
+        'elle n\'y arrive pas, elle le dit.\n'
         'Votre nom reste sur les écritures que vous avez saisies et dans le '
         'journal. L\'invitation que vous avez reçue, avec votre adresse '
         'e-mail, reste aussi, comme votre fiche dans les sauvegardes déjà '

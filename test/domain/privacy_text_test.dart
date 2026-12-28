@@ -48,6 +48,25 @@ void main() {
     expect(body, contains(privacyContact));
   });
 
+  test('collègues, intérim, connexion et demandes : dits', () {
+    String body(String title) =>
+        privacySections.singleWhere((s) => s.title == title).body;
+    final kept = body('Les données gardées');
+    expect(kept, contains("les dates de l'intérim"));
+    expect(kept, contains('Le service de connexion de Google Firebase'));
+    expect(kept, contains('dernière connexion'));
+    final seen = body('Qui voit quoi');
+    expect(
+      seen,
+      contains('le nom, l\'adresse e-mail et le rôle de ses collègues'),
+    );
+    expect(seen, contains('le cachet et les signatures'));
+    expect(
+      body('Qui tient cette application'),
+      contains('la personne qui gère l\'application'),
+    );
+  });
+
   test('rien n\'est promis qui n\'existe pas encore', () {
     final text = privacySections.map((s) => '${s.title} ${s.body}').join(' ');
     expect(text, isNot(contains(RegExp('assistant', caseSensitive: false))));

@@ -88,6 +88,7 @@ const _titles = {
   'creditCents': 'Retiré de la facture',
   'totalCents': 'Total',
   'discountCents': 'Remise',
+  'qtyHundredths': 'Quantité',
   'unit': 'Unité',
   'unitPriceCents': 'Prix unitaire',
   'targetCents': 'Montant visé',
@@ -345,7 +346,7 @@ String _currencySuffix(String field, Map<String, Object?> data) {
 
 Cell _cell(String collection, String field, Object? value) => switch (value) {
   null => const EmptyCell(),
-  int() when field.endsWith('Cents') || field == 'rateX100' => MoneyCell(value),
+  int() when _isHundredths(field) => MoneyCell(value),
   int() when _isMoment(field) => _momentCell(value),
   int() when _isDay(field) => _dayCell(value),
   // Une image de la radio est gardée en texte.
@@ -355,6 +356,11 @@ Cell _cell(String collection, String field, Object? value) => switch (value) {
   List() || Map() => _textCell(jsonEncode(_plain(value))),
   _ => _textCell('${_plain(value)}'),
 };
+
+bool _isHundredths(String field) =>
+    field.endsWith('Cents') ||
+    field.endsWith('Hundredths') ||
+    field == 'rateX100';
 
 bool _isMoment(String field) =>
     field == 'at' || field.endsWith('At') || field.endsWith('AtMs');
@@ -402,7 +408,12 @@ Object? _plain(Object? value) => switch (value) {
   Blob() => _imageText(value.bytes.length),
   List() => [for (final v in value) _plain(v)],
   Map() => {
-    for (final MapEntry(:key, :value) in value.entries) '$key': _plain(value),
+    for (final MapEntry(:key, :value) in value.entries)
+      // Une ligne de facture : sa quantité et son prix sont en centièmes.
+      if (value is int && _isHundredths('$key'))
+        _titles[key] ?? '$key': decimalAmount(value, ',')
+      else
+        '$key': _plain(value),
   },
   _ => value,
 };
