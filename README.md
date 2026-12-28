@@ -10,4 +10,4 @@ Plateformes : Android, Windows, macOS et web ; interface en français.
 
 - [Cahier des charges](docs/cahier-des-charges.md)
 - [Première installation](docs/premiere-installation.md) : projet, identifiants des applications, configuration et création de l'espace de la radio
-- [Livraison](docs/livraison.md) : construire et vérifier le site
+- [Livraison](docs/livraison.md) : construire, essayer et publier une version, revenir en arrière

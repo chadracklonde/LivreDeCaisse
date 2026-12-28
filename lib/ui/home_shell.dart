@@ -62,6 +62,7 @@ import 'refused_documents_page.dart';
 import 'refused_entries_page.dart';
 import 'report_page.dart';
 import 'settings_page.dart';
+import 'shortcuts.dart';
 import 'sign_out_question.dart';
 import 'team_page.dart';
 import 'update_banner.dart';
@@ -153,6 +154,7 @@ class _HomeShellState extends State<HomeShell> {
   late final Stream<LinkState> _link = widget.link();
   late final Stream<int> _pending = widget.pendingWrites();
   _Dest _selected = _Dest.home;
+  final _newDocument = NewAction();
 
   /// Logo du profil de la radio, lu une seule fois pour toute la coquille
   /// (un seul abonnement) ; en attendant, ou sans logo, celui de l'application.
@@ -1035,6 +1037,7 @@ class _HomeShellState extends State<HomeShell> {
           onOpenClient: _pushParty,
           seenRateGaps: _seenRateGaps,
           pickDate: widget.pickDate,
+          newAction: _newDocument,
           link: widget.link,
           pendingWrites: widget.pendingWrites,
           now: widget.now,
@@ -1081,121 +1084,126 @@ class _HomeShellState extends State<HomeShell> {
           key: ValueKey(selected),
           child: _page(selected),
         );
-        return Scaffold(
-          appBar: AppBar(
-            title: Row(
-              children: [
-                // Large : le logo est dans la barre latérale.
-                if (!wide) ...[
-                  BrandLogo(size: 32, organizationLogoBytes: _orgLogo),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
-                  child: Text(
-                    selected.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+        return AppShortcuts(
+          onNew: () => _newDocument.run?.call(),
+          child: Scaffold(
+            appBar: AppBar(
+              title: Row(
+                children: [
+                  // Large : le logo est dans la barre latérale.
+                  if (!wide) ...[
+                    BrandLogo(size: 32, organizationLogoBytes: _orgLogo),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Text(
+                      selected.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
+                ],
+              ),
+              actions: [
+                IconButton(
+                  onPressed: _openSettings,
+                  icon: const Icon(Icons.settings_outlined),
+                  tooltip: 'Réglages',
+                ),
+                // Fenêtre étroite : le libellé couperait le titre de l'onglet.
+                if (constraints.maxWidth < _wideLayout)
+                  IconButton(
+                    onPressed: _signOut,
+                    icon: const Icon(Icons.logout),
+                    tooltip: 'Se déconnecter',
+                  )
+                else
+                  TextButton.icon(
+                    onPressed: _signOut,
+                    icon: const Icon(Icons.logout),
+                    label: const Text('Se déconnecter'),
+                  ),
+              ],
+            ),
+            body: Column(
+              children: [
+                ConnectionBanner(link: _link, pendingWrites: _pending),
+                if (widget.cash.outbox case final outbox?)
+                  RefusedEntriesBanner(
+                    outbox: outbox,
+                    uid: widget.me.uid,
+                    onOpen: () => _openRefused(outbox),
+                  ),
+                VolatileDocumentsBanner(
+                  outbox: _docOutbox,
+                  uid: widget.me.uid,
+                  workspaceId: widget.workspaceId,
+                  onOpen: _openRefusedDocuments,
+                ),
+                RefusedDocumentsBanner(
+                  outbox: _docOutbox,
+                  uid: widget.me.uid,
+                  workspaceId: widget.workspaceId,
+                  onOpen: _openRefusedDocuments,
+                ),
+                if (selected == _Dest.home)
+                  if (widget.updates case final updates?)
+                    UpdateBanner(
+                      updates: updates,
+                      link: widget.link,
+                      pendingWrites: widget.pendingWrites,
+                    ),
+                Expanded(
+                  child: wide
+                      ? Row(
+                          children: [
+                            NavigationRail(
+                              selectedIndex: index,
+                              onDestinationSelected: select,
+                              labelType: NavigationRailLabelType.all,
+                              leading: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 8,
+                                ),
+                                child: BrandLogo(
+                                  size: 48,
+                                  organizationLogoBytes: _orgLogo,
+                                ),
+                              ),
+                              // Téléphone couché : les entrées défilent.
+                              scrollable: true,
+                              destinations: [
+                                for (final d in destinations)
+                                  NavigationRailDestination(
+                                    icon: _icon(d, d.icon),
+                                    selectedIcon: _icon(d, d.selectedIcon),
+                                    label: Text(d.label),
+                                  ),
+                              ],
+                            ),
+                            const VerticalDivider(width: 1),
+                            Expanded(child: page),
+                          ],
+                        )
+                      : page,
                 ),
               ],
             ),
-            actions: [
-              IconButton(
-                onPressed: _openSettings,
-                icon: const Icon(Icons.settings_outlined),
-                tooltip: 'Réglages',
-              ),
-              // Fenêtre étroite : le libellé couperait le titre de l'onglet.
-              if (constraints.maxWidth < _wideLayout)
-                IconButton(
-                  onPressed: _signOut,
-                  icon: const Icon(Icons.logout),
-                  tooltip: 'Se déconnecter',
-                )
-              else
-                TextButton.icon(
-                  onPressed: _signOut,
-                  icon: const Icon(Icons.logout),
-                  label: const Text('Se déconnecter'),
-                ),
-            ],
-          ),
-          body: Column(
-            children: [
-              ConnectionBanner(link: _link, pendingWrites: _pending),
-              if (widget.cash.outbox case final outbox?)
-                RefusedEntriesBanner(
-                  outbox: outbox,
-                  uid: widget.me.uid,
-                  onOpen: () => _openRefused(outbox),
-                ),
-              VolatileDocumentsBanner(
-                outbox: _docOutbox,
-                uid: widget.me.uid,
-                workspaceId: widget.workspaceId,
-                onOpen: _openRefusedDocuments,
-              ),
-              RefusedDocumentsBanner(
-                outbox: _docOutbox,
-                uid: widget.me.uid,
-                workspaceId: widget.workspaceId,
-                onOpen: _openRefusedDocuments,
-              ),
-              if (selected == _Dest.home)
-                if (widget.updates case final updates?)
-                  UpdateBanner(
-                    updates: updates,
-                    link: widget.link,
-                    pendingWrites: widget.pendingWrites,
+            bottomNavigationBar: wide || !hasNav
+                ? null
+                : NavigationBar(
+                    selectedIndex: index,
+                    onDestinationSelected: select,
+                    destinations: [
+                      for (final d in destinations)
+                        NavigationDestination(
+                          icon: _icon(d, d.icon),
+                          selectedIcon: _icon(d, d.selectedIcon),
+                          label: d.label,
+                        ),
+                    ],
                   ),
-              Expanded(
-                child: wide
-                    ? Row(
-                        children: [
-                          NavigationRail(
-                            selectedIndex: index,
-                            onDestinationSelected: select,
-                            labelType: NavigationRailLabelType.all,
-                            leading: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: BrandLogo(
-                                size: 48,
-                                organizationLogoBytes: _orgLogo,
-                              ),
-                            ),
-                            // Téléphone couché : les entrées défilent.
-                            scrollable: true,
-                            destinations: [
-                              for (final d in destinations)
-                                NavigationRailDestination(
-                                  icon: _icon(d, d.icon),
-                                  selectedIcon: _icon(d, d.selectedIcon),
-                                  label: Text(d.label),
-                                ),
-                            ],
-                          ),
-                          const VerticalDivider(width: 1),
-                          Expanded(child: page),
-                        ],
-                      )
-                    : page,
-              ),
-            ],
           ),
-          bottomNavigationBar: wide || !hasNav
-              ? null
-              : NavigationBar(
-                  selectedIndex: index,
-                  onDestinationSelected: select,
-                  destinations: [
-                    for (final d in destinations)
-                      NavigationDestination(
-                        icon: _icon(d, d.icon),
-                        selectedIcon: _icon(d, d.selectedIcon),
-                        label: d.label,
-                      ),
-                  ],
-                ),
         );
       },
     );
@@ -1706,6 +1714,7 @@ class _BookScreenState extends State<_BookScreen> {
   late final Stream<LinkState> _link = widget.link();
   late final Stream<int> _pending = widget.pendingWrites();
   late Book _book = widget.initial;
+  final _newEntry = NewAction();
   late Member _me = widget.member.value;
   StreamSubscription<Loaded<List<Book>>>? _sub;
 
@@ -1770,36 +1779,40 @@ class _BookScreenState extends State<_BookScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(_book.name)),
-      body: Column(
-        children: [
-          ConnectionBanner(link: _link, pendingWrites: _pending),
-          _RateHeader(
-            me: _me,
-            workspaceId: widget.workspaceId,
-            rates: widget.cash.rates,
-            now: widget.now,
-          ),
-          Expanded(
-            child: BookPage(
-              book: _book,
+    return AppShortcuts(
+      onNew: () => _newEntry.run?.call(),
+      child: Scaffold(
+        appBar: AppBar(title: Text(_book.name)),
+        body: Column(
+          children: [
+            ConnectionBanner(link: _link, pendingWrites: _pending),
+            _RateHeader(
               me: _me,
               workspaceId: widget.workspaceId,
-              books: widget.cash.books,
-              operations: widget.cash.operations,
-              transfers: widget.cash.transfers,
-              closures: widget.cash.closures,
               rates: widget.cash.rates,
-              receipts: widget.cash.receipts,
-              debts: widget.cash.debts,
-              onOpenReceipt: widget.onOpenReceipt,
-              pickImage: widget.pickImage,
-              pickDate: widget.pickDate,
               now: widget.now,
             ),
-          ),
-        ],
+            Expanded(
+              child: BookPage(
+                book: _book,
+                me: _me,
+                workspaceId: widget.workspaceId,
+                books: widget.cash.books,
+                operations: widget.cash.operations,
+                transfers: widget.cash.transfers,
+                closures: widget.cash.closures,
+                rates: widget.cash.rates,
+                receipts: widget.cash.receipts,
+                debts: widget.cash.debts,
+                onOpenReceipt: widget.onOpenReceipt,
+                newAction: _newEntry,
+                pickImage: widget.pickImage,
+                pickDate: widget.pickDate,
+                now: widget.now,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

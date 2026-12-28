@@ -37,6 +37,7 @@ import 'pdf_preview_pane.dart';
 import 'receipt_detail_page.dart';
 import 'receipts_page.dart';
 import 'settlement_badge.dart';
+import 'shortcuts.dart';
 import 'team_page.dart' show PickDate;
 
 /// Nombre de documents lus d'un coup, et dont « Voir plus » en ajoute autant.
@@ -185,6 +186,7 @@ class DocumentsPage extends StatefulWidget {
     this.link,
     this.pendingWrites,
     this.now = DateTime.now,
+    this.newAction,
     super.key,
   });
 
@@ -212,6 +214,9 @@ class DocumentsPage extends StatefulWidget {
   final SeenRateGaps? seenRateGaps;
   final PickDate? pickDate;
   final PdfViewBuilder? previewBuilder;
+
+  /// Reçoit la création d'une facture, pour le clavier.
+  final NewAction? newAction;
 
   /// Réseau et écritures en attente : le détail en affiche le bandeau.
   final Stream<LinkState> Function()? link;
@@ -241,12 +246,17 @@ class _DocumentsPageState extends State<DocumentsPage> {
   @override
   void initState() {
     super.initState();
+    widget.newAction?.run = _newInvoice;
     _source = _newSource()..start();
   }
 
   @override
   void didUpdateWidget(DocumentsPage old) {
     super.didUpdateWidget(old);
+    if (old.newAction != widget.newAction) {
+      _releaseNewAction(old.newAction);
+      widget.newAction?.run = _newInvoice;
+    }
     if (old.me != widget.me) {
       // Après l'image en cours : prévenir une page pendant une construction
       // est interdit.
@@ -264,6 +274,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
 
   @override
   void dispose() {
+    _releaseNewAction(widget.newAction);
     _source.dispose();
     _member.dispose();
     _query.dispose();
@@ -284,6 +295,15 @@ class _DocumentsPageState extends State<DocumentsPage> {
   // ----------------------------------------------------------------- Actions
 
   bool get _routeFree => ModalRoute.of(context)?.isCurrent ?? true;
+
+  void _releaseNewAction(NewAction? action) {
+    if (action?.run == _newInvoice) action?.run = null;
+  }
+
+  /// « Nouvelle facture », au clavier : rien sans le droit du bouton.
+  void _newInvoice() {
+    if (_canManage) unawaited(_create(DocType.invoice));
+  }
 
   Future<void> _create(DocType type) async {
     if (!_routeFree) return;
@@ -476,7 +496,10 @@ class _DocumentsPageState extends State<DocumentsPage> {
           if (_canManage)
             PopupMenuButton<DocType>(
               key: const Key('new-document'),
-              tooltip: 'Nouveau document',
+              tooltip: switch (shortcutHint('N')) {
+                final hint? => 'Nouveau document (facture : $hint)',
+                null => 'Nouveau document',
+              },
               onSelected: (t) => unawaited(_create(t)),
               itemBuilder: (_) => [
                 for (final t in DocType.values)

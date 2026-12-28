@@ -11,7 +11,9 @@ import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart';
 import '../domain/receipt_photo.dart';
+import 'discard_dialog.dart';
 import 'organization_page.dart' show PickImage, pickImageFromDevice;
+import 'shortcuts.dart';
 import 'team_page.dart' show PickDate;
 
 /// Longueurs maximales (imposées aussi par le dépôt et les règles).
@@ -496,16 +498,17 @@ class _OperationFormState extends State<_OperationForm> {
 
   /// Francs congolais par défaut (R19) ; la devise reste visible et se change
   /// d'une touche, car des francs saisis en dollars fausseraient la caisse.
-  late Currency _currency = widget.existing?.currency ?? Currency.cdf;
-  late String? _category =
+  late final _startCurrency = widget.existing?.currency ?? Currency.cdf;
+  late Currency _currency = _startCurrency;
+  late final String? _startCategory =
       categories.any((c) => c.id == widget.existing?.categoryId)
       ? widget.existing!.categoryId
       : null;
+  late String? _category = _startCategory;
 
   /// Jour choisi ; à la saisie, aujourd'hui selon le calendrier d'ici.
-  late DateTime _date = dayStart(
-    widget.existing?.date ?? widget.now().toLocal(),
-  );
+  late final DateTime _startDate;
+  late DateTime _date = _startDate;
 
   Uint8List? _photo;
   String? _photoError;
@@ -525,6 +528,12 @@ class _OperationFormState extends State<_OperationForm> {
     return old != null &&
         (_currency != old.currency ||
             parseAmount(_amount.text, _currency) != old.amountCents);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _startDate = dayStart(widget.existing?.date ?? widget.now().toLocal());
   }
 
   @override
@@ -615,6 +624,26 @@ class _OperationFormState extends State<_OperationForm> {
     Navigator.of(context).pop(draft);
   }
 
+  /// Vrai si fermer perdrait une saisie.
+  bool get _dirty {
+    final old = widget.existing;
+    return _title.text != (old?.title ?? '') ||
+        _amount.text != (old == null ? '' : _amountInput(old.amountCents)) ||
+        _note.text != (old?.note ?? '') ||
+        _currency != _startCurrency ||
+        _category != _startCategory ||
+        _date != _startDate ||
+        _photo != null ||
+        _photoBusy;
+  }
+
+  /// Échap, et Retour sur un ordinateur.
+  Future<void> _leave() async {
+    if (_closing) return;
+    if (_dirty && !await confirmDiscard(context)) return;
+    if (mounted) _close();
+  }
+
   void _submit() {
     if (_closing || _photoBusy) return;
     final invalid = _formKey.currentState!.validateGranularly();
@@ -670,48 +699,62 @@ class _OperationFormState extends State<_OperationForm> {
       minimumSize: WidgetStatePropertyAll(Size(64, 48)),
     );
     // `useSafeArea` de la feuille ne protège pas le bas (barre de gestes).
-    return SafeArea(
-      top: false,
-      minimum: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: Align(
-        alignment: Alignment.bottomCenter,
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Tous les champs restent construits (pas de liste paresseuse) :
-              // la validation doit les voir tous.
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
-                  child: Form(key: _formKey, child: _fields(context)),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: OverflowBar(
-                  alignment: MainAxisAlignment.end,
-                  overflowAlignment: OverflowBarAlignment.end,
-                  spacing: 8,
-                  children: [
-                    TextButton(
-                      key: const Key('op-cancel'),
-                      style: minButton,
-                      onPressed: _close,
-                      child: const Text('Annuler'),
+    return PopScope(
+      canPop: !hasShortcuts,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_leave());
+      },
+      child: AppShortcuts(
+        onSave: _submit,
+        child: SafeArea(
+          top: false,
+          minimum: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 600),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Tous les champs restent construits (pas de liste paresseuse) :
+                  // la validation doit les voir tous.
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: Form(key: _formKey, child: _fields(context)),
                     ),
-                    FilledButton(
-                      key: const Key('op-save'),
-                      style: minButton,
-                      onPressed: _photoBusy ? null : _submit,
-                      child: const Text('Enregistrer'),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: OverflowBar(
+                      alignment: MainAxisAlignment.end,
+                      overflowAlignment: OverflowBarAlignment.end,
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          key: const Key('op-cancel'),
+                          style: minButton,
+                          onPressed: _close,
+                          child: const Text('Annuler'),
+                        ),
+                        withShortcutHint(
+                          'S',
+                          FilledButton(
+                            key: const Key('op-save'),
+                            style: minButton,
+                            onPressed: _photoBusy ? null : _submit,
+                            child: const Text('Enregistrer'),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

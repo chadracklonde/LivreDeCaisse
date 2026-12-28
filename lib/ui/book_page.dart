@@ -30,6 +30,7 @@ import 'operation_form.dart';
 import 'organization_page.dart' show PickImage;
 import 'receipt_form.dart';
 import 'receipt_offer.dart' show mayIssueReceipt;
+import 'shortcuts.dart';
 import 'team_page.dart' show PickDate;
 import 'text_dialog.dart' show answerDialog;
 import 'transfer_form.dart';
@@ -169,6 +170,7 @@ class BookPage extends StatefulWidget {
     required this.receipts,
     required this.debts,
     required this.onOpenReceipt,
+    this.newAction,
     this.pickImage,
     this.pickDate,
     this.now = DateTime.now,
@@ -188,6 +190,9 @@ class BookPage extends StatefulWidget {
 
   /// Ouvre la fiche d'un reçu, par son id.
   final void Function(String receiptId) onOpenReceipt;
+
+  /// Reçoit la saisie d'une entrée, pour le clavier.
+  final NewAction? newAction;
   final PickImage? pickImage;
   final PickDate? pickDate;
   final DateTime Function() now;
@@ -207,6 +212,9 @@ class _BookPageState extends State<BookPage> {
 
   /// Dernier taux reçu, figé dans les opérations d'un transfert ; 0 sans taux.
   int _rateX100 = 0;
+
+  /// Taux des boutons de saisie à l'écran ; 0 s'il n'y en a pas.
+  int _buttonRateX100 = 0;
 
   /// Un formulaire ou une boîte de dialogue est ouvert : un double appui n'en
   /// ouvre pas un second.
@@ -293,6 +301,7 @@ class _BookPageState extends State<BookPage> {
   @override
   void initState() {
     super.initState();
+    widget.newAction?.run = _newEntry;
     _subscribeOperations();
     _subscribeRate();
     _subscribeTransfers();
@@ -301,6 +310,10 @@ class _BookPageState extends State<BookPage> {
   @override
   void didUpdateWidget(BookPage old) {
     super.didUpdateWidget(old);
+    if (old.newAction != widget.newAction) {
+      _releaseNewAction(old.newAction);
+      widget.newAction?.run = _newEntry;
+    }
     final otherWorkspace = old.workspaceId != widget.workspaceId;
     if (otherWorkspace ||
         old.book.id != widget.book.id ||
@@ -317,9 +330,21 @@ class _BookPageState extends State<BookPage> {
 
   @override
   void dispose() {
+    _releaseNewAction(widget.newAction);
     unawaited(_receiptsSub?.cancel());
     _search.dispose();
     super.dispose();
+  }
+
+  void _releaseNewAction(NewAction? action) {
+    if (action?.run == _newEntry) action?.run = null;
+  }
+
+  /// Le bouton « Entrée », au clavier : rien si le bouton n'est pas là.
+  void _newEntry() {
+    if (_buttonRateX100 > 0) {
+      unawaited(_record(OpKind.entree, _buttonRateX100));
+    }
   }
 
   bool _may(Permission p) =>
@@ -650,11 +675,13 @@ class _BookPageState extends State<BookPage> {
   // ----------------------------------------------------------------- Saisie
 
   Widget _actions() {
+    _buttonRateX100 = 0;
     if (widget.book.archived) return const _BottomNote(_msgArchived);
     if (!_may(Permission.recordCash)) return const SizedBox.shrink();
     return StreamBuilder<Loaded<ExchangeRate?>>(
       stream: _rate,
       builder: (context, snap) {
+        _buttonRateX100 = 0;
         if (snap.connectionState == ConnectionState.waiting) {
           return const SizedBox.shrink();
         }
@@ -669,6 +696,7 @@ class _BookPageState extends State<BookPage> {
                 : _msgAskRate,
           );
         }
+        _buttonRateX100 = rateX100;
         const style = ButtonStyle(
           minimumSize: WidgetStatePropertyAll(Size(48, 48)),
         );
@@ -680,12 +708,15 @@ class _BookPageState extends State<BookPage> {
               Row(
                 children: [
                   Expanded(
-                    child: FilledButton.icon(
-                      key: const Key('add-in'),
-                      style: style,
-                      onPressed: () => _record(OpKind.entree, rateX100),
-                      icon: const Icon(Icons.arrow_downward),
-                      label: const Text('Entrée'),
+                    child: withShortcutHint(
+                      'N',
+                      FilledButton.icon(
+                        key: const Key('add-in'),
+                        style: style,
+                        onPressed: () => _record(OpKind.entree, rateX100),
+                        icon: const Icon(Icons.arrow_downward),
+                        label: const Text('Entrée'),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),

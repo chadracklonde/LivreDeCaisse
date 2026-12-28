@@ -26,6 +26,7 @@ import 'operation_form.dart'
     show amountError, reportOperationFailure, showOperationConfirmation;
 import 'pdf_preview_pane.dart';
 import 'quote_sections_editor.dart';
+import 'shortcuts.dart';
 import 'team_page.dart' show PickDate, pickDateWithDialog;
 import 'typeahead_field.dart';
 
@@ -912,63 +913,67 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
         if (didPop || _saving) return;
         await _close();
       },
-      child: Scaffold(
-        appBar: AppBar(
-          leading: IconButton(
-            key: const Key('doc-close'),
-            tooltip: 'Fermer le formulaire',
-            icon: const Icon(Icons.close),
-            onPressed: _saving ? null : _close,
+      child: AppShortcuts(
+        onSave: _save,
+        child: Scaffold(
+          appBar: AppBar(
+            leading: IconButton(
+              key: const Key('doc-close'),
+              tooltip: 'Fermer le formulaire',
+              icon: const Icon(Icons.close),
+              onPressed: _saving ? null : _close,
+            ),
+            title: Text(_heading),
           ),
-          title: Text(_heading),
-        ),
-        body: LayoutBuilder(
-          builder: (context, c) {
-            final wide = c.maxWidth >= previewBesideWidth;
-            final form = _formBody(doc);
-            if (!wide) return form;
-            return Row(
-              children: [
-                Expanded(flex: 5, child: form),
-                const VerticalDivider(width: 1),
-                Expanded(
-                  flex: 4,
-                  child: ListenableBuilder(
-                    listenable: _source,
-                    builder: (context, _) => Column(
-                      children: [
-                        if (!_source.snapshot.complete)
-                          const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: Text(
-                              'Aperçu provisoire : une partie du profil ou '
-                              "des réglages n'a pas pu être lue. Le PDF final "
-                              'peut différer.',
-                              key: Key('preview-incomplete-note'),
+          body: LayoutBuilder(
+            builder: (context, c) {
+              final wide = c.maxWidth >= previewBesideWidth;
+              final form = _formBody(doc);
+              if (!wide) return form;
+              return Row(
+                children: [
+                  Expanded(flex: 5, child: form),
+                  const VerticalDivider(width: 1),
+                  Expanded(
+                    flex: 4,
+                    child: ListenableBuilder(
+                      listenable: _source,
+                      builder: (context, _) => Column(
+                        children: [
+                          if (!_source.snapshot.complete)
+                            const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: Text(
+                                'Aperçu provisoire : une partie du profil ou '
+                                "des réglages n'a pas pu être lue. Le PDF final "
+                                'peut différer.',
+                                key: Key('preview-incomplete-note'),
+                              ),
+                            ),
+                          Expanded(
+                            child: SizedBox.expand(
+                              key: const Key('pdf-preview-pane'),
+                              // Relue quand le profil ou les réglages arrivent.
+                              child: PdfPreviewPane(
+                                key: ValueKey(_source.version),
+                                document: doc,
+                                buildPdf: _buildPdf,
+                                viewBuilder:
+                                    widget.previewBuilder ??
+                                    printingViewBuilder,
+                              ),
                             ),
                           ),
-                        Expanded(
-                          child: SizedBox.expand(
-                            key: const Key('pdf-preview-pane'),
-                            // Relue quand le profil ou les réglages arrivent.
-                            child: PdfPreviewPane(
-                              key: ValueKey(_source.version),
-                              document: doc,
-                              buildPdf: _buildPdf,
-                              viewBuilder:
-                                  widget.previewBuilder ?? printingViewBuilder,
-                            ),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
-            );
-          },
+                ],
+              );
+            },
+          ),
+          bottomNavigationBar: _bottomBar(doc),
         ),
-        bottomNavigationBar: _bottomBar(doc),
       ),
     );
   }
@@ -1507,19 +1512,24 @@ class _DocumentFormPageState extends State<DocumentFormPage> {
                     child: Text(_readOnly ? 'Fermer' : 'Annuler'),
                   ),
                   if (!_readOnly)
-                    FilledButton(
-                      key: const Key('doc-save'),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(48, 48),
+                    withShortcutHint(
+                      'S',
+                      FilledButton(
+                        key: const Key('doc-save'),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                        ),
+                        onPressed: canSave ? _save : null,
+                        child: _saving
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('Enregistrer'),
                       ),
-                      onPressed: canSave ? _save : null,
-                      child: _saving
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('Enregistrer'),
                     ),
                 ],
               ),

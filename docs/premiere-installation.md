@@ -40,7 +40,15 @@ Ces étapes se font une seule fois, avec le compte Google de la radio, avant de 
    - **avant le premier reçu**, dans la même fenêtre « Numérotation », saisir aussi le dernier numéro de reçu utilisé (par exemple `0150/DR/RTC-MALI/2026`). Dès qu'un reçu existe, ce numéro de départ ne sert plus ;
    - **avant le premier reçu**, dans « Profil de la radio », ouvrir « Coordonnées publiques » et publier les contacts de la radio (téléphone, WhatsApp, e-mail, adresse, RCCM, Id. Nat.) : c'est ce que voit toute personne qui scanne le code QR d'un document ou d'un reçu. Seul le Directeur peut les publier.
 
-## 3. Risques connus et acceptés
+## 3. Remettre l'application
+
+1. Suivre `docs/livraison.md` : règles, installateurs, puis site.
+2. Donner à chacun l'adresse https://livredecaissertcmali.web.app/telecharger. Elle porte les fichiers Android, Mac et Windows, et les étapes pour passer l'avertissement de chaque système. Tant qu'un fichier n'est pas en ligne, la page dit de le demander au Directeur.
+3. Sans rien installer, l'application s'ouvre aussi dans un navigateur, toujours à la version du site.
+4. **Garder deux copies de la clé de signature Android** hors de l'ordinateur, avec ses mots de passe : sans elle, plus aucune mise à jour possible sans désinstaller.
+5. Facultatif, dans la console Google Cloud : limiter chaque clé publique aux services utilisés (connexion, jetons, Firestore). **Ne pas** limiter la clé Web aux adresses du site : l'application Windows s'en sert aussi.
+
+## 4. Risques connus et acceptés
 
 **Fenêtre de première installation.**
 - Tant que l'espace n'est pas créé, la première personne qui crée un compte et lance la première installation devient Directeur.
