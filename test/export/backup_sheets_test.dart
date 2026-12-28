@@ -287,9 +287,9 @@ void main() {
       hasLength(RegExp(r'function \w+Keys\(').allMatches(rules).length),
     );
     for (final list in lists) {
-      // Ni les invitations ni ce qui est hors de l'espace ne sont copiés.
+      // Ni les invitations, ni les plantages, ni ce qui est hors de l'espace ne sont copiés.
       if (list[1]!.contains(
-        RegExp('verif|public|invite', caseSensitive: false),
+        RegExp('verif|public|invite|crash', caseSensitive: false),
       )) {
         continue;
       }

@@ -4,6 +4,7 @@ import 'data/app_lock.dart';
 import 'data/auth_service.dart';
 import 'data/biometrics.dart';
 import 'data/cash_services.dart';
+import 'data/crash_reporter.dart';
 import 'data/device_reminders.dart';
 import 'data/member_session.dart';
 import 'data/organization_repository.dart';
@@ -67,6 +68,8 @@ class AppServices {
     required this.waitForPendingWrites,
     this.biometrics = const LocalAuthBiometrics(),
     this.updates,
+    this.crashes,
+    this.crashReports,
     this.pickImage,
     this.pickDate,
   });
@@ -88,6 +91,12 @@ class AppServices {
 
   /// Absent : aucune version n'est publiée pour cette plateforme.
   final UpdateCheck? updates;
+
+  /// Absent en développement : rien n'est noté ni envoyé.
+  final CrashReporter? crashes;
+
+  /// Lecture des plantages, par le Directeur.
+  final CrashReportRepository? crashReports;
 
   /// Fabriques : chaque bandeau s'abonne à son propre flux.
   final Stream<LinkState> Function() link;

@@ -329,12 +329,31 @@ void main() {
       });
     }
 
+    Future<Set<String>> reports() async => {
+      for (final d
+          in (await db.collection('workspaces/$_ws/crashReports').get()).docs)
+        d.id,
+    };
+
+    test(
+      'ses dix rapports de plantage partent aussi, pas les autres',
+      () async {
+        for (final id in [for (var i = 0; i < 10; i++) 'cai_$i', 'fin_0']) {
+          await db.doc('workspaces/$_ws/crashReports/$id').set({'count': 1});
+        }
+        await repo.leave(_ws, 'cai');
+        expect(await reports(), {'fin_0'});
+      },
+    );
+
     test('le Directeur : refusé, sa fiche reste', () async {
+      await db.doc('workspaces/$_ws/crashReports/dir_0').set({'count': 1});
       await expectLater(
         repo.leave(_ws, 'dir'),
         throwsA(isA<CannotModifyDirector>()),
       );
       expect((await raw('dir'))['role'], 'directeur');
+      expect(await reports(), {'dir_0'});
     });
 
     test('serveur injoignable : une erreur, et rien en file', () async {

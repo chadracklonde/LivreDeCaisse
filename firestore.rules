@@ -42,13 +42,15 @@ rules_version = '2';
 //   - fiche publique retirée ou rétablie : lot {verifications/{id}, audit/{id}}
 //   - clients, articles, numbering et docSettings : une écriture seule
 //   - coordonnées publiques : publicProfiles/{ws} seule (Directeur)
+//   - rapport de plantage : crashReports/{uid}_{0..9} seul ; les dix partent
+//     avec la fiche de membre d'une personne qui supprime son compte
 //
 // Données : rôles 'directeur' | 'chargeFinances' | 'caissier' |
 // 'caissierInterim' ; statuts 'active' | 'revoked' ; interimFrom et
 // interimUntil en millisecondes UTC (entiers) ; adresses en minuscules.
 //
 // Tests : test/rules/ (rules, transfers, closures, documents, verifications,
-// payments, receipts, debts, planning, public_profiles, doubles,
+// payments, receipts, debts, planning, public_profiles, crash_reports, doubles,
 // cashbook_import et budget ; émulateur Firestore).
 
 service cloud.firestore {
@@ -2347,6 +2349,35 @@ service cloud.firestore {
         && isText(d.idNat, 0, 60);
     }
 
+    // ------------------------------------------------ Rapports de plantage
+
+    function crashReportKeys() {
+      return ['at', 'version', 'platform', 'type', 'stack', 'count'];
+    }
+
+    // Dix fiches au plus par personne, nommées par son identifiant.
+    function isMyCrashReport(id) {
+      return signedIn() && id.matches(request.auth.uid + '_[0-9]');
+    }
+
+    // Ni nom, ni montant, ni message d'erreur : aucun champ ne les attend, et
+    // l'application n'en envoie pas (CrashReport en Dart).
+    function isCrashReportWrite(ws, id) {
+      let d = request.resource.data;
+      return isMyCrashReport(id)
+        && d.keys().hasAll(crashReportKeys())
+        && d.keys().hasOnly(crashReportKeys())
+        && isDateMs(d.at)
+        && isText(d.version, 1, 20)
+        && d.platform in ['web', 'android', 'macos', 'windows']
+        && isText(d.type, 1, 100)
+        && isText(d.stack, 0, 4000)
+        && d.count is int
+        && d.count >= 1
+        && d.count <= 1000000
+        && isActiveMember(ws);
+    }
+
     // -------------------------------------------------------------- Chemins
 
     // Lisible par tout utilisateur connecté (identifiant de l'espace) ;
@@ -2607,6 +2638,14 @@ service cloud.firestore {
         allow read: if isDirector(ws);
         allow create: if isAuditCreate(ws);
         allow update, delete: if false;
+      }
+
+      // Rapports de plantage : écrits par chacun, lus par le Directeur seul.
+      // Supprimer les siens ne lit rien : dix partent dans un seul lot.
+      match /crashReports/{id} {
+        allow read: if isDirector(ws);
+        allow create, update: if isCrashReportWrite(ws, id);
+        allow delete: if isMyCrashReport(id) || isDirector(ws);
       }
     }
 

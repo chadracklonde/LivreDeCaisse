@@ -32,6 +32,10 @@ void main() {
     });
   }
 
+  test('les plans du code restent hors ligne', () {
+    expect(hosting['ignore'], contains('**/*.map'));
+  });
+
   test('les en-têtes de sécurité restent sur toutes les pages', () {
     expect(headersFor('**'), {
       'X-Content-Type-Options': 'nosniff',

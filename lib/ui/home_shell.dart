@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/app_lock.dart';
 import '../data/biometrics.dart';
 import '../data/cash_services.dart';
+import '../data/crash_reporter.dart';
 import '../data/device_reminders.dart';
 import '../data/document_outbox.dart';
 import '../data/due_recurrences.dart';
@@ -40,6 +41,7 @@ import 'analysis_page.dart';
 import 'budgets_page.dart';
 import 'cancelled_payments_page.dart';
 import 'connection_banner.dart';
+import 'crash_reports_page.dart';
 import 'dashboard_panel.dart';
 import 'debts_page.dart';
 import 'document_detail_page.dart';
@@ -101,6 +103,8 @@ class HomeShell extends StatefulWidget {
     this.biometrics = const LocalAuthBiometrics(),
     this.reminders,
     this.updates,
+    this.crashes,
+    this.crashReports,
     required this.link,
     required this.pendingWrites,
     required this.waitForPendingWrites,
@@ -130,6 +134,10 @@ class HomeShell extends StatefulWidget {
 
   /// Absent : ni avis, ni réglage.
   final UpdateCheck? updates;
+
+  /// Absents : ni envoi, ni réglage, ni page des plantages.
+  final CrashReporter? crashes;
+  final CrashReportRepository? crashReports;
   final Stream<LinkState> Function() link;
   final Stream<int> Function() pendingWrites;
   final Future<void> Function() waitForPendingWrites;
@@ -166,7 +174,9 @@ class _HomeShellState extends State<HomeShell> {
           onError: (Object _) {},
         );
     _outboxLinkSub = widget.link().listen((state) {
-      if (state != LinkState.online) return;
+      _online = state == LinkState.online;
+      if (!_online) return;
+      _sendCrashes();
       unawaited(_reconcileOutbox());
       // Un abonnement en erreur ne reprend pas de lui-même.
       if (_cancelledFailed) _watchCancelled();
@@ -181,12 +191,25 @@ class _HomeShellState extends State<HomeShell> {
     }, onError: (Object _) {});
     _followCancellations();
     _seenRateGaps = _newSeenRateGaps();
-    _lifecycle = AppLifecycleListener(onResume: _refreshReminders);
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        _refreshReminders();
+        _sendCrashes();
+      },
+    );
     // L'accueil d'abord : le calcul peut durer.
     WidgetsBinding.instance.addPostFrameCallback((_) => _refreshReminders());
   }
 
   late final AppLifecycleListener _lifecycle;
+  bool _online = false;
+
+  /// À l'ouverture, au retour du réseau et au premier plan. [CrashReporter]
+  /// limite les envois.
+  void _sendCrashes() {
+    if (!mounted || !_online) return;
+    unawaited(widget.crashes?.send(widget.workspaceId, widget.me.uid));
+  }
 
   /// À l'ouverture, au retour au premier plan et quand les droits ou les livres
   /// changent. [DeviceReminders] décide s'il y a lieu de recalculer.
@@ -564,6 +587,11 @@ class _HomeShellState extends State<HomeShell> {
                 BackupSection(onOpen: _pushBackup),
               if (widget.updates case final updates?)
                 UpdateSection(updates: updates),
+              if (widget.crashes != null || _seesCrashes)
+                CrashSection(
+                  crashes: widget.crashes,
+                  onOpen: _seesCrashes ? _pushCrashes : null,
+                ),
             ],
             last: switch (widget.onDeleteAccount) {
               final onDelete? => DeleteAccountSection(
@@ -576,6 +604,22 @@ class _HomeShellState extends State<HomeShell> {
       ),
     );
   }
+
+  bool get _seesCrashes =>
+      widget.crashReports != null && widget.me.role == Role.directeur;
+
+  void _pushCrashes() => unawaited(
+    _navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => CrashReportsPage(
+          workspaceId: widget.workspaceId,
+          reports: widget.crashReports!,
+          members: () => widget.team.watchMembers(widget.workspaceId),
+          now: widget.now,
+        ),
+      ),
+    ),
+  );
 
   void _pushBackup() => unawaited(
     _navigator.push(

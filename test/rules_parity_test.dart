@@ -10,6 +10,7 @@ import 'package:livre_de_caisse/domain/goal.dart';
 import 'package:livre_de_caisse/domain/categories.dart';
 import 'package:livre_de_caisse/domain/client.dart';
 import 'package:livre_de_caisse/domain/closure.dart';
+import 'package:livre_de_caisse/domain/crash_report.dart';
 import 'package:livre_de_caisse/domain/debt.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/document_math.dart';
@@ -20,6 +21,7 @@ import 'package:livre_de_caisse/domain/payment.dart';
 import 'package:livre_de_caisse/domain/public_profile.dart';
 import 'package:livre_de_caisse/domain/receipt.dart';
 import 'package:livre_de_caisse/domain/recurrence.dart';
+import 'package:livre_de_caisse/domain/release_info.dart';
 import 'package:livre_de_caisse/domain/transfer.dart';
 import 'package:livre_de_caisse/domain/verification.dart';
 
@@ -146,6 +148,27 @@ void main() {
       toAmountCents: null,
     );
     expect(operation.toMap().keys.toSet(), _strings(_body('opKeys')));
+  });
+
+  test('CrashReport : clés, plateformes et longueurs des règles', () {
+    const report = CrashReport(
+      atMs: 1,
+      version: '0.8.0',
+      platform: 'web',
+      type: 'StateError',
+      stack: '',
+      count: 1,
+    );
+    expect(report.toMap().keys.toSet(), _strings(_body('crashReportKeys')));
+    expect(_allowed('isCrashReportWrite', 'd.platform'), {
+      for (final p in AppPlatform.values) p.name,
+    });
+    final write = _body('isCrashReportWrite');
+    expect(write, contains('isText(d.type, 1, $crashTypeMax)'));
+    expect(write, contains('isText(d.stack, 0, $crashStackMax)'));
+    expect(write, contains('d.count <= $crashCountMax\n'));
+    expect(crashReportSlots, 10);
+    expect(_body('isMyCrashReport'), contains("'_[0-9]'"));
   });
 
   test('Transfer : clés, devises, états, plafond et titres des règles', () {

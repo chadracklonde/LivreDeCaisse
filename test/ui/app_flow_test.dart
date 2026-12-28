@@ -10,6 +10,7 @@ import 'package:livre_de_caisse/app.dart';
 import 'package:livre_de_caisse/data/app_lock.dart';
 import 'package:livre_de_caisse/data/auth_service.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
+import 'package:livre_de_caisse/data/crash_reporter.dart';
 import 'package:livre_de_caisse/data/device_reminders.dart';
 import 'package:livre_de_caisse/data/document_outbox.dart';
 import 'package:livre_de_caisse/data/member_session.dart';
@@ -19,6 +20,7 @@ import 'package:livre_de_caisse/data/team_repository.dart';
 import 'package:livre_de_caisse/data/workspace_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
 import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/release_info.dart' show AppPlatform;
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/app_root.dart';
 import 'package:livre_de_caisse/ui/cancelled_payments_page.dart';
@@ -161,6 +163,7 @@ void main() {
     LinkState link = LinkState.online,
     Size size = const Size(1000, 900),
     CashServices? cash,
+    CrashReporter? crashes,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -178,6 +181,7 @@ void main() {
             cash: cash ?? CashServices.fromFirestore(db),
             lock: AppLock(),
             reminders: reminders,
+            crashes: crashes,
             link: () => Stream.value(link),
             pendingWrites: () => Stream.value(0),
             waitForPendingWrites: () async {},
@@ -1099,6 +1103,26 @@ void main() {
       expect(find.text('Réessayer'), findsNothing);
       expect(await AppLock().status('cai'), LockStatus.off);
       expect(find.byType(SignInPage), findsNothing);
+    });
+
+    testWidgets('les plantages notés sur l\'appareil partent aussi', (
+      tester,
+    ) async {
+      final prefs = FlakyPrefs();
+      final crashes = CrashReporter(
+        platform: AppPlatform.web,
+        db: () => throw StateError('service absent'),
+        prefs: () async => prefs,
+      );
+      await pumpApp(tester, cash: cash, crashes: crashes);
+      crashes.record(StateError('x'), StackTrace.empty);
+      await crashes.flush();
+      expect(prefs.device[crashReportsKey], contains('StateError'));
+      await openSettings(tester);
+      await tap(tester, k('settings-delete-account'));
+      await submit(tester);
+      expect(find.textContaining('Votre compte est supprimé'), findsOneWidget);
+      expect(prefs.device[crashReportsKey], isNot(contains('StateError')));
     });
 
     testWidgets('retour : accueil rendu, rien de supprimé', (tester) async {

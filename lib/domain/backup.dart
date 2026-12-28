@@ -11,7 +11,8 @@ const backupMaxBytes = 200 * 1024 * 1024;
 
 /// Collections de l'espace toujours copiées. Les invitations n'y sont pas :
 /// elles ouvrent un accès (décision D39), et leur code est retiré des fiches
-/// membres. Restent aussi en dehors, hors de l'espace, les fiches publiques de
+/// membres. Les rapports de plantage non plus : ils s'effacent, et ne disent rien
+/// des comptes de la radio. Restent aussi en dehors, hors de l'espace, les fiches publiques de
 /// vérification et les coordonnées de la page publique.
 const backupCollections = [
   'organization',

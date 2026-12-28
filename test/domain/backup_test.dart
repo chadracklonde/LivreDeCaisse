@@ -173,8 +173,12 @@ void main() {
   test('les collections copiées sont celles des règles', () {
     final rules = _ruleCollections();
     // Une invitation ouvre un accès : elle n'est jamais copiée.
-    expect(rules.top, {...backupCollections, 'invites'});
-    expect(backupCollections, isNot(contains('invites')));
+    // Un rapport de plantage n'est pas une donnée de la radio, et s'efface.
+    const left = ['invites', 'crashReports'];
+    expect(rules.top, {...backupCollections, ...left});
+    for (final name in left) {
+      expect(backupCollections, isNot(contains(name)));
+    }
     expect(rules.book, {...backupBookCollections, backupPhotos});
     expect(backupBookCollections, isNot(contains(backupPhotos)));
   });

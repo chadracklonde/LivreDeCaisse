@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
+import '../domain/crash_report.dart' show crashReportSlots;
 import '../domain/invite.dart';
 import '../domain/member.dart';
 import '../domain/role.dart';
@@ -177,7 +178,8 @@ class TeamRepository {
     });
   }
 
-  /// Supprime la fiche de [uid], par lui-même. Déjà supprimée : rien à faire.
+  /// Supprime la fiche de [uid] et ses rapports de plantage, par lui-même. Déjà
+  /// supprimée : rien à faire.
   /// Lève [CannotModifyDirector] pour le Directeur. Les règles le refusent à une
   /// personne révoquée.
   ///
@@ -189,6 +191,14 @@ class TeamRepository {
       final snap = await tx.get(ref);
       if (!snap.exists) return false;
       if (snap.data()?['role'] == Role.directeur.name) return true;
+      // Sans les lire : il n'en a pas le droit. Une absente se supprime aussi.
+      final reports = _db
+          .collection('workspaces')
+          .doc(ws)
+          .collection('crashReports');
+      for (var i = 0; i < crashReportSlots; i++) {
+        tx.delete(reports.doc('${uid}_$i'));
+      }
       tx.delete(ref);
       return false;
     });

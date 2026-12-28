@@ -350,6 +350,11 @@ class _AppRootState extends State<AppRoot> {
       _entriesErased = false;
     }
     try {
+      await widget.services.crashes?.erase();
+    } catch (_) {
+      // Aucune donnée de la radio, ni de la personne : rien à redemander.
+    }
+    try {
       await widget.services.lock.forget(uid);
     } on LockException {
       // Il ne sera plus demandé : personne ne se connecte avec ce compte.
@@ -698,6 +703,8 @@ class _SignedInState extends State<_SignedIn> {
               biometrics: s.biometrics,
               reminders: s.reminders,
               updates: s.updates,
+              crashes: s.crashes,
+              crashReports: s.crashReports,
               workspaces: s.workspaces,
               link: s.link,
               pendingWrites: s.pendingWrites,

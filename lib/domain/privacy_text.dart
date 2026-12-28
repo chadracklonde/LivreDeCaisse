@@ -37,7 +37,8 @@ const List<({String title, String body})> privacySections = [
   (
     title: 'À quoi elles servent',
     body:
-        'À tenir la caisse et les documents de la radio, et à rien d\'autre. '
+        'À tenir la caisse et les documents de la radio, et à réparer '
+        'l\'application quand elle plante. À rien d\'autre. '
         'Pas de publicité, pas de vente de données, pas de mesure '
         'd\'audience.',
   ),
@@ -49,7 +50,8 @@ const List<({String title, String body})> privacySections = [
         'À la déconnexion, l\'application efface cette copie ; si elle n\'y '
         'arrive pas, elle le dit. Restent sur l\'appareil les saisies que le '
         'serveur n\'a pas confirmées ou a refusées, pour pouvoir les '
-        'retrouver, et des réglages, comme le code de l\'application.\n'
+        'retrouver, les derniers rapports de plantage, et des réglages, comme '
+        'le code de l\'application.\n'
         'Sur Android, si la sauvegarde de l\'appareil est active, elle peut '
         'aussi contenir une copie de ces données. Les fichiers enregistrés '
         'depuis l\'application (PDF, exports, sauvegardes) restent là où ils '
@@ -79,11 +81,29 @@ const List<({String title, String body})> privacySections = [
         'car c\'est une pièce comptable.',
   ),
   (
+    title: 'Les rapports de plantage',
+    body:
+        'Quand l\'application plante, elle envoie un court rapport : le genre '
+        'de l\'erreur, l\'endroit du programme, la version, le système (web, '
+        'Android, Mac ou Windows), la date, le nombre de fois et le compte de '
+        'la personne connectée au moment de l\'envoi. Ni montant, ni nom de '
+        'client, ni texte saisi, ni message d\'erreur.\n'
+        'Dans l\'application, seul le Directeur les lit. Il peut les copier, '
+        'sans le compte, pour la personne qui répare l\'application.\n'
+        'Chaque personne a dix rapports au plus : un nouveau remplace un '
+        'ancien. Ceux de plus de 90 jours sont effacés quand le Directeur '
+        'ouvre la page « Plantages ».\n'
+        'Pour ne plus en envoyer depuis un appareil, ouvrez « Réglages » et '
+        'coupez « Envoyer les rapports de plantage » : ce qui attendait sur '
+        'l\'appareil est effacé, et rien n\'est plus noté. Les rapports déjà '
+        'envoyés restent jusqu\'à leur effacement.',
+  ),
+  (
     title: 'Supprimer son compte',
     body:
         'Dans l\'application, ouvrez « Réglages », puis « Supprimer mon '
-        'compte ». Votre compte de connexion et votre fiche de membre sont '
-        'supprimés aussitôt, et l\'application efface la copie des données de '
+        'compte ». Votre compte de connexion, votre fiche de membre et vos '
+        'rapports de plantage sont supprimés aussitôt, et l\'application efface la copie des données de '
         'cet appareil, y compris vos saisies non envoyées ou refusées ; si '
         'elle n\'y arrive pas, elle le dit.\n'
         'Le service de connexion (Google Firebase) peut garder ces informations '

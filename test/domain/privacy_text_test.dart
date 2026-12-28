@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:livre_de_caisse/domain/crash_report.dart';
 import 'package:livre_de_caisse/domain/privacy_text.dart';
 
 void main() {
@@ -47,6 +48,37 @@ void main() {
     expect(body, contains('Le Directeur ne peut pas'));
     expect(body, contains(privacyContact));
   });
+
+  test(
+    'rapports de plantage : quoi, qui, combien de temps, comment couper',
+    () {
+      String body(String title) =>
+          privacySections.singleWhere((s) => s.title == title).body;
+      final crashes = body('Les rapports de plantage');
+      for (final said in [
+        "le genre de l'erreur",
+        "l'endroit du programme",
+        'la version',
+        'le compte de la personne connectée',
+        'Ni montant, ni nom de client',
+        "Dans l'application, seul le Directeur les lit",
+        '90 jours',
+        'dix rapports au plus',
+        '« Envoyer les rapports de plantage »',
+        'effacé',
+      ]) {
+        expect(crashes, contains(said));
+      }
+      expect(crashes, contains('${crashReportsKept.inDays} jours'));
+      // Ce que les autres parties disaient de tout doit rester vrai.
+      expect(body('À quoi elles servent'), contains('plante'));
+      expect(body('Où elles sont'), contains('rapports de plantage'));
+      expect(
+        body('Supprimer son compte'),
+        contains('vos rapports de plantage'),
+      );
+    },
+  );
 
   test('collègues, intérim, connexion et demandes : dits', () {
     String body(String title) =>

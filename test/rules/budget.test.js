@@ -295,6 +295,12 @@ const directorAudit = (action, targetId) => ({
 const traced = (write, entry) => (db) =>
   write(db.batch(), db).set(db.doc(AUDIT), entry);
 
+/** Comme CrashReport.toMap. */
+const crashReport = (over = {}) => ({
+  at: 1798444800000, version: '0.8.0', platform: 'web', type: 'StateError',
+  stack: 'package:livre_de_caisse/app.dart:12:5', count: 1, ...over,
+});
+
 const setRate = (uid, role) =>
   traced(
     (batch, db) => batch.set(db.doc(`${WS}/rates/rNew`), {
@@ -1202,6 +1208,50 @@ const BATCHES = [
     writes: [{ match: 'audit', operation: 'create' }],
     reads: 2,
   },
+  {
+    // Une fiche par envoi, jamais plusieurs dans un lot.
+    name: 'un membre envoie un rapport de plantage',
+    uid: 'cai',
+    batch: (db) => db.batch().set(db.doc(`${WS}/crashReports/cai_1`), crashReport()),
+    writes: [{ match: 'crashReports', operation: 'create' }],
+    reads: 1,
+  },
+  {
+    name: 'un membre remplace un rapport de plantage',
+    uid: 'cai',
+    batch: (db) =>
+      db.batch().set(db.doc(`${WS}/crashReports/cai_0`), crashReport({ count: 2 })),
+    writes: [{ match: 'crashReports', operation: 'update' }],
+    reads: 1,
+  },
+  {
+    name: 'le Directeur supprime un rapport de plantage',
+    uid: 'dir',
+    batch: (db) => db.batch().delete(db.doc(`${WS}/crashReports/cai_0`)),
+    writes: [{ match: 'crashReports', operation: 'delete' }],
+    reads: 2,
+  },
+  {
+    name: 'un membre part, avec ses dix rapports de plantage',
+    uid: 'cai',
+    batch: (db) => {
+      const batch = db.batch().delete(db.doc(`${WS}/members/cai`));
+      for (let i = 0; i < 10; i++) batch.delete(db.doc(`${WS}/crashReports/cai_${i}`));
+      return batch;
+    },
+    writes: [
+      { match: 'members', operation: 'delete' },
+      ...Array(10).fill({
+        match: 'crashReports',
+        operation: 'delete',
+        allow: 'isMyCrashReport(id) || isDirector(ws)',
+        // Les siennes : la première moitié suffit, et ne lit rien.
+        evaluated: 'isMyCrashReport(id)',
+        free: true,
+      }),
+    ],
+    reads: 2,
+  },
 ];
 
 // --- Tests ------------------------------------------------------------------
@@ -1294,6 +1344,7 @@ for (const [title, rules] of Object.entries(RULESETS)) {
         await db.doc(`${BOOK}/operations/opEx`).set(exchange('cai'));
         await db.doc(`${BOOK}/attachments/op1`).set(photo());
         await db.doc('publicProfiles/wsA').set(publicProfile());
+        await db.doc(`${WS}/crashReports/cai_0`).set(crashReport());
       });
     });
 
@@ -1313,9 +1364,11 @@ describe('Compte au pire des règles réelles', () => {
       const limit = PER_BATCH - MARGIN;
       const detail = `${counts.join(' + ')} = ${sum(counts)}`;
       assert.ok(sum(counts) <= limit, `plus de ${limit} lectures : ${detail}`);
-      for (const count of counts) {
-        assert.ok(count > 0 && count <= PER_WRITE, detail);
-      }
+      counts.forEach((count, i) => {
+        // `free` : cette écriture ne lit vraiment rien.
+        assert.ok(writes[i].free ? count === 0 : count > 0, detail);
+        assert.ok(count <= PER_WRITE, detail);
+      });
       if (expected !== undefined) assert.equal(sum(counts), expected, detail);
     });
   }
