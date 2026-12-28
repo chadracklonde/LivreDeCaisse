@@ -30,13 +30,22 @@ const _msgUnread = "Ce fichier n'a pas pu être lu. Rien n'a été importé.";
 const _msgNotRead =
     "Le livre, le taux ou les lignes déjà importées n'ont pas pu être lus sur "
     "le serveur. Vérifiez la connexion, puis réessayez. Rien n'a été importé.";
-const _msgQuota =
-    'Limite gratuite du jour atteinte. Reprenez demain avec le même fichier.';
 const _msgChanged = 'Vos droits ou ce livre ont changé.';
 const _msgAdvice =
     "Conseil : importez dans un livre neuf, sans solde d'ouverture. Il n'y a "
     "pas d'annulation d'ensemble : une ligne importée se corrige ou se "
     'supprime une à une.';
+
+/// Pendant un import ou une restauration : en veille, l'envoi s'arrête.
+const importKeepOpen =
+    "Gardez l'application ouverte et l'écran allumé jusqu'à la fin.";
+
+/// Une à deux secondes par ligne : le livre ne reçoit qu'environ une écriture
+/// par seconde.
+String importDuration(int lines) {
+  final from = (lines / 60).ceil(), to = (lines / 30).ceil();
+  return to <= 1 ? 'environ une minute' : '$from à $to minutes';
+}
 
 /// Choix d'un fichier ; `null` si l'utilisateur renonce.
 typedef PickCashbook = Future<Uint8List?> Function();
@@ -195,12 +204,6 @@ class _CashbookImportPageState extends State<CashbookImportPage> {
   /// Faux dès que la page se ferme, même pendant son animation.
   bool get _open => mounted && (_route?.isActive ?? true);
 
-  static bool _isQuota(Object e) => switch (e) {
-    OperationUnconfirmedException(:final cause) => _isQuota(cause),
-    FirebaseException(:final code) => code == 'resource-exhausted',
-    _ => false,
-  };
-
   // ---------------------------------------------------------------- Fichier
 
   Future<void> _pick() async {
@@ -287,11 +290,11 @@ class _CashbookImportPageState extends State<CashbookImportPage> {
           a,
           b,
           c,
-        ].any((x) => x is AsyncError && _isQuota(x.error)),
-        _ => _isQuota(e),
+        ].any((x) => x is AsyncError && isQuotaError(x.error)),
+        _ => isQuotaError(e),
       };
       setState(() {
-        _error = quota ? _msgQuota : _msgNotRead;
+        _error = quota ? importQuotaMessage : _msgNotRead;
         _canRetry = true;
       });
     }
@@ -372,8 +375,11 @@ class _CashbookImportPageState extends State<CashbookImportPage> {
             'entrées ${_fc(totalIn)}, sorties ${_fc(totalOut)}',
       );
     } catch (e) {
-      if (_isQuota(e)) return stop(_msgQuota, again: false);
-      return stop("L'import n'a pas pu commencer. Vérifiez la connexion.");
+      // Contre un refus, rouvrir le fichier ne sert à rien.
+      final refused =
+          isQuotaError(e) ||
+          e is FirebaseException && e.code == 'permission-denied';
+      return stop(importStartFailure(e), again: !refused);
     }
 
     for (final (i, line) in p.fresh.indexed) {
@@ -397,8 +403,11 @@ class _CashbookImportPageState extends State<CashbookImportPage> {
             ? "La ligne en cours n'a pas pu être vérifiée : elle est peut-être "
                   'enregistrée, le même fichier le dira.'
             : null;
-        if (_isQuota(e)) {
-          return stop([_msgQuota, ?unconfirmed].join(' '), again: false);
+        if (isQuotaError(e)) {
+          return stop(
+            [importQuotaMessage, ?unconfirmed].join(' '),
+            again: false,
+          );
         }
         return stop(
           unconfirmed ??
@@ -469,13 +478,6 @@ class _CashbookImportPageState extends State<CashbookImportPage> {
   static String _count(int n) => NumberFormat('#,##0', 'fr').format(n);
   static String _lines(int n) => '${_count(n)} ${n == 1 ? 'ligne' : 'lignes'}';
   static String _fc(int cents) => formatMoney(cents, Currency.cdf);
-
-  /// Une à deux secondes par ligne : le livre ne reçoit qu'environ une écriture
-  /// par seconde.
-  static String _duration(int lines) {
-    final from = (lines / 60).ceil(), to = (lines / 30).ceil();
-    return to <= 1 ? 'environ une minute' : '$from à $to minutes';
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -578,7 +580,7 @@ class _CashbookImportPageState extends State<CashbookImportPage> {
         style: Theme.of(context).textTheme.titleLarge,
       ),
       const SizedBox(height: 8),
-      const Text('Gardez cet écran ouvert.'),
+      const Text(importKeepOpen),
       const SizedBox(height: 12),
       if (_stopping)
         const Text(
@@ -645,7 +647,10 @@ class _CashbookImportPageState extends State<CashbookImportPage> {
                   'pour 1 \$',
             ),
           if (p.fresh.isNotEmpty)
-            item('duration', 'Durée probable : ${_duration(p.fresh.length)}'),
+            item(
+              'duration',
+              'Durée probable : ${importDuration(p.fresh.length)}',
+            ),
           const SizedBox(height: 12),
           if (p.afterCents != f.finalCents)
             NoteBox(

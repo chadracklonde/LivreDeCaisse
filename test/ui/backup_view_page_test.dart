@@ -3,8 +3,11 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/app.dart';
+import 'package:livre_de_caisse/data/audit_log.dart';
+import 'package:livre_de_caisse/data/backup_repository.dart';
 import 'package:livre_de_caisse/domain/backup.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/role.dart';
@@ -13,6 +16,10 @@ import 'package:livre_de_caisse/export/file_actions.dart';
 import 'package:livre_de_caisse/export/xlsx.dart';
 import 'package:livre_de_caisse/ui/backup_view_page.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/checked_operations.dart';
+import '../helpers/import_firestore.dart';
+import '../helpers/restore_fixtures.dart';
 
 final _file = encodeBackup(
   Backup(
@@ -64,10 +71,29 @@ class _Files implements FilePlatform {
   }
 }
 
+class _Broken extends BackupRepository {
+  _Broken(super.db);
+
+  Object? failure;
+
+  @override
+  Future<List<RestoreTarget>> restoreTargets(
+    String ws,
+    Backup b,
+    String oldBookId,
+  ) async {
+    if (failure case final e?) throw e;
+    return super.restoreTargets(ws, b, oldBookId);
+  }
+}
+
 String _norm(String s) => s.replaceAll(RegExp('[\u00a0\u202f]'), ' ');
 
 void main() {
   late _Files files;
+  late ImportFirestore db;
+  late CheckedOperations ops;
+  late BackupRepository backups;
   late ValueNotifier<Member> me;
 
   /// Fichier rendu par le choix suivant ; une erreur est levée.
@@ -77,6 +103,9 @@ void main() {
 
   setUp(() {
     files = _Files();
+    db = ImportFirestore();
+    ops = CheckedOperations(db, AuditLog(db));
+    backups = BackupRepository(db, operations: ops);
     me = ValueNotifier(_member(Role.directeur));
     picked = _file;
     decoding = building = null;
@@ -103,6 +132,8 @@ void main() {
           valueListenable: me,
           builder: (_, me, _) => BackupViewPage(
             me: me,
+            workspaceId: 'w1',
+            backups: backups,
             pick: () async => switch (picked) {
               final Uint8List? bytes => bytes,
               final error => throw error,
@@ -299,10 +330,206 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  group('restaurer', () {
+    FirebaseException error(String code) =>
+        FirebaseException(plugin: 'cloud_firestore', code: code);
+
+    Backup copy(int n) => savedCopy(
+      books: {'b1': savedBook(cdf: 700000 + n * 10000)},
+      operations: {
+        for (var i = 0; i < n; i++) 'b1/o$i': savedOp(),
+        'b1/z': savedOp(over: {'status': 'deleted'}),
+      },
+      others: {
+        'clients/c1': {
+          'name': 'Client Essai',
+          'address': '',
+          'phone': '',
+          'kind': 'customer',
+        },
+      },
+    );
+    Future<int> count(String path) async =>
+        (await db.collection('workspaces/w1/$path').get()).size;
+    Future<String> onlyBook() async =>
+        (await db.collection('workspaces/w1/books').get()).docs.single.id;
+
+    Future<void> openBook(WidgetTester tester, {int n = 3}) async {
+      picked = encodeBackup(copy(n));
+      await pump(tester);
+      await tap(tester, 'backup-view-pick');
+      await tap(tester, 'restore-open-b1');
+    }
+
+    testWidgets('livre neuf : annoncé, rempli, solde comparé', (tester) async {
+      await openBook(tester);
+      expect(saying('Opérations à remettre : 3'), findsOneWidget);
+      expect(
+        saying('Opérations supprimées, laissées de côté : 1'),
+        findsOneWidget,
+      );
+      expect(saying('5,00 \$ et 7 300 FC'), findsOneWidget);
+      expect(await count('books'), 0);
+      expect(tester.getSize(k('restore-new')).height, greaterThan(47));
+      final gate = Completer<void>();
+      db.beforeCommit = () => gate.future;
+      await tap(tester, 'restore-new', settle: false);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        find.text(
+          "Gardez l'application ouverte et l'écran allumé jusqu'à la fin.",
+        ),
+        findsOneWidget,
+      );
+      expect(saying('0 sur 3'), findsOneWidget);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(
+        saying('Les 3 opérations sont dans « Caisse (restauré) ».'),
+        findsOneWidget,
+      );
+      expect(saying('Son solde est celui de la sauvegarde'), findsOneWidget);
+      expect(await count('books/${await onlyBook()}/operations'), 3);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('coupure, puis reprise dans le même livre', (tester) async {
+      await openBook(tester);
+      db.beforeCommit = () async {
+        if (db.transactions > 2) throw error('unavailable');
+      };
+      await tap(tester, 'restore-new');
+      expect(saying('Connexion interrompue.'), findsOneWidget);
+      expect(saying('1 opération sur 3 est dans'), findsOneWidget);
+      final id = await onlyBook();
+      db.beforeCommit = null;
+      await tap(tester, 'restore-into-$id');
+      expect(saying('Les 3 opérations sont dans'), findsOneWidget);
+      expect(await onlyBook(), id);
+      expect(await count('books/$id/operations'), 3);
+
+      // Tout y est : une seconde copie se demande.
+      expect(k('restore-into-$id'), findsNothing);
+      expect(saying('déjà restauré en entier'), findsOneWidget);
+      await tap(tester, 'restore-new');
+      await tap(tester, 'restore-again-no');
+      expect(await count('books'), 1);
+      await tap(tester, 'restore-new');
+      await tap(tester, 'restore-again-yes');
+      expect(await count('books'), 2);
+    });
+
+    testWidgets('interrompre : question, puis arrêt après la ligne', (
+      tester,
+    ) async {
+      await openBook(tester);
+      final gate = Completer<void>();
+      db.beforeCommit = () async {
+        if (db.transactions == 2) await gate.future;
+      };
+      await tap(tester, 'restore-new', settle: false);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(k('restore-stop-yes'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(saying('Arrêt après'), findsOneWidget);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(saying('Restauration interrompue.'), findsOneWidget);
+      expect(await count('books/${await onlyBook()}/operations'), 1);
+    });
+
+    testWidgets('écart de solde : dit', (tester) async {
+      final b = copy(2);
+      b.collections['books']![0] = (path: 'books/b1', data: savedBook());
+      picked = encodeBackup(b);
+      await pump(tester);
+      await tap(tester, 'backup-view-pick');
+      await tap(tester, 'restore-open-b1');
+      await tap(tester, 'restore-new');
+      expect(
+        saying(
+          'Le solde obtenu (5,00 \$ et 7 200 FC) diffère de celui de la '
+          'sauvegarde (5,00 \$ et 7 000 FC).',
+        ),
+        findsWidgets,
+      );
+      expect(saying('Son solde est celui'), findsNothing);
+    });
+
+    testWidgets("plus de 9 000 opérations : dit avant", (tester) async {
+      const text =
+          'Cette restauration dépasse ce qui est permis en un jour. Elle '
+          "s'arrêtera et reprendra demain.";
+      await openBook(tester, n: 9000);
+      expect(find.text(text), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await openBook(tester, n: 9001);
+      expect(find.text(text), findsOneWidget);
+    });
+
+    testWidgets('serveur muet : rien ne part, on réessaie', (tester) async {
+      final broken = _Broken(db)..failure = error('unavailable');
+      backups = broken;
+      await openBook(tester);
+      expect(k('restore-new'), findsNothing);
+      expect(saying("n'ont pas pu être lus"), findsOneWidget);
+      broken.failure = null;
+      await tap(tester, 'restore-retry');
+      expect(k('restore-new'), findsOneWidget);
+    });
+
+    testWidgets("droit perdu pendant l'envoi : arrêt, contenu fermé", (
+      tester,
+    ) async {
+      await openBook(tester);
+      final gate = Completer<void>();
+      db.beforeCommit = () async {
+        if (db.transactions == 2) await gate.future;
+      };
+      await tap(tester, 'restore-new', settle: false);
+      await tester.pump(const Duration(milliseconds: 50));
+      me.value = _member(Role.chargeFinances);
+      await tester.pump();
+      await tester.pump();
+      expect(saying('sur 3'), findsNothing);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(await count('books/${await onlyBook()}/operations'), 1);
+      expect(
+        find.text('Seul le Directeur peut restaurer un livre.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('ajouter ce qui manque', (tester) async {
+      picked = encodeBackup(copy(1));
+      await pump(tester);
+      await tap(tester, 'backup-view-pick');
+      await tap(tester, 'restore-missing');
+      expect(saying('1 élément ajouté.'), findsOneWidget);
+      expect(await count('clients'), 1);
+      await tap(tester, 'restore-missing');
+      expect(saying('Rien ne manquait'), findsOneWidget);
+      expect(await count('clients'), 1);
+      await db.doc('workspaces/w1/clients/c1').delete();
+      db.beforeCommit = () => throw error('unavailable');
+      await tap(tester, 'restore-missing');
+      expect(saying("Tout n'a pas pu être ajouté"), findsOneWidget);
+    });
+  });
+
   test(
     "à part de l'écran : le refus garde son message, l'export passe",
     () async {
-      final page = BackupViewPage(me: _member(Role.directeur));
+      final page = BackupViewPage(
+        me: _member(Role.directeur),
+        workspaceId: 'w1',
+        backups: backups,
+      );
       await expectLater(
         page.decode(_edited),
         throwsA(

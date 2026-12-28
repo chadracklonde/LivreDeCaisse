@@ -191,6 +191,83 @@ describe('Import CashBook : une ligne', () => {
   });
 });
 
+// Mêmes règles, mêmes envois : restoredOperation (Dart) donne une ligne simple
+// sous un identifiant `rs_`, dans un livre ouvert comme l'ancien.
+describe('Restauration depuis une sauvegarde', () => {
+  const restored = (over = {}) => line({
+    note: "Saisi à l'origine par Bo Fictif.", ...over,
+  });
+
+  it('livre neuf, son ouverture, puis un change : acceptés', async () => {
+    const db = as('dir');
+    const batch = db.batch();
+    batch.set(db.doc(bookPath('bNeuf')), book({
+      name: 'Caisse (restauré)', openingUsdCents: 500, balanceUsdCents: 500,
+      openingCdfCents: 700000, balanceCdfCents: 700000, lastAuditId: 'aNew',
+    }));
+    batch.set(db.doc(`${WS}/audit/aNew`), {
+      at: FieldValue.serverTimestamp(), uid: 'dir', name: 'Nom',
+      role: 'directeur', asInterim: false, action: 'bookCreated',
+      bookId: 'bNeuf', targetId: 'bNeuf', detail: 'Livre créé',
+    });
+    await assertSucceeds(batch.commit());
+    const exchange = (cdf) => db.runTransaction(async (tx) => {
+      tx.set(db.doc(opPath('bNeuf', 'rs_o1')), restored({
+        kind: 'exchange', currency: 'USD', amountCents: 1000,
+        toCurrency: 'CDF', toAmountCents: 2800000,
+      }));
+      tx.update(db.doc(bookPath('bNeuf')), {
+        balanceUsdCents: FieldValue.increment(-1000),
+        ...(cdf ? { balanceCdfCents: FieldValue.increment(cdf) } : {}),
+        lastOpId: 'rs_o1',
+      });
+    });
+    // Un seul des deux soldes : refusé.
+    await assertFails(exchange(0));
+    await assertSucceeds(exchange(2800000));
+    assert.equal(await balance('bNeuf'), 3500000);
+  });
+
+  it('la même ligne deux fois : refusée, comptée une fois', async () => {
+    const twice = { id: 'rs_o1', over: restored() };
+    await assertSucceeds(importLine(twice));
+    await assertFails(importLine(twice));
+    assert.equal(await balance(), -150000);
+  });
+
+  it('un ancien lien ou un autre auteur : refusés', async () => {
+    for (const over of [
+      { transferId: 't1' }, { paymentId: 'p1' },
+      { createdByUid: 'cai' }, { createdByName: 'Bo Fictif' },
+    ]) {
+      await assertFails(importLine({ id: 'rs_o1', over: restored(over) }));
+    }
+    assert.equal(await balance(), 0);
+  });
+
+  it('ajout de ce qui manque : lu absent, puis écrit', async () => {
+    const db = as('dir');
+    const docs = {
+      'clients/c1': { name: 'Client', address: '', phone: '', kind: 'customer' },
+      'articles/a1': {
+        designation: 'Spot', unit: '', unitPriceCents: 500, currency: 'USD',
+      },
+      'docSettings/main': {
+        showWordsDefault: true, strikeEmptyRows: true, signOffLabel: 'Essai',
+      },
+      'organization/main': { legalName: 'Radio Essai' },
+      'branding/logo': { data: 'QUJD', updatedAt: 1 },
+    };
+    for (const [id, data] of Object.entries(docs)) {
+      const ref = db.doc(`${WS}/${id}`);
+      await assertSucceeds(db.runTransaction(async (tx) => {
+        assert.equal((await tx.get(ref)).exists, false);
+        tx.set(ref, data);
+      }));
+    }
+  });
+});
+
 describe('Import CashBook : journal', () => {
   const log = (uid) =>
     as(uid).doc(`${WS}/audit/aNew`).set({

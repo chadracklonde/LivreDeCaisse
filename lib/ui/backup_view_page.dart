@@ -6,14 +6,19 @@ import 'package:flutter/foundation.dart' show compute;
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:material_ui/material_ui.dart';
 
+import '../data/backup_repository.dart';
+import '../data/operation_repository.dart' show importQuotaMessage;
 import '../domain/backup.dart';
 import '../domain/member.dart';
 import '../domain/permission.dart';
+import '../domain/restore.dart';
 import '../export/backup_sheets.dart';
 import '../export/file_actions.dart';
 import '../export/xlsx.dart';
 import '../pdf/pdf_actions.dart' show PdfActionException;
 import 'rate_sheet.dart' show formatRateDate;
+import 'report_reading.dart' show readFailure;
+import 'restore_book_page.dart';
 
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
@@ -22,6 +27,10 @@ const _minButton = ButtonStyle(
 const _msgClosed = 'Seul le Directeur peut consulter une sauvegarde.';
 const _msgUnread = "Ce fichier n'a pas pu être lu. Réessayez.";
 const _msgNotBuilt = "Le fichier Excel n'a pas pu être fait. Réessayez.";
+
+const _msgNotAdded =
+    "Tout n'a pas pu être ajouté. Vérifiez la connexion, puis réessayez : ce "
+    'qui est déjà ajouté ne le sera pas deux fois.';
 
 /// Choix d'une sauvegarde ; `null` si l'utilisateur renonce. Lève
 /// [BackupException] si le fichier est trop gros, sans le lire.
@@ -36,11 +45,13 @@ Future<Uint8List?> pickBackupFromDevice() async {
   return file.readAsBytes();
 }
 
-/// Contrôler une sauvegarde, voir ce qu'elle contient, l'exporter en Excel.
-/// Tout se passe sur l'appareil : rien n'est lu ni écrit au serveur.
+/// Contrôler une sauvegarde, voir ce qu'elle contient, l'exporter en Excel :
+/// tout cela sur l'appareil. Puis, sur demande, en remettre une partie.
 class BackupViewPage extends StatefulWidget {
   const BackupViewPage({
     required this.me,
+    required this.workspaceId,
+    required this.backups,
     this.now = DateTime.now,
     this.pick = pickBackupFromDevice,
     this.decode = _decodeAside,
@@ -49,6 +60,8 @@ class BackupViewPage extends StatefulWidget {
   });
 
   final Member me;
+  final String workspaceId;
+  final BackupRepository backups;
   final DateTime Function() now;
   final PickBackup pick;
 
@@ -67,13 +80,19 @@ class BackupViewPage extends StatefulWidget {
   State<BackupViewPage> createState() => _BackupViewPageState();
 }
 
-enum _Work { none, reading, exporting }
+enum _Work { none, reading, exporting, adding }
 
 class _BackupViewPageState extends State<BackupViewPage> {
+  /// La même personne, pour la page de restauration ouverte par-dessus.
+  late final ValueNotifier<Member> _me = ValueNotifier(widget.me);
+
   _Work _work = _Work.none;
 
   /// Seulement une sauvegarde contrôlée en entier.
   Backup? _backup;
+
+  /// Livres de [_backup].
+  ({List<BookRestore> books, int unreadable})? _books;
   String? _problem, _exported;
 
   bool get _allowed =>
@@ -83,7 +102,22 @@ class _BackupViewPageState extends State<BackupViewPage> {
   void didUpdateWidget(BackupViewPage old) {
     super.didUpdateWidget(old);
     // Le contenu ne reste pas à la portée de qui a perdu le droit.
-    if (!_allowed) _backup = _exported = null;
+    if (!_allowed) {
+      _backup = _exported = null;
+      _books = null;
+    }
+    if (old.me == widget.me) return;
+    // Après l'image en cours : prévenir l'autre page pendant une construction
+    // est interdit.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _me.value = widget.me;
+    });
+  }
+
+  @override
+  void dispose() {
+    _me.dispose();
+    super.dispose();
   }
 
   Future<void> _open() async {
@@ -99,7 +133,10 @@ class _BackupViewPageState extends State<BackupViewPage> {
         return;
       }
       // L'ancien contenu part avant le contrôle du nouveau fichier.
-      setState(() => _backup = _problem = _exported = null);
+      setState(() {
+        _backup = _problem = _exported = null;
+        _books = null;
+      });
       await WidgetsBinding.instance.endOfFrame;
       backup = await widget.decode(bytes);
     } on BackupException catch (e) {
@@ -111,6 +148,10 @@ class _BackupViewPageState extends State<BackupViewPage> {
     setState(() {
       _work = _Work.none;
       _backup = _allowed ? backup : null;
+      _books = switch (_backup) {
+        final b? => bookRestores(b),
+        null => null,
+      };
       _problem = problem;
       _exported = null;
     });
@@ -153,6 +194,114 @@ class _BackupViewPageState extends State<BackupViewPage> {
       _problem = problem;
       _exported = exported;
     });
+  }
+
+  void _openRestore(Backup backup, BookRestore plan) {
+    // Un double appui n'ouvre pas deux pages.
+    if (!_allowed || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RestoreBookPage(
+            me: _me,
+            workspaceId: widget.workspaceId,
+            backups: widget.backups,
+            backup: backup,
+            plan: plan,
+            now: widget.now,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _addMissing(Backup backup) async {
+    if (_work != _Work.none || !_allowed) return;
+    setState(() {
+      _work = _Work.adding;
+      _problem = _exported = null;
+    });
+    String? problem, done;
+    try {
+      final n = await widget.backups.restoreMissing(
+        widget.workspaceId,
+        widget.me,
+        backup,
+      );
+      done = switch (n) {
+        0 => "Rien ne manquait : rien n'a été ajouté.",
+        1 => '1 élément ajouté.',
+        _ => '${NumberFormat('#,##0', 'fr').format(n)} éléments ajoutés.',
+      };
+    } catch (e) {
+      problem = readFailure(e, quota: importQuotaMessage, failed: _msgNotAdded);
+    }
+    if (!mounted) return;
+    setState(() {
+      _work = _Work.none;
+      _problem = problem;
+      _exported = done;
+    });
+  }
+
+  List<Widget> _restore(Backup b) {
+    final (:books, :unreadable) = _books!;
+    final idle = _work == _Work.none;
+    final titles = Theme.of(context).textTheme;
+    return [
+      const Divider(height: 32),
+      Semantics(
+        header: true,
+        child: Text('Restaurer un livre', style: titles.titleMedium),
+      ),
+      const SizedBox(height: 4),
+      const Text(
+        'Ses opérations sont remises dans un livre neuf. Rien de ce qui existe '
+        "n'est changé.",
+      ),
+      for (final plan in books) ...[
+        const SizedBox(height: 12),
+        if (plan.problem case final problem?)
+          Text('${plan.saved.name} : $problem')
+        else
+          OutlinedButton(
+            key: Key('restore-open-${plan.saved.id}'),
+            style: _minButton,
+            onPressed: idle ? () => _openRestore(b, plan) : null,
+            child: Text(
+              'Restaurer « ${plan.saved.name} »',
+              textAlign: TextAlign.center,
+            ),
+          ),
+      ],
+      if (books.isEmpty) ...[
+        const SizedBox(height: 12),
+        const Text('Aucun livre à restaurer dans cette copie.'),
+      ],
+      if (unreadable > 0) ...[
+        const SizedBox(height: 12),
+        Text('Livres illisibles dans cette copie : $unreadable.'),
+      ],
+      const Divider(height: 32),
+      Semantics(
+        header: true,
+        child: Text('Ajouter ce qui manque', style: titles.titleMedium),
+      ),
+      const SizedBox(height: 4),
+      const Text(
+        'Clients, articles, réglages des documents et profil de la radio : '
+        "ajoutés s'ils manquent, jamais remplacés. Les factures, paiements, "
+        'reçus, clôtures, dettes et budgets ne se remettent pas en place : ils '
+        'se consultent dans le fichier Excel.',
+      ),
+      const SizedBox(height: 12),
+      OutlinedButton(
+        key: const Key('restore-missing'),
+        style: _minButton,
+        onPressed: idle ? () => unawaited(_addMissing(b)) : null,
+        child: const Text('Ajouter ce qui manque'),
+      ),
+    ];
   }
 
   List<Widget> _wait(String text) => [
@@ -226,7 +375,8 @@ class _BackupViewPageState extends State<BackupViewPage> {
     return [
       const Text(
         "Choisissez un fichier de sauvegarde. Il est contrôlé puis lu sur cet "
-        "appareil : rien n'est envoyé, et rien ne change dans la caisse.",
+        "appareil. Rien ne change dans la caisse tant que vous ne demandez pas "
+        'à restaurer.',
       ),
       const SizedBox(height: 12),
       (backup == null ? FilledButton.new : OutlinedButton.new)(
@@ -238,8 +388,9 @@ class _BackupViewPageState extends State<BackupViewPage> {
         ),
       ),
       if (_work == _Work.reading) ..._wait('Lecture et contrôle du fichier…'),
-      if (backup != null) ..._summary(backup),
+      if (backup != null) ...[..._summary(backup), ..._restore(backup)],
       if (_work == _Work.exporting) ..._wait('Préparation du fichier Excel…'),
+      if (_work == _Work.adding) ..._wait('Ajout en cours…'),
       if (_problem ?? _exported case final text?)
         Padding(
           padding: const EdgeInsets.only(top: 12),

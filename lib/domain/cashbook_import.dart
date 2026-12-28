@@ -15,10 +15,6 @@ const int maxCashbookBytes = 5 * 1024 * 1024;
 /// Firestore n'ont pas de `_` : les deux ne se confondent jamais.
 const String cashbookIdPrefix = 'cb_';
 
-/// Première borne au-delà de [cashbookIdPrefix] dans l'ordre des
-/// identifiants : « ` » suit « _ ».
-const String cashbookIdEnd = 'cb`';
-
 const _columns = [
   'Date',
   'Time',

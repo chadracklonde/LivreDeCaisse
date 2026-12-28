@@ -44,6 +44,29 @@ class OperationUnconfirmedException implements Exception {
   String toString() => 'Opération non confirmée : $cause';
 }
 
+/// La limite gratuite du jour a arrêté un import ou une restauration.
+const importQuotaMessage =
+    'Limite gratuite du jour atteinte. Reprenez demain avec le même fichier.';
+
+/// Vrai si [error] dit que la limite gratuite du jour est atteinte.
+bool isQuotaError(Object error) => switch (error) {
+  OperationUnconfirmedException(:final cause) => isQuotaError(cause),
+  FirebaseException(:final code) => code == 'resource-exhausted',
+  _ => false,
+};
+
+/// Pourquoi l'entrée au journal d'un import ([OperationRepository.logImport]) a
+/// échoué. Le Directeur a le droit de l'écrire : un refus vient de règles plus
+/// anciennes que l'application.
+String importStartFailure(Object error) => switch (error) {
+  _ when isQuotaError(error) => importQuotaMessage,
+  OperationException(:final messageFr) => messageFr,
+  FirebaseException(code: 'permission-denied') =>
+    "Le serveur refuse l'import : ses règles ne sont pas à jour. Prévenez la "
+        "personne qui gère l'application.",
+  _ => "L'import n'a pas pu commencer. Vérifiez la connexion.",
+};
+
 /// Codes d'échec sans réponse du serveur : inutile de l'interroger aussitôt.
 const _undecided = {'unavailable', 'deadline-exceeded', 'cancelled'};
 
@@ -777,23 +800,31 @@ class OperationRepository {
     await batch.commit();
   }
 
-  // --------------------------------------------- Reprise d'un export CashBook
+  // --------------------------------------------- Import : CashBook, sauvegarde
 
   /// Au-delà, l'issue d'une ligne est tenue pour inconnue.
   static const _importCheckLimit = Duration(seconds: 15);
 
-  /// Identifiants des lignes de CashBook déjà dans le livre, lus sur le serveur.
+  /// Identifiants des lignes importées déjà dans le livre, lus sur le serveur :
+  /// ceux qui commencent par [prefix], terminé par `_` (CashBook par défaut).
   /// Une ligne importée puis supprimée en fait partie : elle ne revient pas.
-  Future<Set<String>> importedIds(String ws, String bookId) async {
+  Future<Set<String>> importedIds(
+    String ws,
+    String bookId, {
+    String prefix = cashbookIdPrefix,
+  }) async {
+    assert(prefix.endsWith('_'), prefix);
+    // « ` » suit « _ » dans l'ordre des identifiants.
+    final end = '${prefix.substring(0, prefix.length - 1)}`';
     final snap = await _operations(ws, bookId)
-        .where(FieldPath.documentId, isGreaterThanOrEqualTo: cashbookIdPrefix)
-        .where(FieldPath.documentId, isLessThan: cashbookIdEnd)
+        .where(FieldPath.documentId, isGreaterThanOrEqualTo: prefix)
+        .where(FieldPath.documentId, isLessThan: end)
         .get(const GetOptions(source: Source.server));
     return {for (final d in snap.docs) d.id};
   }
 
-  /// Enregistre [op], tirée d'une ligne de CashBook (`cashbookOperation`), et
-  /// le mouvement du solde. Faux si le serveur l'avait déjà.
+  /// Enregistre [op], tirée d'une ligne de CashBook (`cashbookOperation`) ou
+  /// d'une sauvegarde (`restoredOperation`), et le mouvement du solde. Faux si le serveur l'avait déjà.
   ///
   /// Une transaction, et non un lot : hors ligne elle échoue au lieu d'attendre
   /// en file, donc rien ne part plus tard sans qu'on le sache. Rien n'entre dans
@@ -855,7 +886,7 @@ class OperationRepository {
   static void _checkCanImport(Member by) {
     if (by.role != Role.directeur || by.status != MemberStatus.active) {
       throw const OperationException(
-        'Seul le Directeur peut importer un historique CashBook.',
+        'Seul le Directeur peut importer des opérations.',
       );
     }
   }
@@ -1217,9 +1248,12 @@ class OperationRepository {
     return batch;
   }
 
-  /// Mouvement du livre pour une entrée ou une sortie nouvelle.
+  /// Mouvement du livre pour une opération nouvelle ; un change en bouge les
+  /// deux soldes.
   static Map<String, Object?> _creationMove(Operation op) => {
-    balanceKey(op.currency): FieldValue.increment(op.effectCents(op.currency)),
+    for (final c in Currency.values)
+      if (c == op.currency || c == op.toCurrency)
+        balanceKey(c): FieldValue.increment(op.effectCents(c)),
     'lastOpId': op.id,
   };
 

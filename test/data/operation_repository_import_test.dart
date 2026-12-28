@@ -18,6 +18,7 @@ import 'package:livre_de_caisse/domain/role.dart';
 import '../domain/cashbook_fixtures.dart';
 import '../helpers/checked_operations.dart';
 import '../helpers/import_firestore.dart';
+import '../helpers/restore_fixtures.dart';
 import '../helpers/scripted_firestore.dart';
 
 const _ws = 'w1';
@@ -101,6 +102,18 @@ void main() {
       expect((await book())['balanceCdfCents'], 600000);
       expect(await count(), 8);
       expect(db.transactions, 8);
+    });
+
+    test('un change : les deux soldes bougent', () async {
+      final op = Operation.fromMap(
+        'b1',
+        'rs_1',
+        savedOp(kind: 'exchange', cents: 1000),
+      );
+      expect(await ops.importLine(_ws, _dir, op), isTrue);
+      final b = await book();
+      expect(b['balanceUsdCents'], -1000);
+      expect(b['balanceCdfCents'], 2800000);
     });
 
     test(
@@ -211,6 +224,15 @@ void main() {
       }
       await db.doc('workspaces/$_ws/books/b2/operations/cb_x').set(a.toMap());
       expect(await ops.importedIds(_ws, 'b1'), {a.id, b.id});
+    });
+
+    test('un autre préfixe : seulement les siens', () async {
+      final a = _op(lines[0]);
+      for (final id in ['rs_1', 'rsAuto', 'cb_1', 'rt_1']) {
+        await db.doc('$_book/operations/$id').set(a.toMap());
+      }
+      expect(await ops.importedIds(_ws, 'b1', prefix: 'rs_'), {'rs_1'});
+      expect(await ops.importedIds(_ws, 'b1'), {'cb_1'});
     });
 
     test('lus sur le serveur, jamais dans le cache', () async {

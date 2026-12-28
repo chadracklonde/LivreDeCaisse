@@ -73,8 +73,9 @@ class CashServices {
     final directory = DirectoryRepository(db, pending: pending);
     final verifications = VerificationRepository(db, audit, pending);
     final organizations = OrganizationRepository(db);
+    final books = BookRepository(db, audit, pending: pending);
     return CashServices(
-      books: BookRepository(db, audit, pending: pending),
+      books: books,
       operations: operations,
       transfers: TransferRepository(
         db,
@@ -103,7 +104,7 @@ class CashServices {
       planning: PlanningRepository(db, pending),
       recurrences: RecurrenceRepository(db, pending, operations: operations),
       alertSettings: AlertSettingsRepository(db, pending),
-      backups: BackupRepository(db),
+      backups: BackupRepository(db, books: books, operations: operations),
       rates: RateRepository(db, audit, pending: pending),
       directory: directory,
       documents: DocumentRepository(

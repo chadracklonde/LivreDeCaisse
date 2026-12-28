@@ -448,7 +448,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       expect(db.transactions, 1);
       expect(text(tester, 'import-progress'), '0 sur 8');
-      expect(find.text('Gardez cet écran ouvert.'), findsOneWidget);
+      expect(
+        find.text(
+          "Gardez l'application ouverte et l'écran allumé jusqu'à la fin.",
+        ),
+        findsOneWidget,
+      );
       Future<void> step() async {
         final old = gate;
         gate = Completer<void>();
@@ -486,7 +491,25 @@ void main() {
       expect(await saved(), isEmpty);
       expect(
         text(tester, 'import-result'),
-        contains("Aucune ligne n'est importée."),
+        allOf(
+          startsWith("L'import n'a pas pu commencer. Vérifiez la connexion."),
+          contains("Aucune ligne n'est importée."),
+        ),
+      );
+    });
+
+    testWidgets('journal refusé par les règles : la cause est dite', (
+      tester,
+    ) async {
+      await openPreview(tester);
+      db.beforeCommit = () => throw _error('permission-denied');
+      await tapKey(tester, 'import-start');
+      expect(db.transactions, 1);
+      expect(
+        text(tester, 'import-result'),
+        "Le serveur refuse l'import : ses règles ne sont pas à jour. "
+        "Prévenez la personne qui gère l'application. Aucune ligne n'est "
+        'importée.',
       );
     });
 

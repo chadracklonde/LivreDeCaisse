@@ -188,8 +188,13 @@ class _BackupPageState extends State<BackupPage> {
         MaterialPageRoute<void>(
           builder: (_) => ValueListenableBuilder<Member>(
             valueListenable: _me,
-            builder: (_, me, _) =>
-                BackupViewPage(me: me, now: widget.now, pick: widget.pick),
+            builder: (_, me, _) => BackupViewPage(
+              me: me,
+              workspaceId: widget.workspaceId,
+              backups: widget.backups,
+              now: widget.now,
+              pick: widget.pick,
+            ),
           ),
         ),
       ),
@@ -486,7 +491,10 @@ class _BackupPageState extends State<BackupPage> {
         ),
       ],
       const Divider(height: 32),
-      const Text('Voir ce que contient une sauvegarde déjà faite.'),
+      const Text(
+        'Voir ce que contient une sauvegarde déjà faite, ou en restaurer un '
+        'livre.',
+      ),
       const SizedBox(height: 12),
       OutlinedButton(
         key: const Key('backup-open'),
