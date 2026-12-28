@@ -16,7 +16,8 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.6.0+6
+# Recopié dans lib/domain/app_version.dart.
+version: 0.8.0+8
 
 environment:
   sdk: ^3.14.3
@@ -69,6 +70,8 @@ dev_dependencies:
   flutter_launcher_icons: ^0.14.4
   # Vérifie le contenu des fichiers Excel dans les tests.
   xml: ^7.2.0
+  # Lit pubspec.yaml et les constructions de GitHub dans les tests.
+  yaml: ^3.1.3
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

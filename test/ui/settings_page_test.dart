@@ -246,6 +246,30 @@ void main() {
     });
   });
 
+  testWidgets('le numéro de version, tout en bas', (tester) async {
+    screen(tester, const Size(400, 800), 1.6);
+    await tester.pumpWidget(
+      LivreDeCaisseApp(
+        home: SettingsPage(
+          sections: [
+            LockSection(uid: 'awa', lock: lock, biometrics: biometrics),
+          ],
+          last: const Text('Dernière partie'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final version = find.text('Livre de Caisse, version 0.8.0 (8)');
+    await tester.scrollUntilVisible(version, 200);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getTopLeft(version).dy,
+      greaterThan(tester.getBottomLeft(find.text('Dernière partie')).dy),
+    );
+    expect(tester.getRect(version).right, lessThanOrEqualTo(400));
+  });
+
   testWidgets("mémoire inaccessible : invérifiable, jamais « aucun code »", (
     tester,
   ) async {

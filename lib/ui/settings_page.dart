@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/app_lock.dart';
 import '../data/biometrics.dart';
 import '../data/device_reminders.dart';
+import '../domain/app_version.dart';
 import '../domain/pin_code.dart';
 import 'privacy_page.dart';
 import 'rate_sheet.dart' show formatRateDate;
@@ -23,31 +24,35 @@ class SettingsPage extends StatelessWidget {
   /// Suivies de « Confidentialité », pour tous.
   final List<Widget> sections;
 
-  /// Après « Confidentialité ».
+  /// Après « Confidentialité », avant le numéro de version.
   final Widget? last;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Réglages')),
-    body: SafeArea(
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
-          child: ListView.separated(
-            padding: const EdgeInsets.all(16),
-            itemCount: sections.length + (last == null ? 1 : 2),
-            separatorBuilder: (_, _) => const Divider(height: 32),
-            itemBuilder: (_, i) => i < sections.length
-                ? sections[i]
-                : i == sections.length
-                ? const PrivacySection()
-                : last,
+  Widget build(BuildContext context) {
+    final parts = [
+      ...sections,
+      const PrivacySection(),
+      ?last,
+      const Text('Livre de Caisse, version $appVersion ($appBuild)'),
+    ];
+    return Scaffold(
+      appBar: AppBar(title: const Text('Réglages')),
+      body: SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: ListView.separated(
+              padding: const EdgeInsets.all(16),
+              itemCount: parts.length,
+              separatorBuilder: (_, _) => const Divider(height: 32),
+              itemBuilder: (_, i) => parts[i],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// « Code de l'application » : choisir, changer, retirer, et l'empreinte.

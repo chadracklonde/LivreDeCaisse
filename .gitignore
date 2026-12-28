@@ -55,5 +55,15 @@ firebase-debug.log
 firestore-debug.log
 ui-debug.log
 
+# Clés de signature et fichiers d'installation, jamais dans le dépôt
+key.properties
+*.jks
+*.keystore
+*.apk
+*.dmg
+*.sha256
+/remise/
+/dmg/
+
 # Cache local du CLI Firebase
 .firebase/

@@ -1,10 +1,21 @@
 name: CI
 
-on: push
+on:
+  push:
+    paths-ignore: ['docs/**', '*.md']
+
+# Un nouvel envoi remplace le contrôle en cours de la même branche.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   flutter:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -19,6 +30,7 @@ jobs:
 
   rules:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Vérifier la présence des tests de règles
