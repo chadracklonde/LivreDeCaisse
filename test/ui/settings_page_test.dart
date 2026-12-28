@@ -13,6 +13,7 @@ import 'package:livre_de_caisse/data/device_reminders.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/team_repository.dart';
 import 'package:livre_de_caisse/data/workspace_repository.dart';
+import 'package:livre_de_caisse/domain/app_version.dart';
 import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/role.dart';
@@ -259,7 +260,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final version = find.text('Livre de Caisse, version 0.8.0 (8)');
+    final version = find.text(
+      'Livre de Caisse, version $appVersion ($appBuild)',
+    );
     await tester.scrollUntilVisible(version, 200);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);

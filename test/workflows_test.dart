@@ -40,6 +40,29 @@ void main() {
     }
   });
 
+  test('toute action est fixée à un commit, sa version à côté', () {
+    var found = 0;
+    for (final MapEntry(key: file, value: text) in files.entries) {
+      for (final line in text.split('\n').where((l) => l.contains('uses:'))) {
+        found++;
+        expect(
+          line,
+          matches(
+            RegExp(r'uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$'),
+          ),
+          reason: file,
+        );
+      }
+      // Écrite autrement, une action échapperait à la lecture ci-dessus.
+      final read = [
+        for (final job in jobs(file).values)
+          for (final step in job['steps'] as YamlList) ?step['uses'],
+      ];
+      expect('uses:'.allMatches(text).length, read.length, reason: file);
+    }
+    expect(found, isPositive);
+  });
+
   test('toute tâche a une durée limite', () {
     for (final file in flows.keys) {
       for (final MapEntry(key: name, value: job) in jobs(file).entries) {
