@@ -43,6 +43,7 @@ void main() {
     test('son adresse passe avant celle de l\'application', () {
       expect(hosting['rewrites'], [
         {'source': '/v/**', 'destination': '/verification.html'},
+        {'source': '/confidentialite', 'destination': '/confidentialite.html'},
         {'source': '**', 'destination': '/index.html'},
       ]);
     });
@@ -73,5 +74,17 @@ void main() {
         contains('/projects/$project/databases/(default)/documents/'),
       );
     });
+  });
+
+  test('page de confidentialité : indexable, et sans aucun échange', () {
+    for (final source in ['/confidentialite', '/confidentialite.*']) {
+      expect(headersFor(source), {
+        'Cache-Control': 'no-cache',
+        'Content-Security-Policy':
+            "default-src 'none'; script-src 'self'; "
+            "style-src 'unsafe-inline'; img-src 'self'; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      });
+    }
   });
 }

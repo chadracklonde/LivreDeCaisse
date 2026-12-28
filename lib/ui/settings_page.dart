@@ -8,6 +8,7 @@ import '../data/app_lock.dart';
 import '../data/biometrics.dart';
 import '../data/device_reminders.dart';
 import '../domain/pin_code.dart';
+import 'privacy_page.dart';
 import 'rate_sheet.dart' show formatRateDate;
 import 'text_dialog.dart' show answerDialog;
 
@@ -19,6 +20,7 @@ const _minButton = ButtonStyle(
 class SettingsPage extends StatelessWidget {
   const SettingsPage({required this.sections, super.key});
 
+  /// Suivies de « Confidentialité », pour tous.
   final List<Widget> sections;
 
   @override
@@ -31,9 +33,10 @@ class SettingsPage extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 640),
           child: ListView.separated(
             padding: const EdgeInsets.all(16),
-            itemCount: sections.length,
+            itemCount: sections.length + 1,
             separatorBuilder: (_, _) => const Divider(height: 32),
-            itemBuilder: (_, i) => sections[i],
+            itemBuilder: (_, i) =>
+                i < sections.length ? sections[i] : const PrivacySection(),
           ),
         ),
       ),
