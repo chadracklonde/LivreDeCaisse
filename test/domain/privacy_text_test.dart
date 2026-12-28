@@ -39,6 +39,15 @@ void main() {
     expect(html, contains('href="mailto:$privacyContact"'));
   });
 
+  test('supprimer son compte : par l\'application, le Directeur par écrit', () {
+    final body = privacySections.last.body;
+    expect(privacySections.last.title, 'Supprimer son compte');
+    expect(body, contains('« Réglages », puis « Supprimer mon compte »'));
+    expect(body, contains('Votre nom reste sur les écritures'));
+    expect(body, contains('Le Directeur ne peut pas'));
+    expect(body, contains(privacyContact));
+  });
+
   test('rien n\'est promis qui n\'existe pas encore', () {
     final text = privacySections.map((s) => '${s.title} ${s.body}').join(' ');
     expect(text, isNot(contains(RegExp('assistant', caseSensitive: false))));

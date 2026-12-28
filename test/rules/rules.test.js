@@ -739,6 +739,85 @@ describe('6. Protection du Directeur', () => {
 
 // --- 7. Adhésion par invitation --------------------------------------------
 
+describe('6 bis. Supprimer sa propre fiche', () => {
+  beforeEach(seed);
+
+  // Révoqué ou hors période aussi : chacun peut partir.
+  for (const uid of ['fin', 'cai', 'rev', 'intIn', 'intPast', 'intFuture']) {
+    it(`${uid} supprime la sienne, puis ne lit plus rien`, async () => {
+      const db = as(uid);
+      await assertSucceeds(db.doc(memberPath(uid)).delete());
+      // L'absence se lit : l'application y reconnaît une fiche supprimée.
+      assert.equal((await assertSucceeds(db.doc(memberPath(uid)).get())).exists, false);
+      await assertFails(db.doc(ws()).get());
+      await assertFails(db.collection(`${ws()}/members`).get());
+      await assertFails(db.doc(memberPath('dir')).get());
+      await assertFails(db.doc(orgPath()).get());
+      await assertFails(db.doc(`${ws()}/books/b1`).get());
+      await assertFails(db.collection(`${ws()}/books/b1/operations`).get());
+    });
+  }
+
+  it("le Directeur, la sienne : refusé, même s'il n'est pas propriétaire", async () => {
+    await assertFails(as('dir').doc(memberPath('dir')).delete());
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx
+        .firestore()
+        .doc(memberPath('dir2'))
+        .set(member({ email: 'dir2@radio.cd', role: 'directeur' }));
+    });
+    await assertFails(as('dir2').doc(memberPath('dir2')).delete());
+  });
+
+  it("celle d'un autre : refusé, sauf au Directeur", async () => {
+    for (const uid of ['fin', 'rev', 'intIn', 'stranger']) {
+      await assertFails(as(uid).doc(memberPath('cai')).delete());
+    }
+    await assertFails(
+      testEnv.unauthenticatedContext().firestore().doc(memberPath('cai')).delete(),
+    );
+    await assertSucceeds(as('dir').doc(memberPath('cai')).delete());
+  });
+
+  it("une fiche absente ne se supprime pas", async () => {
+    await assertFails(as('stranger').doc(memberPath('stranger')).delete());
+  });
+
+  it('une invitation déjà utilisée ne permet pas de revenir', async () => {
+    const marie = member({
+      displayName: 'Marie',
+      email: 'marie@radio.cd',
+      role: 'caissier',
+      bookIds: ['b1', 'b2'],
+    });
+    const db = as('u2', 'marie@radio.cd');
+    const claim = () =>
+      claimBatch(db, { uid: 'u2', code: 'CODECAISSE', memberData: marie }).commit();
+    await assertSucceeds(claim());
+    await assertSucceeds(db.doc(memberPath('u2')).delete());
+    await assertFails(claim());
+    await assertFails(
+      db.doc(memberPath('u2')).set({ ...marie, inviteCode: 'CODECAISSE' }),
+    );
+  });
+
+  it('partir et revenir dans le même lot, avec un autre code : refusé', async () => {
+    const db = as('cai');
+    const data = member({ email: 'cai@radio.cd', role: 'chargeFinances' });
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx
+        .firestore()
+        .doc(invitePath('CODEMIEUX0'))
+        .set(invite({ email: 'cai@radio.cd', role: 'chargeFinances' }));
+    });
+    const batch = db.batch();
+    batch.delete(db.doc(memberPath('cai')));
+    batch.set(db.doc(memberPath('cai')), { ...data, inviteCode: 'CODEMIEUX0' });
+    batch.update(db.doc(invitePath('CODEMIEUX0')), { status: 'used', claimedByUid: 'cai' });
+    await assertFails(batch.commit());
+  });
+});
+
 describe('7. Adhésion', () => {
   beforeEach(seed);
 

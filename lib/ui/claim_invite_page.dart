@@ -15,6 +15,7 @@ class ClaimInvitePage extends StatefulWidget {
     required this.repo,
     required this.workspaceId,
     this.onDone,
+    this.onDeleteAccount,
     super.key,
   });
 
@@ -22,6 +23,10 @@ class ClaimInvitePage extends StatefulWidget {
   final WorkspaceRepository repo;
   final String workspaceId;
   final VoidCallback? onDone;
+
+  /// Pour qui a quitté l'équipe sans que son compte soit supprimé, ou n'a plus
+  /// d'invitation à attendre.
+  final VoidCallback? onDeleteAccount;
 
   @override
   State<ClaimInvitePage> createState() => _ClaimInvitePageState();
@@ -117,6 +122,17 @@ class _ClaimInvitePageState extends State<ClaimInvitePage> {
                 onPressed: _busy ? null : _submit,
                 child: const Text('Rejoindre'),
               ),
+              if (widget.onDeleteAccount case final onDelete?) ...[
+                const SizedBox(height: 24),
+                TextButton(
+                  key: const Key('claim-delete-account'),
+                  style: const ButtonStyle(
+                    minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+                  ),
+                  onPressed: _busy ? null : onDelete,
+                  child: const Text('Supprimer mon compte'),
+                ),
+              ],
             ],
           ),
         ),

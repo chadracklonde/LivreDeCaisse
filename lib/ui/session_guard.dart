@@ -23,6 +23,7 @@ class SessionGuard extends StatefulWidget {
     required this.onSignOut,
     this.retryDelay = const Duration(seconds: 5),
     this.onClaimInvite,
+    this.onDeleteAccount,
     this.onNoMember,
     super.key,
   });
@@ -44,6 +45,10 @@ class SessionGuard extends StatefulWidget {
   /// Si fourni, l'écran « accès pas encore accordé » propose de saisir un
   /// code d'invitation (adhésion du compte déjà connecté).
   final VoidCallback? onClaimInvite;
+
+  /// Si fourni, le même écran propose de supprimer le compte : la suppression a
+  /// pu s'arrêter après la fiche.
+  final VoidCallback? onDeleteAccount;
 
   /// La personne n'a pas, ou plus, de fiche de membre.
   final VoidCallback? onNoMember;
@@ -182,6 +187,17 @@ class _SessionGuardState extends State<SessionGuard> {
                   onPressed: widget.onSignOut,
                   child: const Text('Se déconnecter'),
                 ),
+                if (widget.onDeleteAccount case final onDelete?) ...[
+                  const SizedBox(height: 8),
+                  TextButton(
+                    key: const Key('no-member-delete-account'),
+                    style: const ButtonStyle(
+                      minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+                    ),
+                    onPressed: onDelete,
+                    child: const Text('Supprimer mon compte'),
+                  ),
+                ],
               ],
             ),
           ),

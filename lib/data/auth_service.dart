@@ -19,9 +19,22 @@ class AuthFailure implements Exception {
   /// Un compte existe déjà pour cette adresse.
   bool get emailAlreadyInUse => code == 'email-already-in-use';
 
+  bool get noNetwork => code == 'network-request-failed';
+
+  bool get wrongCredentials => const {
+    'invalid-credential',
+    'wrong-password',
+    'user-not-found',
+  }.contains(code);
+
+  /// La session de la personne attendue est finie sur cet appareil.
+  bool get sessionLost => code == _sessionLost;
+
   @override
   String toString() => messageFr;
 }
+
+const _sessionLost = 'no-current-user';
 
 const _msgPasswordTooShort =
     'Le mot de passe doit contenir au moins 8 caractères.';
@@ -49,6 +62,12 @@ AuthFailure fromFirebaseCode(String code) {
       );
     case 'user-disabled':
       return AuthFailure('Ce compte est désactivé.', code: code);
+    case _sessionLost:
+      return AuthFailure(
+        "Vous n'êtes plus connecté avec ce compte : reconnectez-vous, puis "
+        'recommencez.',
+        code: code,
+      );
     case 'weak-password':
       return AuthFailure(
         'Mot de passe trop faible : au moins 8 caractères, mêlant lettres et chiffres.',
@@ -64,7 +83,15 @@ abstract class AuthService {
   Future<AuthUser> signInWithEmail(String email, String password);
   Future<AuthUser> createAccountWithEmail(String email, String password);
   Future<void> sendPasswordReset(String email);
-  Future<void> deleteCurrentUser();
+
+  /// Vérifie le mot de passe de la personne connectée, auprès du serveur : une
+  /// suppression de compte l'exige. Lève [AuthFailure], sans déconnecter.
+  Future<void> reauthenticate(String password);
+
+  /// Supprime le compte connecté. Avec [uid], lève [AuthFailure] si ce n'est pas
+  /// ou plus le sien : dans un navigateur, un autre onglet a pu changer de
+  /// compte.
+  Future<void> deleteCurrentUser({String? uid});
   Future<void> signOut();
 }
 
@@ -119,8 +146,24 @@ class FirebaseAuthService implements AuthService {
       _guard(() => _auth.sendPasswordResetEmail(email: email.trim()));
 
   @override
-  Future<void> deleteCurrentUser() =>
-      _guard(() async => _auth.currentUser?.delete());
+  Future<void> reauthenticate(String password) => _guard(() async {
+    final user = _auth.currentUser, email = user?.email;
+    if (user == null || email == null) {
+      throw FirebaseAuthException(code: _sessionLost);
+    }
+    await user.reauthenticateWithCredential(
+      EmailAuthProvider.credential(email: email, password: password),
+    );
+  });
+
+  @override
+  Future<void> deleteCurrentUser({String? uid}) => _guard(() async {
+    final user = _auth.currentUser;
+    if (uid != null && user?.uid != uid) {
+      throw FirebaseAuthException(code: _sessionLost);
+    }
+    await user?.delete();
+  });
 
   @override
   Future<void> signOut() => _guard(_auth.signOut);

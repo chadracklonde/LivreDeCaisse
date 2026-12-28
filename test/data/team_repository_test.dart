@@ -1,9 +1,12 @@
+import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:livre_de_caisse/data/team_repository.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/role.dart';
+
+import '../helpers/import_firestore.dart';
 
 const _ws = 'w1';
 
@@ -245,6 +248,55 @@ void main() {
       await repo.setInterimWindow(_ws, 'int', from, until, graceDays: 3);
       await repo.setRole(_ws, 'int', Role.caissier);
       expect((await raw('int')).containsKey('interimGraceDays'), isFalse);
+    });
+  });
+
+  group('leave', () {
+    for (final uid in ['fin', 'cai', 'int']) {
+      test('$uid : sa fiche seulement, et deux fois sans erreur', () async {
+        await repo.leave(_ws, uid);
+        await repo.leave(_ws, uid);
+        final left = await db.collection('workspaces/$_ws/members').get();
+        expect({
+          for (final d in left.docs) d.id,
+        }, {'dir', 'fin', 'cai', 'int'}..remove(uid));
+      });
+    }
+
+    test('révoqué : aussi', () async {
+      await repo.revoke(_ws, 'cai');
+      await repo.leave(_ws, 'cai');
+      expect(
+        (await db.doc('workspaces/$_ws/members/cai').get()).exists,
+        isFalse,
+      );
+    });
+
+    test('le Directeur : refusé, sa fiche reste', () async {
+      await expectLater(
+        repo.leave(_ws, 'dir'),
+        throwsA(isA<CannotModifyDirector>()),
+      );
+      expect((await raw('dir'))['role'], 'directeur');
+    });
+
+    test('serveur injoignable : une erreur, et rien en file', () async {
+      final offline = ImportFirestore()
+        ..beforeCommit = () => throw FirebaseException(
+          plugin: 'cloud_firestore',
+          code: 'unavailable',
+        );
+      await offline
+          .doc('workspaces/$_ws/members/cai')
+          .set(_m('cai', Role.caissier).toMap());
+      await expectLater(
+        TeamRepository(offline).leave(_ws, 'cai'),
+        throwsA(isA<FirebaseException>()),
+      );
+      expect(
+        (await offline.doc('workspaces/$_ws/members/cai').get()).exists,
+        isTrue,
+      );
     });
   });
 

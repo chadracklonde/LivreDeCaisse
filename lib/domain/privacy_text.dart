@@ -70,7 +70,16 @@ const List<({String title, String body})> privacySections = [
   (
     title: 'Supprimer son compte',
     body:
-        'Pour demander la suppression de votre compte, écrivez à '
-        '$privacyContact.',
+        'Dans l\'application, ouvrez « Réglages », puis « Supprimer mon '
+        'compte ». Votre compte de connexion et votre fiche de membre sont '
+        'supprimés aussitôt, et l\'application efface la copie des données de '
+        'cet appareil ; si elle n\'y arrive pas, elle le dit.\n'
+        'Votre nom reste sur les écritures que vous avez saisies et dans le '
+        'journal. L\'invitation que vous avez reçue, avec votre adresse '
+        'e-mail, reste aussi, comme votre fiche dans les sauvegardes déjà '
+        'faites : pour demander leur suppression, écrivez à $privacyContact.\n'
+        'Le Directeur ne peut pas supprimer son compte dans l\'application : '
+        'l\'espace n\'aurait plus de responsable. Il écrit à la même adresse, '
+        'comme toute personne qui n\'a plus accès à l\'application.',
   ),
 ];

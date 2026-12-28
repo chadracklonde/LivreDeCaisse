@@ -2372,9 +2372,11 @@ service cloud.firestore {
         allow list: if isActiveMember(ws);
         allow create: if isBootstrapDirector(ws, uid) || isClaimMember(ws, uid);
         allow update: if isDirectorEditingOther(ws, uid) || isSelfRename(ws, uid);
-        allow delete: if isDirector(ws)
-          && uid != request.auth.uid
-          && resource.data.role != 'directeur';
+        // Chacun peut partir, même révoqué ou hors période. Jamais un Directeur :
+        // l'espace n'aurait plus de responsable.
+        allow delete: if resource.data.role != 'directeur'
+          && ((signedIn() && uid == request.auth.uid)
+              || (isDirector(ws) && uid != request.auth.uid));
       }
 
       match /invites/{code} {

@@ -12,6 +12,7 @@ import 'account_flow.dart';
 import 'auth_gate.dart';
 import 'brand_logo.dart';
 import 'claim_invite_page.dart';
+import 'delete_account_page.dart';
 import 'home_shell.dart';
 import 'join_page.dart';
 import 'lock_gate.dart';
@@ -25,6 +26,16 @@ const _msgRevoked =
 const _msgSignedOut =
     "Vous êtes déconnecté. Fermez puis rouvrez l'application pour vous reconnecter.";
 const _msgSigningOut = 'Déconnexion en cours…';
+const _msgDeleting = 'Effacement des données de cet appareil…';
+const _msgDeleted =
+    'Votre compte est supprimé, et les données de la radio sont effacées de cet '
+    "appareil. Vous pouvez fermer l'application.";
+String _msgDeletedNotWiped({required bool isWeb}) =>
+    "Votre compte est supprimé, mais des données n'ont pas pu être effacées de "
+    'cet appareil. ${isWeb ? "Fermez les autres onglets de l'application, puis "
+              'réessayez. Sinon, effacez les données de ce site dans les réglages '
+              'du navigateur.' : 'Réessayez. Sinon, effacez les données de '
+              "l'application dans les réglages de l'appareil."}';
 const _msgNotSignedOut =
     'Les données ont été effacées de cet appareil, mais la déconnexion '
     "n'a pas abouti.";
@@ -123,7 +134,11 @@ class _PasswordWatch implements AuthService {
   Future<void> sendPasswordReset(String email) =>
       inner.sendPasswordReset(email);
   @override
-  Future<void> deleteCurrentUser() => inner.deleteCurrentUser();
+  Future<void> reauthenticate(String password) =>
+      inner.reauthenticate(password);
+  @override
+  Future<void> deleteCurrentUser({String? uid}) =>
+      inner.deleteCurrentUser(uid: uid);
   @override
   Future<void> signOut() => inner.signOut();
 }
@@ -159,8 +174,19 @@ class _AppRootState extends State<AppRoot> {
   /// retiré. Seul leur nombre est dit : elle ne voit plus rien de la radio.
   int _leftDocuments = 0;
 
-  /// Vrai si l'effacement en cours vient de « Se déconnecter ».
+  /// Vrai si l'effacement en cours vient de « Se déconnecter », ou suit la
+  /// suppression du compte.
   bool _voluntary = false;
+
+  /// Suppression du compte ouverte, à la place de l'accueil.
+  ({AuthUser user, String workspaceId})? _deletion;
+
+  /// Vrai pendant que la suppression a lieu : sa page reste jusqu'au bout.
+  bool _deletionBusy = false;
+
+  /// Personne dont le compte n'existe plus : l'effacement manqué se redemande
+  /// ici, car elle ne peut pas se reconnecter pour le refaire.
+  String? _deletedUid;
 
   /// Vrai une fois les données de l'appareil effacées.
   bool _erased = false;
@@ -191,10 +217,15 @@ class _AppRootState extends State<AppRoot> {
       ..onUserGone = _onUserGone;
     // Session fermée ailleurs, ou autre personne : les rappels de la précédente
     // ne restent pas.
-    _userSub = widget.services.auth.authStateChanges().listen(
-      (user) => unawaited(widget.services.reminders.keepOnlyFor(user?.uid)),
-      onError: (Object _) {},
-    );
+    _userSub = widget.services.auth.authStateChanges().listen((user) {
+      unawaited(widget.services.reminders.keepOnlyFor(user?.uid));
+      if (mounted &&
+          !_deletionBusy &&
+          _deletion != null &&
+          _deletion!.user.uid != user?.uid) {
+        setState(() => _deletion = null);
+      }
+    }, onError: (Object _) {});
   }
 
   @override
@@ -215,8 +246,8 @@ class _AppRootState extends State<AppRoot> {
       if (mounted) {
         setState(
           () => _endMessage = _voluntary
-              // Pas encore déconnecté : [_leave] dira la suite.
-              ? _msgSigningOut
+              // Pas encore fini : [_leave] ou [_finishDeletion] dira la suite.
+              ? (_deletedUid != null ? _msgDeleting : _msgSigningOut)
               : (erased
                     ? _msgRevoked
                     : _msgRevokedNotWiped(isWeb: widget.isWeb)),
@@ -280,6 +311,44 @@ class _AppRootState extends State<AppRoot> {
     return done;
   }
 
+  /// Supprimer le compte de [user]. Les pages ouvertes et l'accueil se ferment :
+  /// plus aucune saisie ne peut partir entre la question et la suppression.
+  void _openDeletion(AuthUser user, String workspaceId) {
+    _dropPagesAbove();
+    setState(() => _deletion = (user: user, workspaceId: workspaceId));
+  }
+
+  void _closeDeletion() => setState(() => _deletion = null);
+
+  /// Le compte de [uid] n'existe plus : efface l'appareil, puis le code. Se
+  /// redemande si l'effacement a échoué.
+  Future<void> _finishDeletion(String uid) async {
+    if (!mounted || _endMessage == _msgDeleting) return;
+    _voluntary = true;
+    _deletedUid = uid;
+    setState(() {
+      _deletion = null;
+      _endMessage = _msgDeleting;
+    });
+    try {
+      await _wipe.wipe();
+    } catch (_) {
+      // Dit à l'écran, avec de quoi recommencer.
+    }
+    try {
+      await widget.services.lock.forget(uid);
+    } on LockException {
+      // Il ne sera plus demandé : personne ne se connecte avec ce compte.
+    }
+    if (mounted) {
+      setState(
+        () => _endMessage = _erased
+            ? _msgDeleted
+            : _msgDeletedNotWiped(isWeb: widget.isWeb),
+      );
+    }
+  }
+
   /// « Code oublié », depuis le verrou : la même question, la même déconnexion,
   /// et le code n'est retiré qu'une fois [uid] déconnecté.
   Future<void> _leaveForgotten(BuildContext lockContext, String uid) async {
@@ -336,6 +405,7 @@ class _AppRootState extends State<AppRoot> {
               repo: widget.services.workspaces,
               workspaceId: workspaceId,
               onDone: () => Navigator.of(routeContext).pop(),
+              onDeleteAccount: () => _openDeletion(user, workspaceId),
             ),
           ),
         ),
@@ -391,7 +461,7 @@ class _AppRootState extends State<AppRoot> {
               children: [
                 const BrandLogo(size: 72),
                 const SizedBox(height: 16),
-                if (end == _msgSigningOut) ...[
+                if (end == _msgSigningOut || end == _msgDeleting) ...[
                   const CircularProgressIndicator(),
                   const SizedBox(height: 16),
                 ],
@@ -406,6 +476,18 @@ class _AppRootState extends State<AppRoot> {
                       minimumSize: WidgetStatePropertyAll(Size(64, 48)),
                     ),
                     onPressed: () => unawaited(_signOut()),
+                    child: const Text('Réessayer'),
+                  ),
+                ],
+                if (_deletedUid case final uid?
+                    when !_erased && end != _msgDeleting) ...[
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    key: const Key('deleted-wipe-again'),
+                    style: const ButtonStyle(
+                      minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+                    ),
+                    onPressed: () => unawaited(_finishDeletion(uid)),
                     child: const Text('Réessayer'),
                   ),
                 ],
@@ -434,6 +516,26 @@ class _AppRootState extends State<AppRoot> {
       );
     }
     final s = widget.services;
+    if (_deletion case (:final user, :final workspaceId)) {
+      return DeleteAccountPage(
+        user: user,
+        workspaceId: workspaceId,
+        auth: s.auth,
+        team: s.team,
+        link: s.link,
+        confirmUnsent: (context) => confirmSignOut(
+          context,
+          cash: s.cash,
+          waitForPendingWrites: s.waitForPendingWrites,
+          uid: user.uid,
+          workspaceId: workspaceId,
+          deleting: true,
+        ),
+        onBusy: (busy) => _deletionBusy = busy,
+        onDeleted: () => unawaited(_finishDeletion(user.uid)),
+        onClose: _closeDeletion,
+      );
+    }
     return AuthGate(
       auth: s.auth,
       signedOut: Scaffold(
@@ -455,6 +557,7 @@ class _AppRootState extends State<AppRoot> {
               onWorkspace: (id) => _workspaceId = id,
               onSignOut: () => unawaited(_signOut()),
               onClaim: _openClaim,
+              onDeleteAccount: _openDeletion,
             ),
     );
   }
@@ -469,6 +572,7 @@ class _SignedIn extends StatefulWidget {
     required this.onWorkspace,
     required this.onSignOut,
     required this.onClaim,
+    required this.onDeleteAccount,
     super.key,
   });
 
@@ -478,6 +582,7 @@ class _SignedIn extends StatefulWidget {
   final void Function(String? id) onWorkspace;
   final VoidCallback onSignOut;
   final void Function(AuthUser user, String workspaceId) onClaim;
+  final void Function(AuthUser user, String workspaceId) onDeleteAccount;
 
   @override
   State<_SignedIn> createState() => _SignedInState();
@@ -564,11 +669,13 @@ class _SignedInState extends State<_SignedIn> {
             user: widget.user,
             onSignOut: () => unawaited(_signOut(workspaceId: ws)),
             onClaimInvite: () => widget.onClaim(widget.user, ws),
+            onDeleteAccount: () => widget.onDeleteAccount(widget.user, ws),
             onNoMember: () => unawaited(s.reminders.clear()),
             child: (me) => HomeShell(
               me: me,
               workspaceId: ws,
               onSignOut: widget.onSignOut,
+              onDeleteAccount: () => widget.onDeleteAccount(widget.user, ws),
               organizations: s.organizations,
               team: s.team,
               cash: s.cash,

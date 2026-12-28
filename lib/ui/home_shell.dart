@@ -42,6 +42,7 @@ import 'connection_banner.dart';
 import 'dashboard_panel.dart';
 import 'debts_page.dart';
 import 'document_detail_page.dart';
+import 'delete_account_page.dart';
 import 'documents_page.dart';
 import 'goals_page.dart';
 import 'invoices_to_review_page.dart';
@@ -89,6 +90,7 @@ class HomeShell extends StatefulWidget {
     required this.me,
     required this.workspaceId,
     required this.onSignOut,
+    this.onDeleteAccount,
     required this.organizations,
     required this.team,
     required this.cash,
@@ -110,6 +112,9 @@ class HomeShell extends StatefulWidget {
 
   /// Déconnexion volontaire (efface aussi les données locales).
   final VoidCallback onSignOut;
+
+  /// Ouvre la suppression du compte. Absent : les réglages n'en parlent pas.
+  final VoidCallback? onDeleteAccount;
   final OrganizationRepository organizations;
   final TeamRepository team;
   final CashServices cash;
@@ -552,6 +557,12 @@ class _HomeShellState extends State<HomeShell> {
               if (widget.me.can(Permission.backup, widget.now()))
                 BackupSection(onOpen: _pushBackup),
             ],
+            last: switch (widget.onDeleteAccount) {
+              final onDelete? => DeleteAccountSection(
+                onDelete: widget.me.role == Role.directeur ? null : onDelete,
+              ),
+              null => null,
+            },
           ),
         ),
       ),

@@ -18,10 +18,13 @@ const _minButton = ButtonStyle(
 
 /// Réglages de cet appareil, pour la personne connectée.
 class SettingsPage extends StatelessWidget {
-  const SettingsPage({required this.sections, super.key});
+  const SettingsPage({required this.sections, this.last, super.key});
 
   /// Suivies de « Confidentialité », pour tous.
   final List<Widget> sections;
+
+  /// Après « Confidentialité ».
+  final Widget? last;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -33,10 +36,13 @@ class SettingsPage extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 640),
           child: ListView.separated(
             padding: const EdgeInsets.all(16),
-            itemCount: sections.length + 1,
+            itemCount: sections.length + (last == null ? 1 : 2),
             separatorBuilder: (_, _) => const Divider(height: 32),
-            itemBuilder: (_, i) =>
-                i < sections.length ? sections[i] : const PrivacySection(),
+            itemBuilder: (_, i) => i < sections.length
+                ? sections[i]
+                : i == sections.length
+                ? const PrivacySection()
+                : last,
           ),
         ),
       ),

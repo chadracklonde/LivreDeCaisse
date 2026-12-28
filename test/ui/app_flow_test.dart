@@ -25,6 +25,7 @@ import 'package:livre_de_caisse/ui/cancelled_payments_page.dart';
 import 'package:livre_de_caisse/ui/claim_invite_page.dart';
 import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/ui/backup_page.dart';
+import 'package:livre_de_caisse/ui/delete_account_page.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/join_page.dart';
 import 'package:livre_de_caisse/ui/lock_gate.dart';
@@ -61,6 +62,18 @@ class _LoggingAuth extends FakeAuthService {
   _LoggingAuth(this.log);
   final List<String> log;
   bool signOutFails = false;
+
+  @override
+  Future<void> reauthenticate(String password) {
+    log.add('mot de passe');
+    return super.reauthenticate(password);
+  }
+
+  @override
+  Future<void> deleteCurrentUser({String? uid}) async {
+    await super.deleteCurrentUser(uid: uid);
+    log.add('compte');
+  }
 
   @override
   Future<void> signOut() async {
@@ -992,6 +1005,209 @@ void main() {
       expect(find.byType(HomeShell), findsOneWidget);
       expect(notifications.scheduled, isEmpty);
       expect(await reminders.isOn('dir'), isFalse);
+    });
+  });
+
+  group('supprimer son compte', () {
+    const cai = AuthUser(uid: 'cai', email: 'cai@radio.cd');
+    const half =
+        'Votre accès est supprimé, mais pas encore votre compte. Réessayez.';
+    late String ws;
+    late CashServices cash;
+    late Outbox outbox;
+
+    Finder k(String key) => find.byKey(Key(key));
+
+    setUp(() async {
+      ws = await makeWorkspace();
+      await addMember(ws, cai, Role.caissier);
+      outbox = Outbox(await SharedPreferences.getInstance());
+      cash = CashServices.fromFirestore(db, outbox: outbox);
+      auth.signedInUser = cai;
+    });
+
+    Future<bool> hasFile() async =>
+        (await db.doc('workspaces/$ws/members/cai').get()).exists;
+
+    Future<void> tap(WidgetTester tester, Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    /// Sans attendre que l'écran se fige : l'indicateur tourne sous la question.
+    Future<void> tapAsked(WidgetTester tester, Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pump();
+      await tester.tap(target);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+      expect(tester.takeException(), isNull);
+    }
+
+    Future<void> openSettings(WidgetTester tester) async {
+      await tap(tester, find.byTooltip('Réglages'));
+      await tester.drag(find.byType(ListView).last, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> open(WidgetTester tester) async {
+      await pumpApp(tester, cash: cash);
+      await openSettings(tester);
+      await tap(tester, k('settings-delete-account'));
+      expect(find.byType(DeleteAccountPage), findsOneWidget);
+    }
+
+    Future<void> submit(WidgetTester tester, {bool asked = false}) async {
+      await tester.enterText(k('delete-account-password'), 'secret');
+      await tester.enterText(k('delete-account-word'), 'SUPPRIMER');
+      await (asked ? tapAsked : tap)(tester, k('delete-account-yes'));
+    }
+
+    testWidgets('des réglages à la fin : fiche, compte, puis appareil', (
+      tester,
+    ) async {
+      await AppLock(
+        rounds: 2,
+        compute: <M, R>(work, message) async => work(message),
+      ).enable('cai', '482915');
+      await open(tester);
+      // Plus rien de l'accueil dessous : aucune saisie ne peut partir.
+      expect(find.byType(HomeShell, skipOffstage: false), findsNothing);
+      wipe.gate = Completer<void>();
+      await tester.enterText(k('delete-account-password'), 'secret');
+      await tester.enterText(k('delete-account-word'), 'SUPPRIMER');
+      await tester.ensureVisible(k('delete-account-yes'));
+      await tester.tap(k('delete-account-yes'));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.byType(SignInPage), findsNothing);
+        expect(find.byType(HomeShell), findsNothing);
+      }
+      expect(log, ['mot de passe', 'compte', 'wipe']);
+      expect(await hasFile(), isFalse);
+      expect(
+        find.text('Effacement des données de cet appareil…'),
+        findsOneWidget,
+      );
+      wipe.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Votre compte est supprimé'), findsOneWidget);
+      expect(find.text('Réessayer'), findsNothing);
+      expect(await AppLock().status('cai'), LockStatus.off);
+      expect(find.byType(SignInPage), findsNothing);
+    });
+
+    testWidgets('retour : accueil rendu, rien de supprimé', (tester) async {
+      await open(tester);
+      await tap(tester, k('delete-account-back'));
+      expect(find.byType(HomeShell), findsOneWidget);
+      expect(await hasFile(), isTrue);
+      expect(log, isEmpty);
+    });
+
+    testWidgets('le Directeur : pas de bouton, une adresse', (tester) async {
+      auth.signedInUser = _director;
+      await pumpApp(tester, cash: cash);
+      await openSettings(tester);
+      expect(k('settings-delete-account'), findsNothing);
+      expect(
+        find.text(
+          "Vous êtes le Directeur : sans vous, l'espace n'aurait plus de "
+          'responsable. Écrivez à radio@maniemalibertes.org.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('saisie refusée gardée ici : la question avant tout', (
+      tester,
+    ) async {
+      await outbox.add(
+        const OutboxEntry(
+          bookName: 'Caisse',
+          bookId: 'b1',
+          opId: 'o1',
+          label: 'Entrée fictive',
+          dateLabel: '21/12/2026',
+          firedAtMs: 1,
+          byUid: 'cai',
+        ),
+      );
+      await outbox.refuse('o1');
+      await open(tester);
+      await submit(tester, asked: true);
+      expect(find.text('Des saisies seront perdues'), findsOneWidget);
+      expect(log, isEmpty);
+      await tapAsked(tester, find.text('Garder mon compte'));
+      expect(log, isEmpty);
+      expect(await hasFile(), isTrue);
+      await tapAsked(tester, k('delete-account-yes'));
+      await tapAsked(tester, find.text('Supprimer quand même'));
+      expect(log, ['mot de passe', 'compte', 'wipe']);
+    });
+
+    testWidgets('écriture sans réponse du serveur : la question', (
+      tester,
+    ) async {
+      await open(tester);
+      unawaited(cash.pendingWrites.track(Completer<void>().future));
+      await submit(tester, asked: true);
+      expect(find.textContaining('pas encore été envoyées'), findsOneWidget);
+      expect(find.textContaining('supprimez votre compte'), findsOneWidget);
+      expect(log, isEmpty);
+    });
+
+    testWidgets('à moitié : à la reconnexion, on peut finir', (tester) async {
+      auth.deleteCurrentUserFails = true;
+      await open(tester);
+      await submit(tester);
+      expect(find.text(half), findsOneWidget);
+      expect(await hasFile(), isFalse);
+      expect(wipe.calls, 0);
+
+      // L'application rouverte.
+      await tester.pumpWidget(const SizedBox());
+      await pumpApp(tester, cash: cash);
+      expect(k('no-member-delete-account'), findsOneWidget);
+      await tap(tester, find.text("J'ai un code d'invitation"));
+      await tap(tester, k('claim-delete-account'));
+      expect(find.byType(ClaimInvitePage), findsNothing);
+      auth.deleteCurrentUserFails = false;
+      log.clear();
+      await submit(tester);
+      expect(log, ['mot de passe', 'compte', 'wipe']);
+      expect(find.textContaining('Votre compte est supprimé'), findsOneWidget);
+    });
+
+    testWidgets('effacement manqué : dit, et refait sur place', (tester) async {
+      wipe.fails = true;
+      await open(tester);
+      await submit(tester);
+      expect(
+        find.textContaining("des données n'ont pas pu être effacées"),
+        findsOneWidget,
+      );
+      wipe.fails = false;
+      await tap(tester, find.text('Réessayer'));
+      expect(wipe.calls, 2);
+      expect(
+        find.textContaining('les données de la radio sont effacées'),
+        findsOneWidget,
+      );
+      expect(find.text('Réessayer'), findsNothing);
+    });
+
+    testWidgets('session finie ailleurs : la page part', (tester) async {
+      await open(tester);
+      auth.signedInUser = null;
+      await tester.pumpAndSettle();
+      expect(find.byType(DeleteAccountPage), findsNothing);
+      expect(find.byType(SignInPage), findsOneWidget);
+      expect(await hasFile(), isTrue);
     });
   });
 

@@ -145,6 +145,23 @@ class TeamRepository {
     });
   }
 
+  /// Supprime la fiche de [uid], par lui-même. Déjà supprimée : rien à faire.
+  /// Lève [CannotModifyDirector] pour le Directeur.
+  ///
+  /// Une transaction : hors ligne elle échoue, au lieu d'attendre en file et de
+  /// supprimer plus tard une personne qui a renoncé.
+  Future<void> leave(String ws, String uid) async {
+    final ref = _members(ws).doc(uid);
+    final isDirector = await _db.runTransaction<bool>((tx) async {
+      final snap = await tx.get(ref);
+      if (!snap.exists) return false;
+      if (snap.data()?['role'] == Role.directeur.name) return true;
+      tx.delete(ref);
+      return false;
+    });
+    if (isDirector) throw const CannotModifyDirector();
+  }
+
   Future<void> revoke(String ws, String uid) async {
     await _editable(ws, uid);
     await _members(ws).doc(uid).update({'status': MemberStatus.revoked.name});

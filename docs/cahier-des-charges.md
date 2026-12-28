@@ -93,7 +93,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - Espace de travail partagé : création, **rejoindre par code**, invitation par e-mail ou par numéro de téléphone avec rôle, annulation d'invitation, acceptation d'invitation.
 - Changement de rôle, retrait d'un membre, changement d'espace actif. Maximum 50 membres.
 - Profil utilisateur : nom, devise d'affichage (CDF ou USD).
-- Politique de confidentialité intégrée et **suppression du compte** (exigence Google Play).
+- Politique de confidentialité intégrée et **suppression du compte** (exigence Google Play) : **fait (plan 6e, §4.16)**.
 
 ### 4.2 Identité de la radio
 - Nom légal (« Radio Télé Communautaire Maniema Libertés — RTC-MALI asbl »), pays, province, ville, **fréquence** (105.1 MHz), slogan, adresse du siège (une ligne par ligne du pied de page), **boîte postale**, **plusieurs téléphones**, **plusieurs adresses e-mail**, site web, RCCM, numéro d'impôt, ID NAT, mention de bas de page, logo.
@@ -287,9 +287,29 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - **Hors ligne** : les écritures sont conservées localement puis synchronisées ; bandeau d'état de connexion.
 - Règles de sécurité serveur par espace de travail et par rôle (règles Firestore, test fourni).
 
+### 4.16 Sauvegarde, confidentialité et suppression du compte — **fait (plan 6e)**
+
+Décisions D37 à D45 du plan 6e — **[PROPOSITION]**.
+
+- **Sauvegarder** (« Réglages », Directeur seul, D37) : toutes les données de l'espace dans un fichier JSON, avec le nombre de lectures annoncé avant de commencer. Les photos de reçus sont facultatives ; les invitations n'y sont **jamais** (D39). N'y sont pas non plus : les fiches de vérification publique et les coordonnées de la page publique.
+  - Le fichier **n'est pas chiffré** (D38) : l'écran dit de le garder en lieu sûr.
+  - Une copie incomplète est refusée : le serveur compte les données avant et après la lecture.
+  - Une **empreinte couvre tout le fichier** (date, auteur, options, comptes et données) : un fichier modifié ou abîmé est refusé à l'ouverture. Ce n'est pas une signature : quelqu'un qui la recalcule peut fabriquer un faux.
+- **Consulter une sauvegarde** : le contenu du fichier se lit et s'exporte en Excel, sans rien écrire sur le serveur. Un tableau de plus de 1 048 576 lignes ou 16 384 colonnes, limites d'Excel, est refusé avec un message.
+- **Restaurer un livre** : dans un **nouveau livre** « … (restauré) », jamais par-dessus l'ancien (D40). Une restauration interrompue se reprend sans doublon ; la reprendre avec une sauvegarde d'une autre date demande confirmation. Au plus 9 000 lignes à la fois, à cause du quota gratuit ; le solde est comparé à la fin.
+- **Ajouter ce qui manque** : clients, articles, réglages des documents et profil, jamais remplacés (D41).
+- **Pas remis en place** (D42) : factures, paiements, reçus, clôtures, dettes, budgets et journal se consultent et s'exportent seulement.
+- **Fond transparent** du cachet et des signatures (D43) : §5.7.
+- **Confidentialité** : la page se lit dans « Réglages » et, sans connexion, à l'adresse `/confidentialite.html`. Le texte est à relire par la radio.
+- **Supprimer son compte** (D44) : chaque membre, dans « Réglages ». Il faut une connexion, son mot de passe et le mot `SUPPRIMER`. Des saisies non envoyées ou refusées font d'abord poser la question. Puis, dans l'ordre : mot de passe vérifié, fiche de membre supprimée, compte supprimé, données effacées de l'appareil, code et rappels retirés.
+  - Son **nom reste** sur les écritures et dans le journal.
+  - Un mot de passe faux ne supprime rien. Si la suppression s'arrête après la fiche, l'écran le dit ; à la connexion suivante, l'application propose de la finir.
+  - Une invitation encore en attente à la même adresse resterait utilisable : le Directeur l'annule s'il ne veut pas de retour.
+  - Le **Directeur ne peut pas** se supprimer (D45), et les règles du serveur le refusent aussi : l'espace n'aurait plus de responsable. L'écran donne l'adresse à contacter.
+
 ## 5. Fonctions reprises de MPS Invoices (toutes conservées)
 
-> **État au 27 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique ; le plan 5, les reçus, le code QR et la page publique de vérification. Le plan 6a a ensuite construit les rapports et leurs exports (§4.13), le plan 6b les dettes et créances sans facture (§4.8), le plan 6c les budgets, objectifs, récurrences, alertes et l'analyse (§4.9 à 4.11), et le plan 6d le verrouillage et les rappels sur l'appareil (§4.15). **Publication** : le 27 décembre 2026, l'application web et les règles de sécurité de la version 0.3.0 ont été publiées (jusqu'au plan 6b compris : retours d'essai, rapports, dettes). Les applications Android et Mac déjà installées sont plus anciennes. Les plans 6c (version 0.4.0) et 6d (version 0.5.0) ne sont pas publiés. Restent : assistant de saisie et sauvegarde (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles des plans 4 et 5, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`, `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md` et `docs/superpowers/plans/2026-12-24-05b-bilan-decisions.md`.
+> **État au 27 décembre 2026.** Le plan 3 a construit les documents (5.1 à 5.4 et une partie de 5.7) ; le plan 4 y a ajouté les paiements, l'échéance, « À encaisser » et l'accueil unique ; le plan 5, les reçus, le code QR et la page publique de vérification. Le plan 6a a ensuite construit les rapports et leurs exports (§4.13), le plan 6b les dettes et créances sans facture (§4.8), le plan 6c les budgets, objectifs, récurrences, alertes et l'analyse (§4.9 à 4.11), le plan 6d le verrouillage et les rappels sur l'appareil (§4.15), et le plan 6e la sauvegarde, la confidentialité et la suppression du compte (§4.16). **Publication** : le 27 décembre 2026, l'application web et les règles de sécurité de la version 0.3.0 ont été publiées (jusqu'au plan 6b compris : retours d'essai, rapports, dettes). Les applications Android et Mac déjà installées sont plus anciennes. Les plans 6c (version 0.4.0), 6d (version 0.5.0) et 6e (version 0.6.0) ne sont pas publiés. Restent : assistant de saisie (plan 6), installateurs, mises à jour et rapport de plantages (plan 7). Sauf mention contraire, les décisions D1 à D10 citées dans cette section sont celles **du plan 3** (à ne pas confondre avec D1 à D6 du plan 2b, en 4.4 à 4.7, ni avec celles des plans 4 et 5, toujours signalées) ; voir `docs/superpowers/plans/2026-12-22-03-bilan-decisions.md`, `docs/superpowers/plans/2026-12-23-04b-bilan-decisions.md` et `docs/superpowers/plans/2026-12-24-05b-bilan-decisions.md`.
 
 ### 5.1 Documents — **fait (plans 3, 4 et 5)**
 - Trois types : **Facture**, **Facture pro forma**, **Devis / État de besoin**.
@@ -362,10 +382,11 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
 - Un texte, ou une photo, est converti en brouillon de document (client, lignes, rubriques de devis).
 
 ### 5.7 Réglages — *fait en partie (plan 3)*
-- Signataire, fonction, mention légale de l'en-tête, logo et cachet/signature personnalisés (fond blanc rendu transparent), montant en lettres par défaut.
-- **Sauvegarde et restauration** (fichier JSON), **export Excel (CSV)**.
+- Signataire, fonction, mention légale de l'en-tête, logo et cachet/signature personnalisés, montant en lettres par défaut.
+- **Fond blanc rendu transparent** pour le cachet et les signatures : **fait (plan 6e, D43)**. Un aperçu avant et après permet de garder l'original. Un papier photographié dans l'ombre peut garder un voile.
+- **Sauvegarde et restauration** (fichier JSON), **export Excel** : **fait (plan 6e, §4.16)**.
 - Verrouillage par code de l'application et empreinte (Touch ID sur Mac), reverrouillage après 1 minute : **fait (plan 6d, §4.15)**. Le code du téléphone et Windows Hello ne servent pas.
-- **Fait — [PROPOSITION, D9 du plan 3]** : trois réglages communs à toute la radio (montant en lettres par défaut, trait de clôture, mention de signature « POUR LA RADIO MALI »), modifiables par le Directeur et le Chargé des finances ; signataires, logo, cachet et signatures viennent du profil de la radio (plan 1). **Reste (plan 6)** : fond blanc rendu transparent, sauvegarde, export.
+- **Fait — [PROPOSITION, D9 du plan 3]** : trois réglages communs à toute la radio (montant en lettres par défaut, trait de clôture, mention de signature « POUR LA RADIO MALI »), modifiables par le Directeur et le Chargé des finances ; signataires, logo, cachet et signatures viennent du profil de la radio (plan 1).
 
 ### 5.8 Plateformes et diffusion — *reste à faire pour l'essentiel (plan 7)*
 - **Android, Windows, Mac** et **version web sécurisée** (connexion obligatoire ; cachet et signatures **absents du code et des fichiers publics** de la version web ; téléchargés, après connexion, seulement quand la personne coche « Mettre le cachet » ou « Mettre les signatures » (ou ouvre le profil de la radio, pour qui en a le droit) ; effacés du navigateur à la déconnexion, tous onglets fermés ; rien ne reste dans le navigateur après déconnexion, **sauf** les écritures que le serveur n'a pas confirmées, voir §9 ; en-têtes de sécurité).
@@ -508,5 +529,5 @@ Règles : montants **toujours en entiers** (centimes) ; taux figé sur chaque op
 3. **Documents** : factures, pro forma, devis, PDF aux modèles de la radio, clients et articles. **Construit (plan 3), en ligne.**
 4. **Liens** : paiements, créances automatiques, écritures de caisse liées, tableau de bord unique. **Construit (plan 4), en ligne.**
 5. **Reçus** : modèles, numérotation, annulation, QR, page publique de vérification. **Construit (plan 5), en ligne.**
-6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde. **Rapports (plan 6a) et dettes (plan 6b) construits**, version `0.3.0+3`, **application web et règles publiées le 27 décembre 2026** (les applications Android et Mac installées sont plus anciennes) ; **budgets, objectifs, récurrences, alertes et analyse (plan 6c) construits, pas encore publiés**, version `0.4.0+4`. Le plan 6c demande de publier d'abord ses nouvelles règles de sécurité. **Verrouillage et rappels sur l'appareil (plan 6d) construits, pas encore publiés**, version `0.5.0+5`, sans nouvelle règle de sécurité. La dernière tâche de chaque phase du plan 6 monte la version d'un cran.
+6. **Le reste** : budgets, objectifs, récurrences, rapports, assistant IA, rappels, sauvegarde. **Rapports (plan 6a) et dettes (plan 6b) construits**, version `0.3.0+3`, **application web et règles publiées le 27 décembre 2026** (les applications Android et Mac installées sont plus anciennes) ; **budgets, objectifs, récurrences, alertes et analyse (plan 6c) construits, pas encore publiés**, version `0.4.0+4`. Le plan 6c demande de publier d'abord ses nouvelles règles de sécurité. **Verrouillage et rappels sur l'appareil (plan 6d) construits, pas encore publiés**, version `0.5.0+5`, sans nouvelle règle de sécurité. **Sauvegarde, confidentialité et suppression du compte (plan 6e) construites, pas encore publiées**, version `0.6.0+6` ; les règles de sécurité sont à publier **avant** l'application, sinon la suppression du compte est refusée. La dernière tâche de chaque phase du plan 6 monte la version d'un cran.
 7. **Diffusion** : installateurs Android, Windows, Mac, mises à jour, accès web par lien.
