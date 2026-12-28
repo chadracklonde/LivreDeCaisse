@@ -6,8 +6,13 @@ import 'package:crypto/crypto.dart';
 
 const backupFormat = 'livre-de-caisse', backupVersion = 1;
 
+/// Plus gros fichier que l'application relit : 200 Mo.
+const backupMaxBytes = 200 * 1024 * 1024;
+
 /// Collections de l'espace toujours copiées. Les invitations n'y sont pas :
-/// elles ouvrent un accès (décision D39).
+/// elles ouvrent un accès (décision D39), et leur code est retiré des fiches
+/// membres. Restent aussi en dehors, hors de l'espace, les fiches publiques de
+/// vérification et les coordonnées de la page publique.
 const backupCollections = [
   'organization',
   'branding',
@@ -63,13 +68,12 @@ class Backup {
 }
 
 /// Le fichier : `{format, version, at, by, withPhotos, counts, collections,
-/// sha256}`. L'empreinte est celle du texte JSON de `collections`, sans espace
-/// et clés triées, en UTF-8. [FormatException] si une donnée n'a pas d'écriture
+/// sha256}`. L'empreinte est celle de [backupChecksum]. [FormatException] si une donnée n'a pas d'écriture
 /// sûre : rien n'est laissé de côté en silence.
 Uint8List encodeBackup(Backup b) {
   final names = b.collections.keys.toList()..sort();
   final collections = utf8.encode(
-    jsonEncode({
+    _sortedJson({
       for (final name in names)
         name: [
           for (final doc in b.collections[name]!)
@@ -95,7 +99,27 @@ Uint8List encodeBackup(Backup b) {
       .takeBytes();
 }
 
-/// [value] en JSON, clés triées. Ce que JSON ne sait pas dire porte une clé en
+/// Empreinte de `collections`, telle qu'écrite ou relue par `jsonDecode` : celle
+/// de son texte JSON sans espace, en UTF-8, clés triées à toute profondeur.
+///
+/// Les clés sont triées de nouveau ici, car un navigateur relit en premier et
+/// dans l'ordre des nombres celles qui ressemblent à des entiers (les billets
+/// d'une clôture) : comparer le texte relu tel quel échouerait.
+String backupChecksum(Object? collections) =>
+    sha256.convert(utf8.encode(_sortedJson(collections))).toString();
+
+String _sortedJson(Object? json) => jsonEncode(_sorted(json));
+
+Object? _sorted(Object? json) => switch (json) {
+  List() => [for (final v in json) _sorted(v)],
+  Map() => {
+    for (final key in json.keys.cast<String>().toList()..sort())
+      key: _sorted(json[key]),
+  },
+  _ => json,
+};
+
+/// [value] en JSON. Ce que JSON ne sait pas dire porte une clé en
 /// `$` : `{"$ts": [secondes, nanosecondes]}`, `{"$b64": octets}` et
 /// `{"$num": "1.5"}` pour un nombre à virgule, dont l'écriture change entre le
 /// navigateur et les autres appareils.
@@ -108,11 +132,11 @@ Object? encodeBackupValue(Object? value) => switch (value) {
   Blob() => {r'$b64': base64Encode(value.bytes)},
   List() => [for (final v in value) encodeBackupValue(v)],
   Map() => {
-    for (final key in value.keys.cast<String>().toList()..sort())
+    for (final MapEntry(:key as String, :value) in value.entries)
       if (key.startsWith(r'$'))
         key: throw FormatException('Clé réservée', key)
       else
-        key: encodeBackupValue(value[key]),
+        key: encodeBackupValue(value),
   },
   _ => throw FormatException('Valeur sans écriture : ${value.runtimeType}'),
 };

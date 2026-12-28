@@ -76,6 +76,14 @@ void main() {
     );
   });
 
+  test("le code d'invitation d'une fiche membre n'est pas copié", () async {
+    await put('members/cai', {'displayName': 'Bo', 'inviteCode': 'ABCD'});
+    await put('clients/c1', {'inviteCode': 'gardé ailleurs'});
+    final b = await backups.read('w1', _director, photos: false);
+    expect(b.collections['members']!.single.data, {'displayName': 'Bo'});
+    expect(b.collections['clients']!.single.data, hasLength(1));
+  });
+
   test('photos demandées : copiées, par petites pages', () async {
     await fill();
     final b = await backups.read('w1', _director, photos: true);

@@ -77,7 +77,7 @@ class _Backups extends BackupRepository {
 
 class _Files implements FilePlatform {
   final saved = <(Uint8List, String, String)>[];
-  bool accepts = true;
+  SaveOutcome outcome = SaveOutcome.saved;
   Object? error;
 
   @override
@@ -85,10 +85,14 @@ class _Files implements FilePlatform {
       throw UnimplementedError();
 
   @override
-  Future<bool> save(Uint8List bytes, String fileName, String mimeType) async {
+  Future<SaveOutcome> save(
+    Uint8List bytes,
+    String fileName,
+    String mimeType,
+  ) async {
     if (error case final e?) throw e;
     saved.add((bytes, fileName, mimeType));
-    return accepts;
+    return outcome;
   }
 }
 
@@ -115,7 +119,11 @@ void main() {
     (w) => w is Text && _norm(w.data ?? '').contains(text),
   );
 
-  Future<void> pump(WidgetTester tester, {Object? prefsError}) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    Object? prefsError,
+    Uint8List? file,
+  }) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = 1.6;
@@ -130,7 +138,7 @@ void main() {
             workspaceId: 'w1',
             backups: backups,
             prefs: () async => prefsError == null ? prefs : throw prefsError,
-            encode: (b) async => encodeBackup(b),
+            encode: (b) async => file ?? encodeBackup(b),
           ),
         ),
       ),
@@ -174,6 +182,13 @@ void main() {
       find.text('Aucune sauvegarde faite sur cet appareil'),
       findsOneWidget,
     );
+    for (final left in [
+      'invitations',
+      'fiches de vérification',
+      'page publique',
+    ]) {
+      expect(saying(left), findsOneWidget);
+    }
     expect(backups.reads, isEmpty);
     for (final key in ['backup-start', 'backup-photos']) {
       expect(tester.getSize(k(key)).height, greaterThanOrEqualTo(48));
@@ -227,7 +242,7 @@ void main() {
     'enregistrement abandonné : pas compté, puis repris sans relire',
     (tester) async {
       await pump(tester);
-      files.accepts = false;
+      files.outcome = SaveOutcome.cancelled;
       await tap(tester, 'backup-start');
       expect(saying("n'est pas encore enregistrée"), findsOneWidget);
       expect(
@@ -236,7 +251,7 @@ void main() {
       );
       expect(prefs.device, isEmpty);
 
-      files.accepts = true;
+      files.outcome = SaveOutcome.saved;
       await tap(tester, 'backup-save');
       expect(backups.reads, hasLength(1));
       expect(files.saved, hasLength(2));
@@ -244,6 +259,39 @@ void main() {
       expect(k('backup-save'), findsNothing);
     },
   );
+
+  testWidgets('dans un navigateur : téléchargé, dit et retenu', (tester) async {
+    await pump(tester);
+    files.outcome = SaveOutcome.downloaded;
+    await tap(tester, 'backup-start');
+    expect(
+      saying('Fichier téléchargé : Sauvegarde-2026-12-24'),
+      findsOneWidget,
+    );
+    expect(saying('dans vos téléchargements'), findsOneWidget);
+    expect(k('backup-save'), findsNothing);
+    expect(saying('24/12/2026 à 10:05'), findsOneWidget);
+    expect(prefs.device, hasLength(1));
+  });
+
+  testWidgets('plus de 200 Mo : dit avant d\'enregistrer, et après', (
+    tester,
+  ) async {
+    await pump(tester, file: Uint8List(backupMaxBytes + 1));
+    await tap(tester, 'backup-start');
+    expect(saying('dépasse 200 Mo'), findsOneWidget);
+    expect(files.saved, isEmpty);
+    await tap(tester, 'backup-save');
+    expect(files.saved, hasLength(1));
+    expect(saying('dépasse 200 Mo'), findsOneWidget);
+  });
+
+  testWidgets('200 Mo juste : enregistré sans mise en garde', (tester) async {
+    await pump(tester, file: Uint8List(backupMaxBytes));
+    await tap(tester, 'backup-start');
+    expect(files.saved, hasLength(1));
+    expect(saying('dépasse 200 Mo'), findsNothing);
+  });
 
   testWidgets("enregistrement refusé par l'appareil : dit, à refaire", (
     tester,

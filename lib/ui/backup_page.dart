@@ -78,8 +78,17 @@ class _Stopped implements Exception {
   const _Stopped();
 }
 
+const _msgTooBig =
+    "Ce fichier dépasse 200 Mo : l'application ne pourra pas le relire. ";
+
 /// Copie lue en entier, prête à enregistrer.
-typedef _Copy = ({Uint8List bytes, String name, DateTime at, String content});
+typedef _Copy = ({
+  Uint8List bytes,
+  String name,
+  DateTime at,
+  bool withPhotos,
+  String content,
+});
 
 /// Faire une copie de tout l'espace dans un fichier.
 class BackupPage extends StatefulWidget {
@@ -125,7 +134,9 @@ class _BackupPageState extends State<BackupPage> {
   /// Avancement de la lecture ; `null` avant la première page.
   ({int done, int total})? _progress;
   _Copy? _copy;
-  bool _saved = false;
+
+  /// `null` tant que le fichier n'est ni enregistré ni téléchargé.
+  SaveOutcome? _saved;
   String? _problem;
 
   bool get _allowed =>
@@ -195,7 +206,7 @@ class _BackupPageState extends State<BackupPage> {
       _busy = true;
       _progress = null;
       _copy = null;
-      _saved = false;
+      _saved = null;
       _problem = null;
     });
     String? problem;
@@ -222,8 +233,11 @@ class _BackupPageState extends State<BackupPage> {
       _busy = false;
       _problem = problem;
     });
-    if (_copy != null) await _save();
+    // Trop gros, le fichier attend que la personne ait lu la mise en garde.
+    if (_copy case final copy? when !_tooBig(copy)) await _save();
   }
+
+  static bool _tooBig(_Copy copy) => copy.bytes.length > backupMaxBytes;
 
   static _Copy _toCopy(Backup b, Uint8List bytes) {
     final day = b.at.toLocal();
@@ -233,6 +247,7 @@ class _BackupPageState extends State<BackupPage> {
       bytes: bytes,
       name: 'Sauvegarde-${day.year}-${two(day.month)}-${two(day.day)}.json',
       at: b.at,
+      withPhotos: b.withPhotos,
       content:
           '${_shown(count)} ${count < 2 ? 'élément copié' : 'éléments copiés'}, '
           '${b.withPhotos ? 'avec' : 'sans'} les photos des reçus.',
@@ -246,13 +261,14 @@ class _BackupPageState extends State<BackupPage> {
       _busy = true;
       _problem = null;
     });
-    var saved = false;
+    var outcome = SaveOutcome.cancelled;
     String? problem;
     try {
-      saved = await saveFile(copy.bytes, copy.name, 'application/json');
+      outcome = await saveFile(copy.bytes, copy.name, 'application/json');
     } on PdfActionException catch (e) {
       problem = e.messageFr;
     }
+    final saved = outcome != SaveOutcome.cancelled;
     if (saved) {
       try {
         final prefs = await widget.prefs();
@@ -267,7 +283,7 @@ class _BackupPageState extends State<BackupPage> {
       _busy = false;
       _problem = problem;
       if (saved) {
-        _saved = true;
+        _saved = outcome;
         _last = copy.at;
         _lastRead = true;
         _lastUnknown = false;
@@ -357,14 +373,24 @@ class _BackupPageState extends State<BackupPage> {
     const SizedBox(height: 16),
     Semantics(
       liveRegion: true,
-      child: Text(
-        _saved
-            ? 'Fichier enregistré : ${copy.name}. ${copy.content}'
-            : "La copie est prête, mais elle n'est pas encore enregistrée. "
-                  '${copy.content}',
-      ),
+      child: Text(switch (_saved) {
+        SaveOutcome.saved =>
+          'Fichier enregistré : ${copy.name}. ${copy.content}',
+        SaveOutcome.downloaded =>
+          "Fichier téléchargé : ${copy.name}. Vérifiez qu'il est bien dans "
+              'vos téléchargements. ${copy.content}',
+        _ =>
+          "La copie est prête, mais elle n'est pas encore enregistrée. "
+              '${copy.content}',
+      }),
     ),
-    if (!_saved) ...[
+    if (_tooBig(copy))
+      _error(
+        copy.withPhotos
+            ? '${_msgTooBig}Refaites la sauvegarde sans les photos.'
+            : _msgTooBig.trimRight(),
+      ),
+    if (_saved == null) ...[
       const SizedBox(height: 12),
       FilledButton(
         key: const Key('backup-save'),
@@ -382,8 +408,9 @@ class _BackupPageState extends State<BackupPage> {
     return [
       const Text(
         'Une copie des livres, des documents, des paiements, des reçus, du '
-        "journal et des réglages, dans un fichier. Les invitations n'y sont "
-        'pas.',
+        "journal et des réglages, dans un fichier. N'y sont pas : les "
+        'invitations, les fiches de vérification ouvertes par le code QR et '
+        'les coordonnées de la page publique.',
       ),
       const SizedBox(height: 12),
       const Text(

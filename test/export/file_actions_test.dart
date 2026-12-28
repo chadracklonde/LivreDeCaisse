@@ -1,5 +1,9 @@
 import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
+// Dépendance de file_picker : aucun paquet de plus pour les tests.
+// ignore: depend_on_referenced_packages
+import 'package:file_picker_platform_interface/file_picker_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 
@@ -12,7 +16,7 @@ import 'package:livre_de_caisse/pdf/pdf_actions.dart' show PdfActionException;
 class _Fake implements FilePlatform {
   final calls = <String>[];
   Object? shareError, saveError;
-  bool saved = true;
+  SaveOutcome outcome = SaveOutcome.saved;
 
   @override
   Future<void> share(Uint8List bytes, String fileName, String mimeType) async {
@@ -21,10 +25,14 @@ class _Fake implements FilePlatform {
   }
 
   @override
-  Future<bool> save(Uint8List bytes, String fileName, String mimeType) async {
+  Future<SaveOutcome> save(
+    Uint8List bytes,
+    String fileName,
+    String mimeType,
+  ) async {
     calls.add('enregistrer $fileName $mimeType');
     if (saveError case final e?) throw e;
-    return saved;
+    return outcome;
   }
 }
 
@@ -39,6 +47,27 @@ class _FakeShare extends SharePlatform {
     if (error case final e?) throw e;
     return result;
   }
+}
+
+/// Fenêtre d'enregistrement qui rend [answer] ; `null` dans un navigateur, où le
+/// fichier est téléchargé, ou si l'utilisateur renonce.
+class _FakePicker extends FilePickerPlatform {
+  Uri? answer;
+
+  @override
+  Future<Uri?> saveFile({
+    required String fileName,
+    required Uint8List bytes,
+    required String mimeType,
+    String? dialogTitle,
+    String? initialDirectory,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileSaving,
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async => answer;
 }
 
 void main() {
@@ -73,7 +102,9 @@ void main() {
   });
 
   test('partage impossible ici : le fichier est enregistré', () async {
-    final fake = _Fake()..shareError = const ShareUnavailable();
+    final fake = _Fake()
+      ..shareError = const ShareUnavailable()
+      ..outcome = SaveOutcome.downloaded;
     expect(
       await shareFile(bytes, name, mime, platform: fake),
       ShareOutcome.downloaded,
@@ -104,10 +135,39 @@ void main() {
     expect(fake.calls, hasLength(2));
   });
 
-  test('renoncer à enregistrer rend false', () async {
-    final fake = _Fake()..saved = false;
-    expect(await saveFile(bytes, name, mime, platform: fake), isFalse);
+  test('enregistré, téléchargé ou abandonné : la suite ressort', () async {
+    for (final outcome in SaveOutcome.values) {
+      final fake = _Fake()..outcome = outcome;
+      expect(await saveFile(bytes, name, mime, platform: fake), outcome);
+    }
   });
+
+  test(
+    'partage impossible, puis enregistrement abandonné : rien à dire',
+    () async {
+      final fake = _Fake()
+        ..shareError = const ShareUnavailable()
+        ..outcome = SaveOutcome.cancelled;
+      expect(
+        await shareFile(bytes, name, mime, platform: fake),
+        ShareOutcome.handed,
+      );
+    },
+  );
+
+  test(
+    'sans réponse : téléchargé dans un navigateur, abandonné ailleurs',
+    () async {
+      final picker = _FakePicker();
+      FilePickerPlatform.instance = picker;
+      Future<SaveOutcome> save({required bool web}) =>
+          DeviceFilePlatform(web: web).save(bytes, name, mime);
+      expect(await save(web: true), SaveOutcome.downloaded);
+      expect(await save(web: false), SaveOutcome.cancelled);
+      picker.answer = Uri.file('/tmp/$name');
+      expect(await save(web: false), SaveOutcome.saved);
+    },
+  );
 
   group('partage de l’appareil', () {
     TestWidgetsFlutterBinding.ensureInitialized();

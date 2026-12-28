@@ -84,7 +84,11 @@ class BackupRepository {
           for (final d in page)
             (
               path: d.reference.path.substring(root.length),
-              data: Map<String, Object?>.from(d.data()),
+              data: {
+                for (final MapEntry(:key, :value) in d.data().entries)
+                  // Le code d'une invitation n'est jamais copié (D39).
+                  if (name != 'members' || key != 'inviteCode') key: value,
+              },
             ),
         ]);
         count += page.length;

@@ -451,8 +451,12 @@ class _ReportPageState extends State<ReportPage> {
       if (share) {
         final outcome = await shareFile(bytes, name, format.mimeType);
         if (outcome == ShareOutcome.downloaded) message = _msgDownloaded;
-      } else if (await saveFile(bytes, name, format.mimeType)) {
-        message = 'Fichier enregistré : $name';
+      } else {
+        message = switch (await saveFile(bytes, name, format.mimeType)) {
+          SaveOutcome.saved => 'Fichier enregistré : $name',
+          SaveOutcome.downloaded => 'Fichier téléchargé : $name',
+          SaveOutcome.cancelled => null,
+        };
       }
     } on OperationException catch (e) {
       message = e.messageFr;

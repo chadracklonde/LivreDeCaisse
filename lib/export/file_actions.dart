@@ -34,14 +34,19 @@ String fileNamePart(String name) {
   return short.isEmpty ? 'livre' : short;
 }
 
+/// Suite d'un enregistrement. Un navigateur télécharge sans dire où, ni si
+/// l'utilisateur l'a refusé : [downloaded] ne promet pas plus.
+enum SaveOutcome { saved, downloaded, cancelled }
+
 /// Ce que l'appareil sait faire d'un fichier gardé en mémoire.
 abstract class FilePlatform {
   /// Un partage abandonné n'est pas une erreur. Lève [ShareUnavailable] si cet
   /// appareil ne sait pas partager de fichier.
   Future<void> share(Uint8List bytes, String fileName, String mimeType);
 
-  /// `false` si l'utilisateur renonce dans la fenêtre d'enregistrement.
-  Future<bool> save(Uint8List bytes, String fileName, String mimeType);
+  /// [SaveOutcome.cancelled] si l'utilisateur renonce dans la fenêtre
+  /// d'enregistrement.
+  Future<SaveOutcome> save(Uint8List bytes, String fileName, String mimeType);
 }
 
 /// Le navigateur ne sait pas partager ce fichier.
@@ -86,14 +91,20 @@ class DeviceFilePlatform implements FilePlatform {
   }
 
   @override
-  Future<bool> save(Uint8List bytes, String fileName, String mimeType) async {
+  Future<SaveOutcome> save(
+    Uint8List bytes,
+    String fileName,
+    String mimeType,
+  ) async {
     final saved = await FilePicker.saveFile(
       fileName: fileName,
       bytes: bytes,
       mimeType: mimeType,
       dialogTitle: 'Enregistrer le fichier',
     );
-    return saved != null;
+    // Dans un navigateur, `file_picker` télécharge et ne rend rien.
+    if (web) return SaveOutcome.downloaded;
+    return saved == null ? SaveOutcome.cancelled : SaveOutcome.saved;
   }
 }
 
@@ -117,7 +128,9 @@ Future<ShareOutcome> shareFile(
     return ShareOutcome.handed;
   } on ShareUnavailable {
     final saved = await saveFile(bytes, fileName, mimeType, platform: device);
-    return saved ? ShareOutcome.downloaded : ShareOutcome.handed;
+    return saved == SaveOutcome.cancelled
+        ? ShareOutcome.handed
+        : ShareOutcome.downloaded;
   } on Object {
     throw const PdfActionException(
       'Le fichier n’a pas pu être partagé. Réessayez, ou enregistrez-le.',
@@ -125,8 +138,9 @@ Future<ShareOutcome> shareFile(
   }
 }
 
-/// Enregistre le fichier là où l'utilisateur le choisit ; `false` s'il renonce.
-Future<bool> saveFile(
+/// Enregistre le fichier là où l'utilisateur le choisit, ou le télécharge dans
+/// un navigateur.
+Future<SaveOutcome> saveFile(
   Uint8List bytes,
   String fileName,
   String mimeType, {

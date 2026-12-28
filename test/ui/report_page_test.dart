@@ -156,7 +156,7 @@ class _Reports extends ReportSource {
 class _Files implements FilePlatform {
   final done = <(String, Uint8List, String)>[];
   Object? shareError;
-  bool saved = true;
+  SaveOutcome outcome = SaveOutcome.saved;
   Future<void>? gate;
 
   @override
@@ -167,9 +167,13 @@ class _Files implements FilePlatform {
   }
 
   @override
-  Future<bool> save(Uint8List bytes, String fileName, String mimeType) async {
+  Future<SaveOutcome> save(
+    Uint8List bytes,
+    String fileName,
+    String mimeType,
+  ) async {
     done.add(('enregistrement', bytes, fileName));
-    return saved;
+    return outcome;
   }
 }
 
@@ -715,7 +719,9 @@ void main() {
     });
 
     testWidgets('partage impossible : enregistré, et dit', (tester) async {
-      files.shareError = const ShareUnavailable();
+      files
+        ..shareError = const ShareUnavailable()
+        ..outcome = SaveOutcome.downloaded;
       await open(tester);
       await tap(tester, 'report-show');
       await tap(tester, 'report-share');
@@ -728,8 +734,16 @@ void main() {
       );
     });
 
+    testWidgets('dans un navigateur : téléchargé, et dit', (tester) async {
+      files.outcome = SaveOutcome.downloaded;
+      await open(tester);
+      await tap(tester, 'report-show');
+      await tap(tester, 'report-save');
+      expect(find.textContaining('Fichier téléchargé : '), findsOneWidget);
+    });
+
     testWidgets('renoncer ne dit rien, échouer le dit', (tester) async {
-      files.saved = false;
+      files.outcome = SaveOutcome.cancelled;
       await open(tester);
       await tap(tester, 'report-show');
       await tap(tester, 'report-save');
