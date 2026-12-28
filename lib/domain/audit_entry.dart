@@ -11,6 +11,19 @@ enum AuditAction {
   rateSet,
   operationEdited,
   operationDeleted,
+  transferCancelled,
+  closureValidated,
+  closureDeleted,
+  documentCreated,
+  documentEdited,
+  documentCancelled,
+  verificationWithdrawn,
+  verificationRestored,
+  receiptCancelled,
+  receiptRenumbered,
+  operationsImported,
+  debtEdited,
+  debtCancelled,
 }
 
 /// Lit un horodatage serveur : `Timestamp`, millisecondes entières, ou `null`

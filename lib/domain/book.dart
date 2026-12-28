@@ -27,6 +27,7 @@ class Book {
     required this.balanceUsdCents,
     required this.balanceCdfCents,
     required this.createdAt,
+    this.lastOpId,
   });
 
   final String id, name;
@@ -38,6 +39,10 @@ class Book {
   final int openingUsdCents, openingCdfCents;
   final int balanceUsdCents, balanceCdfCents;
   final DateTime createdAt;
+
+  /// Dernière opération qui a bougé le solde ; `null` avant la première. Lu
+  /// seulement : chaque opération l'écrit elle-même avec son mouvement.
+  final String? lastOpId;
 
   /// Document de création : le solde vaut l'ouverture et `lastOpId` est absent.
   Map<String, Object?> toCreateMap({required String lastAuditId}) => {
@@ -53,7 +58,7 @@ class Book {
     'lastAuditId': lastAuditId,
   };
 
-  /// Les clés inconnues (`lastAuditId`, `lastOpId`) sont ignorées.
+  /// Les clés inconnues (dont `lastAuditId`) sont ignorées.
   factory Book.fromMap(String id, Map<String, Object?> map) => Book(
     id: id,
     name: map['name'] as String,
@@ -65,6 +70,7 @@ class Book {
     balanceUsdCents: map['balanceUsdCents'] as int,
     balanceCdfCents: map['balanceCdfCents'] as int,
     createdAt: dateFromMs(map['createdAt'])!,
+    lastOpId: map['lastOpId'] as String?,
   );
 
   int balanceIn(Currency c) =>

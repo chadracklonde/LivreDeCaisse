@@ -48,7 +48,8 @@ void main() {
     final sub = stream.listen(
       (l) => got.add(
         '${show(l.value)}${l.fromCache ? ' cache' : ''}'
-        '${l.incomplete ? ' incomplet' : ''}',
+        '${l.incomplete ? ' incomplet' : ''}'
+        '${l.skipped > 0 ? ' ignoré${l.skipped}' : ''}',
       ),
     );
     addTearDown(sub.cancel);
@@ -79,6 +80,22 @@ void main() {
     expect(await month(), ['0 cache', '0']);
     expect(await rate(), ['null cache', 'null']);
   });
+
+  test(
+    'opérations : un envoi en cours est dit, sans passer pour le cache',
+    () async {
+      final seen = <(bool, bool)>[];
+      final sub = OperationRepository(db, AuditLog(db))
+          .watchMonthLoaded('w1', 'b1', 2026, 12)
+          .listen((l) => seen.add((l.fromCache, l.pending)));
+      addTearDown(sub.cancel);
+      db
+        ..emitQuery('$_books/b1/operations', {}, pending: true)
+        ..emitQuery('$_books/b1/operations', {});
+      await pumpEventQueue();
+      expect(seen, [(false, true), (false, false)]);
+    },
+  );
 
   test('livres du Directeur : provenance de la liste', () async {
     final seen = listen(
@@ -115,6 +132,50 @@ void main() {
     expect(await seen(), ['[Un]']);
   });
 
+  test(
+    'livres des autres : un livre illisible compte comme vu, signalé ignoré',
+    () async {
+      final seen = listen(
+        BookRepository(
+          db,
+          AuditLog(db),
+        ).watchBooksLoaded('w1', _m(Role.caissier, ['b1', 'b2', 'b3'])),
+        names,
+      );
+      db.emitDoc('$_books/b1', _book('Un'), cache: true);
+      db.emitDoc('$_books/b2', {..._book('Deux'), 'type': 'zzz'}, cache: true);
+      expect(await seen(), isEmpty); // b3 n'a pas répondu
+      db.emitDoc('$_books/b3', _book('Trois'), cache: true);
+      expect(await seen(), ['[Trois,Un] cache ignoré1']);
+      db.emitDoc('$_books/b1', _book('Un'));
+      db.emitDoc('$_books/b2', {..._book('Deux'), 'type': 'zzz'});
+      db.emitDoc('$_books/b3', _book('Trois'));
+      expect((await seen()).last, '[Trois,Un] ignoré1');
+    },
+  );
+
+  test('livres des autres : celui dont la lecture échoue est nommé, les '
+      'autres restent ; un illisible n’est pas en échec', () async {
+    final seen = <(String, Set<String>, int)>[];
+    final sub = BookRepository(db, AuditLog(db))
+        .watchBooksLoaded('w1', _m(Role.caissier, ['b1', 'b2', 'b3']))
+        .listen((l) => seen.add((names(l.value), l.failed, l.skipped)));
+    addTearDown(sub.cancel);
+    db
+      ..emitDoc('$_books/b1', _book('Un'))
+      ..emitDoc('$_books/b2', {'name': 'abîmé'})
+      ..emitDoc('$_books/b3', _book('Trois'));
+    await pumpEventQueue();
+    expect(seen.last.$2, isEmpty);
+    db.emitDocError(
+      '$_books/b3',
+      FirebaseException(plugin: 'firestore', code: 'unavailable'),
+    );
+    await pumpEventQueue();
+    expect((seen.last.$1, seen.last.$3), ('[Un]', 1));
+    expect(seen.last.$2, {'b3'});
+  });
+
   test('membre sans livre : réponse sûre, sans lecture', () async {
     final seen = listen(
       BookRepository(
@@ -125,4 +186,21 @@ void main() {
     );
     expect(await seen(), ['[]']);
   });
+
+  for (final role in [Role.directeur, Role.chargeFinances]) {
+    test('livres (${role.name}) : un solde en cours d’envoi est dit', () async {
+      final seen = <(bool, bool)>[];
+      final sub = BookRepository(db, AuditLog(db))
+          .watchBooksLoaded('w1', _m(role, ['b1']))
+          .listen((l) => seen.add((l.fromCache, l.pending)));
+      addTearDown(sub.cancel);
+      for (final pending in [true, false]) {
+        role == Role.directeur
+            ? db.emitQuery(_books, {'b1': _book('A')}, pending: pending)
+            : db.emitDoc('$_books/b1', _book('A'), pending: pending);
+      }
+      await pumpEventQueue();
+      expect(seen, [(false, true), (false, false)]);
+    });
+  }
 }

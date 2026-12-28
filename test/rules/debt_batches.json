@@ -1,0 +1,240 @@
+[
+  [
+    {
+      "op": "set",
+      "path": "workspaces/wsA/books/b1/debts/debt1",
+      "data": {
+        "side": "receivable",
+        "party": "Jean Fictif",
+        "clientId": null,
+        "phone": "",
+        "description": "Avance",
+        "currency": "USD",
+        "amountCents": 8000,
+        "dateMs": 1796083200000,
+        "dueMs": null,
+        "status": "open",
+        "createdByUid": "fin",
+        "createdByName": "Nom",
+        "createdAt": 1797854400000,
+        "lastAuditId": null,
+        "rev": 1
+      }
+    }
+  ],
+  [
+    {
+      "op": "update",
+      "path": "workspaces/wsA/books/b1/debts/debt1",
+      "data": {
+        "amountCents": 9000,
+        "dueMs": 1798588800000,
+        "lastAuditId": "audit1",
+        "rev": 2
+      }
+    },
+    {
+      "op": "set",
+      "path": "workspaces/wsA/audit/audit1",
+      "data": {
+        "at": "@serverTimestamp",
+        "uid": "fin",
+        "name": "Nom",
+        "role": "chargeFinances",
+        "asInterim": false,
+        "action": "debtEdited",
+        "bookId": "b1",
+        "targetId": "debt1",
+        "detail": "Dette modifiée : « Jean Fictif » (montant : 80,00 $ → 90,00 $, échéance : aucune → 30/12/2026)"
+      }
+    }
+  ],
+  [
+    {
+      "op": "set",
+      "path": "workspaces/wsA/books/b1/operations/operation1",
+      "data": {
+        "kind": "in",
+        "title": "Remboursement — Jean Fictif",
+        "currency": "USD",
+        "amountCents": 3000,
+        "rateX100": 284550,
+        "date": 1797811200000,
+        "categoryId": "autre",
+        "note": "",
+        "status": "active",
+        "createdByUid": "cai",
+        "createdByName": "Nom",
+        "createdAt": 1797854400000,
+        "createdAsInterim": false,
+        "updatedAt": null,
+        "lastAuditId": null,
+        "hasAttachment": false,
+        "rev": 1,
+        "transferId": null,
+        "paymentId": null,
+        "toCurrency": null,
+        "toAmountCents": null
+      }
+    },
+    {
+      "op": "set",
+      "path": "workspaces/wsA/books/b1/debtPayments/operation1",
+      "data": {
+        "debtId": "debt1",
+        "createdByUid": "cai",
+        "createdAt": 1797854400000
+      }
+    },
+    {
+      "op": "update",
+      "path": "workspaces/wsA/books/b1",
+      "data": {
+        "balanceUsdCents": {
+          "@increment": 3000
+        },
+        "lastOpId": "operation1"
+      }
+    }
+  ],
+  [
+    {
+      "op": "update",
+      "path": "workspaces/wsA/books/b1/debts/debt1",
+      "data": {
+        "status": "closed",
+        "rev": 3
+      }
+    }
+  ],
+  [
+    {
+      "op": "update",
+      "path": "workspaces/wsA/books/b1/debts/debt1",
+      "data": {
+        "status": "open",
+        "rev": 4
+      }
+    }
+  ],
+  [
+    {
+      "op": "set",
+      "path": "workspaces/wsA/books/b1/debts/debt2",
+      "data": {
+        "side": "payable",
+        "party": "Jean Fictif",
+        "clientId": null,
+        "phone": "",
+        "description": "Avance",
+        "currency": "CDF",
+        "amountCents": 8000,
+        "dateMs": 1796083200000,
+        "dueMs": null,
+        "status": "open",
+        "createdByUid": "dir",
+        "createdByName": "Nom",
+        "createdAt": 1797854400000,
+        "lastAuditId": null,
+        "rev": 1
+      }
+    }
+  ],
+  [
+    {
+      "op": "update",
+      "path": "workspaces/wsA/books/b1/debts/debt2",
+      "data": {
+        "status": "cancelled",
+        "lastAuditId": "audit2",
+        "rev": 2
+      }
+    },
+    {
+      "op": "set",
+      "path": "workspaces/wsA/audit/audit2",
+      "data": {
+        "at": "@serverTimestamp",
+        "uid": "fin",
+        "name": "Nom",
+        "role": "chargeFinances",
+        "asInterim": false,
+        "action": "debtCancelled",
+        "bookId": "b1",
+        "targetId": "debt2",
+        "detail": "Dette annulée : 80 FC, à payer — Jean Fictif"
+      }
+    }
+  ],
+  [
+    {
+      "op": "set",
+      "path": "workspaces/wsA/books/b1/debts/debt3",
+      "data": {
+        "side": "payable",
+        "party": "Jean Fictif",
+        "clientId": null,
+        "phone": "",
+        "description": "Avance",
+        "currency": "USD",
+        "amountCents": 8000,
+        "dateMs": 1796083200000,
+        "dueMs": null,
+        "status": "open",
+        "createdByUid": "fin",
+        "createdByName": "Nom",
+        "createdAt": 1797854400000,
+        "lastAuditId": null,
+        "rev": 1
+      }
+    }
+  ],
+  [
+    {
+      "op": "set",
+      "path": "workspaces/wsA/books/b1/operations/operation2",
+      "data": {
+        "kind": "out",
+        "title": "Remboursement — Jean Fictif",
+        "currency": "USD",
+        "amountCents": 3000,
+        "rateX100": 284550,
+        "date": 1797811200000,
+        "categoryId": "autre",
+        "note": "Acompte",
+        "status": "active",
+        "createdByUid": "cai",
+        "createdByName": "Nom",
+        "createdAt": 1797854400000,
+        "createdAsInterim": false,
+        "updatedAt": null,
+        "lastAuditId": null,
+        "hasAttachment": false,
+        "rev": 1,
+        "transferId": null,
+        "paymentId": null,
+        "toCurrency": null,
+        "toAmountCents": null
+      }
+    },
+    {
+      "op": "set",
+      "path": "workspaces/wsA/books/b1/debtPayments/operation2",
+      "data": {
+        "debtId": "debt3",
+        "createdByUid": "cai",
+        "createdAt": 1797854400000
+      }
+    },
+    {
+      "op": "update",
+      "path": "workspaces/wsA/books/b1",
+      "data": {
+        "balanceUsdCents": {
+          "@increment": -3000
+        },
+        "lastOpId": "operation2"
+      }
+    }
+  ]
+]

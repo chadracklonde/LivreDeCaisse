@@ -68,6 +68,20 @@ void main() {
     expect(a.single['uid'], 'dir');
   });
 
+  test('createBook : onSent donne l\'id sans attendre le serveur', () async {
+    String? sent;
+    final done = repo.createBook(
+      _ws,
+      dir,
+      name: 'Caisse',
+      type: BookType.caisseBanque,
+      color: 1,
+      onSent: (id) => sent = id,
+    );
+    expect(sent, isNotNull);
+    expect(await done, sent);
+  });
+
   Future<String> make(String name) => repo.createBook(
     _ws,
     dir,
@@ -202,4 +216,37 @@ void main() {
     );
     expect(await audits(), isEmpty);
   });
+
+  test(
+    'watchBooks ignore un livre illisible (Directeur), ordre conservé',
+    () async {
+      final a = await make('Alpha');
+      final b = await make('Bravo');
+      final c = await make('Charlie');
+      await db.doc('workspaces/$_ws/books/$b').update({'type': 'zzz'});
+      final books = await repo.watchBooks(_ws, dir).first;
+      expect(books.map((x) => x.id), [a, c]);
+      final l = await repo.watchBooksLoaded(_ws, dir).first;
+      expect(l.value.map((x) => x.id), [a, c]);
+      expect(l.skipped, 1);
+    },
+  );
+
+  test(
+    'watchBooks : un livre illisible ne bloque pas les autres (membre)',
+    () async {
+      final a = await make('Alpha');
+      final b = await make('Bravo');
+      final c = await make('Charlie');
+      await db.doc('workspaces/$_ws/books/$b').update({
+        'balanceUsdCents': null,
+      });
+      final me = _m('cai', Role.caissier, bookIds: [a, b, c]);
+      final l = await repo.watchBooksLoaded(_ws, me).first;
+      expect(l.value.map((x) => x.id), [a, c]);
+      expect(l.fromCache, false);
+      expect(l.incomplete, false);
+      expect(l.skipped, 1);
+    },
+  );
 }

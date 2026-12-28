@@ -47,6 +47,19 @@ void main() {
       'rateSet',
       'operationEdited',
       'operationDeleted',
+      'transferCancelled',
+      'closureValidated',
+      'closureDeleted',
+      'documentCreated',
+      'documentEdited',
+      'documentCancelled',
+      'verificationWithdrawn',
+      'verificationRestored',
+      'receiptCancelled',
+      'receiptRenumbered',
+      'operationsImported',
+      'debtEdited',
+      'debtCancelled',
     ]);
   });
 

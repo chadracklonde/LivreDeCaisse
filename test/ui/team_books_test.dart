@@ -46,11 +46,11 @@ class _Books extends BookRepository {
   Completer<void>? gate;
   Object? failure;
   Stream<List<Book>>? booksStream;
-  bool fromCache = false;
+  bool streamFromCache = false;
 
   @override
   Stream<Loaded<List<Book>>> watchBooksLoaded(String ws, Member me) =>
-      booksStream?.map((l) => Loaded(l, fromCache: fromCache)) ??
+      booksStream?.map((l) => Loaded(l, fromCache: streamFromCache)) ??
       super.watchBooksLoaded(ws, me);
 
   @override
@@ -420,7 +420,7 @@ void main() {
   ) async {
     books
       ..booksStream = Stream.value(const <Book>[])
-      ..fromCache = true;
+      ..streamFromCache = true;
     await pumpPage(tester);
     await openSheet(tester, 'awa');
     expect(find.textContaining("Aucun livre n'a encore"), findsNothing);

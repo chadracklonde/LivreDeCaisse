@@ -161,4 +161,69 @@ void main() {
       );
     });
   });
+
+  group('taux effectif', () {
+    test('FC pour 1 USD, ×100, arrondi', () {
+      expect(effectiveRateX100(usdCents: 1000, cdfCents: 2800000), 280000);
+      expect(effectiveRateX100(usdCents: 100, cdfCents: 284550), 284550);
+      // 28 000 FC pour 10,03 $ : 2 791,6251… FC, arrondi à 2 791,63
+      expect(effectiveRateX100(usdCents: 1003, cdfCents: 2800000), 279163);
+      expect(effectiveRateX100(usdCents: 3, cdfCents: 1), 33);
+    });
+
+    test('exact aux bornes, sans dérive flottante', () {
+      expect(
+        effectiveRateX100(usdCents: 1, cdfCents: maxAmountCents),
+        maxAmountCents * 100,
+      );
+      expect(
+        effectiveRateX100(usdCents: maxAmountCents, cdfCents: maxAmountCents),
+        100,
+      );
+    });
+
+    test('un montant nul ou négatif n\'a pas de taux', () {
+      expect(effectiveRateX100(usdCents: 0, cdfCents: 100), isNull);
+      expect(effectiveRateX100(usdCents: 100, cdfCents: 0), isNull);
+      expect(effectiveRateX100(usdCents: -1, cdfCents: 100), isNull);
+    });
+
+    test('écart de plus de 5 %, comparé sur des entiers', () {
+      expect(differsByMoreThan(294000, 280000, 5), isFalse); // 5 % pile
+      expect(differsByMoreThan(294001, 280000, 5), isTrue);
+      expect(differsByMoreThan(266000, 280000, 5), isFalse);
+      expect(differsByMoreThan(265999, 280000, 5), isTrue);
+      expect(differsByMoreThan(280000, 280000, 5), isFalse);
+    });
+  });
+
+  group('parseUnitPrice', () {
+    test('accepte zéro, la virgule, le point et les espaces', () {
+      expect(parseUnitPrice('0', Currency.usd), 0);
+      expect(parseUnitPrice('0,00', Currency.usd), 0);
+      expect(parseUnitPrice('12,5', Currency.usd), 1250);
+      expect(parseUnitPrice('1 250.05', Currency.cdf), 125005);
+      expect(parseUnitPrice('1000000000', Currency.usd), maxAmountCents);
+    });
+
+    test(
+      'refuse le vide, le négatif, le texte, 3 décimales, le trop grand',
+      () {
+        for (final bad in ['', '-1', 'abc', '1,234', '1000000000,01']) {
+          expect(parseUnitPrice(bad, Currency.usd), isNull, reason: bad);
+        }
+      },
+    );
+
+    test(
+      'unitPriceTooHigh ne vise que les nombres bien formés trop grands',
+      () {
+        expect(unitPriceTooHigh('1000000000,01'), isTrue);
+        expect(unitPriceTooHigh('1 000 000 001'), isTrue);
+        expect(unitPriceTooHigh('1000000000'), isFalse);
+        expect(unitPriceTooHigh('abc'), isFalse);
+        expect(unitPriceTooHigh(''), isFalse);
+      },
+    );
+  });
 }

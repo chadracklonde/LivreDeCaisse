@@ -55,6 +55,28 @@ int convertCents(
   return result.toInt();
 }
 
+/// Taux effectif d'un change : francs congolais pour 1 USD, multipliés par
+/// 100 (comme `rateX100`), d'après le montant en dollars [usdCents] et celui en
+/// francs [cdfCents]. Calcul exact en `BigInt`, arrondi à la moitié supérieure ;
+/// `null` si l'un des montants n'est pas positif.
+int? effectiveRateX100({required int usdCents, required int cdfCents}) {
+  if (usdCents < 1 || cdfCents < 1) return null;
+  return _divRound(
+    BigInt.from(cdfCents) * BigInt.from(100),
+    BigInt.from(usdCents),
+  ).toInt();
+}
+
+/// Écart avec le taux du jour, en pour cent, au-delà duquel un encaissement est
+/// signalé.
+const int rateWarnPercent = 5;
+
+/// Vrai si [rateX100] s'écarte de plus de [percent] % de [referenceX100]
+/// (comparaison exacte sur des entiers).
+bool differsByMoreThan(int rateX100, int referenceX100, int percent) =>
+    BigInt.from(rateX100 - referenceX100).abs() * BigInt.from(100) >
+    BigInt.from(referenceX100) * BigInt.from(percent);
+
 /// Met un montant en forme (`1 250,50 $`, `2 800 000 FC`).
 String formatMoney(int cents, Currency currency) {
   final neg = cents < 0;
@@ -80,6 +102,34 @@ int? parseAmount(String input, Currency currency) {
   final cents = whole * BigInt.from(100) + BigInt.parse(frac);
   if (cents < BigInt.one || cents > BigInt.from(maxAmountCents)) return null;
   return cents.toInt();
+}
+
+/// Lit un prix unitaire saisi (virgule ou point, espaces ignorés, deux
+/// décimales au plus). Contrairement à [parseAmount], zéro est accepté.
+/// `null` si la saisie est invalide ou dépasse [maxAmountCents].
+int? parseUnitPrice(String input, Currency currency) {
+  final text = input.replaceAll(RegExp(r'\s'), '');
+  if (RegExp(r'^0+(?:[.,]0{1,2})?$').hasMatch(text)) return 0;
+  return parseAmount(text, currency);
+}
+
+/// Montant tel qu'on le saisit, sans séparateur de milliers : `125050` →
+/// `1250,50`, `1000` → `10`. Relisible par [parseUnitPrice] et [parseAmount].
+String plainAmount(int cents) {
+  final frac = cents % 100;
+  final whole = '${cents ~/ 100}';
+  return frac == 0 ? whole : '$whole,${frac.toString().padLeft(2, '0')}';
+}
+
+/// Vrai si la saisie est un nombre bien formé au-dessus de [maxAmountCents].
+bool unitPriceTooHigh(String input) {
+  final text = input.replaceAll(RegExp(r'\s'), '');
+  final m = RegExp(r'^(\d+)(?:[.,](\d{1,2}))?$').firstMatch(text);
+  if (m == null) return false;
+  final cents =
+      BigInt.parse(m.group(1)!) * BigInt.from(100) +
+      BigInt.parse((m.group(2) ?? '').padRight(2, '0'));
+  return cents > BigInt.from(maxAmountCents);
 }
 
 /// Additionne des soldes USD et CDF dans une seule devise.

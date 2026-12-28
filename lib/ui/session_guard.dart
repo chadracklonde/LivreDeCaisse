@@ -20,8 +20,11 @@ class SessionGuard extends StatefulWidget {
     required this.workspaceId,
     required this.user,
     required this.child,
+    required this.onSignOut,
     this.retryDelay = const Duration(seconds: 5),
     this.onClaimInvite,
+    this.onDeleteAccount,
+    this.onNoMember,
     super.key,
   });
 
@@ -32,12 +35,23 @@ class SessionGuard extends StatefulWidget {
   final AuthUser user;
   final Widget Function(Member) child;
 
+  /// « Se déconnecter » de l'écran « accès pas encore accordé » : c'est à
+  /// l'application d'effacer d'abord les données de l'appareil.
+  final VoidCallback onSignOut;
+
   /// Délai avant de se réabonner après une erreur de lecture.
   final Duration retryDelay;
 
   /// Si fourni, l'écran « accès pas encore accordé » propose de saisir un
   /// code d'invitation (adhésion du compte déjà connecté).
   final VoidCallback? onClaimInvite;
+
+  /// Si fourni, le même écran propose de supprimer le compte : la suppression a
+  /// pu s'arrêter après la fiche.
+  final VoidCallback? onDeleteAccount;
+
+  /// La personne n'a pas, ou plus, de fiche de membre.
+  final VoidCallback? onNoMember;
 
   @override
   State<SessionGuard> createState() => _SessionGuardState();
@@ -102,6 +116,7 @@ class _SessionGuardState extends State<SessionGuard> {
         _phase = _Phase.noMember;
         _member = null;
       });
+      widget.onNoMember?.call();
     } else if (member.status == MemberStatus.active) {
       if (_phase == _Phase.ending) return;
       setState(() {
@@ -126,7 +141,8 @@ class _SessionGuardState extends State<SessionGuard> {
     try {
       await wipe.wipe();
     } catch (_) {
-      // L'échec de l'effacement ne doit pas empêcher la déconnexion.
+      // L'échec de l'effacement ne doit pas empêcher la déconnexion ; c'est
+      // l'application qui le dit.
     }
     try {
       await auth.signOut();
@@ -168,9 +184,20 @@ class _SessionGuardState extends State<SessionGuard> {
                   const SizedBox(height: 8),
                 ],
                 FilledButton(
-                  onPressed: widget.auth.signOut,
+                  onPressed: widget.onSignOut,
                   child: const Text('Se déconnecter'),
                 ),
+                if (widget.onDeleteAccount case final onDelete?) ...[
+                  const SizedBox(height: 8),
+                  TextButton(
+                    key: const Key('no-member-delete-account'),
+                    style: const ButtonStyle(
+                      minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+                    ),
+                    onPressed: onDelete,
+                    child: const Text('Supprimer mon compte'),
+                  ),
+                ],
               ],
             ),
           ),

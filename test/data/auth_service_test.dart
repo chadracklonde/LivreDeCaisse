@@ -30,6 +30,37 @@ class _RecordingUser extends MockUser {
   }
 }
 
+/// Note les adresses à qui un lien de réinitialisation est envoyé.
+class _RecordingAuth extends MockFirebaseAuth {
+  final resets = <String>[];
+
+  @override
+  Future<void> sendPasswordResetEmail({
+    required String email,
+    ActionCodeSettings? actionCodeSettings,
+  }) async => resets.add(email);
+}
+
+/// Utilisateur dont le test dicte la vérification du mot de passe.
+// ignore: must_be_immutable
+class _CheckedUser extends _RecordingUser {
+  _CheckedUser({super.email});
+
+  FirebaseAuthException? refusal;
+  final checked = <AuthCredential>[];
+
+  @override
+  Future<UserCredential> reauthenticateWithCredential(
+    AuthCredential? credential,
+  ) async {
+    checked.add(credential!);
+    if (refusal case final e?) throw e;
+    return _Credential();
+  }
+}
+
+class _Credential extends Fake implements UserCredential {}
+
 void main() {
   group('fromFirebaseCode', () {
     test('identifiants invalides', () {
@@ -186,9 +217,57 @@ void main() {
       },
     );
 
-    test('sendPasswordReset ne plante pas', () async {
-      final service = FirebaseAuthService(auth: MockFirebaseAuth());
-      await service.sendPasswordReset('a@b.cd');
+    test('reauthenticate : le mot de passe de la personne connectée', () async {
+      final user = _CheckedUser(email: 'a@b.cd');
+      final service = FirebaseAuthService(
+        auth: MockFirebaseAuth(mockUser: user, signedIn: true),
+      );
+      await service.reauthenticate('motdepasse1');
+      final credential = user.checked.single as EmailAuthCredential;
+      expect(
+        (credential.email, credential.password),
+        ('a@b.cd', 'motdepasse1'),
+      );
+      user.refusal = FirebaseAuthException(code: 'wrong-password');
+      await expectLater(
+        service.reauthenticate('x'),
+        throwsA(
+          isA<AuthFailure>().having((e) => e.wrongCredentials, 'faux', isTrue),
+        ),
+      );
+      expect(user.deleteCalls, 0);
     });
+
+    test('sans session : mot de passe et suppression refusés', () async {
+      final service = FirebaseAuthService(auth: MockFirebaseAuth());
+      final lost = throwsA(
+        isA<AuthFailure>().having((e) => e.sessionLost, 'session', isTrue),
+      );
+      await expectLater(service.reauthenticate('motdepasse1'), lost);
+      await expectLater(service.deleteCurrentUser(uid: 'u1'), lost);
+    });
+
+    test("deleteCurrentUser : jamais le compte d'une autre personne", () async {
+      final user = _RecordingUser(email: 'a@b.cd');
+      final service = FirebaseAuthService(
+        auth: MockFirebaseAuth(mockUser: user, signedIn: true),
+      );
+      await expectLater(
+        service.deleteCurrentUser(uid: 'autre'),
+        throwsA(isA<AuthFailure>()),
+      );
+      expect(user.deleteCalls, 0);
+      await service.deleteCurrentUser(uid: user.uid);
+      expect(user.deleteCalls, 1);
+    });
+
+    test(
+      'sendPasswordReset : une demande, à l\'adresse sans espaces',
+      () async {
+        final auth = _RecordingAuth();
+        await FirebaseAuthService(auth: auth).sendPasswordReset(' a@b.cd ');
+        expect(auth.resets, ['a@b.cd']);
+      },
+    );
   });
 }

@@ -71,4 +71,32 @@ void main() {
     final h = await repo.watchHistory(_ws).first;
     expect(h.map((r) => r.rateX100), [285000, 280000]);
   });
+
+  Future<void> rate(String id, int ms, Object? rateX100) => db
+      .doc('workspaces/$_ws/rates/$id')
+      .set({'rateX100': rateX100, 'at': ms, 'setByName': 'N', 'note': ''});
+
+  test(
+    'watchHistory(Loaded) ignore un taux illisible, ordre conservé',
+    () async {
+      await rate('a', 3000, 285000);
+      await rate('b', 2000, 'pas un nombre');
+      await rate('c', 1000, 280000);
+      final h = await repo.watchHistory(_ws).first;
+      expect(h.map((r) => r.id), ['a', 'c']);
+      final l = await repo.watchHistoryLoaded(_ws).first;
+      expect(l.value.map((r) => r.id), ['a', 'c']);
+      expect(l.fromCache, false);
+      expect(l.skipped, 1);
+    },
+  );
+
+  test('watchCurrent(Loaded) : un taux courant illisible donne null sans '
+      'erreur', () async {
+    await rate('a', 3000, null);
+    await rate('c', 1000, 280000);
+    expect(await repo.watchCurrent(_ws).first, isNull);
+    final l = await repo.watchCurrentLoaded(_ws).first;
+    expect(l.value, isNull);
+  });
 }

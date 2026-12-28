@@ -75,6 +75,9 @@ Operation _with(
   String? id,
   String? createdByName,
   bool? hasAttachment,
+  String? transferId,
+  Currency? toCurrency,
+  int? toAmountCents,
 }) => Operation(
   id: id ?? o.id,
   bookId: o.bookId,
@@ -95,6 +98,9 @@ Operation _with(
   lastAuditId: o.lastAuditId,
   hasAttachment: hasAttachment ?? o.hasAttachment,
   rev: o.rev,
+  transferId: transferId ?? o.transferId,
+  toCurrency: toCurrency ?? o.toCurrency,
+  toAmountCents: toAmountCents ?? o.toAmountCents,
 );
 
 Matcher get _refused => throwsA(
@@ -140,6 +146,7 @@ void main() {
     _ws,
     by ?? cai,
     bookId: 'b1',
+    bookName: 'Caisse',
     kind: kind,
     title: title,
     currency: currency,
@@ -702,6 +709,117 @@ void main() {
     });
   });
 
+  group('change et lien de transfert', () {
+    /// Change de 10,00 $ contre 28 000,00 FC, déjà compté dans le livre.
+    Future<Operation> seedChange() async {
+      final o = _with(
+        await op(await record()),
+        id: 'x',
+        kind: OpKind.change,
+        title: 'Change USD → CDF',
+        amountCents: 1000,
+        toCurrency: Currency.cdf,
+        toAmountCents: 2800000,
+      );
+      await db.doc('$_book/operations/x').set(o.toMap());
+      await db.doc(_book).update({
+        'balanceUsdCents': 500,
+        'balanceCdfCents': 2800000,
+      });
+      return o;
+    }
+
+    test('supprimer un change rend les deux montants', () async {
+      await repo.delete(_ws, fin, await seedChange());
+      expect(await balances(), [1500, 0]);
+      expect((await rawOp('x'))['status'], 'deleted');
+      expect(
+        (await audits()).single['detail'],
+        'Opération supprimée : « Change USD → CDF » (change, '
+        '${formatMoney(1000, Currency.usd)} → '
+        '${formatMoney(2800000, Currency.cdf)})',
+      );
+    });
+
+    test(
+      'un change ne se modifie pas, une entrée n\'en devient pas un',
+      () async {
+        final x = await seedChange();
+        await expectUntouched(
+          () => repo.edit(
+            _ws,
+            dir,
+            before: x,
+            after: _with(x, title: 'Autre'),
+          ),
+          operations: 2,
+        );
+        final o = await op(await record());
+        await expectUntouched(
+          () => repo.edit(
+            _ws,
+            dir,
+            before: o,
+            after: _with(
+              o,
+              kind: OpKind.change,
+              toCurrency: Currency.cdf,
+              toAmountCents: 1,
+            ),
+          ),
+          operations: 3,
+        );
+      },
+    );
+
+    test('record ne crée pas un change', () async {
+      await expectUntouched(() => record(kind: OpKind.change));
+    });
+
+    test('une opération liée ne se modifie ni ne se supprime', () async {
+      final id = await record();
+      await db.doc('$_book/operations/$id').update({'transferId': 't1'});
+      final o = await op(id);
+      expect(o.transferId, 't1');
+      await expectUntouched(() => repo.delete(_ws, dir, o), operations: 1);
+      await expectUntouched(
+        () => repo.edit(
+          _ws,
+          dir,
+          before: o,
+          after: _with(o, title: 'Autre'),
+        ),
+        operations: 1,
+      );
+    });
+
+    test('une opération liée à une facture non plus', () async {
+      final id = await record();
+      await db.doc('$_book/operations/$id').update({'paymentId': 'p1'});
+      final o = await op(id);
+      final linked = throwsA(
+        isA<OperationException>().having(
+          (e) => e.messageFr,
+          'messageFr',
+          'Cette opération est liée à une facture : annulez le paiement '
+              'depuis la facture.',
+        ),
+      );
+      await expectLater(repo.delete(_ws, dir, o), linked);
+      await expectLater(
+        repo.edit(
+          _ws,
+          dir,
+          before: o,
+          after: _with(o, title: 'Autre'),
+        ),
+        linked,
+      );
+      expect((await rawOp(id))['status'], 'active');
+      expect(await audits(), isEmpty);
+    });
+  });
+
   group('watchMonth', () {
     test('le mois demandé, du plus récent au plus ancien, supprimées '
         'comprises', () async {
@@ -716,6 +834,22 @@ void main() {
       expect(list[1].status, OpStatus.deleted);
       expect(list.every((o) => o.bookId == 'b1'), true);
     });
+
+    test(
+      'un document illisible est ignoré, les autres gardent leur ordre',
+      () async {
+        await record(title: 'd1', date: DateTime(2026, 12, 1));
+        final bad = await record(title: 'd2', date: DateTime(2026, 12, 2));
+        await record(title: 'd3', date: DateTime(2026, 12, 3));
+        await db.doc('$_book/operations/$bad').update({'kind': 'zzz'});
+        final list = await repo.watchMonth(_ws, 'b1', 2026, 12).first;
+        expect(list.map((o) => o.title), ['d3', 'd1']);
+        final l = await repo.watchMonthLoaded(_ws, 'b1', 2026, 12).first;
+        expect(l.value.map((o) => o.title), ['d3', 'd1']);
+        expect(l.fromCache, false);
+        expect(l.skipped, 1);
+      },
+    );
 
     test('un instant de 23 h 59 en fin de mois reste dans le mois', () async {
       final id = await record();

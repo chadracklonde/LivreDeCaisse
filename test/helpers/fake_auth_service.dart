@@ -23,6 +23,11 @@ class FakeAuthService implements AuthService {
   /// Si renseigné, la création de compte échoue avec cette erreur.
   AuthFailure? createAccountFailure;
 
+  int reauthenticateCalls = 0;
+
+  /// Si renseigné, la vérification du mot de passe échoue avec cette erreur.
+  AuthFailure? reauthenticateFailure;
+
   /// Si vrai, la suppression du compte échoue (le compte reste connecté).
   bool deleteCurrentUserFails = false;
 
@@ -69,8 +74,17 @@ class FakeAuthService implements AuthService {
   }
 
   @override
-  Future<void> deleteCurrentUser() async {
+  Future<void> reauthenticate(String password) async {
+    reauthenticateCalls++;
+    if (reauthenticateFailure case final failure?) throw failure;
+  }
+
+  @override
+  Future<void> deleteCurrentUser({String? uid}) async {
     deleteCurrentUserCalls++;
+    if (uid != null && _user?.uid != uid) {
+      throw fromFirebaseCode('no-current-user');
+    }
     if (deleteCurrentUserFails) {
       throw const AuthFailure('Suppression impossible.');
     }

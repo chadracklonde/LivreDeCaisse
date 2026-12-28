@@ -11,7 +11,9 @@ import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart';
 import '../domain/receipt_photo.dart';
+import 'discard_dialog.dart';
 import 'organization_page.dart' show PickImage, pickImageFromDevice;
+import 'shortcuts.dart';
 import 'team_page.dart' show PickDate;
 
 /// Longueurs maximales (imposées aussi par le dépôt et les règles).
@@ -27,6 +29,10 @@ const _msgAmountDecimals = 'Deux décimales au maximum.';
 const _msgAmountInvalid = 'Montant invalide. Exemple : 1 250,50.';
 const _msgCategoryRequired = 'Choisissez une catégorie.';
 const _msgDateTooLate = 'La date ne peut pas dépasser demain.';
+const _msgUnconfirmed =
+    "L'enregistrement n'a pas pu être confirmé. Vérifiez dans le livre avant "
+    'de refaire cette saisie.';
+const _operation = "L'opération";
 const _msgPickFailed = "Impossible d'ouvrir cette image.";
 
 /// Réduit une photo ; lève [ReceiptPhotoException] si elle est illisible.
@@ -37,32 +43,38 @@ typedef CompressPhoto = Future<Uint8List> Function(Uint8List bytes);
 Future<Uint8List> compressInBackground(Uint8List bytes) =>
     compute(compressReceiptPhoto, bytes);
 
-/// Message d'erreur du montant saisi, ou `null` s'il est valide. [currency] :
-/// `null` tant que la devise n'est pas choisie.
-String? amountError(String input, Currency? currency) {
+/// Message d'erreur du montant saisi dans [currency], ou `null` s'il est
+/// valide.
+String? amountError(String input, Currency currency) {
   final text = input.replaceAll(RegExp(r'\s'), '');
   if (text.isEmpty) return _msgAmountRequired;
   // Les bornes sont les mêmes dans les deux devises.
-  if (parseAmount(text, currency ?? Currency.usd) != null) return null;
+  if (parseAmount(text, currency) != null) return null;
   if (RegExp(r'^[-−]\d|^0+(?:[.,]0{1,2})?$').hasMatch(text)) {
     return _msgAmountZero;
   }
   if (RegExp(r'^\d+[.,]\d{3,}$').hasMatch(text)) return _msgAmountDecimals;
   if (RegExp(r'^\d+(?:[.,]\d{1,2})?$').hasMatch(text)) {
-    if (currency == null) return 'Le montant dépasse le maximum autorisé.';
     return 'Le montant dépasse le maximum autorisé '
         '(${formatMoney(maxAmountCents, currency)}).';
   }
   return _msgAmountInvalid;
 }
 
-/// Message français pour l'échec d'une écriture ; [done] dit ce qui n'a pas
-/// été fait (« enregistrée », « modifiée », « supprimée »).
+/// Message français pour l'échec d'une écriture ; [subject] n'a pas été [done]
+/// (« enregistrée », « modifiée », « supprimée »).
 ///
 /// Une écriture en attente de réseau ne passe pas par ici : son futur reste
-/// simplement en suspens. Une erreur signifie toujours que rien n'est envoyé.
-String operationErrorMessage(Object error, {required String done}) {
-  final notDone = "L'opération n'a pas été $done.";
+/// simplement en suspens. Une erreur ne prouve pas toujours que rien n'est
+/// enregistré : si l'issue d'une saisie est inconnue, le message ne propose pas
+/// de la refaire, elle serait comptée deux fois.
+String operationErrorMessage(
+  Object error, {
+  required String done,
+  String subject = _operation,
+}) {
+  if (error is OperationUnconfirmedException) return _msgUnconfirmed;
+  final notDone = "$subject n'a pas été $done.";
   if (error is OperationException) {
     // À la modification et à la suppression, le motif suffit : « déjà
     // supprimée… n'a pas été supprimée » se contredirait.
@@ -75,69 +87,143 @@ String operationErrorMessage(Object error, {required String done}) {
       case 'permission-denied':
         return 'Action refusée. Vérifiez vos droits sur ce livre. $notDone';
       case 'unavailable':
-        return "Connexion indisponible : l'opération n'a pas été $done. "
+        if (done == 'enregistrée') return _msgUnconfirmed;
+        return 'Connexion indisponible : '
+            '${notDone[0].toLowerCase()}${notDone.substring(1)} '
             'Réessayez au retour du réseau.';
     }
   }
   return '$notDone Réessayez.';
 }
 
-String _kindLabel(OpKind kind) => switch (kind) {
-  OpKind.entree => 'Entrée',
-  OpKind.sortie => 'Sortie',
-};
+/// Marge d'un message : il laisse libres « Entrée », « Sortie » et « Change »,
+/// en bas de la page du livre.
+const _aboveButtons = EdgeInsets.fromLTRB(16, 0, 16, 128);
 
-/// Nomme une opération dans un message : `Entrée « Loyer » de 120,00 $`.
-String operationLabel(
-  OpKind kind,
-  String title,
-  int amountCents,
-  Currency currency,
-) => '${_kindLabel(kind)} « $title » de ${formatMoney(amountCents, currency)}';
+/// Barres de message d'un messager : les échecs non lus et les confirmations en
+/// cours. Un échec reste affiché jusqu'à sa fermeture, mais il ne retient pas
+/// les confirmations : elles passent devant, puis l'échec revient.
+class _Bars {
+  /// Échecs que l'utilisateur n'a pas encore fermés ; le premier est affiché.
+  final unread = <String>[];
+  bool failureVisible = false;
 
-/// Marge d'un message : il laisse libres « Entrée » et « Sortie », en bas de la
-/// page du livre.
-const _aboveButtons = EdgeInsets.fromLTRB(16, 0, 16, 72);
+  /// Vrai quand c'est nous qui retirons l'échec affiché pour faire place à une
+  /// confirmation : il n'est pas lu, il reviendra.
+  bool yielding = false;
 
-/// Nombre d'échecs affichés ou en file, par messager.
-final _failures = Expando<int>();
+  /// Confirmations affichées, en file ou en train de se retirer.
+  int confirmations = 0;
+
+  /// Change à chaque [discardOperationBars] : une barre d'avant ne touche plus
+  /// à l'état d'après, même si elle se ferme plus tard.
+  int epoch = 0;
+}
+
+final _bars = Expando<_Bars>();
+
+/// Oublie les échecs non lus et l'état des barres de [messenger] : à la fin
+/// d'une session, rien ne doit ressortir, ni pendant le retrait d'une
+/// confirmation, ni chez le compte suivant.
+void discardOperationBars(ScaffoldMessengerState? messenger) {
+  if (messenger == null) return;
+  final bars = _bars[messenger];
+  if (bars == null) return;
+  bars.epoch++;
+  bars
+    ..unread.clear()
+    ..failureVisible = false
+    ..yielding = false
+    ..confirmations = 0;
+}
+
+/// Affiche le premier échec non lu, s'il n'y en a pas déjà un à l'écran : une
+/// seule barre d'échec visible à la fois, chacune lue avant la suivante.
+void _showNextFailure(ScaffoldMessengerState messenger, _Bars bars) {
+  if (!messenger.mounted || bars.failureVisible || bars.unread.isEmpty) return;
+  bars.failureVisible = true;
+  final epoch = bars.epoch;
+  final text = bars.unread.first;
+  final shown = messenger.showSnackBar(
+    SnackBar(
+      // Un long message défile : « Fermer » reste toujours à l'écran.
+      content: Builder(
+        builder: (context) => ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.45,
+          ),
+          child: SingleChildScrollView(child: Text(text)),
+        ),
+      ),
+      behavior: SnackBarBehavior.floating,
+      margin: _aboveButtons,
+      // De l'argent n'a pas été enregistré : le message reste jusqu'à ce
+      // que l'utilisateur le ferme (l'action suffit à le fermer).
+      persist: true,
+      action: SnackBarAction(label: 'Fermer', onPressed: () {}),
+      // Arrivé à l'écran pendant que des confirmations attendent derrière lui :
+      // il leur cède la place, et reviendra.
+      onVisible: () {
+        if (bars.epoch != epoch || bars.confirmations == 0) return;
+        bars.yielding = true;
+        messenger.hideCurrentSnackBar();
+      },
+    ),
+  );
+  unawaited(
+    shown.closed.then((reason) {
+      if (bars.epoch != epoch) return;
+      bars.failureVisible = false;
+      final byUser =
+          reason == SnackBarClosedReason.action ||
+          reason == SnackBarClosedReason.dismiss ||
+          reason == SnackBarClosedReason.swipe;
+      if (byUser) {
+        // Lu : le suivant, s'il y en a un, prend sa place.
+        bars.unread.remove(text);
+      } else if (!bars.yielding) {
+        // Retiré par quelqu'un d'autre (déconnexion, `clearSnackBars`) : tout
+        // ce qui attendait est balayé avec lui.
+        bars.unread.clear();
+      }
+      bars.yielding = false;
+      if (bars.confirmations == 0) _showNextFailure(messenger, bars);
+    }),
+  );
+}
 
 /// Laisse partir une écriture sans l'attendre (hors ligne, elle ne répond
 /// qu'au retour du réseau) et signale un échec tardif par [messenger], en
-/// nommant l'opération ([label]).
+/// nommant l'opération ([label]). [subject] comme pour
+/// [operationErrorMessage].
 void reportOperationFailure(
   Future<void> pending,
   ScaffoldMessengerState? messenger, {
   required String label,
   required String done,
+  String subject = _operation,
 }) {
   unawaited(
     pending.then<void>(
       (_) {},
       onError: (Object error) {
         if (messenger == null || !messenger.mounted) return;
-        final before = _failures[messenger] ?? 0;
-        // Remplace une confirmation, jamais un autre échec : au retour du
-        // réseau, plusieurs refus arrivent ensemble et chacun doit être lu.
-        if (before == 0) messenger.hideCurrentSnackBar();
-        _failures[messenger] = before + 1;
-        final reason = operationErrorMessage(error, done: done);
-        final shown = messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              '$label : ${reason[0].toLowerCase()}${reason.substring(1)}',
-            ),
-            behavior: SnackBarBehavior.floating,
-            margin: _aboveButtons,
-            // De l'argent n'a pas été enregistré : le message reste jusqu'à ce
-            // que l'utilisateur le ferme (l'action suffit à le fermer).
-            persist: true,
-            action: SnackBarAction(label: 'Fermer', onPressed: () {}),
-          ),
+        final bars = _bars[messenger] ??= _Bars();
+        final reason = operationErrorMessage(
+          error,
+          done: done,
+          subject: subject,
         );
-        shown.closed.then((_) {
-          _failures[messenger] = _failures[messenger]! - 1;
-        });
+        // Chaque échec est lu, l'un après l'autre : au retour du réseau,
+        // plusieurs refus arrivent ensemble.
+        bars.unread.add(
+          '$label : ${reason[0].toLowerCase()}${reason.substring(1)}',
+        );
+        // Remplace une confirmation, jamais un autre échec.
+        if (!bars.failureVisible) {
+          messenger.hideCurrentSnackBar();
+          _showNextFailure(messenger, bars);
+        }
       },
     ),
   );
@@ -145,18 +231,72 @@ void reportOperationFailure(
 
 /// Confirme ce qui vient d'être ajouté au livre de cet appareil. La date est
 /// nommée : l'opération peut tomber hors du mois affiché, et une saisie qui
-/// semble perdue serait refaite.
-void _confirm(ScaffoldMessengerState? messenger, String text) {
+/// semble perdue serait refaite. Passe devant un échec resté affiché, qui
+/// revient ensuite. Ne vide pas la file : les messages d'autres écrans restent.
+void showOperationConfirmation(
+  ScaffoldMessengerState? messenger,
+  String text, {
+  Duration duration = const Duration(seconds: 3),
+}) {
   if (messenger == null || !messenger.mounted) return;
-  messenger.showSnackBar(
+  final bars = _bars[messenger] ??= _Bars();
+  final epoch = bars.epoch;
+  bars.confirmations++;
+  if (bars.failureVisible) {
+    bars.yielding = true;
+    messenger.hideCurrentSnackBar();
+  }
+  final shown = messenger.showSnackBar(
     SnackBar(
       content: Text(text),
       behavior: SnackBarBehavior.floating,
       margin: _aboveButtons,
-      duration: const Duration(seconds: 3),
+      duration: duration,
     ),
   );
+  unawaited(
+    shown.closed.then((_) {
+      if (bars.epoch != epoch) return;
+      if (bars.confirmations > 0) bars.confirmations--;
+      if (bars.confirmations == 0) _showNextFailure(messenger, bars);
+    }),
+  );
 }
+
+/// Confirme [pending] sans annoncer trop tôt que c'est fait : [confirmed] si le
+/// serveur répond tout de suite, sinon [queued] (en attente du réseau). Rien en
+/// cas d'échec : [reportOperationFailure] s'en charge. Rien non plus après
+/// [discardOperationBars], pour ne pas parler au compte suivant.
+///
+/// [instead], lu une fois [pending] réussi, remplace [confirmed] ; il est dit
+/// même si la réponse tarde, après [queued].
+void confirmWhenAcknowledged(
+  Future<void> pending,
+  ScaffoldMessengerState? messenger, {
+  required String confirmed,
+  required String queued,
+  String? Function()? instead,
+}) {
+  if (messenger == null) return;
+  final bars = _bars[messenger] ??= _Bars();
+  final epoch = bars.epoch;
+  void show(String text) {
+    if (bars.epoch == epoch) showOperationConfirmation(messenger, text);
+  }
+
+  final timer = Timer(acknowledgementGrace, () => show(queued));
+  unawaited(
+    pending.then<void>((_) {
+      final other = instead?.call();
+      if (!timer.isActive && other == null) return;
+      timer.cancel();
+      show(other ?? confirmed);
+    }, onError: (Object _) => timer.cancel()),
+  );
+}
+
+/// Délai laissé au serveur avant de dire qu'une écriture attend le réseau.
+const acknowledgementGrace = Duration(seconds: 1);
 
 class _Draft {
   const _Draft({
@@ -180,7 +320,8 @@ class _Draft {
 /// [existing]).
 ///
 /// [rateX100] est le taux du jour à l'ouverture : il est figé dans la nouvelle
-/// opération. À la modification, le taux et le sens stockés sont gardés.
+/// opération. À la modification, le taux et le sens stockés sont gardés, et
+/// [amountWarning] se dit dès que le montant ou la devise change.
 ///
 /// Le formulaire se ferme dès la validation, sans attendre le serveur ; le
 /// futur renvoyé se termine à la fermeture.
@@ -188,6 +329,7 @@ Future<void> showOperationForm(
   BuildContext context, {
   required OpKind kind,
   Operation? existing,
+  String? amountWarning,
   required Book book,
   required Member me,
   required String workspaceId,
@@ -209,6 +351,7 @@ Future<void> showOperationForm(
     builder: (_) => _OperationForm(
       kind: existing?.kind ?? kind,
       existing: existing,
+      amountWarning: amountWarning,
       book: book,
       rateX100: existing?.rateX100 ?? rateX100,
       pickImage: pickImage ?? pickImageFromDevice,
@@ -230,6 +373,7 @@ Future<void> showOperationForm(
       workspaceId,
       me,
       bookId: book.id,
+      bookName: book.name,
       kind: kind,
       title: draft.title,
       currency: draft.currency,
@@ -240,7 +384,7 @@ Future<void> showOperationForm(
       note: draft.note,
       photo: draft.photo,
     );
-    _confirm(
+    showOperationConfirmation(
       messenger,
       '$label ajoutée au livre, datée du ${formatDay(draft.date)}.',
     );
@@ -258,14 +402,13 @@ Future<void> showOperationForm(
       before: existing,
       after: after,
       newPhoto: draft.photo,
-    );
-    // Sans changement, le dépôt n'écrit rien : rien à confirmer.
-    if (draft.photo != null || !mapEquals(existing.toMap(), after.toMap())) {
-      _confirm(
+      // Sans changement, le dépôt n'écrit rien et n'appelle pas : rien à
+      // confirmer.
+      onSent: () => showOperationConfirmation(
         messenger,
         '$label modifiée, datée du ${formatDay(draft.date)}.',
-      );
-    }
+      ),
+    );
     reportOperationFailure(
       pending,
       messenger,
@@ -300,6 +443,10 @@ Operation _edited(Operation old, _Draft d) => Operation(
   lastAuditId: old.lastAuditId,
   hasAttachment: old.hasAttachment,
   rev: old.rev,
+  transferId: old.transferId,
+  paymentId: old.paymentId,
+  toCurrency: old.toCurrency,
+  toAmountCents: old.toAmountCents,
 );
 
 /// Montant tel qu'on le saisirait (`1250,50`), relu par [parseAmount].
@@ -314,6 +461,7 @@ class _OperationForm extends StatefulWidget {
   const _OperationForm({
     required this.kind,
     required this.existing,
+    required this.amountWarning,
     required this.book,
     required this.rateX100,
     required this.pickImage,
@@ -324,6 +472,7 @@ class _OperationForm extends StatefulWidget {
 
   final OpKind kind;
   final Operation? existing;
+  final String? amountWarning;
   final Book book;
   final int rateX100;
   final PickImage pickImage;
@@ -337,6 +486,7 @@ class _OperationForm extends StatefulWidget {
 
 class _OperationFormState extends State<_OperationForm> {
   final _formKey = GlobalKey<FormState>();
+  final _amountKey = GlobalKey<FormFieldState<String>>();
   final _dateKey = GlobalKey();
   late final _title = TextEditingController(text: widget.existing?.title);
   late final _amount = TextEditingController(
@@ -346,18 +496,19 @@ class _OperationFormState extends State<_OperationForm> {
   );
   late final _note = TextEditingController(text: widget.existing?.note);
 
-  /// Aucune devise par défaut : des francs saisis en dollars fausseraient la
-  /// caisse.
-  late Currency _currency = widget.existing?.currency ?? Currency.cdf;
-  late String? _category =
+  /// Francs congolais par défaut (R19) ; la devise reste visible et se change
+  /// d'une touche, car des francs saisis en dollars fausseraient la caisse.
+  late final _startCurrency = widget.existing?.currency ?? Currency.cdf;
+  late Currency _currency = _startCurrency;
+  late final String? _startCategory =
       categories.any((c) => c.id == widget.existing?.categoryId)
       ? widget.existing!.categoryId
       : null;
+  late String? _category = _startCategory;
 
   /// Jour choisi ; à la saisie, aujourd'hui selon le calendrier d'ici.
-  late DateTime _date = dayStart(
-    widget.existing?.date ?? widget.now().toLocal(),
-  );
+  late final DateTime _startDate;
+  late DateTime _date = _startDate;
 
   Uint8List? _photo;
   String? _photoError;
@@ -370,6 +521,20 @@ class _OperationFormState extends State<_OperationForm> {
   bool _closing = false;
 
   bool get _editing => widget.existing != null;
+
+  /// Vrai si l'opération modifiée ne compterait plus pour la même somme.
+  bool get _amountChanged {
+    final old = widget.existing;
+    return old != null &&
+        (_currency != old.currency ||
+            parseAmount(_amount.text, _currency) != old.amountCents);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _startDate = dayStart(widget.existing?.date ?? widget.now().toLocal());
+  }
 
   @override
   void dispose() {
@@ -459,6 +624,26 @@ class _OperationFormState extends State<_OperationForm> {
     Navigator.of(context).pop(draft);
   }
 
+  /// Vrai si fermer perdrait une saisie.
+  bool get _dirty {
+    final old = widget.existing;
+    return _title.text != (old?.title ?? '') ||
+        _amount.text != (old == null ? '' : _amountInput(old.amountCents)) ||
+        _note.text != (old?.note ?? '') ||
+        _currency != _startCurrency ||
+        _category != _startCategory ||
+        _date != _startDate ||
+        _photo != null ||
+        _photoBusy;
+  }
+
+  /// Échap, et Retour sur un ordinateur.
+  Future<void> _leave() async {
+    if (_closing) return;
+    if (_dirty && !await confirmDiscard(context)) return;
+    if (mounted) _close();
+  }
+
   void _submit() {
     if (_closing || _photoBusy) return;
     final invalid = _formKey.currentState!.validateGranularly();
@@ -485,6 +670,18 @@ class _OperationFormState extends State<_OperationForm> {
     );
   }
 
+  /// L'erreur du montant a été calculée pour l'ancienne devise (le maximum
+  /// n'est pas le même) : on l'efface, sans toucher au texte tapé. Elle revient
+  /// à l'enregistrement si le montant reste invalide.
+  void _clearAmountError() {
+    final field = _amountKey.currentState;
+    if (field == null) return;
+    final typed = _amount.text;
+    // `reset` efface l'erreur mais remet aussi le texte de départ.
+    field.reset();
+    _amount.text = typed;
+  }
+
   String? _validateTitle(String? value) {
     final title = (value ?? '').trim();
     if (title.isEmpty) return _msgTitleRequired;
@@ -502,48 +699,62 @@ class _OperationFormState extends State<_OperationForm> {
       minimumSize: WidgetStatePropertyAll(Size(64, 48)),
     );
     // `useSafeArea` de la feuille ne protège pas le bas (barre de gestes).
-    return SafeArea(
-      top: false,
-      minimum: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: Align(
-        alignment: Alignment.bottomCenter,
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Tous les champs restent construits (pas de liste paresseuse) :
-              // la validation doit les voir tous.
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
-                  child: Form(key: _formKey, child: _fields(context)),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: OverflowBar(
-                  alignment: MainAxisAlignment.end,
-                  overflowAlignment: OverflowBarAlignment.end,
-                  spacing: 8,
-                  children: [
-                    TextButton(
-                      key: const Key('op-cancel'),
-                      style: minButton,
-                      onPressed: _close,
-                      child: const Text('Annuler'),
+    return PopScope(
+      canPop: !hasShortcuts,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_leave());
+      },
+      child: AppShortcuts(
+        onSave: _submit,
+        child: SafeArea(
+          top: false,
+          minimum: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 600),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Tous les champs restent construits (pas de liste paresseuse) :
+                  // la validation doit les voir tous.
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: Form(key: _formKey, child: _fields(context)),
                     ),
-                    FilledButton(
-                      key: const Key('op-save'),
-                      style: minButton,
-                      onPressed: _photoBusy ? null : _submit,
-                      child: const Text('Enregistrer'),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: OverflowBar(
+                      alignment: MainAxisAlignment.end,
+                      overflowAlignment: OverflowBarAlignment.end,
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          key: const Key('op-cancel'),
+                          style: minButton,
+                          onPressed: _close,
+                          child: const Text('Annuler'),
+                        ),
+                        withShortcutHint(
+                          'S',
+                          FilledButton(
+                            key: const Key('op-save'),
+                            style: minButton,
+                            onPressed: _photoBusy ? null : _submit,
+                            child: const Text('Enregistrer'),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -557,6 +768,8 @@ class _OperationFormState extends State<_OperationForm> {
       (OpKind.sortie, false) => 'Nouvelle sortie',
       (OpKind.entree, true) => "Modifier l'entrée",
       (OpKind.sortie, true) => 'Modifier la sortie',
+      // Jamais ouvert pour un change : il ne se modifie pas.
+      (OpKind.change, _) => 'Change',
     };
     final rate = formatMoney(widget.rateX100, Currency.cdf);
     final rateName = _editing ? "Taux de l'opération" : 'Taux du jour';
@@ -579,18 +792,23 @@ class _OperationFormState extends State<_OperationForm> {
           validator: _validateTitle,
         ),
         const SizedBox(height: 8),
-        TextFormField(
+        // La clé `op-amount` est sur l'enveloppe : le champ porte la clé qui
+        // permet d'effacer son erreur quand la devise change.
+        SizedBox(
           key: const Key('op-amount'),
-          controller: _amount,
-          decoration: InputDecoration(
-            labelText: 'Montant',
-            hintText: '1 250,50',
-            suffixText: _currency.symbol,
-            errorMaxLines: 3,
+          child: TextFormField(
+            key: _amountKey,
+            controller: _amount,
+            decoration: InputDecoration(
+              labelText: 'Montant',
+              hintText: '1 250,50',
+              suffixText: _currency.symbol,
+              errorMaxLines: 3,
+            ),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            textInputAction: TextInputAction.next,
+            validator: (v) => amountError(v ?? '', _currency),
           ),
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          textInputAction: TextInputAction.next,
-          validator: (v) => amountError(v ?? '', _currency),
         ),
         const SizedBox(height: 8),
         FormField<Currency>(
@@ -614,6 +832,7 @@ class _OperationFormState extends State<_OperationForm> {
                           selected: _currency == c,
                           onSelected: (_) {
                             setState(() => _currency = c);
+                            _clearAmountError();
                             field.didChange(c);
                           },
                         ),
@@ -624,6 +843,12 @@ class _OperationFormState extends State<_OperationForm> {
             ],
           ),
         ),
+        if (widget.amountWarning case final warning?)
+          ListenableBuilder(
+            listenable: _amount,
+            builder: (_, _) =>
+                _amountChanged ? _ErrorText(warning) : const SizedBox.shrink(),
+          ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
           key: const Key('op-category'),

@@ -126,7 +126,7 @@ void main() {
     expect(find.text('19/12/2026 à 08:00'), findsOneWidget);
   });
 
-  testWidgets('six phrases françaises distinctes', (tester) async {
+  testWidgets('une phrase française distincte par action', (tester) async {
     const expected = {
       AuditAction.bookCreated: 'a créé un livre',
       AuditAction.bookUpdated: 'a modifié un livre',
@@ -134,8 +134,21 @@ void main() {
       AuditAction.rateSet: 'a fixé le taux du jour',
       AuditAction.operationEdited: 'a modifié une opération',
       AuditAction.operationDeleted: 'a supprimé une opération',
+      AuditAction.transferCancelled: 'a annulé un transfert',
+      AuditAction.closureValidated: 'a validé une clôture de caisse',
+      AuditAction.closureDeleted: 'a supprimé une clôture de caisse',
+      AuditAction.documentCreated: 'Document créé',
+      AuditAction.documentEdited: 'Document modifié',
+      AuditAction.documentCancelled: 'Document annulé',
+      AuditAction.verificationWithdrawn: 'QR retiré',
+      AuditAction.verificationRestored: 'QR rétabli',
+      AuditAction.receiptCancelled: 'Reçu annulé',
+      AuditAction.receiptRenumbered: 'Numéro de reçu corrigé',
+      AuditAction.operationsImported: 'a importé des opérations',
+      AuditAction.debtEdited: 'Dette modifiée',
+      AuditAction.debtCancelled: 'Dette annulée',
     };
-    expect(expected.values.toSet().length, 6);
+    expect(expected.values.toSet().length, AuditAction.values.length);
     await _pump(
       tester,
       _FakeAudit([

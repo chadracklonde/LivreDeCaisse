@@ -1,0 +1,332 @@
+name: Installateurs
+
+# Construit les fichiers d'installation, à la main seulement : une machine
+# Apple coûte cher dès que le dépôt n'est plus public. Aucune page de
+# téléchargement n'est créée, mais les fichiers ne sont pas privés : tant que le
+# dépôt est public, toute personne connectée à GitHub peut les télécharger
+# pendant 5 jours depuis la page de la construction.
+#
+# Chaque action est fixée à un commit précis : une étiquette comme « v4 » peut
+# être déplacée par son auteur, pas un commit.
+#
+# Une exception : avec « cache: true », l'action de Flutter appelle elle-même
+# « actions/cache » par son étiquette, et reprend des fichiers gardés par une
+# autre construction. C'est accepté partout sauf dans la tâche « android », la
+# seule qui reçoit la clé de signature : elle télécharge tout à neuf.
+on:
+  workflow_dispatch:
+    inputs:
+      plateforme:
+        description: Plateforme à construire
+        type: choice
+        default: tout
+        options: [tout, android, mac, windows]
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    if: inputs.plateforme == 'tout' || inputs.plateforme == 'android'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Lire le numéro de version
+        run: |
+          version=$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' pubspec.yaml)
+          test -n "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          # Pas de cache ici, à cause de la clé : voir en haut du fichier.
+          cache: false
+      - run: flutter pub get
+      # Seule cette étape reçoit la clé, qui est effacée avant la
+      # remise. Le risque est réduit, pas supprimé : ce qui a tourné avant sur
+      # cette machine, actions et paquets compris, pourrait encore lire la clé
+      # pendant la construction de l'APK.
+      - name: Poser la clé de signature
+        env:
+          ANDROID_CLE_BASE64: ${{ secrets.ANDROID_CLE_BASE64 }}
+          ANDROID_CLE_ALIAS: ${{ secrets.ANDROID_CLE_ALIAS }}
+          ANDROID_CLE_MOT_DE_PASSE: ${{ secrets.ANDROID_CLE_MOT_DE_PASSE }}
+          ANDROID_MAGASIN_MOT_DE_PASSE: ${{ secrets.ANDROID_MAGASIN_MOT_DE_PASSE }}
+        run: |
+          if [ -z "$ANDROID_CLE_BASE64" ] || [ -z "$ANDROID_CLE_ALIAS" ] ||
+             [ -z "$ANDROID_CLE_MOT_DE_PASSE" ] || [ -z "$ANDROID_MAGASIN_MOT_DE_PASSE" ]; then
+            echo "::error::Clé de signature absente : APK non construit."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$ANDROID_CLE_BASE64" | base64 --decode > android/livre-de-caisse.jks
+          # Dans un fichier « properties », la barre oblique inverse se double.
+          {
+            printf 'storeFile=livre-de-caisse.jks\n'
+            printf 'storePassword=%s\n' "${ANDROID_MAGASIN_MOT_DE_PASSE//\\/\\\\}"
+            printf 'keyAlias=%s\n' "${ANDROID_CLE_ALIAS//\\/\\\\}"
+            printf 'keyPassword=%s\n' "${ANDROID_CLE_MOT_DE_PASSE//\\/\\\\}"
+          } > android/key.properties
+      - run: flutter build apk --release
+      # Une autre clé empêcherait la mise à jour par-dessus l'application déjà
+      # installée. Cette empreinte est publique : elle est dans chaque APK.
+      - name: Contrôler le certificat
+        env:
+          ATTENDU: 035eaaf7b50f6a1cab57f10d238168040e4528f5ac466dadb5e0d016c6d65bd4
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk > certificats.txt
+          trouve=$(sed -nE 's/.*certificate SHA-256 digest: *([0-9a-f]+).*/\1/p' certificats.txt | sort -u)
+          echo "Certificat : $trouve"
+          test "$trouve" = "$ATTENDU"
+      - name: Effacer la clé
+        if: always()
+        run: rm -f android/key.properties android/livre-de-caisse.jks
+      - name: Nommer le fichier et écrire son empreinte
+        run: |
+          mkdir remise
+          cp build/app/outputs/flutter-apk/app-release.apk "remise/Livre-de-Caisse-$VERSION.apk"
+          cd remise
+          sha256sum "Livre-de-Caisse-$VERSION.apk" | tee "Livre-de-Caisse-$VERSION.apk.sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: livre-de-caisse-android
+          path: remise/
+          if-no-files-found: error
+          retention-days: 5
+
+  mac:
+    if: inputs.plateforme == 'tout' || inputs.plateforme == 'mac'
+    runs-on: macos-26-intel
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Lire le numéro de version
+        run: |
+          version=$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' pubspec.yaml)
+          test -n "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - run: flutter pub get
+      # Sans compte Apple payant, l'application est signée « ad hoc » : macOS
+      # refuse alors de la lancer avec le bac à sable et le groupe de trousseau.
+      - name: Retirer les droits réservés aux comptes Apple payants
+        run: |
+          for f in macos/Runner/DebugProfile.entitlements macos/Runner/Release.entitlements; do
+            /usr/libexec/PlistBuddy -c 'Delete :keychain-access-groups' "$f"
+            /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.app-sandbox' "$f"
+          done
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix test/rules
+      # Télécharge le code de Firebase sans rien compiler : la correction qui
+      # suit s'applique ainsi avant la première compilation.
+      - name: Télécharger les paquets du Mac
+        run: flutter build macos --config-only --release
+      # Firebase Auth demande le trousseau « protégé », que macOS refuse à une
+      # application sans compte Apple. On revient au trousseau de session.
+      - name: Utiliser le trousseau de session du Mac
+        run: |
+          files=$(find build "$HOME/Library/Developer/Xcode/DerivedData" -name AuthKeychainServices.swift 2>/dev/null || true)
+          test -n "$files"
+          for f in $files; do
+            chmod u+w "$f"
+            test "$(grep -c 'kSecUseDataProtectionKeychain as String] = true' "$f")" = 2
+            sed -i '' '/kSecUseDataProtectionKeychain as String] = true/d' "$f"
+            echo "corrigé : $f"
+          done
+      # En version « release », comme le fichier remis : la construction
+      # suivante reprend le code déjà compilé au lieu de tout refaire.
+      - name: Essayer la connexion
+        timeout-minutes: 45
+        run: |
+          flutter build macos --release -t tool/connexion_main.dart
+          rm -f connexion.log
+          npx --prefix test/rules firebase emulators:exec --only auth \
+            --project demo-livre-de-caisse \
+            "build/macos/Build/Products/Release/livre_de_caisse.app/Contents/MacOS/livre_de_caisse" || true
+          cat connexion.log || echo "CONNEXION : aucune ligne écrite"
+          head -c 6000 "$HOME"/Library/Logs/DiagnosticReports/livre_de_caisse*.ips 2>/dev/null || true
+          grep -q "CONNEXION REUSSIE" connexion.log
+      - run: flutter build macos --release
+      # L'essai de connexion se ferme seul : s'il était resté à la place de
+      # l'application, cette étape échouerait.
+      - name: Vérifier que l'application démarre
+        run: |
+          "build/macos/Build/Products/Release/livre_de_caisse.app/Contents/MacOS/livre_de_caisse" &
+          pid=$!
+          sleep 20
+          kill -0 $pid
+          kill $pid
+      - name: Faire le fichier d'installation
+        run: |
+          mkdir dmg remise
+          app="dmg/Livre de Caisse.app"
+          cp -R build/macos/Build/Products/Release/livre_de_caisse.app "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          # Un seul fichier pour les Mac Intel et Apple ; sinon son nom dit
+          # lesquels. Le code Dart est dans App.framework.
+          nom="Livre-de-Caisse-$VERSION"
+          for arch in x86_64 arm64; do
+            for f in "$app/Contents/MacOS/livre_de_caisse" "$app/Contents/Frameworks/App.framework/App"; do
+              archs=$(lipo -archs "$f")
+              echo "$f : $archs"
+              case " $archs " in
+                *" $arch "*) ;;
+                *) manque="$arch" ;;
+              esac
+            done
+          done
+          case "${manque:-}" in
+            x86_64) nom="$nom-arm64" ;;
+            arm64) nom="$nom-x86_64" ;;
+          esac
+          if [ -n "${manque:-}" ]; then
+            echo "::warning::Processeur $manque absent : fichier nommé $nom.dmg."
+          fi
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "Livre de Caisse" -srcfolder dmg -ov -format UDZO "remise/$nom.dmg"
+          cd remise
+          shasum -a 256 "$nom.dmg" | tee "$nom.dmg.sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: livre-de-caisse-mac
+          path: remise/
+          if-no-files-found: error
+          retention-days: 5
+
+  windows:
+    if: inputs.plateforme == 'tout' || inputs.plateforme == 'windows'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Lire le numéro de version
+        shell: bash
+        run: |
+          version=$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+\r?$/\1/p' pubspec.yaml)
+          build=$(sed -nE 's/^version: [0-9]+\.[0-9]+\.[0-9]+\+([0-9]+)\r?$/\1/p' pubspec.yaml)
+          test -n "$version" && test -n "$build"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "BUILD=$build" >> "$GITHUB_ENV"
+      # Pour les émulateurs Firebase ; l'application n'en a pas besoin.
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix test/rules
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - run: flutter pub get
+      - name: Compiler l'essai hors ligne
+        run: flutter build windows --release -t tool/essai_hors_ligne.dart
+      # Raté, aucun installateur n'est fait : une caisse qui perd une saisie sans
+      # réseau ne doit pas être remise.
+      - name: Essayer hors ligne
+        timeout-minutes: 15
+        run: >-
+          npx --prefix test/rules firebase emulators:exec --only auth,firestore
+          --project demo-livre-de-caisse
+          "pwsh -NoProfile -File tool/essai_hors_ligne.ps1"
+      # Repris par l'essai de l'installateur, pour laisser une saisie en attente.
+      - name: Garder l'essai à part
+        run: Copy-Item build\windows\x64\runner\Release build\essai -Recurse
+      - name: Compiler l'application
+        run: flutter build windows --release
+      # Beaucoup de postes n'ont pas ces fichiers de Visual C++, et les installer
+      # demande un administrateur. Tout autre fichier manquant arrête ici.
+      - name: Joindre Visual C++
+        run: |
+          $sortie = 'build\windows\x64\runner\Release'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          foreach ($f in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$crt\$f" $sortie
+          }
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $voulus = Get-ChildItem $sortie -Recurse -Include *.exe, *.dll | ForEach-Object {
+            & $dumpbin /nologo /dependents $_.FullName
+          } | Select-String '^\s+((msvcp|vcruntime|concrt|vcomp|mfc)\S*\.dll)' | ForEach-Object { $_.Matches[0].Groups[1].Value.ToLower() } | Sort-Object -Unique
+          echo "Visual C++ demandé : $voulus"
+          foreach ($f in $voulus) {
+            if (-not (Test-Path "$sortie\$f")) { throw "$f n'est pas joint" }
+          }
+          Get-ChildItem $sortie | Format-Table Name, Length
+      - name: Faire l'installateur
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$env:VERSION" windows\installateur.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $nom = "Livre-de-Caisse-$env:VERSION-Setup.exe"
+          $empreinte = (Get-FileHash "remise\$nom" -Algorithm SHA256).Hash.ToLower()
+          "$empreinte  $nom`n" | Set-Content "remise\$nom.sha256" -NoNewline
+          Get-Content "remise\$nom.sha256"
+      - name: Essayer l'installateur
+        timeout-minutes: 10
+        run: tool\essai_installateur.ps1 -Version $env:VERSION -Build $env:BUILD
+      # Personne n'a Windows sous la main : l'écran vu au démarrage.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: essai-windows
+          path: essai/
+          if-no-files-found: error
+          retention-days: 5
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: livre-de-caisse-windows
+          path: remise/
+          if-no-files-found: error
+          retention-days: 5
+
+  # Prépare le fichier que le site publiera, sans rien publier : ni page de
+  # téléchargement, ni site. Les liens n'existeront qu'une fois les installateurs
+  # posés à cette adresse.
+  versions:
+    if: inputs.plateforme == 'tout'
+    needs: [android, mac, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Lire le numéro de version
+        run: |
+          version=$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' pubspec.yaml)
+          test -n "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - run: flutter pub get
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: livre-de-caisse-*
+          path: remise
+          merge-multiple: true
+      - name: Préparer versions.json
+        run: |
+          dart tool/versions.dart --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+          cat remise/versions.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: versions
+          path: remise/versions.json
+          if-no-files-found: error
+          retention-days: 5

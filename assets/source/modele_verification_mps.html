@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Vérification de facture – Multimedia Prod Solution</title>
+<style>
+:root{--n:#13203f;--r:#c8102e;--g:#6b7385}
+*{box-sizing:border-box}body{margin:0;background:#f4f5f8;color:var(--n);font:16px/1.45 system-ui,-apple-system,Roboto,sans-serif}
+header{background:var(--n);color:#fff;border-bottom:4px solid var(--r);padding:14px;display:flex;gap:12px;align-items:center;justify-content:center;font-weight:700}
+header img,.logo{width:42px;height:42px;border-radius:8px;background:#fff;color:var(--n);display:grid;place-items:center;font-size:13px;object-fit:contain}
+main{max-width:460px;margin:auto;padding:16px}
+.c,details{background:#fff;border-radius:14px;padding:18px;margin-bottom:12px;box-shadow:0 2px 10px #0000000f}
+.st{display:inline-block;padding:5px 12px;border-radius:20px;font-weight:700}
+.ok{background:#e3f5ea;color:#137a3c}.ko{background:#fde8ea;color:var(--r)}.wa{background:#fff3d6;color:#8a5a00}
+small{display:block;color:var(--g);text-transform:uppercase;letter-spacing:.06em;font-size:12px;margin-top:12px}
+b.v{font-size:17px}.m{color:var(--r);font-size:24px}
+.todo{background:#fff3d6;color:#8a5a00;padding:0 6px;border-radius:4px;font-weight:600}
+summary{font-weight:700;cursor:pointer}
+table{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px}td,th{padding:6px 4px;border-bottom:1px solid #eee;text-align:left}td:last-child,th:last-child{text-align:right}
+.b{display:block;text-align:center;padding:12px;border-radius:10px;margin-bottom:8px;background:var(--n);color:#fff;text-decoration:none;font-weight:700}
+.b.w{background:#178a45}.b.off{opacity:.45}
+p.n{font-size:13px;color:var(--g)}
+</style></head><body>
+<header><span id="logo" class="logo">MPS</span><span>Multimedia Prod Solution</span></header>
+<main>
+<div class="c"><span id="statut" class="st"></span><div id="infos"></div></div>
+<details open><summary>Détail de la facture</summary><table><thead><tr><th>Article</th><th>Qté</th><th>Prix unitaire</th><th>Total</th></tr></thead><tbody id="lignes"></tbody></table></details>
+<details open><summary>Conditions</summary><div id="cond"></div></details>
+<details open><summary>Nos contacts</summary><div id="contacts"></div></details>
+<div id="boutons"></div>
+<details><summary>Que révèle ce code QR ?</summary><p>Il ouvre cette page de vérification de Multimedia Prod Solution. Elle affiche le statut de la facture, son type, son numéro, le client, l'objet, la date, la validité, le montant, le détail, les conditions, le signataire et nos contacts. Comparez ces informations avec la facture en votre possession.</p></details>
+<p class="n">Vérification effectuée le <span id="now"></span>. Elle ne remplace pas le contrôle du document original.</p>
+</main>
+<script>
+// ====== SEULE PARTIE À MODIFIER : écrire entre les guillemets ======
+const F={
+ logo:"",            // adresse ou fichier image du logo
+ statut:"",          // "valide", "annulée" ou "remplacée"
+ type:"Facture proforma", numero:"12/DR/MPS/2026", client:"Centre Maman Lynn",
+ objet:"",
+ date:"18/12/2026",
+ validite:"",        // format AAAA-MM-JJ
+ montant:"897 500 CDF",
+ emetteur:"Multimedia Prod Solution",
+ signataire:"",      // nom et fonction
+ lignes:[],          // ex. ["Panneau solaire","2","100 000 CDF","200 000 CDF"]
+ acompte:"", delai:"", garantie:"",
+ telephone:"",       // ex. "+243..."
+ whatsapp:"",        // chiffres seulement, ex. "243..."
+ email:"", adresse:"", rccm:"", idnat:"",
+ pdf:""              // lien du PDF de la facture
+};
+// ===================================================================
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const v=s=>s?esc(s):'<span class="todo">À compléter</span>';
+const row=(l,x,c='')=>`<small>${l}</small><b class="v ${c}">${x}</b>`;
+const $=i=>document.getElementById(i);
+const fin=F.validite?new Date(F.validite+"T23:59:59"):null;
+let s=["wa","Statut à compléter"];
+if(F.statut==="annulée")s=["ko","✕ Facture annulée"];
+else if(F.statut==="remplacée")s=["ko","✕ Facture remplacée"];
+else if(F.statut==="valide")s=fin&&fin<new Date()?["ko","Offre expirée"]:["ok","✓ Document authentique et valide"];
+$("statut").className="st "+s[0];$("statut").textContent=s[1];
+$("infos").innerHTML=row("Type",v(F.type))+row("Numéro",v(F.numero))+row("Client",v(F.client))+row("Objet",v(F.objet))+row("Date",v(F.date))+row("Offre valable jusqu'au",v(fin?fin.toLocaleDateString("fr-FR"):""))+row("Montant",v(F.montant),"m")+row("Émis par",v(F.emetteur))+row("Signataire",v(F.signataire));
+$("lignes").innerHTML=F.lignes.length?F.lignes.map(l=>"<tr>"+l.map(x=>`<td>${esc(x)}</td>`).join("")+"</tr>").join(""):`<tr><td colspan="4">${v("")}</td></tr>`;
+$("cond").innerHTML=row("Acompte",v(F.acompte))+row("Délai d'exécution",v(F.delai))+row("Garantie",v(F.garantie));
+$("contacts").innerHTML=row("Téléphone",v(F.telephone))+row("E-mail",v(F.email))+row("Adresse",v(F.adresse))+row("RCCM",v(F.rccm))+row("Id. Nat.",v(F.idnat));
+const btn=(t,u,c='')=>u?`<a class="b ${c}" href="${esc(u)}">${t}</a>`:`<a class="b off ${c}">${t} (à compléter)</a>`;
+$("boutons").innerHTML=btn("Appeler",F.telephone&&"tel:"+F.telephone)+btn("WhatsApp",F.whatsapp&&"https://wa.me/"+F.whatsapp,"w")+btn("Télécharger le PDF",F.pdf);
+if(F.logo){const i=new Image();i.src=F.logo;i.alt="Logo";$("logo").replaceWith(i)}
+$("now").textContent=new Date().toLocaleString("fr-FR",{dateStyle:"long",timeStyle:"short"});
+</script></body></html>

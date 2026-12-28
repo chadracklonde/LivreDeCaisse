@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/auth_service.dart';
 import 'brand_logo.dart';
+import 'privacy_page.dart';
 
 /// Écran de connexion. Aucune création de compte libre : seuls l'invitation
 /// et la première installation (si les rappels sont fournis) y mènent.
@@ -142,6 +143,14 @@ class _SignInPageState extends State<SignInPage> {
                   onPressed: widget.onSetup,
                   child: const Text('Première installation de la radio'),
                 ),
+              TextButton(
+                key: const Key('sign-in-privacy'),
+                style: const ButtonStyle(
+                  minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+                ),
+                onPressed: () => openPrivacyPage(context),
+                child: const Text('Confidentialité'),
+              ),
             ],
           ),
         ),

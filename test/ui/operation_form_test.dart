@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
@@ -44,27 +45,32 @@ final _book = Book(
   createdAt: DateTime.utc(2026, 1, 1),
 );
 
-Operation _op({DateTime? date, bool photo = false}) => Operation(
-  id: 'o1',
-  bookId: 'b1',
-  kind: OpKind.sortie,
-  title: 'Carburant',
-  currency: Currency.cdf,
-  amountCents: 125050,
-  rateX100: 270000,
-  date: dayStart(date ?? DateTime(2026, 12, 3)),
-  categoryId: 'transportLogistique',
-  note: 'groupe électrogène',
-  status: OpStatus.active,
-  createdByUid: 'x',
-  createdByName: 'Jean',
-  createdAt: DateTime.utc(2026, 12, 3, 9),
-  createdAsInterim: true,
-  updatedAt: null,
-  lastAuditId: null,
-  hasAttachment: photo,
-  rev: 4,
-);
+Operation _op({DateTime? date, bool photo = false, String? paymentId}) =>
+    Operation(
+      id: 'o1',
+      bookId: 'b1',
+      kind: OpKind.sortie,
+      title: 'Carburant',
+      currency: Currency.cdf,
+      amountCents: 125050,
+      rateX100: 270000,
+      date: dayStart(date ?? DateTime(2026, 12, 3)),
+      categoryId: 'transportLogistique',
+      note: 'groupe électrogène',
+      status: OpStatus.active,
+      createdByUid: 'x',
+      createdByName: 'Jean',
+      createdAt: DateTime.utc(2026, 12, 3, 9),
+      createdAsInterim: true,
+      updatedAt: null,
+      lastAuditId: null,
+      hasAttachment: photo,
+      rev: 4,
+      transferId: null,
+      paymentId: paymentId,
+      toCurrency: null,
+      toAmountCents: null,
+    );
 
 class _Record {
   _Record(this.op, this.photo);
@@ -77,6 +83,9 @@ class _RecordingOps extends OperationRepository {
   _RecordingOps(super.db, super.audit);
 
   final records = <_Record>[];
+
+  /// La modification est remise à Firestore ; sinon elle attend une lecture.
+  bool handsOver = true;
   final edits = <({Operation before, Operation after, Uint8List? photo})>[];
   Future<void> Function() result = () => Completer<void>().future;
 
@@ -85,6 +94,7 @@ class _RecordingOps extends OperationRepository {
     String ws,
     Member by, {
     required String bookId,
+    required String bookName,
     required OpKind kind,
     required String title,
     required Currency currency,
@@ -100,6 +110,7 @@ class _RecordingOps extends OperationRepository {
         #ws: ws,
         #by: by.uid,
         #bookId: bookId,
+        #bookName: bookName,
         #kind: kind,
         #title: title,
         #currency: currency,
@@ -121,8 +132,13 @@ class _RecordingOps extends OperationRepository {
     required Operation before,
     required Operation after,
     Uint8List? newPhoto,
+    void Function()? onSent,
   }) async {
     edits.add((before: before, after: after, photo: newPhoto));
+    if (handsOver &&
+        (newPhoto != null || !mapEquals(before.toMap(), after.toMap()))) {
+      onSent?.call();
+    }
     await result();
   }
 }
@@ -248,6 +264,48 @@ void main() {
     expect(ops.records.single.op[#currency], Currency.usd);
   });
 
+  testWidgets(
+    'on tape 50 000, on change de puce, le montant est enregistré dans la '
+    'nouvelle devise',
+    (tester) async {
+      await openForm(tester);
+      await tester.enterText(k('op-title'), 'Vente');
+      await tester.enterText(k('op-amount'), '50 000');
+      await chooseCategory(tester, 'Ventes & Recettes');
+      await tapKey(tester, 'op-currency-usd');
+      await tapKey(tester, 'op-save');
+      final saved = ops.records.single.op;
+      expect(saved[#currency], Currency.usd);
+      expect(saved[#amount], 5000000);
+    },
+  );
+
+  testWidgets('changer de puce efface l\'erreur du montant', (tester) async {
+    await openForm(tester);
+    await fill(tester, amount: 'abc');
+    await tapKey(tester, 'op-currency-cdf');
+    await tapKey(tester, 'op-save');
+    expect(find.text('Montant invalide. Exemple : 1 250,50.'), findsOneWidget);
+    await tapKey(tester, 'op-currency-usd');
+    expect(find.text('Montant invalide. Exemple : 1 250,50.'), findsNothing);
+    // Le texte tapé reste, et l'erreur revient à l'enregistrement.
+    expect(
+      tester
+          .widget<TextFormField>(
+            find.descendant(
+              of: k('op-amount'),
+              matching: find.byType(TextFormField),
+            ),
+          )
+          .controller!
+          .text,
+      'abc',
+    );
+    await tapKey(tester, 'op-save');
+    expect(find.text('Montant invalide. Exemple : 1 250,50.'), findsOneWidget);
+    expect(ops.records, isEmpty);
+  });
+
   testWidgets('modification : la devise est gardée', (tester) async {
     await openForm(tester, existing: _op());
     await tester.enterText(k('op-title'), 'Autre');
@@ -276,6 +334,7 @@ void main() {
       #ws: 'w1',
       #by: 'cai',
       #bookId: 'b1',
+      #bookName: _book.name,
       #kind: OpKind.entree,
       #title: 'Vente de spots',
       #currency: Currency.usd,
@@ -433,6 +492,17 @@ void main() {
       );
     });
 
+    testWidgets('modification pas encore remise : rien d\'annoncé', (
+      tester,
+    ) async {
+      ops.handsOver = false;
+      await openForm(tester, existing: _op());
+      await tester.enterText(k('op-title'), 'Autre');
+      await tapKey(tester, 'op-save');
+      expect(ops.edits, hasLength(1));
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
     testWidgets('modification sans changement : aucun message', (tester) async {
       await openForm(tester, existing: _op());
       await tapKey(tester, 'op-save');
@@ -487,16 +557,29 @@ void main() {
       );
     });
 
-    testWidgets('réseau : dit que rien n\'est enregistré', (tester) async {
-      await failWith(tester, fb('unavailable'));
-      expect(
-        find.text(
-          "${label}connexion indisponible : l'opération n'a pas été enregistrée. "
-          'Réessayez au retour du réseau.',
-        ),
-        findsOneWidget,
-      );
-    });
+    for (final (name, error) in <(String, Object)>[
+      (
+        'refus non vérifié',
+        OperationUnconfirmedException(fb('permission-denied')),
+      ),
+      ('réseau', OperationUnconfirmedException(fb('unavailable'))),
+      ('réseau, erreur brute', fb('unavailable')),
+    ]) {
+      testWidgets('issue inconnue ($name) : ne dit pas de refaire', (
+        tester,
+      ) async {
+        await failWith(tester, error);
+        expect(
+          find.text(
+            "${label}l'enregistrement n'a pas pu être confirmé. Vérifiez dans "
+            'le livre avant de refaire cette saisie.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining("n'a pas été enregistrée"), findsNothing);
+        expect(find.textContaining('Réessayez'), findsNothing);
+      });
+    }
 
     testWidgets('autre erreur : message général', (tester) async {
       await failWith(tester, StateError('boom'));
@@ -536,6 +619,68 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('de 10,00 \$ : action'), findsNothing);
       expect(find.textContaining('de 20,00 \$ : action'), findsOneWidget);
+    });
+
+    testWidgets(
+      'un échec qui reste ne bloque pas les confirmations suivantes',
+      (tester) async {
+        final first = Completer<void>();
+        ops.result = () => first.future;
+        await openForm(tester);
+        await fill(tester);
+        await tapKey(tester, 'op-save');
+        await tester.pump(const Duration(seconds: 4));
+        first.completeError(fb('permission-denied'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('de 10,00 \$ : action'), findsOneWidget);
+
+        // Nouvelle saisie : sa confirmation s'affiche tout de suite.
+        ops.result = () => Completer<void>().future;
+        await tester.tap(find.text('ouvrir'));
+        await tester.pumpAndSettle();
+        await fill(tester, amount: '20');
+        await tapKey(tester, 'op-save');
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'Entrée « Vente de spots » de 20,00 \$ ajoutée au livre, datée du '
+            '21/12/2026.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.byType(SnackBar), findsOneWidget);
+
+        // Une fois la confirmation passée, l'échec non lu revient.
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('de 20,00 \$ ajoutée'), findsNothing);
+        expect(find.textContaining('de 10,00 \$ : action'), findsOneWidget);
+        await tester.tap(find.text('Fermer'));
+        await tester.pumpAndSettle();
+        expect(find.byType(SnackBar), findsNothing);
+      },
+    );
+
+    testWidgets('jamais deux barres d\'échec visibles à la fois', (
+      tester,
+    ) async {
+      final answers = [Completer<void>(), Completer<void>()];
+      final pending = [...answers];
+      ops.result = () => pending.removeAt(0).future;
+      await openForm(tester);
+      await fill(tester);
+      await tapKey(tester, 'op-save');
+      await tester.tap(find.text('ouvrir'));
+      await tester.pumpAndSettle();
+      await fill(tester, amount: '20');
+      await tapKey(tester, 'op-save');
+      await tester.pump(const Duration(seconds: 4));
+      for (final a in answers) {
+        a.completeError(fb('permission-denied'));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.textContaining(' : action'), findsOneWidget);
     });
 
     testWidgets('modification : nomme l\'opération d\'avant', (tester) async {
@@ -742,8 +887,16 @@ void main() {
       final before = _op(photo: true);
       await openForm(tester, existing: before, kind: OpKind.sortie);
       expect(find.text('Modifier la sortie'), findsOneWidget);
-      String text(String key) =>
-          tester.widget<TextFormField>(k(key)).controller!.text;
+      String text(String key) => tester
+          .widget<TextFormField>(
+            find.descendant(
+              of: k(key),
+              matching: find.byType(TextFormField),
+              matchRoot: true,
+            ),
+          )
+          .controller!
+          .text;
       expect(text('op-title'), 'Carburant');
       expect(text('op-amount'), '1250,50');
       expect(text('op-note'), 'groupe électrogène');
@@ -764,6 +917,12 @@ void main() {
       expect(e.after.id, 'o1');
       expect(e.after.bookId, 'b1');
       expect(e.photo, isNull);
+    });
+
+    testWidgets('le lien avec un paiement est gardé', (tester) async {
+      await openForm(tester, existing: _op(paymentId: 'p1'));
+      await tapKey(tester, 'op-save');
+      expect(ops.edits.single.after.paymentId, 'p1');
     });
 
     testWidgets('même jour rechoisi : date inchangée ; autre jour pris', (

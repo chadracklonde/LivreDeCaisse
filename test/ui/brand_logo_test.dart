@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:livre_de_caisse/app.dart';
+import 'package:livre_de_caisse/data/app_lock.dart';
 import 'package:livre_de_caisse/data/auth_service.dart';
 import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/member_session.dart';
@@ -21,6 +22,7 @@ import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/sign_in_page.dart';
 
 import '../helpers/fake_auth_service.dart';
+import '../helpers/fake_reminders.dart';
 
 const _dir = AuthUser(uid: 'dir', email: 'directeur@radio.cd');
 
@@ -162,6 +164,8 @@ void main() {
               organizations: OrganizationRepository(db),
               team: TeamRepository(db),
               cash: cash,
+              lock: AppLock(),
+              reminders: noReminders(cash),
               link: () => Stream.value(LinkState.online),
               pendingWrites: () => cash.pendingWrites.count,
               waitForPendingWrites: () async {},

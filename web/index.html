@@ -32,6 +32,9 @@
   -->
   <!-- <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"> -->
 
+  <!-- Sans elle, un téléphone écrit tout petit tant que Flutter n'est pas là. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
@@ -43,16 +46,16 @@
 
   <title>Livre de Caisse</title>
   <link rel="manifest" href="manifest.json">
+  <!-- Demandé tout de suite, pendant que Firebase se charge. -->
+  <link rel="preload" href="main.dart.js" as="script">
 </head>
 <body>
+  <!-- Retiré par demarrage.js à la première image de l'application. -->
+  <p id="chargement" role="status" style="margin: 25vh auto; max-width: 28rem; padding: 0 1rem; font: 1.125rem sans-serif; text-align: center">Chargement…</p>
   <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
-
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
+    Charge Firebase puis l'application (flutter_bootstrap.js). Aucun script
+    n'est écrit dans la page : la politique de contenu le refuserait.
   -->
-  <script src="flutter_bootstrap.js" async></script>
+  <script type="module" src="demarrage.js"></script>
 </body>
 </html>

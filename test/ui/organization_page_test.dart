@@ -4,12 +4,15 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:livre_de_caisse/data/organization_repository.dart';
+import 'package:livre_de_caisse/data/public_profile_repository.dart';
 import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/organization.dart';
 import 'package:livre_de_caisse/domain/role.dart';
+import 'package:livre_de_caisse/domain/transparent_image.dart';
 import 'package:livre_de_caisse/ui/organization_page.dart';
 
 const _ws = 'w1';
@@ -29,23 +32,46 @@ class _CtlRepo extends OrganizationRepository {
   Stream<Organization> watch(String ws) => org ?? super.watch(ws);
 
   @override
-  Stream<Branding> watchBranding(String ws) => brand ?? super.watchBranding(ws);
+  Stream<Branding> watchBranding(String ws, {required bool includeSeals}) =>
+      brand ?? super.watchBranding(ws, includeSeals: includeSeals);
+}
+
+/// Dépôt dont l'enregistrement du profil attend un signal du test.
+class _SlowRepo extends OrganizationRepository {
+  _SlowRepo(super.db);
+
+  final gate = Completer<void>();
+
+  @override
+  Future<void> save(String ws, Organization org) async {
+    await gate.future;
+    return super.save(ws, org);
+  }
 }
 
 void main() {
   late FakeFirebaseFirestore db;
   late OrganizationRepository repo;
   Uint8List? next;
+  Future<Uint8List?> Function(Uint8List)? removeWhite;
 
   setUp(() {
     db = FakeFirebaseFirestore();
     repo = OrganizationRepository(db);
     next = null;
+    removeWhite = null;
   });
 
-  Future<void> pumpPage(WidgetTester tester, Role role) async {
-    tester.view.physicalSize = const Size(1000, 4000);
+  Future<void> pumpPage(
+    WidgetTester tester,
+    Role role, {
+    Size size = const Size(1000, 4000),
+    double scale = 1,
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = scale;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
@@ -53,8 +79,10 @@ void main() {
           body: OrganizationPage(
             me: _member(role),
             repo: repo,
+            publicProfiles: PublicProfileRepository(db),
             workspaceId: _ws,
             pickImage: () async => next,
+            removeWhite: removeWhite,
           ),
         ),
       ),
@@ -63,6 +91,40 @@ void main() {
   }
 
   final saveButton = find.widgetWithText(FilledButton, 'Enregistrer');
+
+  testWidgets('400 px, texte à 1,6 : rien ne déborde, images comprises', (
+    tester,
+  ) async {
+    await repo.save(
+      _ws,
+      Organization(
+        legalName: 'Radio X',
+        country: 'RDC',
+        province: 'P',
+        city: 'Kindu',
+        frequency: 'F',
+        phones: const ['0812345678'],
+        emails: const ['a@radio.cd'],
+        signatories: const [Signatory(name: 'Jean', title: 'Directeur')],
+      ),
+    );
+    await repo.saveBranding(_ws, Branding(logo: _bytes(5)));
+    await pumpPage(
+      tester,
+      Role.directeur,
+      size: const Size(400, 4000),
+      scale: 1.6,
+    );
+    expect(tester.takeException(), isNull);
+    for (final key in ['pick-logo', 'remove-logo', 'pick-stamp']) {
+      final box = tester.getRect(find.byKey(Key(key)));
+      expect(box.left, greaterThanOrEqualTo(0), reason: key);
+      expect(box.right, lessThanOrEqualTo(400), reason: key);
+      expect(box.height, greaterThanOrEqualTo(48), reason: key);
+    }
+    // Le libellé se lit en entier, sur une ligne.
+    expect(tester.getSize(find.text('Cachet')).height, lessThan(40));
+  });
 
   for (final role in [Role.chargeFinances, Role.caissier]) {
     testWidgets('lecture seule pour ${role.labelFr}', (tester) async {
@@ -170,7 +232,7 @@ void main() {
         .map((d) => d.id)
         .toSet();
     expect(ids, {'logo', 'stamp', 'signature0'});
-    final b = await repo.watchBranding(_ws).first;
+    final b = await repo.watchBranding(_ws, includeSeals: true).first;
     expect(b.logo, _bytes(20, 1));
     expect(b.stamp, _bytes(21, 2));
     expect(b.signatures, [_bytes(22, 3)]);
@@ -225,8 +287,10 @@ void main() {
           body: OrganizationPage(
             me: _member(Role.directeur),
             repo: r,
+            publicProfiles: PublicProfileRepository(db),
             workspaceId: _ws,
             pickImage: () async => next,
+            removeWhite: removeWhite,
           ),
         ),
       ),
@@ -344,7 +408,7 @@ void main() {
     expect(byId.keys.toSet(), {'logo', 'stamp', 'signature0'});
     expect(byId['logo']!['updatedAt'], 111);
     expect(byId['signature0']!['updatedAt'], 222);
-    final b = await repo.watchBranding(_ws).first;
+    final b = await repo.watchBranding(_ws, includeSeals: true).first;
     expect(b.stamp, _bytes(8, 8));
     expect(b.logo, _bytes(5, 1));
   });
@@ -388,4 +452,434 @@ void main() {
       expect(find.text('Bunia'), findsNothing);
     },
   );
+
+  group('fond transparent', () {
+    Uint8List png(int ink) => img.encodePng(
+      img.Image(width: 40, height: 20)
+        ..clear(img.ColorRgb8(255, 255, 255))
+        ..setPixelRgb(3, 3, ink, 0, 0),
+    );
+    final stamp = png(1), signature = png(2), cleaned = png(3);
+    const label = 'Rendre le fond transparent';
+    const refused =
+        'Cette image a déjà un fond transparent, ou n\'a pas pu être traitée.';
+    final onStamp = find.byKey(const Key('transparent-stamp'));
+
+    Future<void> seed() => repo.saveBranding(
+      _ws,
+      Branding(logo: png(4), stamp: stamp, signatures: [null, signature]),
+    );
+
+    Uint8List shown(WidgetTester t, String key) =>
+        (t.widget<Image>(find.byKey(Key(key))).image as MemoryImage).bytes;
+
+    Future<Branding> stored() =>
+        repo.watchBranding(_ws, includeSeals: true).first;
+
+    Future<void> tap(WidgetTester t, Finder f) async {
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('sous le cachet et chaque signature, pas sous le logo', (
+      tester,
+    ) async {
+      await seed();
+      await pumpPage(tester, Role.directeur);
+      expect(find.text(label), findsNWidgets(2));
+      expect(onStamp, findsOneWidget);
+      expect(find.byKey(const Key('transparent-signature-1')), findsOneWidget);
+    });
+
+    testWidgets('en lecture seule : aucun bouton', (tester) async {
+      await seed();
+      await pumpPage(tester, Role.chargeFinances);
+      expect(find.byKey(const Key('preview-stamp')), findsOneWidget);
+      expect(find.text(label), findsNothing);
+    });
+
+    testWidgets('aperçu, puis « Utiliser » : écrit à « Enregistrer » seul', (
+      tester,
+    ) async {
+      await seed();
+      final asked = <Uint8List>[];
+      removeWhite = (b) async {
+        asked.add(b);
+        return cleaned;
+      };
+      await pumpPage(tester, Role.directeur);
+      await tap(tester, onStamp);
+      expect(asked, [stamp]);
+      expect(shown(tester, 'transparent-before'), stamp);
+      expect(shown(tester, 'transparent-after'), cleaned);
+      expect(find.byKey(const Key('checkerboard')), findsNWidgets(2));
+      expect(find.text('Avant'), findsOneWidget);
+      expect(find.text('Après'), findsOneWidget);
+
+      await tap(tester, find.text('Utiliser cette image'));
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(shown(tester, 'preview-stamp'), cleaned);
+      expect((await stored()).stamp, stamp);
+
+      await tap(tester, saveButton);
+      final b = await stored();
+      expect(b.stamp, cleaned);
+      expect(b.logo, png(4));
+      expect(b.signatures, [null, signature]);
+    });
+
+    testWidgets('signature : sa propre case seulement', (tester) async {
+      await seed();
+      removeWhite = (_) async => cleaned;
+      await pumpPage(tester, Role.directeur);
+      await tap(tester, find.byKey(const Key('transparent-signature-1')));
+      await tap(tester, find.text('Utiliser cette image'));
+      await tap(tester, saveButton);
+      final b = await stored();
+      expect(b.stamp, stamp);
+      expect(b.signatures, [null, cleaned]);
+    });
+
+    testWidgets('« Garder l\'original » et fermer à côté ne changent rien', (
+      tester,
+    ) async {
+      await seed();
+      removeWhite = (_) async => cleaned;
+      await pumpPage(tester, Role.directeur);
+      for (final outside in [false, true]) {
+        await tap(tester, onStamp);
+        if (outside) {
+          await tester.tapAt(const Offset(5, 5));
+          await tester.pumpAndSettle();
+        } else {
+          await tap(tester, find.text('Garder l\'original'));
+        }
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(shown(tester, 'preview-stamp'), stamp);
+      }
+      await tap(tester, saveButton);
+      expect((await stored()).stamp, stamp);
+    });
+
+    testWidgets('rien à faire ou échec : message, effacé par un autre choix', (
+      tester,
+    ) async {
+      await seed();
+      final answers = <Future<Uint8List?> Function()>[
+        () async => null,
+        () async => throw StateError('x'),
+      ];
+      removeWhite = (_) => answers.removeAt(0)();
+      await pumpPage(tester, Role.directeur);
+      for (var i = 0; i < 2; i++) {
+        await tap(tester, onStamp);
+        expect(tester.takeException(), isNull);
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.text(refused), findsOneWidget);
+        expect(shown(tester, 'preview-stamp'), stamp);
+      }
+      next = png(9);
+      await tap(tester, find.byKey(const Key('pick-stamp')));
+      expect(find.text(refused), findsNothing);
+    });
+
+    testWidgets('pendant le traitement : attente dite, un seul à la fois', (
+      tester,
+    ) async {
+      await seed();
+      final work = Completer<Uint8List?>();
+      var calls = 0;
+      removeWhite = (_) {
+        calls++;
+        return work.future;
+      };
+      await pumpPage(tester, Role.directeur);
+      await tester.tap(onStamp);
+      await tester.pump();
+      expect(find.text('Traitement en cours…'), findsOneWidget);
+      await tester.tap(onStamp);
+      await tester.tap(find.byKey(const Key('transparent-signature-1')));
+      await tester.pump();
+      expect(calls, 1);
+
+      // Le cachet est retiré avant la réponse : elle ne le fait pas revenir.
+      await tester.tap(find.byKey(const Key('remove-stamp')));
+      work.complete(cleaned);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byKey(const Key('preview-stamp')), findsNothing);
+      expect(find.text('Traitement en cours…'), findsNothing);
+    });
+
+    testWidgets('page fermée pendant le traitement : aucune erreur', (
+      tester,
+    ) async {
+      await seed();
+      final work = Completer<Uint8List?>();
+      removeWhite = (_) => work.future;
+      await pumpPage(tester, Role.directeur);
+      await tester.tap(onStamp);
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox());
+      work.complete(cleaned);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('cachet changé pendant l\'aperçu : dit, rien de remplacé', (
+      tester,
+    ) async {
+      final brand = StreamController<Branding>();
+      addTearDown(brand.close);
+      removeWhite = (_) async => cleaned;
+      await pumpWith(tester, _CtlRepo(db, brand: brand.stream));
+      brand.add(Branding(stamp: stamp));
+      await tester.pumpAndSettle();
+      await tap(tester, onStamp);
+      brand.add(Branding(stamp: signature));
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('Utiliser cette image'));
+      expect(shown(tester, 'preview-stamp'), signature);
+      expect(
+        find.text('Cette image a changé entre-temps. Recommencez.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('image acceptée pendant un enregistrement lent : pas perdue', (
+      tester,
+    ) async {
+      await seed();
+      removeWhite = (_) async => cleaned;
+      final slow = _SlowRepo(db);
+      await pumpWith(tester, slow);
+      await tap(tester, onStamp);
+      await tester.ensureVisible(saveButton);
+      // L'aperçu s'ouvre avant l'appui, et se ferme pendant l'envoi.
+      final save = tester.widget<FilledButton>(saveButton).onPressed!;
+      save();
+      await tester.pump();
+      await tester.tap(find.text('Utiliser cette image'));
+      await tester.pump(const Duration(milliseconds: 500));
+      slow.gate.complete();
+      await tester.pumpAndSettle();
+      expect(shown(tester, 'preview-stamp'), cleaned);
+      await tap(tester, saveButton);
+      final kept = await stored();
+      expect(kept.stamp, cleaned);
+    });
+
+    test('hors du fil de l\'interface : même résultat', () async {
+      expect(
+        await removeWhiteInBackground(stamp),
+        removeWhiteBackground(stamp),
+      );
+      expect(await removeWhiteInBackground(Uint8List(3)), isNull);
+    });
+
+    testWidgets('traitement réel, sans doublure', (tester) async {
+      await seed();
+      await pumpPage(tester, Role.directeur);
+      await tester.runAsync(() async {
+        await tester.tap(onStamp);
+        for (var i = 0; i < 100; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await tester.pump();
+          if (find.byType(AlertDialog).evaluate().isNotEmpty) break;
+        }
+      });
+      await tester.pumpAndSettle();
+      final after = img.decodePng(shown(tester, 'transparent-after'))!;
+      expect(after.getPixel(0, 0).a, 0);
+      expect(after.getPixel(3, 3).a, 255);
+    });
+
+    testWidgets('400 px, texte à 1,6 : bouton et aperçu utilisables', (
+      tester,
+    ) async {
+      await seed();
+      removeWhite = (_) async => cleaned;
+      await pumpPage(
+        tester,
+        Role.directeur,
+        size: const Size(400, 5000),
+        scale: 1.6,
+      );
+      expect(tester.getSize(onStamp).height, greaterThanOrEqualTo(48));
+      expect(tester.getRect(onStamp).right, lessThanOrEqualTo(400));
+      tester.view.physicalSize = const Size(400, 640);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(onStamp);
+      await tap(tester, onStamp);
+      for (final key in ['transparent-no', 'transparent-yes']) {
+        final box = tester.getRect(find.byKey(Key(key)));
+        expect(box.height, greaterThanOrEqualTo(48), reason: key);
+        expect(box.right, lessThanOrEqualTo(400), reason: key);
+        expect(box.bottom, lessThanOrEqualTo(640), reason: key);
+      }
+      await tester.ensureVisible(find.byKey(const Key('transparent-after')));
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('« Reprendre le modèle » efface l\'erreur précédente', (
+    tester,
+  ) async {
+    await pumpPage(tester, Role.directeur);
+    next = _bytes(250 * 1024 + 1);
+    await tester.tap(find.byKey(const Key('pick-logo')));
+    await tester.pumpAndSettle();
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
+    expect(find.text('Image trop lourde (250 Ko maximum).'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('footer-model')));
+    await tester.pumpAndSettle();
+    expect(find.text('Image trop lourde (250 Ko maximum).'), findsNothing);
+  });
+
+  group('modèle de pied de page', () {
+    final button = find.byKey(const Key('footer-model'));
+
+    Future<Map<String, Object?>?> stored() async =>
+        (await db.doc('workspaces/$_ws/organization/main').get()).data();
+
+    String text(WidgetTester t, String key) =>
+        t.widget<TextField>(find.byKey(Key(key))).controller!.text;
+
+    Future<void> saveProfile({
+      String address = '',
+      List<String> phones = const [],
+    }) => repo.save(
+      _ws,
+      Organization(
+        legalName: 'Radio X',
+        country: 'RDC',
+        province: 'P',
+        city: 'Kindu',
+        frequency: 'F',
+        address: address,
+        phones: phones,
+      ),
+    );
+
+    void expectModel(WidgetTester t) {
+      expect(text(t, 'address'), footerModel.address);
+      expect(text(t, 'postalBox'), footerModel.postalBox);
+      expect(text(t, 'website'), footerModel.website);
+      for (final (i, p) in footerModel.phones.indexed) {
+        expect(text(t, 'phone-$i'), p);
+      }
+      for (final (i, e) in footerModel.emails.indexed) {
+        expect(text(t, 'email-$i'), e);
+      }
+      expect(find.byKey(const Key('phone-3')), findsNothing);
+      expect(find.byKey(const Key('email-2')), findsNothing);
+    }
+
+    testWidgets('champs vides : remplis sans question, rien d\'enregistré', (
+      tester,
+    ) async {
+      await pumpPage(tester, Role.directeur);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expectModel(tester);
+      expect(await stored(), isNull);
+
+      // Une seconde fois, rien n'est à remplacer.
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+
+      await tester.tap(saveButton);
+      await tester.pumpAndSettle();
+      final raw = (await stored())!;
+      expect(raw['address'], footerModel.address);
+      expect(raw['postalBox'], 'B.P. 47');
+      expect(raw['phones'], footerModel.phones);
+      expect(raw['emails'], footerModel.emails);
+      expect(raw['website'], footerModel.website);
+      expect(raw['city'], 'Kindu');
+    });
+
+    for (final yes in [false, true]) {
+      testWidgets('déjà saisi : demande, réponse $yes', (tester) async {
+        await saveProfile(phones: const ['0812345678', '1', '2', '3']);
+        await pumpPage(tester, Role.directeur);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Remplacer les coordonnées saisies ?'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text(yes ? 'Remplacer' : 'Annuler'));
+        await tester.pumpAndSettle();
+        if (yes) {
+          expectModel(tester);
+        } else {
+          expect(text(tester, 'phone-0'), '0812345678');
+          expect(text(tester, 'address'), '');
+        }
+        expect((await stored())!['phones'], ['0812345678', '1', '2', '3']);
+      });
+    }
+
+    testWidgets('chaque champ rempli autrement fait poser la question', (
+      tester,
+    ) async {
+      await pumpPage(tester, Role.directeur);
+      for (final key in ['address', 'postalBox', 'website', 'email-0']) {
+        if (key == 'email-0') {
+          await tester.tap(find.byKey(const Key('email-add')));
+          await tester.pump();
+        }
+        await tester.enterText(find.byKey(Key(key)), 'autre');
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget, reason: key);
+        await tester.tap(find.text('Annuler'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(Key(key)), '');
+      }
+    });
+
+    testWidgets('Directeur seul', (tester) async {
+      await pumpPage(tester, Role.chargeFinances);
+      expect(button, findsNothing);
+    });
+
+    testWidgets('400 px, texte à 1,6 : siège sur quatre lignes, bouton et '
+        'question utilisables', (tester) async {
+      await saveProfile(address: 'Ailleurs');
+      await pumpPage(
+        tester,
+        Role.directeur,
+        size: const Size(400, 5000),
+        scale: 1.6,
+      );
+      expect(
+        find.text('Siège, une ligne par ligne du pied de page'),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSize(find.byKey(const Key('address'))).height,
+        greaterThan(4 * 16 * 1.6),
+      );
+      expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+      expect(tester.getRect(button).right, lessThanOrEqualTo(400));
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      for (final label in ['Annuler', 'Remplacer']) {
+        final b = find.ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+        );
+        expect(tester.getSize(b.first).height, greaterThanOrEqualTo(48));
+      }
+      await tester.tap(find.text('Remplacer'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expectModel(tester);
+    });
+  });
 }
