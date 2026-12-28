@@ -12,6 +12,7 @@ import '../domain/member.dart';
 import '../domain/permission.dart';
 import '../export/file_actions.dart';
 import '../pdf/pdf_actions.dart' show PdfActionException;
+import 'backup_view_page.dart';
 import 'rate_sheet.dart' show formatRateDate;
 import 'report_reading.dart' show readFailure;
 
@@ -99,6 +100,7 @@ class BackupPage extends StatefulWidget {
     this.now = DateTime.now,
     this.prefs = SharedPreferences.getInstance,
     this.encode = _encodeAside,
+    this.pick = pickBackupFromDevice,
     super.key,
   });
 
@@ -111,6 +113,9 @@ class BackupPage extends StatefulWidget {
   /// Fabrique le fichier ; hors du navigateur, sans arrêter l'écran.
   final Future<Uint8List> Function(Backup backup) encode;
 
+  /// Choix du fichier à consulter.
+  final PickBackup pick;
+
   static Future<Uint8List> _encodeAside(Backup b) => compute(encodeBackup, b);
 
   @override
@@ -118,6 +123,9 @@ class BackupPage extends StatefulWidget {
 }
 
 class _BackupPageState extends State<BackupPage> {
+  /// La même personne, pour la page de consultation ouverte par-dessus.
+  late final ValueNotifier<Member> _me = ValueNotifier(widget.me);
+
   bool _photos = false;
 
   /// Lectures prévues pour le choix du moment ; `null` tant qu'inconnues.
@@ -158,6 +166,34 @@ class _BackupPageState extends State<BackupPage> {
     super.didUpdateWidget(old);
     // Le fichier lu ne reste pas à la portée de qui a perdu le droit.
     if (!_allowed) _copy = null;
+    if (old.me == widget.me) return;
+    // Après l'image en cours : prévenir l'autre page pendant une construction
+    // est interdit.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _me.value = widget.me;
+    });
+  }
+
+  @override
+  void dispose() {
+    _me.dispose();
+    super.dispose();
+  }
+
+  void _openView() {
+    // Un double appui n'ouvre pas deux pages.
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ValueListenableBuilder<Member>(
+            valueListenable: _me,
+            builder: (_, me, _) =>
+                BackupViewPage(me: me, now: widget.now, pick: widget.pick),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _readLast() async {
@@ -240,12 +276,10 @@ class _BackupPageState extends State<BackupPage> {
   static bool _tooBig(_Copy copy) => copy.bytes.length > backupMaxBytes;
 
   static _Copy _toCopy(Backup b, Uint8List bytes) {
-    final day = b.at.toLocal();
-    String two(int n) => '$n'.padLeft(2, '0');
     final count = b.collections.values.fold(0, (n, docs) => n + docs.length);
     return (
       bytes: bytes,
-      name: 'Sauvegarde-${day.year}-${two(day.month)}-${two(day.day)}.json',
+      name: backupFileName(b.at, 'json'),
       at: b.at,
       withPhotos: b.withPhotos,
       content:
@@ -451,6 +485,15 @@ class _BackupPageState extends State<BackupPage> {
           ),
         ),
       ],
+      const Divider(height: 32),
+      const Text('Voir ce que contient une sauvegarde déjà faite.'),
+      const SizedBox(height: 12),
+      OutlinedButton(
+        key: const Key('backup-open'),
+        style: _minButton,
+        onPressed: _busy ? null : _openView,
+        child: const Text('Consulter une sauvegarde'),
+      ),
     ];
   }
 

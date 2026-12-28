@@ -58,9 +58,10 @@ String decimalAmount(int cents, String separator) {
 String withoutControls(String text) =>
     text.replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]'), '');
 
-/// Longueurs maximales d'Excel : nom de feuille, texte d'une case.
+/// Longueurs maximales d'Excel : nom de feuille, texte d'une case. Au-delà,
+/// [buildXlsx] coupe.
 const _maxSheetName = 31;
-const _maxCellText = 32767;
+const maxCellText = 32767;
 
 /// Rang des styles dans `cellXfs` de [_styles].
 const _bold = 1, _money = 2, _moneyBold = 3, _date = 4;
@@ -227,7 +228,7 @@ String _cellText(String text) {
     // Excel lirait `_x0041_` comme le signe de code 41.
     truncate(
       clean,
-      _maxCellText,
+      maxCellText,
     ).replaceAllMapped(RegExp('_(?=x[0-9A-Fa-f]{4}_)'), (_) => '_x005F_'),
   );
 }

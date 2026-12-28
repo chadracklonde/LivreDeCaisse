@@ -67,9 +67,37 @@ class Backup {
   final Map<String, List<BackupDoc>> collections;
 }
 
+/// Fichier refusé ; [messageFr] dit pourquoi.
+class BackupException implements Exception {
+  const BackupException(this.messageFr);
+
+  final String messageFr;
+
+  @override
+  String toString() => messageFr;
+}
+
+const backupTooLarge = BackupException(
+  "Ce fichier dépasse 200 Mo : l'application ne peut pas le lire.",
+);
+const _notABackup = BackupException(
+  "Ce fichier n'est pas une sauvegarde de Livre de Caisse.",
+);
+const _newer = BackupException(
+  "Cette sauvegarde vient d'une version plus récente de l'application.",
+);
+const _damaged = BackupException('Ce fichier a été modifié ou est abîmé.');
+
+/// Nom du fichier d'une copie commencée à [at] ; jour de l'appareil.
+String backupFileName(DateTime at, String extension) {
+  final day = at.toLocal();
+  String two(int n) => '$n'.padLeft(2, '0');
+  return 'Sauvegarde-${day.year}-${two(day.month)}-${two(day.day)}.$extension';
+}
+
 /// Le fichier : `{format, version, at, by, withPhotos, counts, collections,
-/// sha256}`. L'empreinte est celle de [backupChecksum]. [FormatException] si une donnée n'a pas d'écriture
-/// sûre : rien n'est laissé de côté en silence.
+/// sha256}`. L'empreinte est celle de [backupChecksum]. [FormatException] si une
+/// donnée n'a pas d'écriture sûre : rien n'est laissé de côté en silence.
 Uint8List encodeBackup(Backup b) {
   final names = b.collections.keys.toList()..sort();
   final collections = utf8.encode(
@@ -98,6 +126,90 @@ Uint8List encodeBackup(Backup b) {
         ..add(utf8.encode(',"sha256":"${sha256.convert(collections)}"}')))
       .takeBytes();
 }
+
+/// Relit le fichier d'[encodeBackup], ou lève [BackupException] : tout est
+/// contrôlé avant de rendre quoi que ce soit.
+///
+/// L'empreinte ne couvre que les collections. De l'en-tête, les comptes et les
+/// photos sont comparés à elles ; la date et l'auteur ne peuvent pas l'être.
+Backup decodeBackup(Uint8List bytes) {
+  if (bytes.length > backupMaxBytes) throw backupTooLarge;
+  final Object? json;
+  try {
+    json = jsonDecode(utf8.decode(bytes));
+  } on Object {
+    throw _notABackup;
+  }
+  if (json is! Map || json['format'] != backupFormat) throw _notABackup;
+  // Avant tout le reste : une version suivante peut être faite autrement.
+  final version = json['version'];
+  if (version is! int || version < 1) throw _notABackup;
+  if (version > backupVersion) throw _newer;
+  try {
+    return _checked(json);
+  } on Object {
+    throw _damaged;
+  }
+}
+
+/// Lève une erreur, n'importe laquelle, au premier écart.
+Backup _checked(Map<Object?, Object?> json) {
+  if (json
+      case {
+        'at': final String at,
+        'by': final String by,
+        'withPhotos': final bool withPhotos,
+        'counts': final Map<Object?, Object?> counts,
+        'collections': final Map<Object?, Object?> written,
+        'sha256': final String checksum,
+      }
+      when backupChecksum(written) == checksum) {
+    if (withPhotos != written.containsKey(backupPhotos) ||
+        counts.length != written.length) {
+      throw _damaged;
+    }
+    final collections = <String, List<BackupDoc>>{};
+    for (final MapEntry(key: name as String, value: docs as List)
+        in written.entries) {
+      if (counts[name] != docs.length) throw _damaged;
+      final seen = <String>{};
+      collections[name] = [
+        for (final doc in docs)
+          if (doc
+              case {
+                'path': final String path,
+                'data': final Map<Object?, Object?> data,
+              }
+              when _isPathIn(name, path) && seen.add(path))
+            (path: path, data: decodeBackupValue(data)! as Map<String, Object?>)
+          else
+            throw _damaged,
+      ];
+    }
+    return Backup(
+      at: DateTime.parse(at),
+      byName: by,
+      withPhotos: withPhotos,
+      collections: collections,
+    );
+  }
+  throw _damaged;
+}
+
+/// Vrai si [path] mène à un document de la collection [name].
+bool _isPathIn(String name, String path) {
+  final parts = path.split('/');
+  if (parts.contains('')) return false;
+  return switch (parts) {
+    [final top, _] => top == name && !_isPerBook(name),
+    ['books', _, final sub, _] =>
+      sub == name && !backupCollections.contains(name),
+    _ => false,
+  };
+}
+
+bool _isPerBook(String name) =>
+    name == backupPhotos || backupBookCollections.contains(name);
 
 /// Empreinte de `collections`, telle qu'écrite ou relue par `jsonDecode` : celle
 /// de son texte JSON sans espace, en UTF-8, clés triées à toute profondeur.
@@ -142,12 +254,15 @@ Object? encodeBackupValue(Object? value) => switch (value) {
 };
 
 /// L'inverse de [encodeBackupValue]. [FormatException] si une clé en `$` est
-/// inconnue ou mal remplie.
+/// inconnue ou mal remplie, ou pour un nombre à virgule écrit tel quel.
 Object? decodeBackupValue(Object? json) => switch (json) {
+  // Avant `double` : dans un navigateur, tout entier en est un aussi.
+  int() => json,
+  double() => throw FormatException('Nombre à virgule', '$json'),
   List() => [for (final v in json) decodeBackupValue(v)],
   {r'$num': final String text} when json.length == 1 => double.parse(text),
   {r'$ts': [final int seconds, final int nanoseconds]} when json.length == 1 =>
-    Timestamp(seconds, nanoseconds),
+    _timestamp(seconds, nanoseconds),
   {r'$b64': final String text} when json.length == 1 => Blob(
     base64Decode(text),
   ),
@@ -160,3 +275,11 @@ Object? decodeBackupValue(Object? json) => switch (json) {
   },
   _ => json,
 };
+
+Timestamp _timestamp(int seconds, int nanoseconds) {
+  try {
+    return Timestamp(seconds, nanoseconds);
+  } on ArgumentError {
+    throw FormatException('Date hors limites', '$seconds, $nanoseconds');
+  }
+}

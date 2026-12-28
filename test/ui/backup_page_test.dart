@@ -400,4 +400,30 @@ void main() {
     expect(k('backup-start'), findsNothing);
     expect(backups.estimates, isEmpty);
   });
+
+  testWidgets('consulter : ouvre la page, fermée au droit perdu', (
+    tester,
+  ) async {
+    await pump(tester);
+    await tap(tester, 'backup-open');
+    expect(k('backup-view-pick'), findsOneWidget);
+    me.value = _member(Role.chargeFinances);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(k('backup-view-pick'), findsNothing);
+    expect(
+      find.text('Seul le Directeur peut consulter une sauvegarde.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('consulter : pas pendant une sauvegarde', (tester) async {
+    await pump(tester);
+    backups.gate = Completer();
+    await tap(tester, 'backup-start', settle: false);
+    expect(enabled(tester, 'backup-open'), isFalse);
+    backups.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(enabled(tester, 'backup-open'), isTrue);
+  });
 }

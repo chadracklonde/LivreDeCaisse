@@ -173,4 +173,184 @@ void main() {
     expect(rules.book, {...backupBookCollections, backupPhotos});
     expect(backupBookCollections, isNot(contains(backupPhotos)));
   });
+
+  group('relecture', () {
+    const notABackup =
+        "Ce fichier n'est pas une sauvegarde de Livre de Caisse.";
+    const damaged = 'Ce fichier a été modifié ou est abîmé.';
+    const newer =
+        "Cette sauvegarde vient d'une version plus récente de l'application.";
+
+    Matcher refused(String message) => throwsA(
+      isA<BackupException>().having((e) => e.messageFr, 'message', message),
+    );
+
+    final good = _backup({
+      'books': [
+        (path: 'books/b1', data: const {'name': 'Caisse Essai'}),
+      ],
+      'operations': [
+        (
+          path: 'books/b1/operations/o1',
+          data: {
+            'amountCents': 2500,
+            'ratio': 1.5,
+            'at': Timestamp(1798000000, 5),
+          },
+        ),
+      ],
+      'clients': const [],
+    });
+
+    Uint8List bytes(Object? json) => utf8.encode(jsonEncode(json));
+
+    /// La sauvegarde changée par [edit] ; avec [sign], l'empreinte est refaite.
+    Uint8List edited(
+      void Function(Map<String, Object?> json) edit, {
+      bool sign = false,
+    }) {
+      final json = _json(good);
+      edit(json);
+      if (sign) json['sha256'] = backupChecksum(json['collections']);
+      return bytes(json);
+    }
+
+    Map<String, Object?> operation(Map<String, Object?> json) =>
+        ((json['collections']! as Map)['operations'] as List).single
+            as Map<String, Object?>;
+
+    test('tout revient, vide compris', () {
+      final back = decodeBackup(encodeBackup(good));
+      expect(back.at, good.at);
+      expect(back.byName, 'Awa Essai');
+      expect(back.withPhotos, isFalse);
+      expect(back.collections.keys, unorderedEquals(good.collections.keys));
+      expect(back.collections['clients'], isEmpty);
+      final op = back.collections['operations']!.single;
+      expect(op.path, 'books/b1/operations/o1');
+      expect(op.data, good.collections['operations']!.single.data);
+    });
+
+    test('avec les photos', () {
+      final photos = _backup({
+        'attachments': [
+          (
+            path: 'books/b1/attachments/o1',
+            data: {
+              'bytes': Blob(Uint8List.fromList([1, 2])),
+            },
+          ),
+        ],
+      }, withPhotos: true);
+      final back = decodeBackup(encodeBackup(photos));
+      expect(back.withPhotos, isTrue);
+      expect(back.collections['attachments'], hasLength(1));
+    });
+
+    test("autre chose qu'une sauvegarde", () {
+      final whole = encodeBackup(good);
+      for (final file in [
+        Uint8List(0),
+        Uint8List.sublistView(whole, 0, whole.length ~/ 2),
+        Uint8List.sublistView(whole, 0, whole.length - 1),
+        Uint8List.fromList([0x50, 0x4b, 3, 4, 0xff, 0xfe]),
+        bytes(null),
+        bytes([1]),
+        bytes({'format': 'autre', 'version': 1}),
+        bytes({'version': 1}),
+        edited((j) => j.remove('version')),
+        edited((j) => j['version'] = 0),
+      ]) {
+        expect(() => decodeBackup(file), refused(notABackup));
+      }
+    });
+
+    test('version suivante : dite avant tout autre contrôle', () {
+      expect(
+        () => decodeBackup(edited((j) => j['version'] = 2)),
+        refused(newer),
+      );
+      expect(
+        () => decodeBackup(bytes({'format': 'livre-de-caisse', 'version': 2})),
+        refused(newer),
+      );
+    });
+
+    test('contenu ou empreinte changés', () {
+      for (final edit in <void Function(Map<String, Object?>)>[
+        (j) => (operation(j)['data']! as Map)['amountCents'] = 2501,
+        (j) => (j['collections']! as Map).remove('operations'),
+        (j) => ((j['collections']! as Map)['operations'] as List).clear(),
+        (j) => j['sha256'] = '0' * 64,
+        (j) => j.remove('sha256'),
+        (j) => j.remove('collections'),
+      ]) {
+        expect(() => decodeBackup(edited(edit)), refused(damaged));
+      }
+    });
+
+    test("en-tête en désaccord avec le contenu, que l'empreinte ne voit "
+        'pas', () {
+      for (final edit in <void Function(Map<String, Object?>)>[
+        (j) => (j['counts']! as Map)['operations'] = 2,
+        (j) => (j['counts']! as Map).remove('clients'),
+        (j) => (j['counts']! as Map)['rates'] = 0,
+        (j) => j.remove('counts'),
+        (j) => j['withPhotos'] = true,
+        (j) => j['withPhotos'] = 'non',
+        (j) => j['at'] = 'hier',
+        (j) => j['by'] = null,
+      ]) {
+        expect(() => decodeBackup(edited(edit)), refused(damaged));
+      }
+    });
+
+    test("contenu impossible, même avec une empreinte refaite", () {
+      for (final edit in <void Function(Map<String, Object?>)>[
+        for (final value in <Object?>[
+          {
+            r'$ts': [999999999999, 0],
+          },
+          {
+            r'$ts': [0, -1],
+          },
+          {r'$ts': 'x'},
+          {r'$b64': '***'},
+          {r'$num': 'x'},
+          {r'$autre': 1},
+          1.5,
+        ])
+          (j) => (operation(j)['data']! as Map)['at'] = value,
+        (j) => operation(j)['data'] = 3,
+        (j) => operation(j)['data'] = {
+          r'$ts': [1, 0],
+        },
+        (j) => operation(j).remove('path'),
+        for (final path in [
+          'operations/o1',
+          'books/b1/debts/o1',
+          'books/b1/operations/',
+          'autre/b1/operations/o1',
+          'books/b1/operations/o1/x/y',
+        ])
+          (j) => operation(j)['path'] = path,
+        (j) {
+          final docs = (j['collections']! as Map)['operations'] as List;
+          docs.add(docs.single);
+          (j['counts']! as Map)['operations'] = 2;
+        },
+      ]) {
+        expect(() => decodeBackup(edited(edit, sign: true)), refused(damaged));
+      }
+    });
+
+    test('plus de 200 Mo : refusé sans être lu', () {
+      expect(
+        () => decodeBackup(Uint8List(backupMaxBytes + 1)),
+        refused(
+          "Ce fichier dépasse 200 Mo : l'application ne peut pas le lire.",
+        ),
+      );
+    });
+  });
 }

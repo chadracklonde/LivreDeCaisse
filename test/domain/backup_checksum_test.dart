@@ -48,6 +48,11 @@ void main() {
     },
   );
 
+  test('le fichier entier se relit, clés en chiffres comprises', () {
+    final back = decodeBackup(utf8.encode(jsonEncode(file())));
+    expect(back.collections['closures']!.single.data, counted);
+  });
+
   test("une valeur changée change l'empreinte", () {
     final json = file();
     final doc =
