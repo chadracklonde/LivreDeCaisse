@@ -86,6 +86,8 @@ const List<({String title, String body})> privacySections = [
         'supprimés aussitôt, et l\'application efface la copie des données de '
         'cet appareil, y compris vos saisies non envoyées ou refusées ; si '
         'elle n\'y arrive pas, elle le dit.\n'
+        'Le service de connexion (Google Firebase) peut garder ces informations '
+        'jusqu\'à 180 jours dans ses sauvegardes avant de les effacer.\n'
         'Votre nom reste sur les écritures que vous avez saisies et dans le '
         'journal. L\'invitation que vous avez reçue, avec votre adresse '
         'e-mail, reste aussi, comme votre fiche dans les sauvegardes déjà '
