@@ -163,10 +163,10 @@ void main() {
       [for (final r in l.take(5)) (r.at.day, r.text)],
       [
         (23, '2 livres ont un solde bas.'),
-        (24, "1 facture arrive à échéance aujourd'hui."),
-        (24, "2 dettes ou créances arrivent à échéance aujourd'hui."),
-        (24, "2 récurrences arrivent à échéance aujourd'hui."),
-        (25, '1 facture est en retard.'),
+        (24, '1 facture à échéance le 24 décembre.'),
+        (24, '2 dettes ou créances à échéance le 24 décembre.'),
+        (24, '2 récurrences à échéance le 24 décembre.'),
+        (25, '1 facture en retard au 25 décembre.'),
       ],
     );
   });
@@ -308,7 +308,7 @@ void main() {
     final l = (await read(chief))!;
     expect(
       l.firstWhere((r) => r.kind == ReminderKind.invoiceDue).text,
-      "Au moins 1 facture arrive à échéance aujourd'hui.",
+      'Au moins 1 facture à échéance le 24 décembre.',
     );
   });
 

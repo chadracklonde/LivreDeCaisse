@@ -1,4 +1,5 @@
 import 'debt.dart';
+import 'month_labels.dart';
 import 'operation.dart';
 import 'recurrence.dart';
 import 'settlement.dart';
@@ -121,24 +122,26 @@ List<Reminder> planReminders({
         id: i + 1,
         kind: r.kind,
         at: r.at,
-        text: _text(r.kind, r.count, atLeast: moreInvoices),
+        text: _text(r.kind, r.count, r.at, atLeast: moreInvoices),
       ),
   ];
 }
 
-String _text(ReminderKind kind, int n, {required bool atLeast}) {
+/// Donne la date, jamais « aujourd'hui » : un téléphone éteint affiche ses rappels
+/// au rallumage, parfois des jours plus tard.
+String _text(ReminderKind kind, int n, DateTime at, {required bool atLeast}) {
   final one = n == 1;
-  final due = "${one ? 'arrive' : 'arrivent'} à échéance aujourd'hui.";
+  final day = '${at.day == 1 ? '1er' : at.day} ${monthNames[at.month - 1]}';
   final invoices =
       '${atLeast ? 'Au moins ' : ''}$n ${one ? 'facture' : 'factures'}';
   return switch (kind) {
-    ReminderKind.invoiceDue => '$invoices $due',
-    ReminderKind.invoiceOverdue =>
-      '$invoices ${one ? 'est' : 'sont'} en retard.',
+    ReminderKind.invoiceDue => '$invoices à échéance le $day.',
+    ReminderKind.invoiceOverdue => '$invoices en retard au $day.',
     ReminderKind.debtDue =>
-      '$n ${one ? 'dette ou créance' : 'dettes ou créances'} $due',
+      '$n ${one ? 'dette ou créance' : 'dettes ou créances'} à échéance le '
+          '$day.',
     ReminderKind.recurrenceDue =>
-      '$n ${one ? 'récurrence' : 'récurrences'} $due',
+      '$n ${one ? 'récurrence' : 'récurrences'} à échéance le $day.',
     ReminderKind.lowBalance =>
       one ? '1 livre a un solde bas.' : '$n livres ont un solde bas.',
   };

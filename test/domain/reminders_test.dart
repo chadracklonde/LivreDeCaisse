@@ -97,8 +97,8 @@ void main() {
         (ReminderKind.invoiceOverdue, DateTime(2027, 1, 11, 8)),
         (ReminderKind.invoiceOverdue, DateTime(2027, 1, 18, 8)),
       ]);
-      expect(l.first.text, "1 facture arrive à échéance aujourd'hui.");
-      expect(l.last.text, '1 facture est en retard.');
+      expect(l.first.text, '1 facture à échéance le 30 décembre.');
+      expect(l.last.text, '1 facture en retard au 18 janvier.');
     });
 
     test('le lendemain est un lundi : un seul rappel ce jour-là', () {
@@ -136,9 +136,9 @@ void main() {
       expect(
         [for (final r in l) r.text],
         [
-          "2 factures arrivent à échéance aujourd'hui.",
-          '1 facture est en retard.',
-          '3 factures sont en retard.',
+          '2 factures à échéance le 28 décembre.',
+          '1 facture en retard au 28 décembre.',
+          '3 factures en retard au 29 décembre.',
         ],
       );
     });
@@ -155,8 +155,8 @@ void main() {
       expect(
         [for (final r in l) r.text],
         [
-          "Au moins 2 factures arrivent à échéance aujourd'hui.",
-          'Au moins 2 factures sont en retard.',
+          'Au moins 2 factures à échéance le 24 décembre.',
+          'Au moins 2 factures en retard au 25 décembre.',
         ],
       );
     });
@@ -191,8 +191,8 @@ void main() {
       expect(
         [for (final r in l) r.text],
         [
-          "2 dettes ou créances arrivent à échéance aujourd'hui.",
-          "1 dette ou créance arrive à échéance aujourd'hui.",
+          '2 dettes ou créances à échéance le 24 décembre.',
+          '1 dette ou créance à échéance le 25 décembre.',
         ],
       );
     });
@@ -231,8 +231,8 @@ void main() {
       expect(
         [for (final r in l) r.text],
         [
-          "1 récurrence arrive à échéance aujourd'hui.",
-          "2 récurrences arrivent à échéance aujourd'hui.",
+          '1 récurrence à échéance le 24 décembre.',
+          '2 récurrences à échéance le 31 décembre.',
         ],
       );
     });
@@ -301,7 +301,26 @@ void main() {
     );
   });
 
-  test('ni montant, ni nom : rien que le nombre et la phrase', () {
+  test("téléphone éteint des jours : lu en retard, le rappel dit sa date, "
+      'jamais « aujourd’hui »', () {
+    final l = _plan(
+      receivables: _due([_invoice(day(2027, 1, 1))]),
+      debts: [_debt(day(2027, 1, 1))],
+      recurrences: [recurrence(startMs: day(2027, 1, 1))],
+      days: 12,
+    );
+    expect(
+      [for (final r in l) r.text],
+      [
+        '1 facture à échéance le 1er janvier.',
+        '1 dette ou créance à échéance le 1er janvier.',
+        '1 récurrence à échéance le 1er janvier.',
+        '1 facture en retard au 2 janvier.',
+      ],
+    );
+  });
+
+  test('ni montant, ni nom : rien que le nombre, la phrase et le jour', () {
     final l = _plan(
       receivables: _due([_invoice(day(2026, 12, 24))]),
       debts: [_debt(day(2026, 12, 24))],
@@ -311,7 +330,12 @@ void main() {
     expect({for (final r in l) r.kind}, ReminderKind.values.toSet());
     for (final r in l) {
       expect(r.text, startsWith('1 '));
-      expect(r.text.substring(1), isNot(contains(RegExp(r'\d'))));
+      expect(
+        r.text
+            .substring(1)
+            .replaceFirst(RegExp(r' \d{1,2} (décembre|janvier)\.$'), ''),
+        isNot(contains(RegExp(r'\d'))),
+      );
       expect(
         r.text,
         isNot(contains(RegExp('Fictif|Loyer|studio|USD|CDF|FC|[\$]'))),

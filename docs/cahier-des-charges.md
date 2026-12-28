@@ -269,7 +269,7 @@ Le journal est réservé au Directeur tant qu'il n'est pas filtré par livre : i
   - Tant qu'un code est actif, Android cache l'application dans la liste des applications ouvertes ; avant Android 13, les captures d'écran sont aussi bloquées.
 - **Rappels en notification — fait (plan 6d)** : factures à échéance ou en retard, dettes et créances à échéance, récurrences à valider, soldes bas. Chacun ne reçoit que ce que ses droits et ses livres lui montrent. C'est l'appareil qui les programme, pour les 30 prochains jours : aucun serveur n'est nécessaire. Décisions — **[PROPOSITION]** :
   - **D33** : **éteints par défaut**, activés par chaque personne sur chaque appareil ; l'autorisation n'est demandée qu'à ce moment. Une notification ne donne **ni montant ni nom**.
-  - **D34** : vers **8 h**, à l'heure de l'appareil. Sans alarme exacte : l'heure peut glisser.
+  - **D34** : vers **8 h**, à l'heure de l'appareil. Sans alarme exacte : l'heure peut glisser. Un téléphone éteint affiche ses rappels au rallumage : une échéance ou un retard y porte donc sa **date** (« 2 factures à échéance le 3 janvier. »), jamais « aujourd'hui ».
   - **D35** : ils datent de la dernière ouverture avec une connexion. Une facture payée depuis un autre appareil peut donc encore être rappelée.
   - **D36** : un **paiement annulé** reste une alerte dans l'application (§4.11) : le rappeler demanderait un serveur.
   - **Recalcul** à l'ouverture et au retour dans l'application, au plus toutes les **6 heures** ; après un échec, au plus tous les quarts d'heure ; tout de suite si les droits ou les livres changent. Chaque calcul remplace tous les rappels.

@@ -59,7 +59,7 @@ Reminder reminder([int id = 1]) => Reminder(
   id: id,
   kind: ReminderKind.debtDue,
   at: DateTime(2027, 1, 4, 8),
-  text: "1 dette ou créance arrive à échéance aujourd'hui.",
+  text: '1 dette ou créance à échéance le 4 janvier.',
 );
 
 /// Calcul dont le test donne la réponse.
