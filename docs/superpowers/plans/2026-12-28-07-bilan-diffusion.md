@@ -1,6 +1,6 @@
 # Bilan du plan 7 : diffusion (version 0.9.0)
 
-Le code est construit et ses tests passent. **Rien n'est publié**, et aucun installateur n'a été ouvert sur un appareil de la radio. La construction `tout`, qui devait clore le plan, **n'a pas été lancée** : il n'existe pas encore trois fichiers au même numéro, issus du même commit. La 0.9.0 n'a encore été construite pour aucun appareil.
+Le code est construit et ses tests passent. **Rien n'est publié**, et aucun installateur n'a été ouvert sur un appareil de la radio. Les installateurs Windows et Mac 0.9.0 ont été construits sur GitHub (commit `6f6bbf2`). La construction `tout`, qui devait clore le plan, **n'a pas été lancée** : l'APK 0.9.0 manque, faute des secrets de signature.
 
 ## Ce qui est livré
 - Un seul numéro de version pour les quatre plateformes.
@@ -16,8 +16,8 @@ Le code est construit et ses tests passent. **Rien n'est publié**, et aucun ins
 ## Prouvé, et où
 | Sujet | Preuve |
 |---|---|
-| Mac | `.dmg` 0.8.0 construit sur GitHub (commit `21a8f83`) : processeurs Intel et Apple, signature locale valide, connexion essayée contre un émulateur, application ouverte 20 s |
-| Windows | `Setup.exe` 0.8.0 construit sur GitHub (commit `1ad15ad`) : saisie hors ligne gardée après un arrêt brutal, puis envoyée une seule fois ; installation, réinstallation et désinstallation sans perdre une saisie en attente. Depuis, les scripts d'essai exigent une ligne de réussite par ouverture, et l'installateur est marqué UTF-8 : ces deux changements **n'ont pas encore tourné sous Windows** (script hors ligne essayé avec un faux programme) |
+| Mac | `.dmg` 0.9.0 construit sur GitHub (commit `6f6bbf2`, environ 45 min) : processeurs Intel et Apple, signature locale valide, connexion essayée contre un émulateur, application ouverte 20 s |
+| Windows | `Setup.exe` 0.9.0 construit sur GitHub (commit `6f6bbf2`, environ 8 min) : saisie hors ligne gardée après un arrêt brutal, puis envoyée une seule fois ; installation, réinstallation et désinstallation sans perdre une saisie en attente ; chaque ouverture confirme sa réussite |
 | Android | APK 0.8.0 de 78,5 Mo construit en local, avec le bon certificat. La construction sur GitHub n'a jamais tourné : les secrets manquent |
 | Avis et page | Émulateur d'hébergement et Chrome, 400 px, texte à 160 % |
 | Plantages | Site compilé, Chrome et émulateurs : aucun nom ni montant gardé ou envoyé |
