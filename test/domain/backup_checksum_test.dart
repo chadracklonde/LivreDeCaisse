@@ -42,7 +42,7 @@ void main() {
     "l'empreinte se retrouve après relecture, clés en chiffres comprises",
     () {
       final json = file();
-      expect(backupChecksum(json['collections']), json['sha256']);
+      expect(backupChecksum(json), json['sha256']);
       final docs = (json['collections']! as Map)['closures'] as List;
       expect(decodeBackupValue((docs.single as Map)['data']), counted);
     },
@@ -58,13 +58,25 @@ void main() {
     final doc =
         ((json['collections']! as Map)['closures'] as List).single as Map;
     ((doc['data'] as Map)['counts'] as Map)['100'] = 3;
-    expect(backupChecksum(json['collections']), isNot(json['sha256']));
+    expect(backupChecksum(json), isNot(json['sha256']));
+  });
+
+  test("un en-tête changé change l'empreinte", () {
+    for (final (key, value) in [
+      ('at', '2026-12-25T00:00:00.000Z'),
+      ('by', 'Autre Essai'),
+      ('withPhotos', true),
+    ]) {
+      final json = file()..[key] = value;
+      expect(backupChecksum(json), isNot(json['sha256']), reason: key);
+    }
   });
 
   test("l'empreinte est celle du texte trié, à toute profondeur", () {
     const sorted = '{"a":[{"10":1,"2":2}],"b":null}';
     expect(
       backupChecksum({
+        'sha256': 'écartée',
         'b': null,
         'a': [
           {'2': 2, '10': 1},

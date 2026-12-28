@@ -99,39 +99,38 @@ String backupFileName(DateTime at, String extension) {
 /// sha256}`. L'empreinte est celle de [backupChecksum]. [FormatException] si une
 /// donnée n'a pas d'écriture sûre : rien n'est laissé de côté en silence.
 Uint8List encodeBackup(Backup b) {
-  final names = b.collections.keys.toList()..sort();
-  final collections = utf8.encode(
-    _sortedJson({
-      for (final name in names)
-        name: [
-          for (final doc in b.collections[name]!)
-            {'data': encodeBackupValue(doc.data), 'path': doc.path},
-        ],
-    }),
-  );
-  final head = jsonEncode({
+  final body = _sortedJson({
     'format': backupFormat,
     'version': backupVersion,
     'at': b.at.toUtc().toIso8601String(),
     'by': b.byName,
     'withPhotos': b.withPhotos,
-    'counts': {for (final name in names) name: b.collections[name]!.length},
+    'counts': {
+      for (final MapEntry(:key, :value) in b.collections.entries)
+        key: value.length,
+    },
+    'collections': {
+      for (final MapEntry(:key, :value) in b.collections.entries)
+        key: [
+          for (final doc in value)
+            {'data': encodeBackupValue(doc.data), 'path': doc.path},
+        ],
+    },
   });
-  // Assemblé à la main : le texte des collections, long, n'est écrit qu'une
-  // fois, et c'est bien lui que l'empreinte contrôle.
+  final bytes = utf8.encode(body);
+  // L'empreinte s'ajoute au texte même qu'elle contrôle, à la place de
+  // l'accolade finale.
   return (BytesBuilder(copy: false)
-        ..add(utf8.encode('${head.substring(0, head.length - 1)},'))
-        ..add(utf8.encode('"collections":'))
-        ..add(collections)
-        ..add(utf8.encode(',"sha256":"${sha256.convert(collections)}"}')))
+        ..add(Uint8List.sublistView(bytes, 0, bytes.length - 1))
+        ..add(utf8.encode(',"sha256":"${sha256.convert(bytes)}"}')))
       .takeBytes();
 }
 
 /// Relit le fichier d'[encodeBackup], ou lève [BackupException] : tout est
 /// contrôlé avant de rendre quoi que ce soit.
 ///
-/// L'empreinte ne couvre que les collections. De l'en-tête, les comptes et les
-/// photos sont comparés à elles ; la date et l'auteur ne peuvent pas l'être.
+/// L'empreinte couvre l'en-tête comme les collections. Les comptes et les photos
+/// sont en plus comparés à ces dernières.
 Backup decodeBackup(Uint8List bytes) {
   if (bytes.length > backupMaxBytes) throw backupTooLarge;
   final Object? json;
@@ -163,7 +162,7 @@ Backup _checked(Map<Object?, Object?> json) {
         'collections': final Map<Object?, Object?> written,
         'sha256': final String checksum,
       }
-      when backupChecksum(written) == checksum) {
+      when backupChecksum(json) == checksum) {
     if (withPhotos != written.containsKey(backupPhotos) ||
         counts.length != written.length) {
       throw _damaged;
@@ -211,14 +210,16 @@ bool _isPathIn(String name, String path) {
 bool _isPerBook(String name) =>
     name == backupPhotos || backupBookCollections.contains(name);
 
-/// Empreinte de `collections`, telle qu'écrite ou relue par `jsonDecode` : celle
-/// de son texte JSON sans espace, en UTF-8, clés triées à toute profondeur.
+/// Empreinte du fichier [json], tel que relu par `jsonDecode` : celle de son
+/// texte JSON sans `sha256` ni espace, en UTF-8, clés triées à toute profondeur.
+/// Date, auteur et photos y sont donc, comme les collections.
 ///
 /// Les clés sont triées de nouveau ici, car un navigateur relit en premier et
 /// dans l'ordre des nombres celles qui ressemblent à des entiers (les billets
 /// d'une clôture) : comparer le texte relu tel quel échouerait.
-String backupChecksum(Object? collections) =>
-    sha256.convert(utf8.encode(_sortedJson(collections))).toString();
+String backupChecksum(Map<Object?, Object?> json) => sha256
+    .convert(utf8.encode(_sortedJson({...json}..remove('sha256'))))
+    .toString();
 
 String _sortedJson(Object? json) => jsonEncode(_sorted(json));
 

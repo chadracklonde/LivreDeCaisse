@@ -152,7 +152,12 @@ void main() {
         '{"data":{"a":2,"b":1},"path":"rates/r1"},'
         '{"data":{},"path":"rates/r2"}]}';
     expect(jsonEncode(file['collections']), sorted);
-    expect(file['sha256'], sha256.convert(utf8.encode(sorted)).toString());
+    // Tout le fichier, en-tête compris, sauf l'empreinte elle-même.
+    const whole =
+        '{"at":"2026-12-24T09:05:00.000Z","by":"Awa Essai",'
+        '"collections":$sorted,"counts":{"clients":0,"rates":2},'
+        '"format":"livre-de-caisse","version":1,"withPhotos":false}';
+    expect(file['sha256'], sha256.convert(utf8.encode(whole)).toString());
   });
 
   test("l'empreinte ne dépend pas de l'ordre des clés", () {
@@ -211,7 +216,7 @@ void main() {
     }) {
       final json = _json(good);
       edit(json);
-      if (sign) json['sha256'] = backupChecksum(json['collections']);
+      if (sign) json['sha256'] = backupChecksum(json);
       return bytes(json);
     }
 
@@ -289,8 +294,18 @@ void main() {
       }
     });
 
-    test("en-tête en désaccord avec le contenu, que l'empreinte ne voit "
-        'pas', () {
+    test("date, auteur ou photos de l'en-tête changés", () {
+      for (final edit in <void Function(Map<String, Object?>)>[
+        (j) => j['at'] = '2026-12-25T09:05:00.000Z',
+        (j) => j['by'] = 'Autre Essai',
+        (j) => j['withPhotos'] = true,
+      ]) {
+        expect(() => decodeBackup(edited(edit)), refused(damaged));
+      }
+    });
+
+    test('en-tête en désaccord avec le contenu, même avec une empreinte '
+        'refaite', () {
       for (final edit in <void Function(Map<String, Object?>)>[
         (j) => (j['counts']! as Map)['operations'] = 2,
         (j) => (j['counts']! as Map).remove('clients'),
@@ -301,7 +316,7 @@ void main() {
         (j) => j['at'] = 'hier',
         (j) => j['by'] = null,
       ]) {
-        expect(() => decodeBackup(edited(edit)), refused(damaged));
+        expect(() => decodeBackup(edited(edit, sign: true)), refused(damaged));
       }
     });
 
