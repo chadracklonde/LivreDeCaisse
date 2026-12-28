@@ -93,7 +93,7 @@ void main() {
         }
       }
     }
-    expect(uploads, 4);
+    expect(uploads, 5);
   });
 
   test("les secrets ne sont lus que par une étape d'Android", () {
@@ -120,7 +120,12 @@ void main() {
         flows['installateurs.yml']['on']['workflow_dispatch']['inputs']['plateforme'];
     expect(input['type'], 'choice');
     expect(input['options'], ['tout', 'android', 'mac', 'windows']);
-    expect(jobs('installateurs.yml').keys, ['android', 'mac', 'windows']);
+    expect(jobs('installateurs.yml').keys, [
+      'android',
+      'mac',
+      'windows',
+      'versions',
+    ]);
     for (final job in ['android', 'mac', 'windows']) {
       expect(
         jobs('installateurs.yml')[job]['if'],
@@ -204,6 +209,26 @@ void main() {
       steps('windows').where((s) => s.containsKey('continue-on-error')),
       isEmpty,
     );
+  });
+
+  test('versions.json : préparé pour les trois ensemble, jamais publié', () {
+    final job = jobs('installateurs.yml')['versions'];
+    expect(job['if'], "inputs.plateforme == 'tout'");
+    expect(job['needs'], ['android', 'mac', 'windows']);
+    final download = steps('versions').singleWhere(
+      (s) => '${s['uses']}'.startsWith('actions/download-artifact'),
+    );
+    // L'essai de Windows n'est pas un fichier à remettre.
+    expect(download['with'], {
+      'pattern': 'livre-de-caisse-*',
+      'path': 'remise',
+      'merge-multiple': true,
+    });
+    stepWith('versions', 'tool/versions.dart --base-url "https://');
+    final text = files['installateurs.yml']!;
+    for (final publish in ['gh release', 'firebase deploy', 'git push']) {
+      expect(text, isNot(contains(publish)));
+    }
   });
 
   test('chaque fichier porte le numéro et son empreinte', () {

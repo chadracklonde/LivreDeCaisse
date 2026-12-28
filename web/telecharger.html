@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Télécharger – Livre de Caisse, Radio Maniema Libertés</title>
+<link rel="icon" type="image/png" href="/icons/Icon-192.png">
+<style>
+:root{--v:#00600a;--t:#17261a;--g:#526056}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#f4f7f4;color:var(--t);font:1rem/1.5 system-ui,-apple-system,Roboto,sans-serif;overflow-wrap:anywhere}
+header{background:var(--v);color:#fff;border-bottom:4px solid #ffeb00;padding:14px;display:flex;gap:12px;align-items:center;justify-content:center;font-weight:700}
+header img{width:42px;height:42px;border-radius:8px;background:#fff;flex:none}
+main{max-width:640px;margin:auto;padding:16px}
+section{background:#fff;border-radius:14px;padding:18px;margin-top:12px;box-shadow:0 2px 10px #0000000f}
+h1{font-size:1.5rem;margin:8px 0 0}
+h2{font-size:1.125rem;margin:0}
+p{margin:8px 0 0}
+ul,ol{margin:12px 0 0;padding-left:24px}
+li{margin-top:6px}
+.wa{background:#fff3d6;color:#5c3c00;border-radius:14px;padding:14px 18px;margin-top:16px;font-weight:700}
+.b{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;padding:10px 12px;border:0;border-radius:10px;margin-top:12px;background:var(--v);color:#fff;font:inherit;font-weight:700;text-align:center;text-decoration:none;cursor:pointer}
+.n{font-size:.875rem;color:var(--g)}
+.l{color:var(--v);display:inline-block;padding:12px 0}
+code{font-size:.8125rem}
+a:focus-visible,button:focus-visible{outline:3px solid #17261a;outline-offset:2px}
+</style>
+</head>
+<body>
+<header><img src="/icons/Icon-192.png" width="42" height="42" alt=""><span>Radio Maniema Libertés</span></header>
+<main>
+<h1>Télécharger Livre de Caisse</h1>
+<!-- État montré si telecharger.js ne se charge pas ; il le remplace dès son départ. Sans lui, chaque plateforme renvoie au Directeur. -->
+<p id="status" role="status">Impossible de lire la dernière version. Réessayez avec une connexion.</p>
+<noscript><p>Cette page a besoin de JavaScript.</p></noscript>
+<button id="retry" class="b" type="button" hidden>Réessayer</button>
+<ul id="notes" hidden></ul>
+<p class="wa">Installez par-dessus l'ancienne application. Ne la désinstallez pas&nbsp;: les saisies non envoyées seraient perdues.</p>
+<section>
+<h2>Android</h2>
+<div id="android"><p>Demandez le fichier au Directeur.</p></div>
+<ol>
+<li>Ouvrez le fichier téléchargé.</li>
+<li>La première fois, Android refuse les applications venues d'ailleurs que du Play Store&nbsp;: touchez «&nbsp;Paramètres&nbsp;», activez «&nbsp;Autoriser cette source&nbsp;», puis revenez en arrière.</li>
+<li>Touchez «&nbsp;Installer&nbsp;» ou «&nbsp;Mettre à jour&nbsp;».</li>
+</ol>
+</section>
+<section>
+<h2>Mac</h2>
+<div id="macos"><p>Demandez le fichier au Directeur.</p></div>
+<ol>
+<li>Fermez Livre de Caisse, puis ouvrez le fichier téléchargé.</li>
+<li>Glissez l'application sur le dossier «&nbsp;Applications&nbsp;», et choisissez «&nbsp;Remplacer&nbsp;».</li>
+<li>Ouvrez-la. Le Mac la bloque, car elle ne vient pas de l'App Store&nbsp;: fermez son message.</li>
+<li>Ouvrez «&nbsp;Réglages Système&nbsp;», puis «&nbsp;Confidentialité et sécurité&nbsp;», et cliquez sur «&nbsp;Ouvrir quand même&nbsp;», en bas de la page.</li>
+<li>Après une mise à jour, le Mac peut redemander l'accès au trousseau, ou l'application votre mot de passe.</li>
+</ol>
+</section>
+<section>
+<h2>Windows</h2>
+<div id="windows"><p>Demandez le fichier au Directeur.</p></div>
+<ol>
+<li>Fermez Livre de Caisse, puis ouvrez le fichier téléchargé.</li>
+<li>Si Windows affiche un écran bleu, cliquez sur «&nbsp;Informations complémentaires&nbsp;», puis sur «&nbsp;Exécuter quand même&nbsp;».</li>
+<li>Suivez les étapes. Aucun mot de passe d'administrateur n'est demandé.</li>
+</ol>
+</section>
+<section>
+<h2>Sans rien installer</h2>
+<p>Dans un navigateur, l'application est toujours à la dernière version.</p>
+<a class="l" href="/">Ouvrir Livre de Caisse</a>
+</section>
+</main>
+<script src="/telecharger.js"></script>
+</body>
+</html>

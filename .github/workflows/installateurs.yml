@@ -287,3 +287,40 @@ jobs:
           path: remise/
           if-no-files-found: error
           retention-days: 5
+
+  # Prépare le fichier que le site publiera, sans rien publier : ni page de
+  # téléchargement, ni site. Les liens n'existeront qu'une fois les installateurs
+  # posés à cette adresse.
+  versions:
+    if: inputs.plateforme == 'tout'
+    needs: [android, mac, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Lire le numéro de version
+        run: |
+          version=$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' pubspec.yaml)
+          test -n "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - run: flutter pub get
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: livre-de-caisse-*
+          path: remise
+          merge-multiple: true
+      - name: Préparer versions.json
+        run: |
+          dart tool/versions.dart --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+          cat remise/versions.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: versions
+          path: remise/versions.json
+          if-no-files-found: error
+          retention-days: 5

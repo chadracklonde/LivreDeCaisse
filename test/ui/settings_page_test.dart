@@ -12,17 +12,21 @@ import 'package:livre_de_caisse/data/cash_services.dart';
 import 'package:livre_de_caisse/data/device_reminders.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/team_repository.dart';
+import 'package:livre_de_caisse/data/update_check.dart';
 import 'package:livre_de_caisse/data/workspace_repository.dart';
 import 'package:livre_de_caisse/domain/app_version.dart';
 import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/domain/member.dart';
+import 'package:livre_de_caisse/domain/release_info.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/settings_page.dart';
+import 'package:livre_de_caisse/ui/update_banner.dart';
 
 import '../helpers/fake_biometrics.dart';
 import '../helpers/fake_reminders.dart';
 import '../helpers/flaky_prefs.dart';
+import '../helpers/releases.dart';
 
 const _pin = '482915', _other = '730264', _bad = '905731';
 
@@ -599,6 +603,83 @@ void main() {
         expect(find.byType(FilledButton), findsNothing);
       },
     );
+  });
+
+  group('Mises à jour', () {
+    late FakeSite site;
+    setUp(() => site = FakeSite(body: releaseBody()));
+
+    Future<void> verify(
+      WidgetTester tester, {
+      int build = 8,
+      AppPlatform platform = AppPlatform.android,
+    }) async {
+      screen(tester, const Size(400, 800), 1.6);
+      await tester.pumpWidget(
+        LivreDeCaisseApp(
+          key: UniqueKey(),
+          home: SettingsPage(
+            sections: [
+              UpdateSection(
+                updates: site.check(build: build, platform: platform),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(site.requests, isEmpty);
+      expect(
+        tester.getSize(k('update-check')).height,
+        greaterThanOrEqualTo(48),
+      );
+      await tap(tester, 'update-check');
+      expect(site.requests, hasLength(1));
+    }
+
+    const latest = 'Vous avez la dernière version.';
+    const unknown = 'Impossible de vérifier. Réessayez avec une connexion.';
+
+    testWidgets('à jour', (tester) async {
+      await verify(tester, build: 9);
+      expect(find.text(latest), findsOneWidget);
+      // Demandé par la personne : chaque appui vérifie.
+      await tap(tester, 'update-check');
+      expect(site.requests, hasLength(2));
+    });
+
+    testWidgets('impossible à vérifier : jamais « à jour »', (tester) async {
+      site.offline = true;
+      await verify(tester, build: 9);
+      expect(find.text(unknown), findsOneWidget);
+      expect(find.text(latest), findsNothing);
+      site
+        ..offline = false
+        ..body = '<!DOCTYPE html><html></html>';
+      await tap(tester, 'update-check');
+      expect(find.text(unknown), findsOneWidget);
+      expect(find.text(latest), findsNothing);
+    });
+
+    testWidgets('disponible, même après « Plus tard »', (tester) async {
+      final check = site.check();
+      final state = await check.check() as UpdateReady;
+      await check.later(state.release);
+      site.requests.clear();
+      await verify(tester);
+      expect(find.text('La version 0.9.0 est disponible.'), findsOneWidget);
+      expect(find.text('Voir'), findsOneWidget);
+      expect(find.text(latest), findsNothing);
+    });
+
+    testWidgets('sur le web : recharger', (tester) async {
+      await verify(tester, platform: AppPlatform.web);
+      expect(
+        find.textContaining("Enregistrez d'abord votre saisie en cours."),
+        findsOneWidget,
+      );
+      expect(find.text('Recharger la page'), findsOneWidget);
+    });
   });
 
   group("depuis l'accueil", () {

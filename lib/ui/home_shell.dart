@@ -17,6 +17,7 @@ import '../data/rate_repository.dart';
 import '../data/seen_cancellations.dart';
 import '../data/seen_rate_gaps.dart';
 import '../data/team_repository.dart';
+import '../data/update_check.dart';
 import '../data/workspace_repository.dart';
 import '../domain/book.dart';
 import '../domain/client.dart';
@@ -61,6 +62,7 @@ import 'report_page.dart';
 import 'settings_page.dart';
 import 'sign_out_question.dart';
 import 'team_page.dart';
+import 'update_banner.dart';
 
 enum _Dest {
   home('Accueil', Icons.home_outlined, Icons.home),
@@ -98,6 +100,7 @@ class HomeShell extends StatefulWidget {
     required this.lock,
     this.biometrics = const LocalAuthBiometrics(),
     this.reminders,
+    this.updates,
     required this.link,
     required this.pendingWrites,
     required this.waitForPendingWrites,
@@ -124,6 +127,9 @@ class HomeShell extends StatefulWidget {
 
   /// Absents : ni recalcul, ni réglage.
   final DeviceReminders? reminders;
+
+  /// Absent : ni avis, ni réglage.
+  final UpdateCheck? updates;
   final Stream<LinkState> Function() link;
   final Stream<int> Function() pendingWrites;
   final Future<void> Function() waitForPendingWrites;
@@ -556,6 +562,8 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               if (widget.me.can(Permission.backup, widget.now()))
                 BackupSection(onOpen: _pushBackup),
+              if (widget.updates case final updates?)
+                UpdateSection(updates: updates),
             ],
             last: switch (widget.onDeleteAccount) {
               final onDelete? => DeleteAccountSection(
@@ -1085,6 +1093,9 @@ class _HomeShellState extends State<HomeShell> {
                 workspaceId: widget.workspaceId,
                 onOpen: _openRefusedDocuments,
               ),
+              if (selected == _Dest.home)
+                if (widget.updates case final updates?)
+                  UpdateBanner(updates: updates, link: widget.link),
               Expanded(
                 child: wide
                     ? Row(

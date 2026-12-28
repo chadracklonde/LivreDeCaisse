@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:livre_de_caisse/data/update_check.dart';
 import 'package:livre_de_caisse/domain/verification.dart';
 import 'package:livre_de_caisse/firebase_options.dart';
 
@@ -44,6 +45,7 @@ void main() {
       expect(hosting['rewrites'], [
         {'source': '/v/**', 'destination': '/verification.html'},
         {'source': '/confidentialite', 'destination': '/confidentialite.html'},
+        {'source': '/telecharger', 'destination': '/telecharger.html'},
         {'source': '**', 'destination': '/index.html'},
       ]);
     });
@@ -73,6 +75,60 @@ void main() {
         File('web/verification.js').readAsStringSync(),
         contains('/projects/$project/databases/(default)/documents/'),
       );
+    });
+  });
+
+  group('page « Télécharger »', () {
+    test('comme la vérification, mais ne lit que ce site', () {
+      for (final source in ['/telecharger', '/telecharger.*']) {
+        expect(headersFor(source), {
+          'Cache-Control': 'no-cache',
+          'X-Robots-Tag': 'noindex',
+          'Content-Security-Policy':
+              "default-src 'none'; script-src 'self'; "
+              "style-src 'unsafe-inline'; img-src 'self'; "
+              "connect-src 'self'; "
+              "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        });
+      }
+    });
+
+    test('la version publiée est relue à chaque fois', () {
+      expect(headersFor('/versions.json'), {'Cache-Control': 'no-cache'});
+    });
+
+    test("l'application lit ce site et ouvre cette page", () {
+      expect(siteUrl, 'https://${hosting['site']}.web.app');
+      expect('$downloadPage', '$siteUrl/telecharger');
+    });
+
+    test('rien en ligne que sa politique refuserait', () {
+      final html = File('web/telecharger.html').readAsStringSync();
+      expect(html, contains('<script src="/telecharger.js"></script>'));
+      expect('<script'.allMatches(html), hasLength(1));
+      expect(html, isNot(contains(RegExp(r'\son\w+='))));
+    });
+
+    test('elle dit comment installer sans rien perdre', () {
+      final text = File('web/telecharger.html')
+          .readAsStringSync()
+          .replaceAll(RegExp('<[^>]+>'), '')
+          .replaceAll('&nbsp;', ' ')
+          .replaceAll(RegExp(r'\s+'), ' ');
+      for (final said in [
+        "Installez par-dessus l'ancienne application. Ne la désinstallez pas : "
+            'les saisies non envoyées seraient perdues.',
+        'Autoriser cette source',
+        '« Réglages Système »',
+        '« Confidentialité et sécurité »',
+        '« Ouvrir quand même »',
+        '« Informations complémentaires »',
+        '« Exécuter quand même »',
+      ]) {
+        expect(text, contains(said));
+      }
+      // Avant toute lecture, et si elle échoue : un par plateforme.
+      expect('Demandez le fichier au Directeur.'.allMatches(text).length, 3);
     });
   });
 

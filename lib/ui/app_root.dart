@@ -697,6 +697,7 @@ class _SignedInState extends State<_SignedIn> {
               lock: s.lock,
               biometrics: s.biometrics,
               reminders: s.reminders,
+              updates: s.updates,
               workspaces: s.workspaces,
               link: s.link,
               pendingWrites: s.pendingWrites,

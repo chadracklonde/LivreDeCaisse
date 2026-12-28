@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,7 @@ import 'package:xml/xml.dart';
 import 'package:yaml/yaml.dart';
 
 import 'package:livre_de_caisse/domain/app_version.dart';
+import 'package:livre_de_caisse/domain/release_info.dart';
 
 /// Un seul numéro, celui de `pubspec.yaml`, sur les quatre plateformes.
 void main() {
@@ -13,6 +15,18 @@ void main() {
   test("le numéro de l'application est celui de pubspec.yaml", () {
     final pubspec = loadYaml(read('pubspec.yaml')) as YamlMap;
     expect('$appVersion+$appBuild', pubspec['version']);
+  });
+
+  test('versions.json porte ce numéro, sans aucun fichier', () {
+    // Les liens et les empreintes viennent de tool/versions.dart.
+    final release = ReleaseInfo.parse(read('web/versions.json'))!;
+    expect(release.version, appVersion);
+    expect(release.build, appBuild);
+    expect(jsonDecode(read('web/versions.json'))['files'], {
+      'android': null,
+      'macos': null,
+      'windows': null,
+    });
   });
 
   test('Android prend le numéro de Flutter', () {

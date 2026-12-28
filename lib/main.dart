@@ -17,6 +17,7 @@ import 'data/document_outbox.dart';
 import 'data/outbox.dart';
 import 'data/reminder_source.dart';
 import 'data/team_repository.dart';
+import 'data/update_check.dart';
 import 'data/workspace_repository.dart';
 import 'firebase_options.dart';
 import 'startup.dart';
@@ -96,6 +97,10 @@ Future<void> main() async {
             source: ReminderSource.of(cash),
             platform: const LocalNotifications(),
           ),
+          updates: switch (currentAppPlatform()) {
+            final platform? => UpdateCheck(platform: platform),
+            null => null,
+          },
           link: linkStateStream,
           pendingWrites: () => cash.pendingWrites.count,
           waitForPendingWrites: db.waitForPendingWrites,

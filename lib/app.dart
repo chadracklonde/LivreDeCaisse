@@ -8,6 +8,7 @@ import 'data/device_reminders.dart';
 import 'data/member_session.dart';
 import 'data/organization_repository.dart';
 import 'data/team_repository.dart';
+import 'data/update_check.dart';
 import 'data/workspace_repository.dart';
 import 'domain/link_state.dart';
 import 'ui/lock_gate.dart' show BackGuard;
@@ -65,6 +66,7 @@ class AppServices {
     required this.pendingWrites,
     required this.waitForPendingWrites,
     this.biometrics = const LocalAuthBiometrics(),
+    this.updates,
     this.pickImage,
     this.pickDate,
   });
@@ -83,6 +85,9 @@ class AppServices {
 
   /// Rappels programmés sur cet appareil.
   final DeviceReminders reminders;
+
+  /// Absent : aucune version n'est publiée pour cette plateforme.
+  final UpdateCheck? updates;
 
   /// Fabriques : chaque bandeau s'abonne à son propre flux.
   final Stream<LinkState> Function() link;
