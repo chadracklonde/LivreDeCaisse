@@ -15,7 +15,7 @@ on:
         description: Plateforme à construire
         type: choice
         default: tout
-        options: [tout, android, mac]
+        options: [tout, android, mac, windows]
 
 permissions:
   contents: read
@@ -196,6 +196,90 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: livre-de-caisse-mac
+          path: remise/
+          if-no-files-found: error
+          retention-days: 5
+
+  windows:
+    if: inputs.plateforme == 'tout' || inputs.plateforme == 'windows'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Lire le numéro de version
+        shell: bash
+        run: |
+          version=$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+\r?$/\1/p' pubspec.yaml)
+          build=$(sed -nE 's/^version: [0-9]+\.[0-9]+\.[0-9]+\+([0-9]+)\r?$/\1/p' pubspec.yaml)
+          test -n "$version" && test -n "$build"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "BUILD=$build" >> "$GITHUB_ENV"
+      # Pour les émulateurs Firebase ; l'application n'en a pas besoin.
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix test/rules
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - run: flutter pub get
+      - name: Compiler l'essai hors ligne
+        run: flutter build windows --release -t tool/essai_hors_ligne.dart
+      # Raté, aucun installateur n'est fait : une caisse qui perd une saisie sans
+      # réseau ne doit pas être remise.
+      - name: Essayer hors ligne
+        timeout-minutes: 15
+        run: >-
+          npx --prefix test/rules firebase emulators:exec --only auth,firestore
+          --project demo-livre-de-caisse
+          "pwsh -NoProfile -File tool/essai_hors_ligne.ps1"
+      - name: Compiler l'application
+        run: flutter build windows --release
+      # Beaucoup de postes n'ont pas ces fichiers de Visual C++, et les installer
+      # demande un administrateur. Tout autre fichier manquant arrête ici.
+      - name: Joindre Visual C++
+        run: |
+          $sortie = 'build\windows\x64\runner\Release'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          foreach ($f in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$crt\$f" $sortie
+          }
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $voulus = Get-ChildItem $sortie -Recurse -Include *.exe, *.dll | ForEach-Object {
+            & $dumpbin /nologo /dependents $_.FullName
+          } | Select-String '^\s+((msvcp|vcruntime|concrt|vcomp|mfc)\S*\.dll)' | ForEach-Object { $_.Matches[0].Groups[1].Value.ToLower() } | Sort-Object -Unique
+          echo "Visual C++ demandé : $voulus"
+          foreach ($f in $voulus) {
+            if (-not (Test-Path "$sortie\$f")) { throw "$f n'est pas joint" }
+          }
+          Get-ChildItem $sortie | Format-Table Name, Length
+      - name: Faire l'installateur
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$env:VERSION" windows\installateur.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $nom = "Livre-de-Caisse-$env:VERSION-Setup.exe"
+          $empreinte = (Get-FileHash "remise\$nom" -Algorithm SHA256).Hash.ToLower()
+          "$empreinte  $nom" | Tee-Object "remise\$nom.sha256"
+      - name: Essayer l'installateur
+        timeout-minutes: 10
+        run: tool\essai_installateur.ps1 -Version $env:VERSION -Build $env:BUILD
+      # Personne n'a Windows sous la main : l'écran vu au démarrage.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: essai-windows
+          path: essai/
+          if-no-files-found: error
+          retention-days: 5
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: livre-de-caisse-windows
           path: remise/
           if-no-files-found: error
           retention-days: 5

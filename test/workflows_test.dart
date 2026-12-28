@@ -93,7 +93,7 @@ void main() {
         }
       }
     }
-    expect(uploads, 2);
+    expect(uploads, 4);
   });
 
   test("les secrets ne sont lus que par une étape d'Android", () {
@@ -119,9 +119,9 @@ void main() {
     final input =
         flows['installateurs.yml']['on']['workflow_dispatch']['inputs']['plateforme'];
     expect(input['type'], 'choice');
-    expect(input['options'], ['tout', 'android', 'mac']);
-    expect(jobs('installateurs.yml').keys, ['android', 'mac']);
-    for (final job in ['android', 'mac']) {
+    expect(input['options'], ['tout', 'android', 'mac', 'windows']);
+    expect(jobs('installateurs.yml').keys, ['android', 'mac', 'windows']);
+    for (final job in ['android', 'mac', 'windows']) {
       expect(
         jobs('installateurs.yml')[job]['if'],
         allOf(contains("'tout'"), contains("'$job'")),
@@ -179,9 +179,38 @@ void main() {
     );
   });
 
+  test("Windows : pas d'installateur sans essai hors ligne réussi", () {
+    final job = jobs('installateurs.yml')['windows'];
+    expect(job['runs-on'], 'windows-2025');
+    expect(job['timeout-minutes'], 45);
+    final offline = stepWith('windows', 'tool/essai_hors_ligne.ps1');
+    expect(
+      run(steps('windows')[offline]),
+      allOf(contains('auth,firestore'), contains('demo-livre-de-caisse')),
+    );
+    final build = steps('windows')
+        .indexWhere((s) => run(s).trim() == 'flutter build windows --release');
+    final runtime = stepWith('windows', 'vcruntime140_1.dll');
+    for (final dll in ['msvcp140.dll', 'vcruntime140.dll']) {
+      expect(run(steps('windows')[runtime]), contains(dll));
+    }
+    final setup = stepWith('windows', 'ISCC.exe');
+    expect(run(steps('windows')[setup]), contains(r'/DVersion=$env:VERSION'));
+    final trial = stepWith('windows', 'essai_installateur.ps1');
+    final order = [offline, build, runtime, setup, trial];
+    expect(order, orderedEquals([...order]..sort()));
+    expect(offline, isNonNegative);
+    expect(
+      steps('windows').where((s) => s.containsKey('continue-on-error')),
+      isEmpty,
+    );
+  });
+
   test('chaque fichier porte le numéro et son empreinte', () {
     stepWith('android', r'Livre-de-Caisse-$VERSION.apk');
     stepWith('mac', r'Livre-de-Caisse-$VERSION');
+    stepWith('windows', r'Livre-de-Caisse-$env:VERSION-Setup.exe');
+    stepWith('windows', '.sha256');
     stepWith('android', '.sha256');
     stepWith('mac', '.sha256');
   });

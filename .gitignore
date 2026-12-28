@@ -61,6 +61,7 @@ key.properties
 *.keystore
 *.apk
 *.dmg
+*.exe
 *.sha256
 /remise/
 /dmg/
