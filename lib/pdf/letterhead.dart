@@ -8,6 +8,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../domain/document.dart';
 import '../domain/organization.dart';
+import '../domain/transparent_image.dart';
 import 'fonts.dart';
 import 'seal_choice.dart';
 
@@ -42,17 +43,7 @@ pw.ImageProvider? _decode(Uint8List bytes, int maxSide) {
     if (math.max(decoded.width, decoded.height) <= maxSide) {
       return pw.MemoryImage(bytes);
     }
-    final wide = decoded.width >= decoded.height;
-    return pw.MemoryImage(
-      img.encodePng(
-        img.copyResize(
-          decoded,
-          width: wide ? maxSide : null,
-          height: wide ? null : maxSide,
-          interpolation: img.Interpolation.average,
-        ),
-      ),
-    );
+    return pw.MemoryImage(img.encodePng(shrinkImage(decoded, maxSide)));
   } on Object {
     // Une image abîmée ne doit pas empêcher de sortir la facture.
     return null;

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show compute, listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/organization_repository.dart';
@@ -10,6 +10,7 @@ import '../data/public_profile_repository.dart';
 import '../domain/member.dart';
 import '../domain/organization.dart';
 import '../domain/permission.dart';
+import '../domain/transparent_image.dart';
 import 'public_profile_page.dart';
 import 'text_dialog.dart';
 
@@ -18,6 +19,10 @@ const _msgSaved = 'Profil enregistré.';
 const _msgOrgUnavailable = 'Profil indisponible pour le moment.';
 const _msgImagesUnavailable = 'Les images ne sont pas disponibles.';
 const _msgGeneric = 'Une erreur est survenue. Réessayez.';
+
+const _msgNotCleared =
+    'Cette image a déjà un fond transparent, ou n\'a pas pu être traitée.';
+const _msgImageChanged = 'Cette image a changé entre-temps. Recommencez.';
 
 /// Choisit une image ; renvoie null si l'utilisateur annule.
 typedef PickImage = Future<Uint8List?> Function();
@@ -31,6 +36,14 @@ Future<Uint8List?> pickImageFromDevice() async {
   return file?.readAsBytes();
 }
 
+/// Rend transparent le fond blanc d'une image ; `null` si rien n'a pu être fait.
+typedef RemoveWhite = Future<Uint8List?> Function(Uint8List bytes);
+
+/// [removeWhiteBackground] hors du fil de l'interface (sauf sur le web, qui
+/// n'a pas d'isolat).
+Future<Uint8List?> removeWhiteInBackground(Uint8List bytes) =>
+    compute(removeWhiteBackground, bytes);
+
 /// Profil de la radio. Lecture seule sauf pour qui a le droit de le modifier.
 class OrganizationPage extends StatefulWidget {
   const OrganizationPage({
@@ -39,6 +52,7 @@ class OrganizationPage extends StatefulWidget {
     required this.publicProfiles,
     required this.workspaceId,
     this.pickImage,
+    this.removeWhite,
     super.key,
   });
 
@@ -47,10 +61,15 @@ class OrganizationPage extends StatefulWidget {
   final PublicProfileRepository publicProfiles;
   final String workspaceId;
   final PickImage? pickImage;
+  final RemoveWhite? removeWhite;
 
   @override
   State<OrganizationPage> createState() => _OrganizationPageState();
 }
+
+const _minButton = ButtonStyle(
+  minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+);
 
 class _OrganizationPageState extends State<OrganizationPage> {
   static const _textFields = <(String, String)>[
@@ -87,6 +106,12 @@ class _OrganizationPageState extends State<OrganizationPage> {
   List<Uint8List?> _origSigs = const [];
   bool _busy = false;
   String? _error, _info;
+
+  /// Image dont le fond est en cours de traitement.
+  Uint8List? _clearing;
+
+  /// Message sous une image ; il disparaît avec elle.
+  (Uint8List, String)? _note;
 
   bool get _editable =>
       widget.me.can(Permission.editOrganization, DateTime.now());
@@ -220,6 +245,46 @@ class _OrganizationPageState extends State<OrganizationPage> {
     });
   }
 
+  /// Propose [bytes] sans son fond blanc. [current] rend l'image de la case,
+  /// qui peut changer pendant le traitement ou l'aperçu.
+  Future<void> _removeWhite(
+    Uint8List bytes,
+    Uint8List? Function() current,
+    void Function(Uint8List) assign,
+  ) async {
+    setState(() {
+      _clearing = bytes;
+      _note = null;
+    });
+    Uint8List? cleaned;
+    try {
+      cleaned = await (widget.removeWhite ?? removeWhiteInBackground)(bytes);
+    } catch (_) {
+      // Même message que pour une image illisible.
+    }
+    if (!mounted) return;
+    bool unchanged() => _imagesOn && listEquals(current(), bytes);
+    setState(() {
+      _clearing = null;
+      if (cleaned == null) _note = (bytes, _msgNotCleared);
+    });
+    if (cleaned == null || !unchanged()) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (_) => _TransparentDialog(before: bytes, after: cleaned!),
+    );
+    if (yes != true || !mounted) return;
+    setState(() {
+      final now = current();
+      if (unchanged()) {
+        assign(cleaned!);
+        _error = _info = null;
+      } else if (now != null) {
+        _note = (now, _msgImageChanged);
+      }
+    });
+  }
+
   /// Valeurs saisies, sans les cases vides.
   List<String> _filled(List<TextEditingController> list) => [
     for (final c in list)
@@ -254,7 +319,8 @@ class _OrganizationPageState extends State<OrganizationPage> {
     }
     setState(() {
       _dirty = true;
-      _info = null;
+      _error = _info = null;
+      _note = null;
       texts.forEach((key, value) => _ctrl[key]!.text = value);
       _resetList(_phones, footerModel.phones);
       _resetList(_emails, footerModel.emails);
@@ -466,8 +532,9 @@ class _OrganizationPageState extends State<OrganizationPage> {
     required Uint8List? bytes,
     required VoidCallback onPick,
     required VoidCallback onRemove,
+    void Function(Uint8List bytes)? onClear,
   }) {
-    return Padding(
+    final slot = Padding(
       padding: const EdgeInsets.only(bottom: 12),
       // Sur un écran étroit ou en grands caractères, les boutons passent
       // dessous.
@@ -517,6 +584,29 @@ class _OrganizationPageState extends State<OrganizationPage> {
         ],
       ),
     );
+    if (!_editable || bytes == null || onClear == null) return slot;
+    final note = _note;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        slot,
+        TextButton.icon(
+          key: Key('transparent-$keyName'),
+          style: _minButton,
+          icon: const Icon(Icons.auto_fix_high),
+          label: Text(
+            identical(_clearing, bytes)
+                ? 'Traitement en cours…'
+                : 'Rendre le fond transparent',
+          ),
+          onPressed: _imagesOn && _clearing == null
+              ? () => onClear(bytes)
+              : null,
+        ),
+        if (note != null && identical(note.$1, bytes)) Text(note.$2),
+        _gap(),
+      ],
+    );
   }
 
   Widget _images() {
@@ -537,6 +627,8 @@ class _OrganizationPageState extends State<OrganizationPage> {
           bytes: _stamp,
           onPick: () => _choose((b) => _stamp = b),
           onRemove: () => clear(() => _stamp = null),
+          onClear: (bytes) =>
+              _removeWhite(bytes, () => _stamp, (b) => _stamp = b),
         ),
         for (var i = 0; i < _signatures.length; i++)
           _imageSlot(
@@ -553,6 +645,11 @@ class _OrganizationPageState extends State<OrganizationPage> {
                 _signatures.removeLast();
               }
             }),
+            onClear: (bytes) => _removeWhite(
+              bytes,
+              () => i < _signatures.length ? _signatures[i] : null,
+              (b) => _signatures[i] = b,
+            ),
           ),
         if (_brandError) const Text(_msgImagesUnavailable),
         if (_editable && _signatures.length < maxSignatories)
@@ -684,10 +781,6 @@ class _OrganizationPageState extends State<OrganizationPage> {
 class _ReplaceDialog extends StatelessWidget {
   const _ReplaceDialog();
 
-  static const _minButton = ButtonStyle(
-    minimumSize: WidgetStatePropertyAll(Size(64, 48)),
-  );
-
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
@@ -711,4 +804,98 @@ class _ReplaceDialog extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// Image avant et après, sur un quadrillage qui montre ce qui est transparent.
+/// Rend `true` si la nouvelle image est choisie.
+class _TransparentDialog extends StatelessWidget {
+  const _TransparentDialog({required this.before, required this.after});
+
+  final Uint8List before, after;
+
+  Widget _preview(String label, String keyName, Uint8List bytes) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const SizedBox(height: 12),
+      Text(label),
+      const SizedBox(height: 4),
+      CustomPaint(
+        key: const Key('checkerboard'),
+        painter: const _Checkerboard(),
+        child: SizedBox(
+          height: 160,
+          child: Image.memory(
+            bytes,
+            key: Key(keyName),
+            fit: BoxFit.contain,
+            semanticLabel: label,
+            errorBuilder: (_, _, _) => const Icon(Icons.image),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Fond transparent'),
+    content: SizedBox(
+      width: 320,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Le quadrillage montre ce qui est transparent. Vérifiez que tous '
+            'les traits se voient encore. Rien n\'est enregistré avant '
+            '« Enregistrer ».',
+          ),
+          _preview('Avant', 'transparent-before', before),
+          _preview('Après', 'transparent-after', after),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        key: const Key('transparent-no'),
+        style: _minButton,
+        onPressed: () => answerDialog(context, false),
+        child: const Text('Garder l\'original'),
+      ),
+      FilledButton(
+        key: const Key('transparent-yes'),
+        style: _minButton,
+        onPressed: () => answerDialog(context, true),
+        child: const Text('Utiliser cette image'),
+      ),
+    ],
+  );
+}
+
+/// Quadrillage clair, le même en thème sombre : l'encre d'un cachet est faite
+/// pour du papier.
+class _Checkerboard extends CustomPainter {
+  const _Checkerboard();
+
+  static const _cell = 10.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas
+      ..clipRect(Offset.zero & size)
+      ..drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    final grey = Paint()..color = const Color(0xFFD6D6D6);
+    for (var row = 0; row * _cell < size.height; row++) {
+      for (var col = row % 2; col * _cell < size.width; col += 2) {
+        canvas.drawRect(
+          Rect.fromLTWH(col * _cell, row * _cell, _cell, _cell),
+          grey,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Checkerboard oldDelegate) => false;
 }
