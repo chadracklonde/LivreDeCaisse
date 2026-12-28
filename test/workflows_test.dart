@@ -35,6 +35,11 @@ void main() {
     expect(ci['on']['push']['paths-ignore'], ['docs/**', '*.md']);
     expect(ci['concurrency']['group'], contains(r'${{ github.ref }}'));
     expect(ci['concurrency']['cancel-in-progress'], isTrue);
+    // La même commande que pour une livraison.
+    final flutter = (jobs('ci.yml')['flutter']['steps'] as YamlList)
+        .cast<YamlMap>()
+        .map(run);
+    expect(flutter.last, 'dart tool/site.dart');
     for (final job in jobs('ci.yml').values) {
       expect(job['timeout-minutes'], 20);
     }

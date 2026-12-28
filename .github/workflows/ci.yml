@@ -27,6 +27,8 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze
       - run: flutter test
+      # Environ une minute. Rien n'est publié ni gardé.
+      - run: dart tool/site.dart
 
   rules:
     runs-on: ubuntu-latest

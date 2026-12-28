@@ -6,7 +6,7 @@
     "background_color": "#FFFFFF",
     "theme_color": "#00A806",
     "description": "Radio Maniema Libertés",
-    "orientation": "portrait-primary",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

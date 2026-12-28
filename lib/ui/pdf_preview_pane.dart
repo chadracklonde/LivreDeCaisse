@@ -20,10 +20,10 @@ typedef PdfViewBuilder = Widget Function(
 /// L'affichage du paquet `printing` : pages seules, sans barre d'actions (le
 /// partage, l'impression et l'enregistrement viennent du document enregistré).
 ///
-/// Sur le web, `printing` charge lui-même pdf.js depuis unpkg à la première
-/// utilisation : `web/index.html` n'a pas besoin de balise. Sans réseau, ou
-/// sans pdf.js, la bande d'erreur ci-dessous remplace l'aperçu ; la saisie et
-/// les totaux restent à l'écran.
+/// Sur le web, `printing` charge lui-même pdf.js à la première utilisation,
+/// depuis ce site (`web/pdfjs/`, adresse donnée par `web/demarrage.js`). Sans
+/// réseau, ou sans pdf.js, la bande d'erreur ci-dessous remplace l'aperçu ; la
+/// saisie et les totaux restent à l'écran.
 Widget printingViewBuilder(
   BuildContext context,
   Future<Uint8List> Function(PdfPageFormat format) build,

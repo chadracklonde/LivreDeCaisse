@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livre_de_caisse/data/update_check.dart';
 import 'package:livre_de_caisse/domain/verification.dart';
 import 'package:livre_de_caisse/firebase_options.dart';
+
+import 'helpers/installed_packages.dart';
 
 /// En-têtes d'hébergement : un script qui change à chaque version ne doit pas
 /// rester en cache, sinon une mise en ligne n'atteint pas les appareils.
@@ -22,7 +25,10 @@ void main() {
   };
 
   for (final file in const [
+    '/',
     '/index.html',
+    '/demarrage.js',
+    '/canvaskit/**',
     '/flutter_service_worker.js',
     '/flutter_bootstrap.js',
     '/main.dart.js',
@@ -36,11 +42,86 @@ void main() {
     expect(hosting['ignore'], contains('**/*.map'));
   });
 
-  test('les en-têtes de sécurité restent sur toutes les pages', () {
-    expect(headersFor('**'), {
-      'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'DENY',
-      'Referrer-Policy': 'no-referrer',
+  test('le lecteur de PDF, rangé par version, se garde hors connexion', () {
+    expect(
+      headersFor('/pdfjs/**')['Cache-Control'],
+      'public, max-age=31536000, immutable',
+    );
+    // Avec `nosniff`, un module servi sous un autre type est refusé.
+    expect(
+      headersFor('/pdfjs/**/*.mjs')['Content-Type'],
+      'text/javascript; charset=utf-8',
+    );
+  });
+
+  group('politique de contenu de l\'application', () {
+    final everywhere = headersFor('**');
+    final policy = {
+      for (final directive
+          in (everywhere['Content-Security-Policy'] ?? '').split('; '))
+        directive.split(' ').first: directive.split(' ').skip(1).toList(),
+    };
+
+    test('elle passe en premier : la dernière règle écrite l\'emporte', () {
+      expect(rules.first['source'], '**');
+      expect(rules.where((r) => r['source'] == '**'), hasLength(1));
+    });
+
+    test('les protections valent pour toutes les pages', () {
+      expect(everywhere, {
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'Permissions-Policy':
+            'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+        'Content-Security-Policy': isNotEmpty,
+      });
+    });
+
+    test('seules les adresses utiles sont ouvertes', () {
+      expect(policy, {
+        'default-src': ["'self'"],
+        'script-src': [
+          "'self'",
+          // Exigé par `printing`, qui appelle `eval` (D62).
+          "'unsafe-eval'",
+          "'wasm-unsafe-eval'",
+          "'sha256-${base64.encode(sha256.convert(utf8.encode(printScript())).bytes)}'",
+          'https://www.gstatic.com/firebasejs/',
+        ],
+        'style-src': ["'self'", "'unsafe-inline'"],
+        'img-src': [
+          "'self'",
+          'data:',
+          'blob:',
+          // Un point transparent que Firestore demande quand sa connexion
+          // tombe, pour savoir si le réseau est là.
+          'https://www.google.com/images/cleardot.gif',
+        ],
+        'font-src': ["'self'", 'data:', 'https://fonts.gstatic.com'],
+        'connect-src': [
+          "'self'",
+          'data:',
+          'blob:',
+          'https://fonts.gstatic.com',
+          'https://firestore.googleapis.com',
+          'https://identitytoolkit.googleapis.com',
+          'https://securetoken.googleapis.com',
+        ],
+        'worker-src': ["'self'", 'blob:'],
+        'frame-src': ["'self'", 'blob:'],
+        'object-src': ["'none'"],
+        'base-uri': ["'self'"],
+        'form-action': ["'none'"],
+        'frame-ancestors': ["'none'"],
+      });
+    });
+
+    test('ni domaine générique ni unpkg, sur aucune page', () {
+      final text = File('firebase.json').readAsStringSync();
+      expect(text, isNot(contains('unpkg')));
+      expect(text, isNot(contains('://*')));
+      expect(text, isNot(contains("script-src 'self' 'unsafe-inline'")));
     });
   });
 

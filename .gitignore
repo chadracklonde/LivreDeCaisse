@@ -66,5 +66,8 @@ key.properties
 /remise/
 /dmg/
 
+# Plans du code du site (dart tool/site.dart), gardés hors du dépôt
+/plans-du-site/
+
 # Cache local du CLI Firebase
 .firebase/
