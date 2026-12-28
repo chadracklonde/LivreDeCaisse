@@ -613,6 +613,8 @@ void main() {
       WidgetTester tester, {
       int build = 8,
       AppPlatform platform = AppPlatform.android,
+      LinkState link = LinkState.online,
+      int pending = 0,
     }) async {
       screen(tester, const Size(400, 800), 1.6);
       await tester.pumpWidget(
@@ -622,6 +624,8 @@ void main() {
             sections: [
               UpdateSection(
                 updates: site.check(build: build, platform: platform),
+                link: () => Stream.value(link),
+                pendingWrites: () => Stream.value(pending),
               ),
             ],
           ),
@@ -671,6 +675,43 @@ void main() {
       expect(find.text('Voir'), findsOneWidget);
       expect(find.text(latest), findsNothing);
     });
+
+    testWidgets('sans fichier pour cet appareil : dit, jamais « à jour »', (
+      tester,
+    ) async {
+      site.body = releaseBody(platforms: ['macos', 'windows']);
+      await verify(tester);
+      expect(
+        find.text(
+          "La version 0.9.0 est sortie, mais son fichier n'est pas en ligne "
+          'pour cet appareil. Demandez-le au Directeur.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(latest), findsNothing);
+      expect(find.text('Voir'), findsNothing);
+    });
+
+    testWidgets(
+      'sur le web : retenu hors ligne ou avec des saisies à envoyer',
+      (tester) async {
+        for (final (link, pending) in [
+          (LinkState.offline, 0),
+          (LinkState.online, 1),
+        ]) {
+          site.requests.clear();
+          await verify(
+            tester,
+            platform: AppPlatform.web,
+            link: link,
+            pending: pending,
+          );
+          expect(tester.widget<TextButton>(k('update-get')).enabled, isFalse);
+          await tester.pumpWidget(const SizedBox());
+          site = FakeSite(body: releaseBody());
+        }
+      },
+    );
 
     testWidgets('sur le web : recharger', (tester) async {
       await verify(tester, platform: AppPlatform.web);

@@ -68,6 +68,7 @@ void main() {
     AppPlatform platform = AppPlatform.android,
     int build = 8,
     Stream<LinkState>? link,
+    Stream<int>? pending,
   }) async {
     screen(tester);
     await tester.pumpWidget(
@@ -76,6 +77,7 @@ void main() {
           body: UpdateBanner(
             updates: site.check(platform: platform, build: build),
             link: () => link ?? Stream.value(LinkState.online),
+            pendingWrites: () => pending ?? Stream.value(0),
             open: open,
           ),
         ),
@@ -153,6 +155,88 @@ void main() {
       site = FakeSite(body: '<!DOCTYPE html>');
       await pumpBanner(tester);
       expect(find.byType(Text), findsNothing);
+    });
+
+    testWidgets('sans fichier pour cet appareil : rien', (tester) async {
+      site.body = releaseBody(platforms: ['macos', 'windows']);
+      await pumpBanner(tester);
+      expect(site.requests, hasLength(1));
+      expect(find.byType(Text), findsNothing);
+    });
+  });
+
+  group('sur le web, recharger est retenu', () {
+    const offline = 'Attendez le retour du réseau pour recharger.';
+    const waiting =
+        "Des saisies attendent l'envoi : attendez avant de recharger.";
+    late StreamController<LinkState> link;
+    late StreamController<int> pending;
+
+    setUp(() {
+      link = StreamController.broadcast();
+      pending = StreamController.broadcast();
+      addTearDown(link.close);
+      addTearDown(pending.close);
+    });
+
+    /// L'état du moment, puis chaque changement, comme les vrais flux.
+    Stream<T> from<T>(T first, StreamController<T> then) => Stream.multi((out) {
+      out.add(first);
+      final sub = then.stream.listen(out.add);
+      out.onCancel = sub.cancel;
+    });
+
+    Future<void> expectHeld(WidgetTester tester, String? why) async {
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining(_said), findsOneWidget);
+      for (final text in [offline, waiting]) {
+        expect(find.text(text), text == why ? findsOneWidget : findsNothing);
+      }
+      opened.clear();
+      await tester.tap(find.text('Recharger la page'));
+      await tester.pumpAndSettle();
+      expect(opened, hasLength(why == null ? 1 : 0));
+    }
+
+    testWidgets('quand le réseau tombe, puis rendu à son retour', (
+      tester,
+    ) async {
+      await pumpBanner(
+        tester,
+        platform: AppPlatform.web,
+        link: from(LinkState.online, link),
+      );
+      await expectHeld(tester, null);
+      link.add(LinkState.offline);
+      await expectHeld(tester, offline);
+      link.add(LinkState.online);
+      await expectHeld(tester, null);
+    });
+
+    testWidgets("tant que des saisies attendent l'envoi", (tester) async {
+      await pumpBanner(
+        tester,
+        platform: AppPlatform.web,
+        link: from(LinkState.online, link),
+        pending: from(2, pending),
+      );
+      await expectHeld(tester, waiting);
+      pending.add(0);
+      await expectHeld(tester, null);
+      pending.add(1);
+      await expectHeld(tester, waiting);
+      // Hors ligne d'abord : sans réseau, rien ne partira.
+      link.add(LinkState.offline);
+      await expectHeld(tester, offline);
+    });
+
+    testWidgets('« Voir », lui, ne quitte pas la page', (tester) async {
+      await pumpBanner(tester, pending: from(2, pending));
+      await tester.tap(find.text('Voir'));
+      await tester.pumpAndSettle();
+      expect(opened, hasLength(1));
+      expect(find.text(waiting), findsNothing);
     });
   });
 

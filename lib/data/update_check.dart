@@ -32,7 +32,7 @@ sealed class UpdateState {
   const UpdateState();
 }
 
-/// Rien de plus récent à prendre pour cette plateforme.
+/// Rien de plus récent n'est sorti.
 class UpToDate extends UpdateState {
   const UpToDate();
 }
@@ -45,6 +45,14 @@ class UpdateReady extends UpdateState {
   /// « Plus tard » a été répondu pour cette version il y a moins de
   /// [UpdateCheck.postponedFor] : à ne pas annoncer de soi-même.
   final bool postponed;
+}
+
+/// Une version plus récente existe, mais son fichier n'est pas en ligne pour
+/// cette plateforme : à ne pas annoncer de soi-même, ni à dire « à jour ».
+class UpdateWithoutFile extends UpdateState {
+  const UpdateWithoutFile(this.release);
+
+  final ReleaseInfo release;
 }
 
 /// Pas de réponse sûre. Ne jamais l'afficher comme « à jour ».
@@ -101,9 +109,9 @@ class UpdateCheck {
   }
 
   Future<UpdateState> _ask(_Memory before) async {
-    // Un échec n'efface pas une version déjà annoncée : elle existe toujours.
+    // Un échec n'efface pas une version déjà connue : elle existe toujours.
     // Un ancien « à jour », lui, ne vaut plus rien.
-    final known = _stateOf(before) is UpdateReady ? before.body : null;
+    final known = _stateOf(before) is UpToDate ? null : before.body;
     // D'abord : une fermeture pendant l'attente compte aussi.
     await _save(before.asked(_now().millisecondsSinceEpoch, known));
     final body = await _fetch();
@@ -138,7 +146,8 @@ class UpdateCheck {
     final body = memory.body;
     final release = body == null ? null : ReleaseInfo.parse(body);
     if (release == null) return const UpdateUnknown();
-    if (!release.isNewFor(platform, build)) return const UpToDate();
+    if (release.build <= build) return const UpToDate();
+    if (!release.isNewFor(platform, build)) return UpdateWithoutFile(release);
     return UpdateReady(
       release,
       postponed:

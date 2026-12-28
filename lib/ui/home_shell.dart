@@ -586,7 +586,11 @@ class _HomeShellState extends State<HomeShell> {
               if (widget.me.can(Permission.backup, widget.now()))
                 BackupSection(onOpen: _pushBackup),
               if (widget.updates case final updates?)
-                UpdateSection(updates: updates),
+                UpdateSection(
+                  updates: updates,
+                  link: widget.link,
+                  pendingWrites: widget.pendingWrites,
+                ),
               if (widget.crashes != null || _seesCrashes)
                 CrashSection(
                   crashes: widget.crashes,
@@ -1139,7 +1143,11 @@ class _HomeShellState extends State<HomeShell> {
               ),
               if (selected == _Dest.home)
                 if (widget.updates case final updates?)
-                  UpdateBanner(updates: updates, link: widget.link),
+                  UpdateBanner(
+                    updates: updates,
+                    link: widget.link,
+                    pendingWrites: widget.pendingWrites,
+                  ),
               Expanded(
                 child: wide
                     ? Row(

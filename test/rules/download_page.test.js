@@ -118,6 +118,7 @@ describe('Page « Télécharger »', () => {
     assert.notEqual(releaseOf(release()), null);
     for (const bad of [null, [], 'x', {}, release({ build: -1 }), release({ build: 0 }),
       release({ version: '<b>0.9.0</b>' }), release({ date: 'hier' }),
+      release({ date: '2027-02-31' }), release({ date: '2027-13-01' }),
       release({ notes: 'x' }), release({ notes: [1] }), release({ files: null }),
       release({ files: { android: 'https://exemple.test/a' } }),
       android({ url: 'http://exemple.test/a' }), android({ url: 'javascript:alert(1)' }),

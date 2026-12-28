@@ -21,6 +21,26 @@ void main() {
     expect(await site.check(build: 9).check(force: true), isA<UpToDate>());
   });
 
+  test(
+    'plus récente, mais sans fichier ici : ni « à jour », ni prête',
+    () async {
+      site.body = releaseBody(platforms: ['macos']);
+      Matcher noFile() => isA<UpdateWithoutFile>().having(
+        (s) => s.release.version,
+        'version',
+        '0.9.0',
+      );
+      final check = site.check();
+      expect(await check.check(), noFile());
+      // Un échec ne la fait pas oublier non plus.
+      site.offline = true;
+      expect(await check.check(force: true), isA<UpdateUnknown>());
+      expect(await check.check(), noFile());
+      // Même numéro, sans fichier : rien ne manque.
+      expect(await site.check(build: 9).check(), isA<UpToDate>());
+    },
+  );
+
   test('adresse du site, sans rien ajouter à la demande', () async {
     await site.check().check();
     await site.check(platform: AppPlatform.web).check(force: true);

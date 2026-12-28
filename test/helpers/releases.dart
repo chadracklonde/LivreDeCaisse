@@ -9,15 +9,19 @@ import 'package:livre_de_caisse/domain/release_info.dart';
 
 import 'flaky_prefs.dart';
 
-/// Un `versions.json` inventé, avec un fichier pour chaque plateforme.
-String releaseBody({String version = '0.9.0', int build = 9}) => jsonEncode({
+/// Un `versions.json` inventé, avec un fichier pour chacune des [platforms].
+String releaseBody({
+  String version = '0.9.0',
+  int build = 9,
+  List<String> platforms = const ['android', 'macos', 'windows'],
+}) => jsonEncode({
   'format': 1,
   'version': version,
   'build': build,
   'date': '2027-01-05',
   'notes': <String>[],
   'files': {
-    for (final p in ['android', 'macos', 'windows'])
+    for (final p in platforms)
       p: {
         'url': 'https://exemple.test/$p',
         'sha256': 'a1' * 32,

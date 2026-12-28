@@ -28,15 +28,60 @@ String _news(ReleaseInfo release, AppPlatform platform) {
 
 /// « Voir » ouvre la page de téléchargement ; sur le web, « Recharger la page »
 /// suffit à prendre la nouvelle version.
-class _GetButton extends StatelessWidget {
-  const _GetButton({required this.platform, required this.open});
+///
+/// Recharger est retenu hors ligne, où l'application ne se rouvrirait pas, et
+/// tant que des saisies attendent l'envoi.
+class _GetButton extends StatefulWidget {
+  const _GetButton({
+    required this.platform,
+    required this.link,
+    required this.pendingWrites,
+    required this.open,
+  });
 
   final AppPlatform platform;
+  final Stream<LinkState> Function() link;
+  final Stream<int> Function() pendingWrites;
   final OpenUrl open;
 
-  Future<void> _go(BuildContext context) async {
+  @override
+  State<_GetButton> createState() => _GetButtonState();
+}
+
+class _GetButtonState extends State<_GetButton> {
+  StreamSubscription<LinkState>? _linkSub;
+  StreamSubscription<int>? _pendingSub;
+
+  /// `null` tant que rien n'est dit : retenu aussi, sans raison à donner.
+  LinkState? _link;
+  int? _pending;
+
+  bool get _web => widget.platform == AppPlatform.web;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_web) return;
+    _linkSub = widget.link().listen(
+      (state) => setState(() => _link = state),
+      onError: (Object _) {},
+    );
+    _pendingSub = widget.pendingWrites().listen(
+      (count) => setState(() => _pending = count),
+      onError: (Object _) {},
+    );
+  }
+
+  @override
+  void dispose() {
+    unawaited(_linkSub?.cancel());
+    unawaited(_pendingSub?.cancel());
+    super.dispose();
+  }
+
+  Future<void> _go() async {
     final messenger = ScaffoldMessenger.of(context);
-    final web = platform == AppPlatform.web;
+    final web = _web, open = widget.open;
     var ok = false;
     try {
       ok = web
@@ -60,12 +105,30 @@ class _GetButton extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => TextButton(
-    key: const Key('update-get'),
-    style: _minButton,
-    onPressed: () => unawaited(_go(context)),
-    child: Text(platform == AppPlatform.web ? 'Recharger la page' : 'Voir'),
-  );
+  Widget build(BuildContext context) {
+    final pending = _pending;
+    final ready = !_web || (_link == LinkState.online && pending == 0);
+    final why = switch (_link) {
+      _ when !_web => null,
+      LinkState.offline => 'Attendez le retour du réseau pour recharger.',
+      _ when pending != null && pending > 0 =>
+        "Des saisies attendent l'envoi : attendez avant de recharger.",
+      _ => null,
+    };
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (why != null) Semantics(liveRegion: true, child: Text(why)),
+        TextButton(
+          key: const Key('update-get'),
+          style: _minButton,
+          onPressed: ready ? () => unawaited(_go()) : null,
+          child: Text(_web ? 'Recharger la page' : 'Voir'),
+        ),
+      ],
+    );
+  }
 }
 
 /// Annonce une nouvelle version, sans rien bloquer. Invisible s'il n'y en a
@@ -74,6 +137,7 @@ class UpdateBanner extends StatefulWidget {
   const UpdateBanner({
     required this.updates,
     required this.link,
+    required this.pendingWrites,
     this.open = launchUrl,
     super.key,
   });
@@ -82,6 +146,7 @@ class UpdateBanner extends StatefulWidget {
 
   /// Rien n'est demandé hors ligne : la demande du jour serait perdue.
   final Stream<LinkState> Function() link;
+  final Stream<int> Function() pendingWrites;
   final OpenUrl open;
 
   @override
@@ -160,6 +225,8 @@ class _UpdateBannerState extends State<UpdateBanner> {
                 children: [
                   _GetButton(
                     platform: widget.updates.platform,
+                    link: widget.link,
+                    pendingWrites: widget.pendingWrites,
                     open: widget.open,
                   ),
                   TextButton(
@@ -181,9 +248,16 @@ class _UpdateBannerState extends State<UpdateBanner> {
 /// « Mises à jour », dans les réglages : vérifie tout de suite et dit tout,
 /// même « on ne sait pas ».
 class UpdateSection extends StatefulWidget {
-  const UpdateSection({required this.updates, super.key});
+  const UpdateSection({
+    required this.updates,
+    required this.link,
+    required this.pendingWrites,
+    super.key,
+  });
 
   final UpdateCheck updates;
+  final Stream<LinkState> Function() link;
+  final Stream<int> Function() pendingWrites;
 
   @override
   State<UpdateSection> createState() => _UpdateSectionState();
@@ -233,6 +307,10 @@ class _UpdateSectionState extends State<UpdateSection> {
             null => const SizedBox.shrink(),
             UpToDate() => const Text('Vous avez la dernière version.'),
             UpdateReady(:final release) => Text(_news(release, platform)),
+            UpdateWithoutFile(:final release) => Text(
+              'La version ${release.version} est sortie, mais son fichier '
+              "n'est pas en ligne pour cet appareil. Demandez-le au Directeur.",
+            ),
             UpdateUnknown() => Text(
               'Impossible de vérifier. Réessayez avec une connexion.',
               style: TextStyle(color: theme.colorScheme.error),
@@ -240,7 +318,12 @@ class _UpdateSectionState extends State<UpdateSection> {
           },
         ),
         if (state is UpdateReady)
-          _GetButton(platform: platform, open: launchUrl),
+          _GetButton(
+            platform: platform,
+            link: widget.link,
+            pendingWrites: widget.pendingWrites,
+            open: launchUrl,
+          ),
       ],
     );
   }
