@@ -1,0 +1,176 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:livre_de_caisse/domain/backup.dart';
+
+Backup _backup(
+  Map<String, List<BackupDoc>> collections, {
+  bool withPhotos = false,
+}) => Backup(
+  at: DateTime.utc(2026, 12, 24, 9, 5),
+  byName: 'Awa Essai',
+  withPhotos: withPhotos,
+  collections: collections,
+);
+
+Map<String, Object?> _json(Backup b) =>
+    jsonDecode(utf8.decode(encodeBackup(b))) as Map<String, Object?>;
+
+/// Contenu de l'unique document, relu depuis le fichier.
+Map<String, Object?> _roundTrip(Map<String, Object?> data) {
+  final file = _json(
+    _backup({
+      'rates': [(path: 'rates/r1', data: data)],
+    }),
+  );
+  final docs = (file['collections']! as Map)['rates'] as List;
+  return decodeBackupValue((docs.single as Map)['data'])!
+      as Map<String, Object?>;
+}
+
+/// Collections décrites par les règles sous `workspaces/{ws}` : celles du
+/// premier niveau, et celles d'un livre.
+({Set<String> top, Set<String> book}) _ruleCollections() {
+  final lines = File('firestore.rules')
+      .readAsLinesSync()
+      .where((l) => !l.trimLeft().startsWith('//'))
+      .toList();
+  final start = lines.indexWhere((l) => l.contains('match /workspaces/{ws} {'));
+  final end = lines.indexWhere((l) => l == '    }', start);
+  final top = <String>{}, book = <String>{};
+  var parent = '';
+  for (final line in lines.sublist(start + 1, end)) {
+    final m = RegExp(r'^( +)match /(\w+)/\{\w+\} \{$').firstMatch(line);
+    if (m == null) {
+      // Un chemin écrit autrement échapperait à ce contrôle.
+      expect(line, isNot(contains('match /')));
+      continue;
+    }
+    final name = m.group(2)!;
+    if (m.group(1)!.length == 6) {
+      parent = name;
+      top.add(name);
+    } else {
+      expect((m.group(1)!.length, parent), (8, 'books'), reason: name);
+      book.add(name);
+    }
+  }
+  return (top: top, book: book);
+}
+
+void main() {
+  test('dates, images, nombres et imbrications survivent', () {
+    final data = <String, Object?>{
+      'at': Timestamp(1798000000, 123456789),
+      'before': Timestamp(-1, 999999999),
+      'photo': Blob(Uint8List.fromList([0, 1, 254, 255])),
+      'cents': 2500,
+      'zero': 0,
+      'big': 9007199254740991,
+      'ratio': 1.5,
+      'whole': 2.0,
+      'ok': true,
+      'nothing': null,
+      'text': 'Émission « spéciale »\n',
+      'lines': [
+        {'label': 'Micro', 'priceCents': 100, 'seen': Timestamp(5, 0)},
+        [1, 'deux'],
+      ],
+    };
+    final back = _roundTrip(data);
+    expect(back, data);
+    expect(back['cents'], isA<int>());
+    expect(back['whole'], isA<double>());
+    expect((back['at']! as Timestamp).nanoseconds, 123456789);
+  });
+
+  test('un entier reste écrit sans virgule', () {
+    final text = utf8.decode(
+      encodeBackup(
+        _backup({
+          'rates': [
+            (path: 'rates/r1', data: {'cents': 2500}),
+          ],
+        }),
+      ),
+    );
+    expect(text, contains('"cents":2500}'));
+  });
+
+  test(r'une clé commençant par $ est refusée, même imbriquée', () {
+    for (final data in <Map<String, Object?>>[
+      {r'$ts': 1},
+      {
+        'a': [
+          {r'$x': 1},
+        ],
+      },
+    ]) {
+      expect(() => _roundTrip(data), throwsFormatException);
+    }
+  });
+
+  test('un genre de valeur inconnu est refusé, jamais laissé de côté', () {
+    expect(
+      () => _roundTrip({'place': const GeoPoint(1, 2)}),
+      throwsFormatException,
+    );
+  });
+
+  test('en-tête, comptes et empreinte', () {
+    final file = _json(
+      _backup({
+        'rates': [
+          (path: 'rates/r1', data: {'b': 1, 'a': 2}),
+          (path: 'rates/r2', data: const {}),
+        ],
+        'clients': const [],
+      }),
+    );
+    expect(file.keys, {
+      'format',
+      'version',
+      'at',
+      'by',
+      'withPhotos',
+      'counts',
+      'collections',
+      'sha256',
+    });
+    expect(file['format'], 'livre-de-caisse');
+    expect(file['version'], 1);
+    expect(file['at'], '2026-12-24T09:05:00.000Z');
+    expect(file['by'], 'Awa Essai');
+    expect(file['withPhotos'], isFalse);
+    expect(file['counts'], {'clients': 0, 'rates': 2});
+    const sorted =
+        '{"clients":[],"rates":['
+        '{"data":{"a":2,"b":1},"path":"rates/r1"},'
+        '{"data":{},"path":"rates/r2"}]}';
+    expect(jsonEncode(file['collections']), sorted);
+    expect(file['sha256'], sha256.convert(utf8.encode(sorted)).toString());
+  });
+
+  test("l'empreinte ne dépend pas de l'ordre des clés", () {
+    Object? hash(Map<String, Object?> data) => _json(
+      _backup({
+        'rates': [(path: 'rates/r1', data: data)],
+      }),
+    )['sha256'];
+    expect(hash({'a': 1, 'b': 2}), hash({'b': 2, 'a': 1}));
+    expect(hash({'a': 1, 'b': 2}), isNot(hash({'a': 1, 'b': 3})));
+  });
+
+  test('les collections copiées sont celles des règles', () {
+    final rules = _ruleCollections();
+    // Une invitation ouvre un accès : elle n'est jamais copiée.
+    expect(rules.top, {...backupCollections, 'invites'});
+    expect(backupCollections, isNot(contains('invites')));
+    expect(rules.book, {...backupBookCollections, backupPhotos});
+    expect(backupBookCollections, isNot(contains(backupPhotos)));
+  });
+}

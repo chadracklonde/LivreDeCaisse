@@ -31,6 +31,7 @@ import '../domain/permission.dart';
 import '../domain/role.dart';
 import '../domain/settlement.dart' show rateGapOf;
 import 'audit_page.dart';
+import 'backup_page.dart';
 import 'book_page.dart';
 import 'books_page.dart';
 import 'brand_logo.dart';
@@ -548,12 +549,30 @@ class _HomeShellState extends State<HomeShell> {
                     if (mounted) await _computeReminders(force: true);
                   },
                 ),
+              if (widget.me.can(Permission.backup, widget.now()))
+                BackupSection(onOpen: _pushBackup),
             ],
           ),
         ),
       ),
     );
   }
+
+  void _pushBackup() => unawaited(
+    _navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => ValueListenableBuilder<Member>(
+          valueListenable: _me,
+          builder: (_, me, _) => BackupPage(
+            me: me,
+            workspaceId: widget.workspaceId,
+            backups: widget.cash.backups,
+            now: widget.now,
+          ),
+        ),
+      ),
+    ),
+  );
 
   void _openReports() {
     if (!(_route?.isCurrent ?? true)) return;

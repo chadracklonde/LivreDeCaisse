@@ -508,6 +508,7 @@ void main() {
         planning: real.planning,
         recurrences: real.recurrences,
         alertSettings: real.alertSettings,
+        backups: real.backups,
         rates: real.rates,
         directory: real.directory,
         documents: real.documents,

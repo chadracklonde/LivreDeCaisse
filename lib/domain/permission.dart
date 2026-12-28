@@ -43,6 +43,9 @@ enum Permission {
   /// Directeur seul : le journal cite les opérations de tous les livres, même
   /// ceux qui ne sont pas ouverts au Chargé des finances (cahier §4.4).
   viewAudit,
+
+  /// Directeur seul : lui seul lit tous les livres et le journal (D37).
+  backup,
   useAi,
   useWeb,
 }
@@ -74,6 +77,7 @@ final Map<Role, Set<Permission>> _droits = {
       Permission.editOrganization,
       Permission.viewAudit,
       Permission.cancelReceipt,
+      Permission.backup,
     }),
   Role.caissier: _caissier,
   Role.caissierInterim: _caissier,

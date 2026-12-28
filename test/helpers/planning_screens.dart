@@ -490,6 +490,7 @@ class PlanningWorld {
       planning: planning,
       recurrences: recurrences,
       alertSettings: alertSettings,
+      backups: real.backups,
       rates: real.rates,
       directory: real.directory,
       documents: real.documents,

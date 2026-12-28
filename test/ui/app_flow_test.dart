@@ -24,6 +24,7 @@ import 'package:livre_de_caisse/ui/app_root.dart';
 import 'package:livre_de_caisse/ui/cancelled_payments_page.dart';
 import 'package:livre_de_caisse/ui/claim_invite_page.dart';
 import 'package:livre_de_caisse/domain/link_state.dart';
+import 'package:livre_de_caisse/ui/backup_page.dart';
 import 'package:livre_de_caisse/ui/home_shell.dart';
 import 'package:livre_de_caisse/ui/join_page.dart';
 import 'package:livre_de_caisse/ui/lock_gate.dart';
@@ -892,6 +893,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(reminderSource.reads.single.uid, 'dir');
       expect(notifications.scheduled, hasLength(1));
+    });
+
+    testWidgets('« Réglages » du Directeur : la sauvegarde', (tester) async {
+      await makeWorkspace();
+      auth.signedInUser = _director;
+      await pumpApp(tester);
+      await tester.tap(find.byTooltip('Réglages'));
+      await tester.pumpAndSettle();
+      final entry = find.byKey(const Key('settings-backup'));
+      await tester.ensureVisible(entry);
+      await tester.pumpAndSettle();
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.byType(BackupPage), findsOneWidget);
+      expect(find.byKey(const Key('backup-start')), findsOneWidget);
+    });
+
+    testWidgets("« Réglages » d'un caissier : pas de sauvegarde", (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.tap(find.byTooltip('Réglages'));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView).last, const Offset(0, -2000));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('settings-backup')), findsNothing);
     });
 
     for (final fails in [false, true]) {

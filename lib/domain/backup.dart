@@ -1,0 +1,138 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart' show Blob, Timestamp;
+import 'package:crypto/crypto.dart';
+
+const backupFormat = 'livre-de-caisse', backupVersion = 1;
+
+/// Collections de l'espace toujours copiées. Les invitations n'y sont pas :
+/// elles ouvrent un accès (décision D39).
+const backupCollections = [
+  'organization',
+  'branding',
+  'members',
+  'clients',
+  'articles',
+  'docSettings',
+  'numbering',
+  'rates',
+  'documents',
+  'payments',
+  'receipts',
+  'transfers',
+  'audit',
+  'alertSettings',
+  'books',
+];
+
+/// Collections de chaque livre toujours copiées ; dans [Backup.collections],
+/// celles de tous les livres sont réunies.
+const backupBookCollections = [
+  'operations',
+  'closures',
+  'debts',
+  'debtPayments',
+  'budgets',
+  'goals',
+  'goalMoves',
+  'recurrences',
+];
+
+/// Photos des reçus de chaque livre, copiées sur demande.
+const backupPhotos = 'attachments';
+
+/// Un document copié. `path` part de l'espace : `books/b1/operations/o1`.
+typedef BackupDoc = ({String path, Map<String, Object?> data});
+
+/// Copie complète de l'espace. Une collection vide y est, sans document ; une
+/// collection absente n'a pas été copiée (les photos, sans [withPhotos]).
+class Backup {
+  const Backup({
+    required this.at,
+    required this.byName,
+    required this.withPhotos,
+    required this.collections,
+  });
+
+  /// Début de la lecture.
+  final DateTime at;
+  final String byName;
+  final bool withPhotos;
+  final Map<String, List<BackupDoc>> collections;
+}
+
+/// Le fichier : `{format, version, at, by, withPhotos, counts, collections,
+/// sha256}`. L'empreinte est celle du texte JSON de `collections`, sans espace
+/// et clés triées, en UTF-8. [FormatException] si une donnée n'a pas d'écriture
+/// sûre : rien n'est laissé de côté en silence.
+Uint8List encodeBackup(Backup b) {
+  final names = b.collections.keys.toList()..sort();
+  final collections = utf8.encode(
+    jsonEncode({
+      for (final name in names)
+        name: [
+          for (final doc in b.collections[name]!)
+            {'data': encodeBackupValue(doc.data), 'path': doc.path},
+        ],
+    }),
+  );
+  final head = jsonEncode({
+    'format': backupFormat,
+    'version': backupVersion,
+    'at': b.at.toUtc().toIso8601String(),
+    'by': b.byName,
+    'withPhotos': b.withPhotos,
+    'counts': {for (final name in names) name: b.collections[name]!.length},
+  });
+  // Assemblé à la main : le texte des collections, long, n'est écrit qu'une
+  // fois, et c'est bien lui que l'empreinte contrôle.
+  return (BytesBuilder(copy: false)
+        ..add(utf8.encode('${head.substring(0, head.length - 1)},'))
+        ..add(utf8.encode('"collections":'))
+        ..add(collections)
+        ..add(utf8.encode(',"sha256":"${sha256.convert(collections)}"}')))
+      .takeBytes();
+}
+
+/// [value] en JSON, clés triées. Ce que JSON ne sait pas dire porte une clé en
+/// `$` : `{"$ts": [secondes, nanosecondes]}`, `{"$b64": octets}` et
+/// `{"$num": "1.5"}` pour un nombre à virgule, dont l'écriture change entre le
+/// navigateur et les autres appareils.
+Object? encodeBackupValue(Object? value) => switch (value) {
+  null || bool() || int() || String() => value,
+  double() => {r'$num': '$value'},
+  Timestamp() => {
+    r'$ts': [value.seconds, value.nanoseconds],
+  },
+  Blob() => {r'$b64': base64Encode(value.bytes)},
+  List() => [for (final v in value) encodeBackupValue(v)],
+  Map() => {
+    for (final key in value.keys.cast<String>().toList()..sort())
+      if (key.startsWith(r'$'))
+        key: throw FormatException('Clé réservée', key)
+      else
+        key: encodeBackupValue(value[key]),
+  },
+  _ => throw FormatException('Valeur sans écriture : ${value.runtimeType}'),
+};
+
+/// L'inverse de [encodeBackupValue]. [FormatException] si une clé en `$` est
+/// inconnue ou mal remplie.
+Object? decodeBackupValue(Object? json) => switch (json) {
+  List() => [for (final v in json) decodeBackupValue(v)],
+  {r'$num': final String text} when json.length == 1 => double.parse(text),
+  {r'$ts': [final int seconds, final int nanoseconds]} when json.length == 1 =>
+    Timestamp(seconds, nanoseconds),
+  {r'$b64': final String text} when json.length == 1 => Blob(
+    base64Decode(text),
+  ),
+  Map() => <String, Object?>{
+    for (final MapEntry(:key as String, :value) in json.entries)
+      if (key.startsWith(r'$'))
+        key: throw FormatException('Clé réservée', key)
+      else
+        key: decodeBackupValue(value),
+  },
+  _ => json,
+};
