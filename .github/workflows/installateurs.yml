@@ -239,6 +239,9 @@ jobs:
           npx --prefix test/rules firebase emulators:exec --only auth,firestore
           --project demo-livre-de-caisse
           "pwsh -NoProfile -File tool/essai_hors_ligne.ps1"
+      # Repris par l'essai de l'installateur, pour laisser une saisie en attente.
+      - name: Garder l'essai à part
+        run: Copy-Item build\windows\x64\runner\Release build\essai -Recurse
       - name: Compiler l'application
         run: flutter build windows --release
       # Beaucoup de postes n'ont pas ces fichiers de Visual C++, et les installer
@@ -266,7 +269,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $nom = "Livre-de-Caisse-$env:VERSION-Setup.exe"
           $empreinte = (Get-FileHash "remise\$nom" -Algorithm SHA256).Hash.ToLower()
-          "$empreinte  $nom" | Tee-Object "remise\$nom.sha256"
+          "$empreinte  $nom`n" | Set-Content "remise\$nom.sha256" -NoNewline
+          Get-Content "remise\$nom.sha256"
       - name: Essayer l'installateur
         timeout-minutes: 10
         run: tool\essai_installateur.ps1 -Version $env:VERSION -Build $env:BUILD

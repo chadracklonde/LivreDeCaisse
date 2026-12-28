@@ -12,11 +12,21 @@ function Verifier([bool]$ok, [string]$quoi) {
   Write-Host "vrai : $quoi"
 }
 
-# Session, saisies en file et copie hors ligne, laissées par l'essai hors ligne.
+# Saisies en file, puis copie hors ligne de Firestore.
+$lieux = "$env:APPDATA\Radio Maniema Libertés\Livre de Caisse", "$env:LOCALAPPDATA\firestore"
 function Donnees {
-  $lieux = "$env:APPDATA\Radio Maniema Libertés\Livre de Caisse", "$env:LOCALAPPDATA\firestore"
   Get-ChildItem $lieux -Recurse -File -ErrorAction Ignore |
     ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" }
+}
+
+# L'essai hors ligne, gardé à part, partage les données de l'application.
+function Essai([string]$mode) {
+  Remove-Item essai_hors_ligne.log -ErrorAction Ignore
+  $p = Start-Process 'build\essai\livre_de_caisse.exe' -ArgumentList $mode -PassThru
+  $null = $p.Handle
+  $fini = $p.WaitForExit(120000)
+  Get-Content essai_hors_ligne.log -Encoding utf8 -ErrorAction Ignore
+  Verifier ($fini -and $p.ExitCode -eq 0) "essai « $mode »"
 }
 
 function Lancer([string]$fichier, [string[]]$options) {
@@ -35,8 +45,10 @@ Verifier ($infos.CompanyName -eq 'Radio Maniema Libertés') "société : $($info
 Verifier ($infos.FileVersion -eq "$Version+$Build") "version : $($infos.FileVersion)"
 
 # L'application installée vise le vrai projet : elle n'a pas le droit de sortir.
+Set-NetFirewallProfile -All -Enabled True
 New-NetFirewallRule -DisplayName 'Essai sans reseau' -Direction Outbound `
   -Program $programme -Action Block | Out-Null
+Verifier (@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object Enabled -NE 'True').Count -eq 0) 'pare-feu actif'
 
 # Un poste ordinaire n'a ni Java ni outils de développement.
 Get-ChildItem env: | Where-Object Name -Like 'JAVA_HOME*' | Remove-Item
@@ -70,9 +82,12 @@ Verifier ($p.WaitForExit(20000)) "fermée d'elle-même"
 Verifier ($p.ExitCode -eq 0) "code de fermeture : $($p.ExitCode)"
 $env:PATH = $chemin
 
+Essai 'laisser'
 $avant = @(Donnees)
 $avant | ForEach-Object { Write-Host "données : $_" }
-Verifier (@($avant -like '*shared_preferences.json*').Count -eq 1) 'des données sont sur le poste'
+foreach ($lieu in $lieux) {
+  Verifier (@($avant | Where-Object { $_.StartsWith($lieu) }).Count -gt 0) "des données dans $lieu"
+}
 Lancer $installateur $muet
 Verifier (Test-Path $programme) 'réinstallée par-dessus'
 Verifier (-not (Compare-Object $avant @(Donnees))) 'données intactes après la réinstallation'
@@ -80,4 +95,5 @@ Verifier (-not (Compare-Object $avant @(Donnees))) 'données intactes après la 
 Lancer "$dossier\unins000.exe" $muet
 Verifier (-not (Test-Path $programme)) 'désinstallée'
 Verifier (-not (Compare-Object $avant @(Donnees))) 'données intactes après la désinstallation'
+Essai 'retrouver'
 Write-Host 'INSTALLATEUR REUSSI'

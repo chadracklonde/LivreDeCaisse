@@ -29,6 +29,9 @@ import 'package:livre_de_caisse/domain/role.dart';
 /// 3. `relire` : l'entrée est encore là, le réseau revient, elle arrive au
 ///    serveur une seule fois ; puis déconnexion et effacement.
 ///
+/// `tool/essai_installateur.ps1` s'en sert aussi, sans aucun serveur : `laisser`
+/// met une entrée en attente, et `retrouver` la relit après la désinstallation.
+///
 /// Ne pas le lancer sur un poste où l'application sert : il partage son dossier.
 const _project = 'demo-livre-de-caisse';
 const _password = 'essai-1234';
@@ -48,7 +51,9 @@ Future<void> main(List<String> args) async {
     _stop(2);
   });
   try {
-    final essai = await _Essai.open(reachable: mode != 'rouvrir');
+    final essai = await _Essai.open(
+      reachable: mode == 'ecrire' || mode == 'relire',
+    );
     switch (mode) {
       case 'ecrire':
         await essai.write();
@@ -60,6 +65,10 @@ Future<void> main(List<String> args) async {
         _say('HORS LIGNE REUSSI');
         await essai.leave();
         _say('DECONNEXION REUSSIE');
+      case 'laisser':
+        await essai.leavePending();
+      case 'retrouver':
+        await essai.checkCache(signedIn: false);
       default:
         throw StateError('mode inconnu');
     }
@@ -133,6 +142,19 @@ class _Essai {
     _check((await _onServer(ws, book)).isEmpty, 'aucune entrée au départ');
 
     await db.disableNetwork().timeout(_limit);
+    await _record(ws, me, book);
+    _check((await _onServer(ws, book)).isEmpty, 'entrée pas encore au serveur');
+  }
+
+  /// Entrée en attente, sans session ni serveur.
+  Future<void> leavePending() async {
+    await db.disableNetwork().timeout(_limit);
+    const user = AuthUser(uid: 'essai', email: 'essai@example.com');
+    await _record('espace', _director(user), 'livre');
+  }
+
+  /// Saisit une entrée sans réseau et note où la retrouver.
+  Future<void> _record(String ws, Member me, String book) async {
     // Hors ligne, l'enregistrement n'aboutit pas avant le retour du réseau.
     unawaited(
       cash.operations.record(
@@ -151,10 +173,9 @@ class _Essai {
     );
     final id = await _cached(ws, book);
     _state.writeAsStringSync(
-      jsonEncode({'uid': user.uid, 'ws': ws, 'book': book, 'op': id}),
+      jsonEncode({'uid': me.uid, 'ws': ws, 'book': book, 'op': id}),
       flush: true,
     );
-    _check((await _onServer(ws, book)).isEmpty, 'entrée pas encore au serveur');
   }
 
   late final _saved = jsonDecode(_state.readAsStringSync()) as Map;
@@ -162,16 +183,18 @@ class _Essai {
   String get _book => _saved['book'] as String;
   String get _op => _saved['op'] as String;
 
-  Future<void> checkCache() async {
+  Future<void> checkCache({bool signedIn = true}) async {
     await db.disableNetwork().timeout(_limit);
-    final user = await auth
-        .authStateChanges()
-        .firstWhere((u) => u != null)
-        .timeout(_limit);
-    _check(user!.uid == _saved['uid'], 'session toujours là');
+    if (signedIn) {
+      final user = await auth
+          .authStateChanges()
+          .firstWhere((u) => u != null)
+          .timeout(_limit);
+      _check(user!.uid == _saved['uid'], 'session toujours là');
+      final book = await cash.books.fromCache(_ws, _book);
+      _check(book?.balanceUsdCents == _amount, 'solde relu du cache');
+    }
     _check(await _cached(_ws, _book) == _op, 'entrée relue du cache');
-    final book = await cash.books.fromCache(_ws, _book);
-    _check(book?.balanceUsdCents == _amount, 'solde relu du cache');
     _check(
       outbox.pending.map((e) => e.opId).join() == _op,
       'entrée toujours dans la file durable',
