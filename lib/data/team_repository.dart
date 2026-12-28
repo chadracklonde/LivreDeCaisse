@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
+import '../domain/invite.dart';
 import '../domain/member.dart';
 import '../domain/role.dart';
 import 'loaded.dart';
@@ -12,6 +13,23 @@ class CannotModifyDirector implements Exception {
 
   @override
   String toString() => 'CannotModifyDirector';
+}
+
+/// Invitations de l'espace [ws] encore en attente à l'adresse [email] (lecture
+/// réservée au Directeur).
+Future<List<DocumentReference<Map<String, dynamic>>>> pendingInvitesTo(
+  FirebaseFirestore db,
+  String ws,
+  String email,
+) async {
+  final found = await db
+      .collection('workspaces')
+      .doc(ws)
+      .collection('invites')
+      .where('email', isEqualTo: email.trim().toLowerCase())
+      .where('status', isEqualTo: InviteStatus.pending.name)
+      .get();
+  return [for (final d in found.docs) d.reference];
 }
 
 /// Gestion de l'équipe par le Directeur. Chaque écriture ne touche que les
@@ -76,6 +94,22 @@ class TeamRepository {
     return member;
   }
 
+  /// Écrit [data] sur la fiche de [member] et supprime, dans le même lot, les
+  /// invitations encore en attente à son adresse : elles lui rendraient un
+  /// ancien rôle après un départ, une révocation ou la fin d'un intérim.
+  Future<void> _change(
+    String ws,
+    Member member,
+    Map<String, Object?> data,
+  ) async {
+    final forgotten = await pendingInvitesTo(_db, ws, member.email);
+    final batch = _db.batch()..update(_members(ws).doc(member.uid), data);
+    for (final invite in forgotten) {
+      batch.delete(invite);
+    }
+    await batch.commit();
+  }
+
   /// Change le rôle (jamais vers Directeur). Quitter l'intérim efface la
   /// période et le délai ; pour passer en intérim avec sa période, voir
   /// [setInterim].
@@ -83,8 +117,7 @@ class TeamRepository {
     if (role == Role.directeur) {
       throw ArgumentError.value(role, 'role', 'On ne nomme pas de Directeur');
     }
-    await _editable(ws, uid);
-    await _members(ws).doc(uid).update({
+    await _change(ws, await _editable(ws, uid), {
       'role': role.name,
       if (role != Role.caissierInterim) ...{
         'interimFrom': null,
@@ -116,7 +149,7 @@ class TeamRepository {
         "Seul un Caissier par intérim a une période d'intérim",
       );
     }
-    await _members(ws).doc(uid).update({
+    await _change(ws, member, {
       'interimFrom': dateToMs(from),
       'interimUntil': dateToMs(until),
       'interimGraceDays': graceDays,
@@ -136,8 +169,7 @@ class TeamRepository {
       throw ArgumentError.value(until, 'until', 'La fin doit suivre le début');
     }
     checkGraceDays(graceDays);
-    await _editable(ws, uid);
-    await _members(ws).doc(uid).update({
+    await _change(ws, await _editable(ws, uid), {
       'role': Role.caissierInterim.name,
       'interimFrom': dateToMs(from),
       'interimUntil': dateToMs(until),
@@ -146,7 +178,8 @@ class TeamRepository {
   }
 
   /// Supprime la fiche de [uid], par lui-même. Déjà supprimée : rien à faire.
-  /// Lève [CannotModifyDirector] pour le Directeur.
+  /// Lève [CannotModifyDirector] pour le Directeur. Les règles le refusent à une
+  /// personne révoquée.
   ///
   /// Une transaction : hors ligne elle échoue, au lieu d'attendre en file et de
   /// supprimer plus tard une personne qui a renoncé.
@@ -162,9 +195,11 @@ class TeamRepository {
     if (isDirector) throw const CannotModifyDirector();
   }
 
+  /// Retire l'accès, et les invitations en attente à la même adresse.
   Future<void> revoke(String ws, String uid) async {
-    await _editable(ws, uid);
-    await _members(ws).doc(uid).update({'status': MemberStatus.revoked.name});
+    await _change(ws, await _editable(ws, uid), {
+      'status': MemberStatus.revoked.name,
+    });
   }
 
   Future<void> restore(String ws, String uid) async {

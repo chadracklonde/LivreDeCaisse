@@ -78,6 +78,72 @@ void main() {
     expect((await raw('cai'))['status'], 'active');
   });
 
+  group('invitations en attente à la même adresse', () {
+    Future<void> invite(
+      String code,
+      String email, {
+      String status = 'pending',
+    }) => db.doc('workspaces/$_ws/invites/$code').set({
+      'email': email,
+      'createdByUid': 'dir',
+      'role': 'chargeFinances',
+      'status': status,
+      'bookIds': <String>[],
+      'interimFrom': null,
+      'interimUntil': null,
+      'claimedByUid': null,
+    });
+    Future<Set<String>> codes() async => {
+      for (final d
+          in (await db.collection('workspaces/$_ws/invites').get()).docs)
+        d.id,
+    };
+
+    final from = DateTime.utc(2027, 3, 1), until = DateTime.utc(2027, 3, 8);
+    for (final (name, uid, change)
+        in <(String, String, Future<void> Function())>[
+          ('revoke', 'cai', () => repo.revoke(_ws, 'cai')),
+          (
+            'setRole',
+            'cai',
+            () => repo.setRole(_ws, 'cai', Role.chargeFinances),
+          ),
+          ('setInterim', 'cai', () => repo.setInterim(_ws, 'cai', from, until)),
+          (
+            'setInterimWindow',
+            'int',
+            () => repo.setInterimWindow(_ws, 'int', from, until),
+          ),
+        ]) {
+      test('$name les retire, et elles seules', () async {
+        await invite('A', '$uid@radio.cd');
+        await invite('B', '$uid@radio.cd');
+        await invite('UTILISEE', '$uid@radio.cd', status: 'used');
+        await invite('AUTRE', 'autre@radio.cd');
+        await change();
+        expect(await codes(), {'UTILISEE', 'AUTRE'});
+      });
+    }
+
+    test("l'adresse de la fiche en majuscules : retirée aussi", () async {
+      await db.doc('workspaces/$_ws/members/cai').update({
+        'email': 'Cai@Radio.cd',
+      });
+      await invite('A', 'cai@radio.cd');
+      await repo.revoke(_ws, 'cai');
+      expect(await codes(), isEmpty);
+    });
+
+    test('le Directeur : refusé, rien ne change', () async {
+      await invite('A', 'dir@radio.cd');
+      await expectLater(
+        repo.revoke(_ws, 'dir'),
+        throwsA(isA<CannotModifyDirector>()),
+      );
+      expect(await codes(), {'A'});
+    });
+  });
+
   test('setRole change le rôle et efface la période hors intérim', () async {
     await repo.setRole(_ws, 'int', Role.caissier);
     final data = await raw('int');
@@ -262,15 +328,6 @@ void main() {
         }, {'dir', 'fin', 'cai', 'int'}..remove(uid));
       });
     }
-
-    test('révoqué : aussi', () async {
-      await repo.revoke(_ws, 'cai');
-      await repo.leave(_ws, 'cai');
-      expect(
-        (await db.doc('workspaces/$_ws/members/cai').get()).exists,
-        isFalse,
-      );
-    });
 
     test('le Directeur : refusé, sa fiche reste', () async {
       await expectLater(

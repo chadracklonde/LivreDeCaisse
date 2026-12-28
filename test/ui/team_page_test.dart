@@ -169,7 +169,8 @@ void main() {
     expect(find.text("Retirer l'accès de Awa ?"), findsOneWidget);
     expect(
       find.text(
-        'Son appareil sera déconnecté et ses données locales effacées.',
+        'Son appareil sera déconnecté et ses données locales effacées. Les '
+        'invitations encore en attente à son adresse seront annulées.',
       ),
       findsOneWidget,
     );
@@ -525,6 +526,10 @@ void main() {
 
     expect(find.text(code), findsOneWidget);
     expect(find.textContaining('Transmettez ce code'), findsOneWidget);
+    expect(
+      find.textContaining('plus ancienne à la même adresse ne marche plus'),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(const Key('copy-code')));
     await tester.pumpAndSettle();
     expect(copied, code);
@@ -562,6 +567,42 @@ void main() {
       expect(find.text('attente@radio.cd'), findsOneWidget);
       expect(find.textContaining('Code : $pending'), findsOneWidget);
       expect(find.text('utilisee@radio.cd'), findsNothing);
+    });
+
+    testWidgets(
+      "à l'adresse d'un membre : l'avertissement, et rien qu'à elle",
+      (tester) async {
+        for (final uid in ['rev', 'int']) {
+          final i = await workspaces.createInvite(
+            workspaceId: _ws,
+            createdByUid: 'dir',
+            email: '$uid@radio.cd',
+            role: Role.caissier,
+          );
+          await pumpPage(tester, size: const Size(400, 6000), textScale: 1.6);
+          expect(tester.takeException(), isNull);
+          expect(find.byKey(Key('invite-member-${i.code}')), findsOneWidget);
+          expect(find.byKey(Key('invite-member-$pending')), findsNothing);
+        }
+        expect(find.textContaining('Bola est déjà'), findsOneWidget);
+        expect(find.textContaining('Chantal est déjà'), findsOneWidget);
+      },
+    );
+
+    testWidgets("retirer l'accès annule aussi l'invitation", (tester) async {
+      final i = await workspaces.createInvite(
+        workspaceId: _ws,
+        createdByUid: 'dir',
+        email: 'cai@radio.cd',
+        role: Role.caissier,
+      );
+      await pumpPage(tester);
+      await tester.tap(find.byKey(const Key('revoke-cai')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retirer'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Code : ${i.code}'), findsNothing);
+      expect(find.textContaining('Code : $pending'), findsOneWidget);
     });
 
     testWidgets('« Copier » copie le code de l\'invitation', (tester) async {

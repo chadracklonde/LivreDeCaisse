@@ -6,6 +6,7 @@ import '../domain/invite.dart';
 import '../domain/member.dart';
 import '../domain/role.dart';
 import 'auth_service.dart';
+import 'team_repository.dart' show pendingInvitesTo;
 
 /// L'espace de travail de la radio existe déjà (il n'y en a qu'un).
 class WorkspaceAlreadyExists implements Exception {
@@ -78,6 +79,8 @@ class WorkspaceRepository {
     ),
   );
 
+  /// Invite [email] ; ses invitations encore en attente sont supprimées dans le
+  /// même lot. Oubliée, une ancienne ferait revenir la personne plus tard.
   Future<Invite> createInvite({
     required String workspaceId,
     required String createdByUid,
@@ -128,7 +131,12 @@ class WorkspaceRepository {
       interimUntil: until,
       interimGraceDays: grace,
     );
-    await invites.doc(code).set(invite.toMap());
+    final batch = _db.batch();
+    for (final old in await pendingInvitesTo(_db, workspaceId, invite.email)) {
+      batch.delete(old);
+    }
+    batch.set(invites.doc(code), invite.toMap());
+    await batch.commit();
     return invite;
   }
 

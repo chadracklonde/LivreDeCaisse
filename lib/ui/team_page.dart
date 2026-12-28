@@ -297,7 +297,9 @@ class _TeamPageState extends State<TeamPage> {
     if (_busy.contains(m.uid)) return;
     final ok = await _confirm(
       title: "Retirer l'accès de ${m.displayName} ?",
-      body: 'Son appareil sera déconnecté et ses données locales effacées.',
+      body:
+          'Son appareil sera déconnecté et ses données locales effacées. Les '
+          'invitations encore en attente à son adresse seront annulées.',
       cancel: 'Annuler',
       confirm: 'Retirer',
     );
@@ -595,7 +597,27 @@ class _TeamPageState extends State<TeamPage> {
     );
   }
 
-  Widget _pendingInvites() {
+  /// Invitation à l'adresse d'une personne qui a déjà une fiche : dite, car elle
+  /// lui rendrait un accès après une révocation ou la fin d'un intérim.
+  Widget _memberInviteWarning(Invite invite, List<Member> members) {
+    final email = invite.email.toLowerCase();
+    for (final m in members) {
+      if (m.email.trim().toLowerCase() != email) continue;
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Text(
+          "Attention : ${m.displayName} est déjà dans l'équipe. Ce code "
+          'pourrait lui rendre un accès, même révoqué ou après la fin de son '
+          "intérim. Annulez l'invitation si ce n'est pas voulu.",
+          key: Key('invite-member-${invite.code}'),
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      );
+    }
+    return const SizedBox.shrink();
+  }
+
+  Widget _pendingInvites(List<Member> members) {
     return StreamBuilder<List<Invite>>(
       stream: _invites,
       builder: (context, snap) {
@@ -634,6 +656,7 @@ class _TeamPageState extends State<TeamPage> {
                             'Code : ${i.code}',
                           ].join(' · '),
                         ),
+                        _memberInviteWarning(i, members),
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 12,
@@ -780,7 +803,8 @@ class _TeamPageState extends State<TeamPage> {
               const Text(
                 "Transmettez ce code à la personne invitée. Elle choisit "
                 "« J'ai un code d'invitation » sur l'écran de connexion, puis "
-                "le saisit avec son adresse e-mail.",
+                "le saisit avec son adresse e-mail. Une invitation plus "
+                "ancienne à la même adresse ne marche plus.",
               ),
             ],
           ],
@@ -835,7 +859,7 @@ class _TeamPageState extends State<TeamPage> {
                   const SizedBox(height: 8),
                   list,
                   const SizedBox(height: 24),
-                  _pendingInvites(),
+                  _pendingInvites(snap.data?.value ?? const []),
                   const SizedBox(height: 24),
                   _inviteForm(),
                 ],

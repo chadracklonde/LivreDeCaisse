@@ -742,8 +742,8 @@ describe('6. Protection du Directeur', () => {
 describe('6 bis. Supprimer sa propre fiche', () => {
   beforeEach(seed);
 
-  // Révoqué ou hors période aussi : chacun peut partir.
-  for (const uid of ['fin', 'cai', 'rev', 'intIn', 'intPast', 'intFuture']) {
+  // Hors période aussi : un intérim terminé peut supprimer son compte.
+  for (const uid of ['fin', 'cai', 'intIn', 'intPast', 'intFuture']) {
     it(`${uid} supprime la sienne, puis ne lit plus rien`, async () => {
       const db = as(uid);
       await assertSucceeds(db.doc(memberPath(uid)).delete());
@@ -799,6 +799,102 @@ describe('6 bis. Supprimer sa propre fiche', () => {
     await assertFails(
       db.doc(memberPath('u2')).set({ ...marie, inviteCode: 'CODECAISSE' }),
     );
+  });
+
+  describe('une invitation plus ancienne, oubliée en attente', () => {
+    const NEW_UID = 'nouveauCompte';
+
+    /** Invitation en attente à l'adresse de [uid], avec un rôle plus large. */
+    async function forgotten(uid) {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await ctx
+          .firestore()
+          .doc(invitePath('CODEOUBLIE'))
+          .set(invite({ email: EMAILS[uid], role: 'chargeFinances', bookIds: ['b1'] }));
+      });
+    }
+
+    const claim = (uid, as_ = uid) =>
+      claimBatch(as(as_, EMAILS[uid]), {
+        uid: as_,
+        code: 'CODEOUBLIE',
+        memberData: member({
+          email: EMAILS[uid],
+          role: 'chargeFinances',
+          bookIds: ['b1'],
+        }),
+      }).commit();
+
+    /** Lot de TeamRepository : la fiche, et l'invitation en attente. */
+    const changeAccess = (uid, data) => {
+      const db = as('dir');
+      return db
+        .batch()
+        .update(db.doc(memberPath(uid)), data)
+        .delete(db.doc(invitePath('CODEOUBLIE')))
+        .commit();
+    };
+
+    it('révoqué : ne supprime pas sa fiche, donc ne revient pas', async () => {
+      await forgotten('rev');
+      await assertFails(as('rev').doc(memberPath('rev')).delete());
+      await assertFails(claim('rev'));
+      const db = as('rev');
+      await assertFails(
+        db
+          .batch()
+          .delete(db.doc(memberPath('rev')))
+          .update(db.doc(invitePath('CODEOUBLIE')), { status: 'used', claimedByUid: 'rev' })
+          .commit(),
+      );
+    });
+
+    // La même adresse, avec un compte de connexion supprimé puis recréé, a un
+    // autre identifiant et aucune fiche : seule l'invitation retirée la bloque.
+    it('retirer l\'accès retire l\'invitation : aucun compte ne revient', async () => {
+      await forgotten('cai');
+      await assertSucceeds(changeAccess('cai', { status: 'revoked' }));
+      await assertFails(claim('cai'));
+      await assertFails(claim('cai', NEW_UID));
+    });
+
+    it('intérim terminé : part, mais ne revient pas', async () => {
+      await forgotten('intPast');
+      const now = Date.now();
+      await assertSucceeds(
+        changeAccess('intPast', {
+          interimFrom: now - 2 * HOUR,
+          interimUntil: now - 1000,
+          interimGraceDays: 0,
+        }),
+      );
+      await assertSucceeds(as('intPast').doc(memberPath('intPast')).delete());
+      await assertFails(claim('intPast'));
+      await assertFails(claim('intPast', NEW_UID));
+    });
+
+    it('un autre que le Directeur ne retire pas l\'invitation', async () => {
+      await forgotten('cai');
+      for (const uid of ['fin', 'cai', 'rev']) {
+        await assertFails(as(uid).doc(invitePath('CODEOUBLIE')).delete());
+      }
+    });
+
+    it('une nouvelle invitation remplace l\'ancienne, dans le même lot', async () => {
+      await forgotten('cai');
+      const db = as('dir');
+      await assertSucceeds(
+        db
+          .batch()
+          .delete(db.doc(invitePath('CODEOUBLIE')))
+          .set(
+            db.doc(invitePath('CODENOUVEA')),
+            invite({ email: EMAILS.cai, role: 'caissier' }),
+          )
+          .commit(),
+      );
+      await assertFails(claim('cai', NEW_UID));
+    });
   });
 
   it('partir et revenir dans le même lot, avec un autre code : refusé', async () => {

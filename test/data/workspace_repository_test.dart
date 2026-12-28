@@ -392,6 +392,32 @@ void main() {
       },
     );
 
+    test(
+      "une nouvelle invitation retire l'ancienne à la même adresse",
+      () async {
+        final id = await makeWorkspace();
+        Future<Invite> to(String email) => repo.createInvite(
+          workspaceId: id,
+          createdByUid: 'dir1',
+          email: email,
+          role: Role.caissier,
+        );
+        final used = await to('a@radio.cd');
+        await db.doc('workspaces/$id/invites/${used.code}').update({
+          'status': 'used',
+          'claimedByUid': 'x',
+        });
+        await to('a@radio.cd');
+        final other = await to('b@radio.cd');
+        final last = await to(' A@Radio.cd ');
+        final all = await db.collection('workspaces/$id/invites').get();
+        expect(
+          {for (final d in all.docs) d.id},
+          {used.code, other.code, last.code},
+        );
+      },
+    );
+
     test('cancelInvite supprime l\'invitation', () async {
       final id = await makeWorkspace();
       final a = await repo.createInvite(
