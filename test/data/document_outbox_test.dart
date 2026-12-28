@@ -340,6 +340,63 @@ void main() {
       expect(ids(refused(DocumentOutbox(flaky))), ['a']);
     });
 
+    group('compte supprimé', () {
+      Future<DocumentOutbox> filled(SharedPreferences? p) async {
+        final box = DocumentOutbox(p);
+        await box.add(_entry('attente'));
+        await box.add(_entry('refus'));
+        await box.refuse('refus', 'motif');
+        await box.add(_entry('ailleurs', ws: 'w2'));
+        await box.add(_entry('autre', by: 'dir'));
+        return box;
+      }
+
+      test('tout ce qui est à elle part, et rien aux autres', () async {
+        await prefs.setString('docOutbox.$_ws.fin.abime.a1', 'illisible');
+        await prefs.setString('docOutbox.$_ws.dir.abime.a1', 'illisible');
+        final box = await filled(prefs);
+        var told = 0;
+        box.addListener(() => told++);
+        expect(await box.eraseFor('fin'), isTrue);
+        expect(told, greaterThan(0));
+        for (final b in [box, await restart()]) {
+          expect(b.entriesFor('fin', workspaceId: _ws), isEmpty);
+          expect(b.entriesFor('fin', workspaceId: 'w2'), isEmpty);
+          expect(ids(pending(b, 'dir')), ['autre']);
+          expect(ids(b.unreadableFor('dir', workspaceId: _ws)), ['abime']);
+        }
+        // Une réponse tardive ne la fait pas revenir.
+        expect(await box.refuse('attente', 'tard'), isFalse);
+        expect((await restart()).entriesFor('fin', workspaceId: _ws), isEmpty);
+      });
+
+      test('écrite par un autre onglet : aussi', () async {
+        final device = FlakyPrefs();
+        final box = DocumentOutbox(device);
+        await DocumentOutbox(device).add(_entry('onglet'));
+        expect(await box.eraseFor('fin'), isTrue);
+        expect(device.device, isEmpty);
+      });
+
+      test("l'appareil refuse : faux, puis refait", () async {
+        final device = FlakyPrefs();
+        final box = await filled(device);
+        device.keeps = true;
+        expect(await box.eraseFor('fin'), isFalse);
+        expect(device.device, hasLength(4));
+        device.keeps = false;
+        expect(await box.eraseFor('fin'), isTrue);
+        expect(device.device.keys.single, contains('.dir.autre.'));
+      });
+
+      test('sans mémoire : vidée quand même', () async {
+        final box = await filled(null);
+        expect(await box.eraseFor('fin'), isTrue);
+        expect(box.entriesFor('fin', workspaceId: _ws), isEmpty);
+        expect(ids(pending(box, 'dir')), ['autre']);
+      });
+    });
+
     group('place comptée', () {
       DocumentOutboxEntry big(String id) {
         final e = _entry(id);

@@ -191,6 +191,10 @@ class _AppRootState extends State<AppRoot> {
   /// Vrai une fois les données de l'appareil effacées.
   bool _erased = false;
 
+  /// Vrai une fois effacées aussi, après la suppression du compte, les saisies
+  /// que l'appareil gardait pour cette personne.
+  bool _entriesErased = false;
+
   /// Vrai si la dernière déconnexion demandée a échoué : à refaire.
   bool _signOutFailed = false;
 
@@ -240,8 +244,9 @@ class _AppRootState extends State<AppRoot> {
   late final LocalWipe _wipe = _NotifyingWipe(
     _WipeWithReminders(widget.services.wipe, widget.services.reminders),
     ({required erased}) {
-      // La file des saisies n'est jamais effacée : elle est le seul indice d'une
-      // saisie perdue, et chacun n'y voit que les siennes.
+      // La file des saisies reste : elle est le seul indice d'une saisie perdue,
+      // et chacun n'y voit que les siennes. Seule la suppression du compte
+      // l'efface ([_finishDeletion]).
       _erased = _erased || erased;
       if (mounted) {
         setState(
@@ -320,8 +325,8 @@ class _AppRootState extends State<AppRoot> {
 
   void _closeDeletion() => setState(() => _deletion = null);
 
-  /// Le compte de [uid] n'existe plus : efface l'appareil, puis le code. Se
-  /// redemande si l'effacement a échoué.
+  /// Le compte de [uid] n'existe plus : efface l'appareil, puis ses saisies en
+  /// file et son code. Se redemande si l'effacement a échoué.
   Future<void> _finishDeletion(String uid) async {
     if (!mounted || _endMessage == _msgDeleting) return;
     _voluntary = true;
@@ -330,10 +335,19 @@ class _AppRootState extends State<AppRoot> {
       _deletion = null;
       _endMessage = _msgDeleting;
     });
+    if (!_erased) {
+      try {
+        await _wipe.wipe();
+      } catch (_) {
+        // Dit à l'écran, avec de quoi recommencer.
+      }
+    }
     try {
-      await _wipe.wipe();
+      _entriesErased = await widget.services.cash
+          .eraseEntriesOf(uid)
+          .timeout(_wipeTimeout);
     } catch (_) {
-      // Dit à l'écran, avec de quoi recommencer.
+      _entriesErased = false;
     }
     try {
       await widget.services.lock.forget(uid);
@@ -342,7 +356,7 @@ class _AppRootState extends State<AppRoot> {
     }
     if (mounted) {
       setState(
-        () => _endMessage = _erased
+        () => _endMessage = _erased && _entriesErased
             ? _msgDeleted
             : _msgDeletedNotWiped(isWeb: widget.isWeb),
       );
@@ -480,7 +494,8 @@ class _AppRootState extends State<AppRoot> {
                   ),
                 ],
                 if (_deletedUid case final uid?
-                    when !_erased && end != _msgDeleting) ...[
+                    when !(_erased && _entriesErased) &&
+                        end != _msgDeleting) ...[
                   const SizedBox(height: 16),
                   FilledButton(
                     key: const Key('deleted-wipe-again'),

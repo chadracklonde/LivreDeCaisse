@@ -414,6 +414,41 @@ class DocumentOutbox extends ChangeNotifier {
     return moved;
   }
 
+  /// Le compte de [uid] n'existe plus : efface tout ce que la file garde de
+  /// cette personne, dans tout espace, et d'elle seule. Faux si l'appareil en
+  /// garde encore ; se refait sans risque.
+  Future<bool> eraseFor(String uid) async {
+    final keys = {
+      for (final e in _entries.values)
+        if (e.byUid == uid) e._key,
+    };
+    _entries.removeWhere((key, _) => keys.contains(key));
+    for (final set in [_live, _stored, _unsaved, _checked]) {
+      set.removeAll(keys);
+    }
+    notifyListeners();
+    final prefs = _prefs;
+    if (prefs == null) return true;
+    var ok = true;
+    try {
+      // Relue : un autre onglet a pu y écrire, et un effacement refusé y revient.
+      await prefs.reload();
+      for (final key in prefs.getKeys()) {
+        if (!key.startsWith(_prefix)) continue;
+        final rest = key.substring(_prefix.length);
+        if (rest.split('.') case [_, final by, _, _, ...] when by == uid) {
+          keys.add(rest);
+        }
+      }
+    } catch (_) {
+      ok = false;
+    }
+    for (final key in keys) {
+      if (!await _erase(key)) ok = false;
+    }
+    return ok;
+  }
+
   /// Un livre est revenu à ce membre : le serveur peut lui répondre de nouveau.
   /// Le prochain [reconcile] relit ce qui était invérifiable.
   void recheck() => _checked.clear();
@@ -516,12 +551,14 @@ class DocumentOutbox extends ChangeNotifier {
     await _retryUnsaved();
   }
 
-  Future<void> _erase(String key) async {
+  /// Faux si l'appareil refuse.
+  Future<bool> _erase(String key) async {
     final prefs = _prefs;
-    if (prefs == null) return;
+    if (prefs == null) return true;
     try {
-      if (await prefs.remove('$_prefix$key')) return;
+      if (await prefs.remove('$_prefix$key')) return true;
     } catch (_) {}
     debugPrint('File des documents : effacement impossible');
+    return false;
   }
 }

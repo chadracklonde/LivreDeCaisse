@@ -1201,6 +1201,99 @@ void main() {
       expect(find.text('Réessayer'), findsNothing);
     });
 
+    group('saisies gardées sur cet appareil', () {
+      late FlakyPrefs prefs;
+
+      OutboxEntry entry(String id, String by) => OutboxEntry(
+        bookName: 'Caisse',
+        bookId: 'b1',
+        opId: id,
+        label: 'Entrée fictive',
+        dateLabel: '21/12/2026',
+        firedAtMs: 1,
+        byUid: by,
+      );
+      DocumentOutboxEntry document(String id, String by) => DocumentOutboxEntry(
+        workspaceId: ws,
+        docId: id,
+        byUid: by,
+        byName: 'Awa',
+        action: DocumentOutboxEntry.create,
+        snapshot: const {},
+        label: 'Facture fictive',
+        firedAtMs: 1,
+      );
+
+      setUp(() async {
+        prefs = FlakyPrefs();
+        outbox = Outbox(prefs);
+        final documents = DocumentOutbox(prefs);
+        cash = CashServices.fromFirestore(
+          db,
+          outbox: outbox,
+          documentOutbox: documents,
+        );
+        for (final by in ['cai', 'fin']) {
+          await outbox.add(entry('o-$by', by));
+          await outbox.refuse('o-$by');
+          await documents.add(document('d-$by', by));
+          await documents.refuse('d-$by', 'motif');
+        }
+      });
+
+      Iterable<String> left(String uid) =>
+          prefs.device.keys.where((k) => k.contains('-$uid'));
+
+      Future<void> delete(WidgetTester tester) async {
+        await open(tester);
+        await submit(tester, asked: true);
+        await tapAsked(tester, find.text('Supprimer quand même'));
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('effacées avec le compte, celles des autres gardées', (
+        tester,
+      ) async {
+        await delete(tester);
+        expect(left('cai'), isEmpty);
+        expect(left('fin'), hasLength(2));
+        expect(
+          find.textContaining('les données de la radio sont effacées'),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets("l'appareil refuse : dit, et refait sur place", (
+        tester,
+      ) async {
+        prefs.keeps = true;
+        await delete(tester);
+        expect(
+          find.textContaining("des données n'ont pas pu être effacées"),
+          findsOneWidget,
+        );
+        prefs.keeps = false;
+        await tap(tester, find.text('Réessayer'));
+        // Le reste était effacé : seules les saisies sont refaites.
+        expect(wipe.calls, 1);
+        expect(left('cai'), isEmpty);
+        expect(left('fin'), hasLength(2));
+        expect(
+          find.textContaining('les données de la radio sont effacées'),
+          findsOneWidget,
+        );
+        expect(find.text('Réessayer'), findsNothing);
+      });
+
+      testWidgets('déconnexion : tout reste, comme avant', (tester) async {
+        await pumpApp(tester, cash: cash);
+        await tap(tester, find.text('Se déconnecter'));
+        expect(wipe.calls, 1);
+        expect(left('cai'), hasLength(2));
+        expect(left('fin'), hasLength(2));
+      });
+    });
+
     testWidgets('session finie ailleurs : la page part', (tester) async {
       await open(tester);
       auth.signedInUser = null;

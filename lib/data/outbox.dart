@@ -375,6 +375,54 @@ class Outbox {
     await _remove(opId);
   }
 
+  /// Le compte de [uid] n'existe plus : efface tout ce que la file garde de
+  /// cette personne, et d'elle seule. Faux si l'appareil en garde encore ; se
+  /// refait sans risque.
+  ///
+  /// Une copie abîmée au point de ne plus dire son auteur reste.
+  Future<bool> eraseFor(String uid) async {
+    final keys = <String>{};
+    for (final entries in [_pending, _refused]) {
+      entries.removeWhere((opId, e) {
+        if (e.byUid != uid) return false;
+        _live.remove(opId);
+        return keys.add('$_prefix$opId');
+      });
+    }
+    _changes.add(refused);
+    var ok = true;
+    try {
+      // Relue : un autre onglet a pu y écrire, et un effacement refusé y revient.
+      await _prefs.reload();
+      for (final key in _prefs.getKeys()) {
+        if (key.startsWith(_prefix) && _isBy(uid, key)) keys.add(key);
+      }
+    } catch (_) {
+      ok = false;
+    }
+    for (final key in keys) {
+      try {
+        if (!await _prefs.remove(key)) ok = false;
+      } catch (_) {
+        ok = false;
+      }
+    }
+    if (!ok) debugPrint('File des saisies : effacement impossible');
+    return ok;
+  }
+
+  /// Vrai si l'entrée [key] dit être de [uid], même si le reste est illisible.
+  bool _isBy(String uid, String key) {
+    // Voir [OutboxEntry.receiptKey].
+    if (key.endsWith('~$uid')) return true;
+    try {
+      final map = jsonDecode(_prefs.getString(key)!);
+      return map is Map && map['byUid'] == uid;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static List<OutboxEntry> _sorted(Map<String, OutboxEntry> entries) =>
       entries.values.toList()
         ..sort((a, b) => a.firedAtMs.compareTo(b.firedAtMs));

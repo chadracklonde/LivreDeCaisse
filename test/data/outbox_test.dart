@@ -13,6 +13,7 @@ import 'package:livre_de_caisse/domain/operation.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 
 import '../helpers/checked_operations.dart';
+import '../helpers/flaky_prefs.dart';
 import '../helpers/gated_firestore.dart';
 import '../helpers/scripted_firestore.dart';
 
@@ -81,6 +82,66 @@ void main() {
       expect(e.dateLabel, '21/12/2026');
       expect(e.firedAtMs, 1);
       expect(e.byUid, 'cai');
+    });
+
+    group('compte supprimé', () {
+      final receipt = OutboxEntry.receiptKey('r1', 'cai', 3);
+      Future<Outbox> filled(SharedPreferences p) async {
+        final box = Outbox(p);
+        await box.add(_entry('attente'));
+        await box.add(_entry('refusee', at: 2));
+        await box.refuse('refusee');
+        await box.add(_entry('autre', by: 'fin'));
+        await box.add(_entry('autreRefus', by: 'fin'));
+        await box.refuse('autreRefus');
+        return box;
+      }
+
+      test('tout ce qui est à elle part, et rien aux autres', () async {
+        await prefs.setString('reglage', 'gardé');
+        final box = await filled(prefs);
+        final shown = <List<String>>[];
+        final sub = box.refusedChanges.listen((l) => shown.add(_ids(l)));
+        expect(await box.eraseFor('cai'), isTrue);
+        await pumpEventQueue();
+        await sub.cancel();
+        for (final b in [box, await restart()]) {
+          expect(_ids(b.pending), ['autre']);
+          expect(_ids(b.refused), ['autreRefus']);
+        }
+        expect(shown.last, ['autreRefus']);
+        expect(prefs.getKeys(), {
+          'reglage',
+          'outbox.autre',
+          'outbox.autreRefus',
+        });
+        // Une réponse tardive ne la fait pas revenir.
+        expect(await box.refuse('attente'), isFalse);
+        expect(_ids((await restart()).refused), ['autreRefus']);
+      });
+
+      test("écrites par un autre onglet, ou abîmées : aussi", () async {
+        final device = FlakyPrefs();
+        final box = Outbox(device);
+        device.device.addAll({
+          'outbox.onglet': '{"opId":"onglet","byUid":"cai"}',
+          'outbox.$receipt': 'illisible',
+          'outbox.fin': '{"opId":"fin","byUid":"fin"}',
+        });
+        expect(await box.eraseFor('cai'), isTrue);
+        expect(device.device.keys, ['outbox.fin']);
+      });
+
+      test("l'appareil refuse : faux, puis refait", () async {
+        final device = FlakyPrefs();
+        final box = await filled(device);
+        device.keeps = true;
+        expect(await box.eraseFor('cai'), isFalse);
+        expect(device.device, contains('outbox.attente'));
+        device.keeps = false;
+        expect(await box.eraseFor('cai'), isTrue);
+        expect(device.device.keys, ['outbox.autre', 'outbox.autreRefus']);
+      });
     });
 
     group('copie d\'un déplacement', () {

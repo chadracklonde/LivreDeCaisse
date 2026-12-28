@@ -166,6 +166,14 @@ class CashServices {
   /// mémoriser (l'application reste utilisable).
   final Outbox? outbox;
 
+  /// Le compte de [uid] n'existe plus : ses saisies et documents gardés sur
+  /// l'appareil sont effacés, ceux des autres restent. Faux s'il en reste.
+  Future<bool> eraseEntriesOf(String uid) async {
+    final entries = await outbox?.eraseFor(uid) ?? true;
+    final written = await documents.outbox.eraseFor(uid);
+    return entries && written;
+  }
+
   /// Les données locales viennent d'être effacées : ce qui attendait encore ne
   /// partira plus.
   void onWiped() {
