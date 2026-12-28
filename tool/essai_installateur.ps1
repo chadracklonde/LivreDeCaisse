@@ -16,7 +16,7 @@ function Verifier([bool]$ok, [string]$quoi) {
 $lieux = "$env:APPDATA\Radio Maniema Libertés\Livre de Caisse", "$env:LOCALAPPDATA\firestore"
 function Donnees {
   Get-ChildItem $lieux -Recurse -File -ErrorAction Ignore |
-    ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" }
+    ForEach-Object { "$($_.FullName) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }
 }
 
 # L'essai hors ligne, gardé à part, partage les données de l'application.
