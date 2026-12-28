@@ -83,6 +83,19 @@ void main() {
     expect(rc, isNot(contains('cd.maniemalibertes')));
   });
 
+  test('avertissements bloquants, sauf un paquet nommé', () {
+    final cmake = read('windows/CMakeLists.txt');
+    expect(cmake, contains('/W4 /WX /wd4100)'));
+    expect('_SILENCE_'.allMatches(cmake), hasLength(1));
+    expect(
+      cmake,
+      contains(
+        'target_compile_definitions(local_auth_windows_plugin PRIVATE\n'
+        '  _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)',
+      ),
+    );
+  });
+
   group('sans empreinte ni rappel (cahier, §4.15)', () {
     TestWidgetsFlutterBinding.ensureInitialized();
     setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.windows);
