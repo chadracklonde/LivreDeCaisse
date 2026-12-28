@@ -18,6 +18,7 @@ import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/team_repository.dart';
 import 'package:livre_de_caisse/data/workspace_repository.dart';
 import 'package:livre_de_caisse/domain/book.dart';
+import 'package:livre_de_caisse/domain/client.dart';
 import 'package:livre_de_caisse/domain/document.dart';
 import 'package:livre_de_caisse/domain/link_state.dart';
 import 'package:livre_de_caisse/domain/member.dart';
@@ -459,6 +460,31 @@ void main() {
       expect(find.text('ouvrir'), findsOneWidget);
     }, variant: _computers);
 
+    testWidgets(
+      '« S » gardé enfoncé après la fermeture : jamais au navigateur',
+      (tester) async {
+        await open(tester);
+        await fill(tester);
+        final modifier = defaultTargetPlatform == TargetPlatform.macOS
+            ? LogicalKeyboardKey.metaLeft
+            : LogicalKeyboardKey.controlLeft;
+        await tester.sendKeyDownEvent(modifier);
+        expect(await tester.sendKeyDownEvent(_s), isTrue);
+        expect(await tester.sendKeyRepeatEvent(_s), isTrue);
+        await tester.pumpAndSettle();
+        expect(k('op-save'), findsNothing);
+        expect(await tester.sendKeyRepeatEvent(_s), isTrue);
+        expect(ops.records, hasLength(1));
+        await tester.sendKeyUpEvent(_s);
+        // Un nouvel appui sur la page n'est plus à l'application.
+        expect(await tester.sendKeyDownEvent(_s), isFalse);
+        expect(await tester.sendKeyRepeatEvent(_s), isFalse);
+        await tester.sendKeyUpEvent(_s);
+        await tester.sendKeyUpEvent(modifier);
+      },
+      variant: _computers,
+    );
+
     testWidgets('« S » montre ce qui manque, comme le bouton', (tester) async {
       await open(tester);
       expect(await _press(tester, _s), isTrue);
@@ -533,9 +559,13 @@ void main() {
   group('formulaire de document', () {
     late _Docs docs;
 
-    Future<void> open(WidgetTester tester) async {
+    Future<void> open(WidgetTester tester, {String? client}) async {
       screen(tester);
       final db = FakeFirebaseFirestore();
+      if (client != null) {
+        await DirectoryRepository(db)
+            .saveClient('w1', Client(id: '', name: client));
+      }
       final directory = DirectoryRepository(db);
       docs = _Docs(db, AuditLog(db), directory);
       await tester.pumpWidget(
@@ -584,6 +614,22 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(DocumentFormPage), findsOneWidget);
+    }, variant: _computers);
+
+    testWidgets("Échap : la liste des clients d'abord, la question ensuite", (
+      tester,
+    ) async {
+      await open(tester, client: 'Étoile ONG');
+      await tester.tap(_field('doc-client'));
+      await tester.enterText(_field('doc-client'), 'Étoi');
+      await tester.pumpAndSettle();
+      expect(k('typeahead-option-0'), findsOneWidget);
+      await _escape(tester);
+      expect(k('typeahead-option-0'), findsNothing);
+      expect(k('discard-confirm'), findsNothing);
+      expect(find.text('Étoi'), findsWidgets);
+      await _escape(tester);
+      expect(k('discard-confirm'), findsOneWidget);
     }, variant: _computers);
 
     testWidgets('Échap : la question de Retour si la saisie a changé', (

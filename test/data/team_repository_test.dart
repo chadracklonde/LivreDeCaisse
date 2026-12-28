@@ -346,6 +346,15 @@ void main() {
       },
     );
 
+    test('fiche déjà partie : ses rapports partent quand même', () async {
+      await repo.leave(_ws, 'cai');
+      for (final id in ['cai_0', 'cai_9', 'fin_0']) {
+        await db.doc('workspaces/$_ws/crashReports/$id').set({'count': 1});
+      }
+      await repo.leave(_ws, 'cai');
+      expect(await reports(), {'fin_0'});
+    });
+
     test('le Directeur : refusé, sa fiche reste', () async {
       await db.doc('workspaces/$_ws/crashReports/dir_0').set({'count': 1});
       await expectLater(

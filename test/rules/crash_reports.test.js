@@ -222,4 +222,18 @@ describe('Rapports de plantage : suppression', () => {
       assert.equal((await all.collection(REPORTS).get()).size, 0);
     });
   });
+
+  it('fiche déjà partie : ses dix rapports partent encore', async () => {
+    await seed('cai_0');
+    await admin((all) => all.doc(`${WS}/members/cai`).delete());
+    const db = as('cai');
+    await assertSucceeds(db.runTransaction(async (tx) => {
+      const me = await tx.get(db.doc(`${WS}/members/cai`));
+      assert.equal(me.exists, false);
+      for (let i = 0; i < 10; i++) tx.delete(db.doc(`${REPORTS}/cai_${i}`));
+    }));
+    await admin(async (all) => {
+      assert.equal((await all.collection(REPORTS).get()).size, 0);
+    });
+  });
 });

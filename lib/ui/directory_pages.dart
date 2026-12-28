@@ -11,6 +11,7 @@ import '../domain/document_ops.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/permission.dart';
+import 'discard_dialog.dart';
 import 'offline_notice.dart';
 
 const _msgNoAccess =
@@ -517,6 +518,15 @@ class _ClientDialogState extends State<_ClientDialog> {
   String? _validatePhone(String? v) =>
       (v ?? '').trim().length > maxClientPhoneLength ? _msgPhoneTooLong : null;
 
+  /// Vrai si fermer perdrait une saisie.
+  bool _dirty() {
+    final old = widget.existing;
+    return _name.text != (old?.name ?? '') ||
+        _address.text != (old?.address ?? '') ||
+        _phone.text != (old?.phone ?? '') ||
+        _kind != (old?.kind ?? ClientKind.customer);
+  }
+
   void _submit() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     // Les bornes se contrôlent sur le texte rogné : on enregistre ce texte.
@@ -533,76 +543,79 @@ class _ClientDialogState extends State<_ClientDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(
-        widget.existing == null ? 'Nouveau tiers' : 'Modifier le tiers',
-      ),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  key: const Key('client-name'),
-                  controller: _name,
-                  decoration: const InputDecoration(labelText: 'Nom'),
-                  textInputAction: TextInputAction.next,
-                  validator: _validateName,
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  key: const Key('client-address'),
-                  controller: _address,
-                  decoration: const InputDecoration(
-                    labelText: 'Adresse (facultative)',
+    return DiscardGuard(
+      dirty: _dirty,
+      child: AlertDialog(
+        title: Text(
+          widget.existing == null ? 'Nouveau tiers' : 'Modifier le tiers',
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    key: const Key('client-name'),
+                    controller: _name,
+                    decoration: const InputDecoration(labelText: 'Nom'),
+                    textInputAction: TextInputAction.next,
+                    validator: _validateName,
                   ),
-                  minLines: 1,
-                  maxLines: 3,
-                  validator: _validateAddress,
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  key: const Key('client-phone'),
-                  controller: _phone,
-                  decoration: const InputDecoration(
-                    labelText: 'Téléphone (facultatif)',
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    key: const Key('client-address'),
+                    controller: _address,
+                    decoration: const InputDecoration(
+                      labelText: 'Adresse (facultative)',
+                    ),
+                    minLines: 1,
+                    maxLines: 3,
+                    validator: _validateAddress,
                   ),
-                  keyboardType: TextInputType.phone,
-                  validator: _validatePhone,
-                ),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<ClientKind>(
-                  key: const Key('client-kind'),
-                  initialValue: _kind,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Sorte'),
-                  items: [
-                    for (final k in ClientKind.values)
-                      DropdownMenuItem(value: k, child: Text(k.labelFr)),
-                  ],
-                  onChanged: (k) => setState(() => _kind = k ?? _kind),
-                ),
-              ],
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    key: const Key('client-phone'),
+                    controller: _phone,
+                    decoration: const InputDecoration(
+                      labelText: 'Téléphone (facultatif)',
+                    ),
+                    keyboardType: TextInputType.phone,
+                    validator: _validatePhone,
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<ClientKind>(
+                    key: const Key('client-kind'),
+                    initialValue: _kind,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Sorte'),
+                    items: [
+                      for (final k in ClientKind.values)
+                        DropdownMenuItem(value: k, child: Text(k.labelFr)),
+                    ],
+                    onChanged: (k) => setState(() => _kind = k ?? _kind),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
+        actions: [
+          TextButton(
+            style: _minButton,
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            key: const Key('client-save'),
+            style: _minButton,
+            onPressed: _submit,
+            child: const Text('Enregistrer'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          style: _minButton,
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Annuler'),
-        ),
-        FilledButton(
-          key: const Key('client-save'),
-          style: _minButton,
-          onPressed: _submit,
-          child: const Text('Enregistrer'),
-        ),
-      ],
     );
   }
 }
@@ -659,6 +672,15 @@ class _ArticleDialogState extends State<_ArticleDialog> {
         : _msgPriceInvalid;
   }
 
+  /// Vrai si fermer perdrait une saisie.
+  bool _dirty() {
+    final old = widget.existing;
+    return _designation.text != (old?.designation ?? '') ||
+        _unit.text != (old?.unit ?? '') ||
+        _price.text != (old == null ? '' : plainAmount(old.unitPriceCents)) ||
+        _currency != (old?.currency ?? Currency.cdf);
+  }
+
   void _submit() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     Navigator.of(context).pop(
@@ -674,85 +696,89 @@ class _ArticleDialogState extends State<_ArticleDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(
-        widget.existing == null ? 'Nouvel article' : "Modifier l'article",
-      ),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  key: const Key('article-designation'),
-                  controller: _designation,
-                  decoration: const InputDecoration(labelText: 'Désignation'),
-                  minLines: 1,
-                  maxLines: 3,
-                  textInputAction: TextInputAction.next,
-                  validator: _validateDesignation,
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  key: const Key('article-unit'),
-                  controller: _unit,
-                  decoration: const InputDecoration(
-                    labelText: 'Unité (facultative)',
-                    hintText: 'm, jour, forfait…',
+    return DiscardGuard(
+      dirty: _dirty,
+      child: AlertDialog(
+        title: Text(
+          widget.existing == null ? 'Nouvel article' : "Modifier l'article",
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    key: const Key('article-designation'),
+                    controller: _designation,
+                    decoration: const InputDecoration(labelText: 'Désignation'),
+                    minLines: 1,
+                    maxLines: 3,
+                    textInputAction: TextInputAction.next,
+                    validator: _validateDesignation,
                   ),
-                  textInputAction: TextInputAction.next,
-                  validator: _validateUnit,
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  key: const Key('article-price'),
-                  controller: _price,
-                  decoration: const InputDecoration(
-                    labelText: 'Prix unitaire',
-                    hintText: '12,50',
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    key: const Key('article-unit'),
+                    controller: _unit,
+                    decoration: const InputDecoration(
+                      labelText: 'Unité (facultative)',
+                      hintText: 'm, jour, forfait…',
+                    ),
+                    textInputAction: TextInputAction.next,
+                    validator: _validateUnit,
                   ),
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    key: const Key('article-price'),
+                    controller: _price,
+                    decoration: const InputDecoration(
+                      labelText: 'Prix unitaire',
+                      hintText: '12,50',
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    textInputAction: TextInputAction.next,
+                    validator: _validatePrice,
                   ),
-                  textInputAction: TextInputAction.next,
-                  validator: _validatePrice,
-                ),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<Currency>(
-                  key: const Key('article-currency'),
-                  initialValue: _currency,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Devise'),
-                  items: [
-                    for (final c in Currency.values)
-                      DropdownMenuItem(
-                        value: c,
-                        child: Text('${c.code} (${c.symbol})'),
-                      ),
-                  ],
-                  onChanged: (c) => setState(() => _currency = c ?? _currency),
-                ),
-              ],
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<Currency>(
+                    key: const Key('article-currency'),
+                    initialValue: _currency,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Devise'),
+                    items: [
+                      for (final c in Currency.values)
+                        DropdownMenuItem(
+                          value: c,
+                          child: Text('${c.code} (${c.symbol})'),
+                        ),
+                    ],
+                    onChanged: (c) =>
+                        setState(() => _currency = c ?? _currency),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
+        actions: [
+          TextButton(
+            style: _minButton,
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            key: const Key('article-save'),
+            style: _minButton,
+            onPressed: _submit,
+            child: const Text('Enregistrer'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          style: _minButton,
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Annuler'),
-        ),
-        FilledButton(
-          key: const Key('article-save'),
-          style: _minButton,
-          onPressed: _submit,
-          child: const Text('Enregistrer'),
-        ),
-      ],
     );
   }
 }

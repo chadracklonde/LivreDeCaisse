@@ -178,8 +178,8 @@ class TeamRepository {
     });
   }
 
-  /// Supprime la fiche de [uid] et ses rapports de plantage, par lui-même. Déjà
-  /// supprimée : rien à faire.
+  /// Supprime la fiche de [uid] et ses rapports de plantage, par lui-même. Fiche
+  /// déjà supprimée : ses rapports partent quand même.
   /// Lève [CannotModifyDirector] pour le Directeur. Les règles le refusent à une
   /// personne révoquée.
   ///
@@ -189,7 +189,6 @@ class TeamRepository {
     final ref = _members(ws).doc(uid);
     final isDirector = await _db.runTransaction<bool>((tx) async {
       final snap = await tx.get(ref);
-      if (!snap.exists) return false;
       if (snap.data()?['role'] == Role.directeur.name) return true;
       // Sans les lire : il n'en a pas le droit. Une absente se supprime aussi.
       final reports = _db
@@ -199,7 +198,7 @@ class TeamRepository {
       for (var i = 0; i < crashReportSlots; i++) {
         tx.delete(reports.doc('${uid}_$i'));
       }
-      tx.delete(ref);
+      if (snap.exists) tx.delete(ref);
       return false;
     });
     if (isDirector) throw const CannotModifyDirector();

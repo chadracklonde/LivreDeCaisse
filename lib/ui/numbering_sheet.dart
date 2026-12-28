@@ -11,6 +11,7 @@ import '../domain/numbering.dart';
 import '../domain/operation.dart' show dayStart;
 import '../domain/permission.dart';
 import 'directory_pages.dart' show directoryErrorMessage;
+import 'discard_dialog.dart';
 import 'offline_notice.dart';
 
 const _msgNoAccess =
@@ -197,6 +198,12 @@ class _NumberingSheetState extends State<NumberingSheet> {
     return ('Aucun numéro de départ enregistré.', false);
   }
 
+  /// Vrai si fermer perdrait un numéro saisi.
+  bool _dirty() => _Series.values.any((t) {
+    final text = _controllers[t]!.text.trim();
+    return text.isNotEmpty && text != _seeds[t]?.value;
+  });
+
   void _save() {
     final writes = <_Series, String>{};
     final errors = <_Series, String>{};
@@ -252,115 +259,118 @@ class _NumberingSheetState extends State<NumberingSheet> {
       );
     }
     final theme = Theme.of(context);
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          16,
-          16,
-          16 + MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Numérotation des documents',
-              style: theme.textTheme.titleLarge,
-              semanticsLabel: 'Numérotation des documents',
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Saisissez le dernier numéro déjà émis pour chaque type de '
-              'document et pour les reçus : le prochain prendra le suivant. '
-              "Ce numéro ne sert que tant qu'aucun document de ce type, ou "
-              "aucun reçu, n'existe dans l'application ; ensuite, il est "
-              'ignoré. '
-              'Laissez vide pour ne rien changer.',
-            ),
-            for (final t in _Series.values) ...[
-              const SizedBox(height: 20),
-              Semantics(
-                header: true,
-                child: Text(t.plural, style: theme.textTheme.titleMedium),
-              ),
-              const SizedBox(height: 4),
-              Builder(
-                builder: (context) {
-                  final (text, cached) = _status(t);
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(text, key: Key('seed-status-${t.code}')),
-                      if (cached) const OfflineNotice(),
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                key: Key('seed-${t.code}'),
-                controller: _controllers[t],
-                decoration: InputDecoration(
-                  labelText: t == _Series.receipt
-                      ? 'Dernier numéro de reçu utilisé'
-                      : 'Dernier numéro déjà émis',
-                  // Posé dans le champ, ce libellé plus long serait coupé.
-                  floatingLabelBehavior: t == _Series.receipt
-                      ? FloatingLabelBehavior.always
-                      : null,
-                  hintText: t.official
-                      ? officialNumberExample(_todayMs)
-                      : '0145/DR-RTC-MALI/2026',
-                  helperText: t == _Series.receipt
-                      ? 'Le prochain reçu prendra le numéro suivant.'
-                      : null,
-                  helperMaxLines: 4,
-                  errorText: _errors[t],
-                  errorMaxLines: 10,
-                  border: const OutlineInputBorder(),
-                ),
-                textInputAction: TextInputAction.next,
-                onChanged: (_) => setState(() {
-                  _errors.remove(t);
-                  _formError = null;
-                }),
-              ),
-            ],
-            if (_nextReceipt() case final next?) ...[
-              const SizedBox(height: 8),
-              Text('Prochain : $next', key: const Key('seed-next-receipt')),
-            ],
-            if (_formError != null) ...[
-              const SizedBox(height: 12),
+    return DiscardGuard(
+      dirty: _dirty,
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            16 + MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
               Text(
-                _formError!,
-                key: const Key('numbering-form-error'),
-                style: TextStyle(color: theme.colorScheme.error),
+                'Numérotation des documents',
+                style: theme.textTheme.titleLarge,
+                semanticsLabel: 'Numérotation des documents',
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Saisissez le dernier numéro déjà émis pour chaque type de '
+                'document et pour les reçus : le prochain prendra le suivant. '
+                "Ce numéro ne sert que tant qu'aucun document de ce type, ou "
+                "aucun reçu, n'existe dans l'application ; ensuite, il est "
+                'ignoré. '
+                'Laissez vide pour ne rien changer.',
+              ),
+              for (final t in _Series.values) ...[
+                const SizedBox(height: 20),
+                Semantics(
+                  header: true,
+                  child: Text(t.plural, style: theme.textTheme.titleMedium),
+                ),
+                const SizedBox(height: 4),
+                Builder(
+                  builder: (context) {
+                    final (text, cached) = _status(t);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(text, key: Key('seed-status-${t.code}')),
+                        if (cached) const OfflineNotice(),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  key: Key('seed-${t.code}'),
+                  controller: _controllers[t],
+                  decoration: InputDecoration(
+                    labelText: t == _Series.receipt
+                        ? 'Dernier numéro de reçu utilisé'
+                        : 'Dernier numéro déjà émis',
+                    // Posé dans le champ, ce libellé plus long serait coupé.
+                    floatingLabelBehavior: t == _Series.receipt
+                        ? FloatingLabelBehavior.always
+                        : null,
+                    hintText: t.official
+                        ? officialNumberExample(_todayMs)
+                        : '0145/DR-RTC-MALI/2026',
+                    helperText: t == _Series.receipt
+                        ? 'Le prochain reçu prendra le numéro suivant.'
+                        : null,
+                    helperMaxLines: 4,
+                    errorText: _errors[t],
+                    errorMaxLines: 10,
+                    border: const OutlineInputBorder(),
+                  ),
+                  textInputAction: TextInputAction.next,
+                  onChanged: (_) => setState(() {
+                    _errors.remove(t);
+                    _formError = null;
+                  }),
+                ),
+              ],
+              if (_nextReceipt() case final next?) ...[
+                const SizedBox(height: 8),
+                Text('Prochain : $next', key: const Key('seed-next-receipt')),
+              ],
+              if (_formError != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _formError!,
+                  key: const Key('numbering-form-error'),
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ],
+              const SizedBox(height: 20),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TextButton(
+                      style: _minButton,
+                      onPressed: () => Navigator.maybePop(context),
+                      child: const Text('Fermer'),
+                    ),
+                    FilledButton(
+                      key: const Key('numbering-save'),
+                      style: _minButton,
+                      onPressed: _save,
+                      child: const Text('Enregistrer'),
+                    ),
+                  ],
+                ),
               ),
             ],
-            const SizedBox(height: 20),
-            Align(
-              alignment: Alignment.centerRight,
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  TextButton(
-                    style: _minButton,
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Fermer'),
-                  ),
-                  FilledButton(
-                    key: const Key('numbering-save'),
-                    style: _minButton,
-                    onPressed: _save,
-                    child: const Text('Enregistrer'),
-                  ),
-                ],
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

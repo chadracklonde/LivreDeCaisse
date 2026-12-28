@@ -9,6 +9,7 @@ import '../domain/exchange_rate.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/permission.dart';
+import 'discard_dialog.dart';
 import 'offline_notice.dart';
 
 /// Longueur maximale de la note d'un taux.
@@ -212,6 +213,8 @@ class _RateSheetState extends State<_RateSheet> {
   String? _validateNote(String? value) =>
       (value ?? '').trim().length > maxRateNoteLength ? _msgNoteTooLong : null;
 
+  bool _dirty() => _rate.text.trim().isNotEmpty || _note.text.trim().isNotEmpty;
+
   void _submit() {
     if (_submitted) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
@@ -223,100 +226,105 @@ class _RateSheetState extends State<_RateSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: Align(
-        alignment: Alignment.bottomCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.all(16),
-            children: [
-              Text('Taux du jour', style: theme.textTheme.titleLarge),
-              const SizedBox(height: 4),
-              Text(
-                'Francs congolais (FC) pour 1 dollar (USD).',
-                style: theme.textTheme.bodySmall,
-              ),
-              const SizedBox(height: 16),
-              if (widget.canEdit) ...[
-                Form(
-                  key: _formKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      TextFormField(
-                        key: const Key('rate-input'),
-                        controller: _rate,
-                        decoration: const InputDecoration(
-                          labelText: 'Nouveau taux (FC pour 1 USD)',
-                          hintText: '2 845,50',
-                        ),
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        textInputAction: TextInputAction.next,
-                        validator: _validateRate,
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        key: const Key('rate-note'),
-                        controller: _note,
-                        decoration: const InputDecoration(
-                          labelText: 'Note (facultative)',
-                        ),
-                        maxLength: maxRateNoteLength,
-                        validator: _validateNote,
-                      ),
-                      const SizedBox(height: 8),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: FilledButton(
-                          key: const Key('rate-save'),
-                          style: const ButtonStyle(
-                            minimumSize: WidgetStatePropertyAll(Size(64, 48)),
-                          ),
-                          onPressed: _submit,
-                          child: const Text('Enregistrer'),
-                        ),
-                      ),
-                    ],
-                  ),
+    return DiscardGuard(
+      dirty: _dirty,
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 600),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.all(16),
+              children: [
+                Text('Taux du jour', style: theme.textTheme.titleLarge),
+                const SizedBox(height: 4),
+                Text(
+                  'Francs congolais (FC) pour 1 dollar (USD).',
+                  style: theme.textTheme.bodySmall,
                 ),
-                const Divider(height: 32),
-              ],
-              Text('Historique', style: theme.textTheme.titleMedium),
-              const SizedBox(height: 8),
-              StreamBuilder<Loaded<List<ExchangeRate>>>(
-                stream: widget.history,
-                builder: (context, snap) {
-                  if (snap.hasError) {
-                    return const Text(
-                      "L'historique des taux est indisponible. Réessayez plus tard.",
+                const SizedBox(height: 16),
+                if (widget.canEdit) ...[
+                  Form(
+                    key: _formKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TextFormField(
+                          key: const Key('rate-input'),
+                          controller: _rate,
+                          decoration: const InputDecoration(
+                            labelText: 'Nouveau taux (FC pour 1 USD)',
+                            hintText: '2 845,50',
+                          ),
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          textInputAction: TextInputAction.next,
+                          validator: _validateRate,
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          key: const Key('rate-note'),
+                          controller: _note,
+                          decoration: const InputDecoration(
+                            labelText: 'Note (facultative)',
+                          ),
+                          maxLength: maxRateNoteLength,
+                          validator: _validateNote,
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: FilledButton(
+                            key: const Key('rate-save'),
+                            style: const ButtonStyle(
+                              minimumSize: WidgetStatePropertyAll(Size(64, 48)),
+                            ),
+                            onPressed: _submit,
+                            child: const Text('Enregistrer'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 32),
+                ],
+                Text('Historique', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 8),
+                StreamBuilder<Loaded<List<ExchangeRate>>>(
+                  stream: widget.history,
+                  builder: (context, snap) {
+                    if (snap.hasError) {
+                      return const Text(
+                        "L'historique des taux est indisponible. Réessayez plus tard.",
+                      );
+                    }
+                    final loaded = snap.data;
+                    if (loaded == null) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    final items = loaded.value;
+                    if (loaded.fromCache && items.isEmpty) {
+                      return const Text(msgNotReceived);
+                    }
+                    if (items.isEmpty) {
+                      return const Text("Aucun taux n'a encore été fixé.");
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (loaded.fromCache) const OfflineNotice(),
+                        for (final r in items) _HistoryTile(rate: r),
+                      ],
                     );
-                  }
-                  final loaded = snap.data;
-                  if (loaded == null) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  final items = loaded.value;
-                  if (loaded.fromCache && items.isEmpty) {
-                    return const Text(msgNotReceived);
-                  }
-                  if (items.isEmpty) {
-                    return const Text("Aucun taux n'a encore été fixé.");
-                  }
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (loaded.fromCache) const OfflineNotice(),
-                      for (final r in items) _HistoryTile(rate: r),
-                    ],
-                  );
-                },
-              ),
-            ],
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ),

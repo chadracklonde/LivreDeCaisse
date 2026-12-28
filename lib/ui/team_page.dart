@@ -11,6 +11,7 @@ import '../domain/invite.dart';
 import '../domain/member.dart';
 import '../domain/permission.dart';
 import '../domain/role.dart';
+import 'discard_dialog.dart';
 import 'team_books_sheet.dart';
 
 const _msgGeneric = 'Une erreur est survenue. Réessayez.';
@@ -142,28 +143,31 @@ class _GraceDialogState extends State<_GraceDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: const Text("Délai d'envoi"),
-    content: _GraceField(
-      fieldKey: const Key('interim-grace'),
-      controller: _days,
-      error: _error,
-      onSubmitted: _save,
+  Widget build(BuildContext context) => DiscardGuard(
+    dirty: () => _days.text != '${widget.initial}',
+    child: AlertDialog(
+      scrollable: true,
+      title: const Text("Délai d'envoi"),
+      content: _GraceField(
+        fieldKey: const Key('interim-grace'),
+        controller: _days,
+        error: _error,
+        onSubmitted: _save,
+      ),
+      actions: [
+        TextButton(
+          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(
+          key: const Key('interim-grace-ok'),
+          style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+          onPressed: _save,
+          child: const Text('Enregistrer'),
+        ),
+      ],
     ),
-    actions: [
-      TextButton(
-        style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Annuler'),
-      ),
-      FilledButton(
-        key: const Key('interim-grace-ok'),
-        style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-        onPressed: _save,
-        child: const Text('Enregistrer'),
-      ),
-    ],
   );
 }
 

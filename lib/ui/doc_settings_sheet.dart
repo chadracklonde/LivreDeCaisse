@@ -8,6 +8,7 @@ import '../domain/doc_settings.dart';
 import '../domain/member.dart';
 import '../domain/permission.dart';
 import 'directory_pages.dart' show directoryErrorMessage;
+import 'discard_dialog.dart';
 
 const _msgNoAccess =
     'Les réglages des documents sont réservés au Directeur et au Chargé des '
@@ -255,48 +256,51 @@ class _DocSettingsSheetState extends State<DocSettingsSheet> {
         ],
       );
     }
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          16,
-          16,
-          16 + MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Réglages des documents',
-              style: theme.textTheme.titleLarge,
-              semanticsLabel: 'Réglages des documents',
-            ),
-            const SizedBox(height: 12),
-            body,
-            const SizedBox(height: 20),
-            Align(
-              alignment: Alignment.centerRight,
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  TextButton(
-                    style: _minButton,
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Fermer'),
-                  ),
-                  if (_loaded)
-                    FilledButton(
-                      key: const Key('settings-save'),
-                      style: _minButton,
-                      onPressed: _save,
-                      child: const Text('Enregistrer'),
-                    ),
-                ],
+    return DiscardGuard(
+      dirty: () => _touched,
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            16 + MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Réglages des documents',
+                style: theme.textTheme.titleLarge,
+                semanticsLabel: 'Réglages des documents',
               ),
-            ),
-          ],
+              const SizedBox(height: 12),
+              body,
+              const SizedBox(height: 20),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TextButton(
+                      style: _minButton,
+                      onPressed: () => Navigator.maybePop(context),
+                      child: const Text('Fermer'),
+                    ),
+                    if (_loaded)
+                      FilledButton(
+                        key: const Key('settings-save'),
+                        style: _minButton,
+                        onPressed: _save,
+                        child: const Text('Enregistrer'),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

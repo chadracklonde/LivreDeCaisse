@@ -468,6 +468,13 @@ void main() {
       expect(tester.takeException(), isNull);
       await openPeriod(tester);
       expect(tester.takeException(), isNull);
+      // Échap ne perd pas un délai déjà tapé.
+      await tester.enterText(find.byKey(const Key('interim-grace')), '12');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('discard-keep')));
+      await tester.pumpAndSettle();
+      expect(graceField(tester, 'interim-grace'), '12');
       final ok = find.byKey(const Key('interim-grace-ok'));
       expect(tester.getSize(ok).height, greaterThanOrEqualTo(48));
       await submitGrace(tester, '31');

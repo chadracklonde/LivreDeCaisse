@@ -10,6 +10,7 @@ import '../domain/alert_settings.dart';
 import '../domain/book.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
+import 'discard_dialog.dart';
 import 'text_dialog.dart' show answerDialog;
 
 /// Palette proposée pour la couleur d'un livre (ARVB).
@@ -304,6 +305,18 @@ class _BookFormDialogState extends State<_BookFormDialog> {
 
   int? _threshold(Currency c) => _parseThreshold(_low[c]!.text, c).cents;
 
+  /// Vrai si fermer perdrait une saisie.
+  bool _dirty() {
+    final old = widget.existing;
+    return _name.text != (old?.name ?? '') ||
+        _usd.text.isNotEmpty ||
+        _cdf.text.isNotEmpty ||
+        _type != (old?.type ?? BookType.caisseBanque) ||
+        _color != (old?.color ?? bookColors.first) ||
+        _archived != (old?.archived ?? false) ||
+        Currency.values.any((c) => _low[c]!.text != _lowRead[c]);
+  }
+
   void _submit() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     // Sans effet au deuxième appui : le formulaire est déjà fermé.
@@ -380,134 +393,143 @@ class _BookFormDialogState extends State<_BookFormDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(_editing ? 'Modifier le livre' : 'Nouveau livre'),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextFormField(
-                  key: const Key('book-name'),
-                  controller: _name,
-                  decoration: const InputDecoration(labelText: 'Nom du livre'),
-                  textInputAction: TextInputAction.next,
-                  validator: _validateName,
-                ),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<BookType>(
-                  key: const Key('book-type'),
-                  initialValue: _type,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: 'Type de livre',
-                    helperText: _editing
-                        ? 'Le type ne peut pas être modifié.'
-                        : null,
-                  ),
-                  items: [
-                    for (final t in BookType.values)
-                      DropdownMenuItem(value: t, child: Text(t.labelFr)),
-                  ],
-                  onChanged: _editing
-                      ? null
-                      : (t) => setState(() => _type = t ?? _type),
-                ),
-                if (!_editing) ...[
-                  const SizedBox(height: 16),
+    return DiscardGuard(
+      dirty: _dirty,
+      child: AlertDialog(
+        title: Text(_editing ? 'Modifier le livre' : 'Nouveau livre'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   TextFormField(
-                    key: const Key('opening-cdf'),
-                    controller: _cdf,
+                    key: const Key('book-name'),
+                    controller: _name,
                     decoration: const InputDecoration(
-                      labelText: "Solde d'ouverture en francs congolais (FC)",
-                      hintText: '0',
-                    ),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
+                      labelText: 'Nom du livre',
                     ),
                     textInputAction: TextInputAction.next,
-                    validator: (v) => _validateAmount(v, Currency.cdf),
+                    validator: _validateName,
                   ),
                   const SizedBox(height: 16),
-                  TextFormField(
-                    key: const Key('opening-usd'),
-                    controller: _usd,
-                    decoration: const InputDecoration(
-                      labelText: "Solde d'ouverture en dollars (\$)",
-                      hintText: '0,00',
+                  DropdownButtonFormField<BookType>(
+                    key: const Key('book-type'),
+                    initialValue: _type,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: 'Type de livre',
+                      helperText: _editing
+                          ? 'Le type ne peut pas être modifié.'
+                          : null,
                     ),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
+                    items: [
+                      for (final t in BookType.values)
+                        DropdownMenuItem(value: t, child: Text(t.labelFr)),
+                    ],
+                    onChanged: _editing
+                        ? null
+                        : (t) => setState(() => _type = t ?? _type),
+                  ),
+                  if (!_editing) ...[
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      key: const Key('opening-cdf'),
+                      controller: _cdf,
+                      decoration: const InputDecoration(
+                        labelText: "Solde d'ouverture en francs congolais (FC)",
+                        hintText: '0',
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      textInputAction: TextInputAction.next,
+                      validator: (v) => _validateAmount(v, Currency.cdf),
                     ),
-                    validator: (v) => _validateAmount(v, Currency.usd),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      key: const Key('opening-usd'),
+                      controller: _usd,
+                      decoration: const InputDecoration(
+                        labelText: "Solde d'ouverture en dollars (\$)",
+                        hintText: '0,00',
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      validator: (v) => _validateAmount(v, Currency.usd),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _msgOpeningFinal,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  ..._thresholdFields(Theme.of(context)),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Couleur',
+                    style: Theme.of(context).textTheme.labelLarge,
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    _msgOpeningFinal,
-                    style: Theme.of(context).textTheme.bodySmall,
+                  Wrap(
+                    children: [
+                      for (var i = 0; i < bookColors.length; i++)
+                        _ColorChoice(
+                          key: Key('color-$i'),
+                          color: bookColors[i],
+                          selected: _color == bookColors[i],
+                          onTap: () => setState(() => _color = bookColors[i]),
+                        ),
+                    ],
                   ),
-                ],
-                const SizedBox(height: 16),
-                ..._thresholdFields(Theme.of(context)),
-                const SizedBox(height: 16),
-                Text('Couleur', style: Theme.of(context).textTheme.labelLarge),
-                const SizedBox(height: 4),
-                Wrap(
-                  children: [
-                    for (var i = 0; i < bookColors.length; i++)
-                      _ColorChoice(
-                        key: Key('color-$i'),
-                        color: bookColors[i],
-                        selected: _color == bookColors[i],
-                        onTap: () => setState(() => _color = bookColors[i]),
+                  if (_editing) ...[
+                    SwitchListTile(
+                      key: const Key('book-archived'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Livre archivé'),
+                      subtitle: const Text(
+                        'Un livre archivé disparaît de la liste.',
                       ),
-                  ],
-                ),
-                if (_editing) ...[
-                  SwitchListTile(
-                    key: const Key('book-archived'),
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Livre archivé'),
-                    subtitle: const Text(
-                      'Un livre archivé disparaît de la liste.',
+                      value: _archived,
+                      onChanged: (v) => setState(() => _archived = v),
                     ),
-                    value: _archived,
-                    onChanged: (v) => setState(() => _archived = v),
-                  ),
-                  if (_archived && widget.hasOutgoingTransfers)
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        _msgTransfersInTransit,
-                        key: const Key('archive-transfers'),
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: Theme.of(context).colorScheme.error,
+                    if (_archived && widget.hasOutgoingTransfers)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          _msgTransfersInTransit,
+                          key: const Key('archive-transfers'),
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
                         ),
                       ),
-                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
+        actions: [
+          TextButton(
+            style: _minButton,
+            onPressed: () => answerDialog(context),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            key: const Key('book-save'),
+            style: _minButton,
+            onPressed: _submit,
+            child: const Text('Enregistrer'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          style: _minButton,
-          onPressed: () => answerDialog(context),
-          child: const Text('Annuler'),
-        ),
-        FilledButton(
-          key: const Key('book-save'),
-          style: _minButton,
-          onPressed: _submit,
-          child: const Text('Enregistrer'),
-        ),
-      ],
     );
   }
 }

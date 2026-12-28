@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/payment.dart' show maxCancelReasonLength;
+import 'discard_dialog.dart';
 
 const _minButton = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(64, 48)),
@@ -55,47 +56,50 @@ class _CancelReasonDialogState extends State<CancelReasonDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: Text(widget.title),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(widget.text),
-        const SizedBox(height: 12),
-        TextField(
-          key: Key('${widget.keyPrefix}-reason'),
-          controller: _reason,
-          maxLength: maxCancelReasonLength,
-          minLines: 1,
-          maxLines: 3,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(
-            labelText: 'Motif (obligatoire)',
-            errorText: _error,
-            border: const OutlineInputBorder(),
+  Widget build(BuildContext context) => DiscardGuard(
+    dirty: () => _reason.text.trim().isNotEmpty,
+    child: AlertDialog(
+      scrollable: true,
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(widget.text),
+          const SizedBox(height: 12),
+          TextField(
+            key: Key('${widget.keyPrefix}-reason'),
+            controller: _reason,
+            maxLength: maxCancelReasonLength,
+            minLines: 1,
+            maxLines: 3,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(
+              labelText: 'Motif (obligatoire)',
+              errorText: _error,
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
           ),
-          onChanged: (_) {
-            if (_error != null) setState(() => _error = null);
-          },
+        ],
+      ),
+      actions: [
+        TextButton(
+          key: Key('${widget.keyPrefix}-no'),
+          style: _minButton,
+          onPressed: () => answerDialog(context),
+          child: Text(widget.keep),
+        ),
+        FilledButton(
+          key: Key('${widget.keyPrefix}-yes'),
+          style: _minButton,
+          onPressed: _submit,
+          child: Text(widget.confirm),
         ),
       ],
     ),
-    actions: [
-      TextButton(
-        key: Key('${widget.keyPrefix}-no'),
-        style: _minButton,
-        onPressed: () => answerDialog(context),
-        child: Text(widget.keep),
-      ),
-      FilledButton(
-        key: Key('${widget.keyPrefix}-yes'),
-        style: _minButton,
-        onPressed: _submit,
-        child: Text(widget.confirm),
-      ),
-    ],
   );
 }
 
@@ -167,54 +171,57 @@ class _TextDialogState extends State<TextDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    key: widget.dialogKey,
-    scrollable: true,
-    title: Text(widget.title),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(widget.message),
-        if (widget.problem != null) ...[
-          const SizedBox(height: 8),
-          Text(
-            widget.problem!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
+  Widget build(BuildContext context) => DiscardGuard(
+    dirty: () => _controller.text.trim() != widget.initial.trim(),
+    child: AlertDialog(
+      key: widget.dialogKey,
+      scrollable: true,
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(widget.message),
+          if (widget.problem != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              widget.problem!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+          const SizedBox(height: 12),
+          TextField(
+            key: widget.fieldKey,
+            controller: _controller,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: widget.label,
+              errorText: _error,
+              errorMaxLines: 10,
+              helperText: widget.hint?.call(_controller.text.trim()),
+              helperMaxLines: 5,
+              border: const OutlineInputBorder(),
+            ),
+            textInputAction: TextInputAction.done,
+            onChanged: (_) => setState(() => _error = null),
+            onSubmitted: (_) => _submit(),
           ),
         ],
-        const SizedBox(height: 12),
-        TextField(
-          key: widget.fieldKey,
-          controller: _controller,
-          autofocus: true,
-          decoration: InputDecoration(
-            labelText: widget.label,
-            errorText: _error,
-            errorMaxLines: 10,
-            helperText: widget.hint?.call(_controller.text.trim()),
-            helperMaxLines: 5,
-            border: const OutlineInputBorder(),
-          ),
-          textInputAction: TextInputAction.done,
-          onChanged: (_) => setState(() => _error = null),
-          onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          key: widget.cancelKey,
+          style: _minButton,
+          onPressed: () => answerDialog(context),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(
+          key: widget.okKey,
+          style: _minButton,
+          onPressed: _submit,
+          child: Text(widget.confirm),
         ),
       ],
     ),
-    actions: [
-      TextButton(
-        key: widget.cancelKey,
-        style: _minButton,
-        onPressed: () => answerDialog(context),
-        child: const Text('Annuler'),
-      ),
-      FilledButton(
-        key: widget.okKey,
-        style: _minButton,
-        onPressed: _submit,
-        child: Text(widget.confirm),
-      ),
-    ],
   );
 }

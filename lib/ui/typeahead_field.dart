@@ -54,6 +54,9 @@ class _TypeaheadFieldState<T extends Object> extends State<TypeaheadField<T>> {
   /// Vrai quand la personne a navigué dans les propositions avec les flèches.
   bool _navigated = false;
 
+  /// Posée sur la liste des propositions : là seulement quand elle est à l'écran.
+  final _list = GlobalKey();
+
   FocusNode get _focus => widget.focusNode ?? (_ownFocus ??= FocusNode());
 
   @override
@@ -73,6 +76,11 @@ class _TypeaheadFieldState<T extends Object> extends State<TypeaheadField<T>> {
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final k = event.logicalKey;
+    // Échap ferme la liste avant de fermer le formulaire.
+    if (k == LogicalKeyboardKey.escape && _list.currentContext != null) {
+      Actions.maybeInvoke(node.context!, const DismissIntent());
+      return KeyEventResult.handled;
+    }
     final arrow =
         k == LogicalKeyboardKey.arrowDown || k == LogicalKeyboardKey.arrowUp;
     if (!arrow || _matches(widget.controller.value).isEmpty) {
@@ -122,6 +130,7 @@ class _TypeaheadFieldState<T extends Object> extends State<TypeaheadField<T>> {
           final list = options.toList();
           final highlighted = AutocompleteHighlightedOption.of(context);
           return Align(
+            key: _list,
             alignment: Alignment.topLeft,
             child: Material(
               elevation: 4,
