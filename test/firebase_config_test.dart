@@ -29,6 +29,8 @@ void main() {
     '/index.html',
     '/demarrage.js',
     '/canvaskit/**',
+    // Polices, icônes et images : mêmes noms d'une version à l'autre.
+    '/assets/**',
     '/flutter_service_worker.js',
     '/flutter_bootstrap.js',
     '/main.dart.js',

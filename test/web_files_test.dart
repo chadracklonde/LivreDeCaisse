@@ -56,22 +56,26 @@ void main() {
       packageSource('printing', 'printing_web.dart'),
     );
     expect(start, contains("window.dartPdfJsBaseUrl = '/pdfjs/$version/';"));
-    expect(
-      Directory('web/pdfjs')
-          .listSync()
-          .map((e) => e.uri.pathSegments.lastWhere((s) => s.isNotEmpty)),
-      [version],
-    );
-    for (final file in ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
+    final kept = [
+      for (final e in Directory('web/pdfjs').listSync())
+        e.uri.pathSegments.lastWhere((s) => s.isNotEmpty),
+    ];
+    expect(kept, contains(version));
+    // Un onglet resté ouvert demande encore le lecteur de la version d'avant :
+    // son dossier peut rester, un seul.
+    expect(kept.length, lessThanOrEqualTo(2), reason: '$kept');
+    for (final version in kept) {
+      for (final file in ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
+        expect(
+          File('web/pdfjs/$version/$file').readAsStringSync(),
+          contains('pdfjsVersion = $version'),
+        );
+      }
       expect(
-        File('web/pdfjs/$version/$file').readAsStringSync(),
-        contains('pdfjsVersion = $version'),
+        File('web/pdfjs/$version/LICENSE').readAsStringSync(),
+        contains('Apache License'),
       );
     }
-    expect(
-      File('web/pdfjs/$version/LICENSE').readAsStringSync(),
-      contains('Apache License'),
-    );
   });
 
   test("la page n'a qu'un script, servi par le site", () {
@@ -93,6 +97,15 @@ void main() {
         'rechargez la page.',
       ),
     );
+  });
+
+  test("« Chargement… » jusqu'à la première image, ou l'échec après 30 s", () {
+    final html = File('web/index.html').readAsStringSync();
+    expect(html, matches(RegExp(r'<p id="chargement"[^>]*>Chargement…</p>')));
+    expect(start, contains("getElementById('chargement')"));
+    expect(start, contains("addEventListener('flutter-first-frame'"));
+    expect(start, contains('const LIMIT_MS = 30000;'));
+    expect(start, contains('setTimeout(fail, LIMIT_MS)'));
   });
 
   test('rien ne vient plus de unpkg', () {

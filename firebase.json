@@ -20,6 +20,9 @@
   "hosting": {
     "site": "livredecaissertcmali",
     "public": "build/web",
+    "predeploy": [
+      "dart tool/site.dart --verifier"
+    ],
     "ignore": [
       "firebase.json",
       "**/.*",
@@ -126,6 +129,15 @@
       },
       {
         "source": "/canvaskit/**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
+        "source": "/assets/**",
         "headers": [
           {
             "key": "Cache-Control",

@@ -3,6 +3,8 @@
 // paquets installés par test/web_files_test.dart.
 
 const FIREBASE = '13.4.0';
+// Sans première image de l'application après ce délai, la page dit l'échec.
+const LIMIT_MS = 30000;
 const FAILED =
   "L'application n'a pas pu se charger. Vérifiez la connexion, puis rechargez la page.";
 
@@ -46,19 +48,29 @@ function loadApp() {
   });
 }
 
+// Le texte « Chargement… » de index.html, seul visible jusqu'à la première
+// image de l'application.
+const loading = document.getElementById('chargement');
+
+function fail() {
+  loading.setAttribute('role', 'alert');
+  loading.textContent = FAILED;
+}
+
+// Ni une adresse qui ne répond pas ni un main.dart.js en échec ne lèvent
+// d'erreur ici : seul ce délai les montre. Une application qui arrive plus tard
+// retire quand même le message.
+const late = setTimeout(fail, LIMIT_MS);
+window.addEventListener('flutter-first-frame', () => {
+  clearTimeout(late);
+  loading.remove();
+}, { once: true });
+
 try {
   await loadFirebase();
   await loadApp();
 } catch (error) {
   console.error(error);
-  // Flutter pose d'habitude cette balise : sans elle, un téléphone écrit tout petit.
-  const viewport = document.createElement('meta');
-  viewport.name = 'viewport';
-  viewport.content = 'width=device-width, initial-scale=1';
-  document.head.append(viewport);
-  const message = document.createElement('p');
-  message.setAttribute('role', 'alert');
-  message.style.cssText = 'margin: 25vh auto; max-width: 28rem; padding: 0 1rem; font: 1.125rem sans-serif; text-align: center';
-  message.textContent = FAILED;
-  document.body.append(message);
+  clearTimeout(late);
+  fail();
 }
