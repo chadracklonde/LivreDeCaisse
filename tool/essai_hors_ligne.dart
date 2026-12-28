@@ -72,6 +72,9 @@ Future<void> main(List<String> args) async {
       default:
         throw StateError('mode inconnu');
     }
+    // Les scripts exigent cette ligne : une seconde copie de l'application se
+    // ferme avec le code 0 sans rien essayer.
+    _say('ESSAI REUSSI : $mode');
   } catch (e, stack) {
     _say('HORS LIGNE ECHOUE : $e\n$stack');
     _stop(1);

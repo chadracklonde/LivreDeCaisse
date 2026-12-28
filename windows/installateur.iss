@@ -1,4 +1,4 @@
-; Installateur Windows, fait par « Installateurs » sur GitHub :
+﻿; Installateur Windows, fait par « Installateurs » sur GitHub :
 ;   ISCC.exe /DVersion=x.y.z windows\installateur.iss
 ; Non signé et sans droits d'administrateur : chaque personne l'installe pour
 ; elle-même. Les données (session, saisies non envoyées, copie hors ligne) sont

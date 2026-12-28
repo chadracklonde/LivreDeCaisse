@@ -120,6 +120,19 @@ void main() {
     expect(all, 4);
   });
 
+  test('la tâche qui reçoit la clé ne reprend aucun cache', () {
+    for (final step in steps('android')) {
+      final uses = '${step['uses']}';
+      expect(uses, isNot(startsWith('actions/cache')));
+      if (uses.startsWith('subosito/flutter-action')) {
+        expect(step['with']['cache'], isFalse);
+        expect((step['with'] as YamlMap).containsKey('pub-cache'), isFalse);
+      } else if (uses.startsWith('actions/setup-java')) {
+        expect((step['with'] as YamlMap).containsKey('cache'), isFalse);
+      }
+    }
+  });
+
   test('le choix de la plateforme, et le numéro lu en premier', () {
     final input =
         flows['installateurs.yml']['on']['workflow_dispatch']['inputs']['plateforme'];

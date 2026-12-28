@@ -63,6 +63,39 @@ void main() {
     );
   });
 
+  test('installateur lu en UTF-8 : il commence par sa marque', () {
+    // Sans elle, Inno Setup lit les accents dans la langue de la machine.
+    expect(File('windows/installateur.iss').readAsBytesSync().take(3), [
+      0xEF,
+      0xBB,
+      0xBF,
+    ]);
+  });
+
+  test('un essai fermé sans rien essayer ne passe pas pour réussi', () {
+    // La seconde copie de l'application se ferme avec le code 0.
+    expect(
+      read('tool/essai_hors_ligne.dart'),
+      contains(r"_say('ESSAI REUSSI : $mode');"),
+    );
+    final offline = read('tool/essai_hors_ligne.ps1');
+    for (final line in [
+      'ESSAI REUSSI : ecrire',
+      'ESSAI REUSSI : rouvrir',
+      'ESSAI REUSSI : relire',
+      'HORS LIGNE REUSSI',
+      'DECONNEXION REUSSIE',
+    ]) {
+      expect(offline, contains("'$line'"));
+    }
+    expect(offline, contains(r'$lignes -cnotcontains $ligne'));
+    final setup = read('tool/essai_installateur.ps1');
+    expect(setup, contains(r'-ccontains "ESSAI REUSSI : $mode"'));
+    for (final mode in ['laisser', 'retrouver']) {
+      expect(setup, contains("Essai '$mode'"));
+    }
+  });
+
   test("les données de l'application ne sont jamais effacées", () {
     expect(code, isNot(contains('[UninstallDelete]')));
     expect(code, isNot(contains('[UninstallRun]')));

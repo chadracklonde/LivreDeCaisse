@@ -18,10 +18,21 @@ foreach ($mode in 'ecrire', 'rouvrir', 'relire') {
     break
   }
 }
+$lignes = @()
 if (Test-Path essai_hors_ligne.log) {
-  Get-Content essai_hors_ligne.log -Encoding utf8
+  $lignes = @(Get-Content essai_hors_ligne.log -Encoding utf8)
+  $lignes
 } else {
   Write-Host 'Aucune ligne écrite.'
+}
+# Le code 0 ne suffit pas : une seconde copie se ferme ainsi sans rien essayer.
+if (-not $echec) {
+  foreach ($ligne in 'ESSAI REUSSI : ecrire', 'ESSAI REUSSI : rouvrir', 'HORS LIGNE REUSSI', 'DECONNEXION REUSSIE', 'ESSAI REUSSI : relire') {
+    if ($lignes -cnotcontains $ligne) {
+      $echec = "ligne absente : $ligne"
+      break
+    }
+  }
 }
 if ($echec) {
   Write-Host $echec

@@ -25,8 +25,11 @@ function Essai([string]$mode) {
   $p = Start-Process 'build\essai\livre_de_caisse.exe' -ArgumentList $mode -PassThru
   $null = $p.Handle
   $fini = $p.WaitForExit(120000)
-  Get-Content essai_hors_ligne.log -Encoding utf8 -ErrorAction Ignore
-  Verifier ($fini -and $p.ExitCode -eq 0) "essai « $mode »"
+  $lignes = @(Get-Content essai_hors_ligne.log -Encoding utf8 -ErrorAction Ignore)
+  $lignes | ForEach-Object { Write-Host $_ }
+  Verifier ($fini -and $p.ExitCode -eq 0) "essai « $mode » : terminé sans erreur"
+  # Une seconde copie se ferme aussi avec le code 0, sans rien essayer.
+  Verifier ($lignes -ccontains "ESSAI REUSSI : $mode") "essai « $mode » : réussite écrite"
 }
 
 function Lancer([string]$fichier, [string[]]$options) {

@@ -8,6 +8,11 @@ name: Installateurs
 #
 # Chaque action est fixée à un commit précis : une étiquette comme « v4 » peut
 # être déplacée par son auteur, pas un commit.
+#
+# Une exception : avec « cache: true », l'action de Flutter appelle elle-même
+# « actions/cache » par son étiquette, et reprend des fichiers gardés par une
+# autre construction. C'est accepté partout sauf dans la tâche « android », la
+# seule qui reçoit la clé de signature : elle télécharge tout à neuf.
 on:
   workflow_dispatch:
     inputs:
@@ -40,7 +45,8 @@ jobs:
         with:
           channel: stable
           flutter-version: 3.50.3
-          cache: true
+          # Pas de cache ici, à cause de la clé : voir en haut du fichier.
+          cache: false
       - run: flutter pub get
       # Seule cette étape reçoit la clé, qui est effacée avant la
       # remise. Le risque est réduit, pas supprimé : ce qui a tourné avant sur
