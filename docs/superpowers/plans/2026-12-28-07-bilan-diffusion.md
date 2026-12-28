@@ -8,6 +8,8 @@ Le code est construit et ses tests passent. **Rien n'est publié**, et aucun ins
 - Avis de nouvelle version et page « Télécharger ».
 - Rapports de plantage lus par le Directeur, avec un interrupteur.
 - Politique de contenu du site ; plus de code chargé depuis `unpkg.com`.
+- « Chargement… » à l'ouverture du site, remplacé par un message d'échec si rien ne vient après 30 secondes.
+- Contrôle automatique du site avant chaque mise en ligne.
 - Raccourcis `N`, `S` et Échap sur ordinateur.
 - Marche à suivre : `docs/livraison.md`.
 
@@ -15,12 +17,14 @@ Le code est construit et ses tests passent. **Rien n'est publié**, et aucun ins
 | Sujet | Preuve |
 |---|---|
 | Mac | `.dmg` 0.8.0 construit sur GitHub (commit `21a8f83`) : processeurs Intel et Apple, signature locale valide, connexion essayée contre un émulateur, application ouverte 20 s |
-| Windows | `Setup.exe` 0.8.0 construit sur GitHub (commit `1ad15ad`) : saisie hors ligne gardée après un arrêt brutal, puis envoyée une seule fois ; installation, réinstallation et désinstallation sans perdre une saisie en attente |
+| Windows | `Setup.exe` 0.8.0 construit sur GitHub (commit `1ad15ad`) : saisie hors ligne gardée après un arrêt brutal, puis envoyée une seule fois ; installation, réinstallation et désinstallation sans perdre une saisie en attente. Depuis, les scripts d'essai exigent une ligne de réussite par ouverture, et l'installateur est marqué UTF-8 : ces deux changements **n'ont pas encore tourné sous Windows** (script hors ligne essayé avec un faux programme) |
 | Android | APK 0.8.0 de 78,5 Mo construit en local, avec le bon certificat. La construction sur GitHub n'a jamais tourné : les secrets manquent |
 | Avis et page | Émulateur d'hébergement et Chrome, 400 px, texte à 160 % |
 | Plantages | Site compilé, Chrome et émulateurs : aucun nom ni montant gardé ou envoyé |
 | Politique de contenu | Chromium sans violation avec la politique finale (connexion, saisie, aperçu, impression, coupure du réseau, pages publiques) ; Firefox avec la politique d'avant la dernière retouche |
-| Raccourcis | Tests, pour Windows et Mac. Dans Chrome sous Linux, sur une page d'essai : `Ctrl S` n'ouvre pas la fenêtre du navigateur, même gardé enfoncé ; `Ctrl N` lui est laissé |
+| Chargement du site | Chromium, ordinateur et téléphone simulé, émulateur d'hébergement, même politique, aucune violation : écran de connexion, pages publiques, `main.dart.js` absent, Firebase muet ou refusé. Connexion et saisie n'ont pas été refaites après ce changement |
+| Contrôle avant mise en ligne | Tests, et lancé à la main sur un vrai site construit. Jamais par un vrai `firebase deploy` |
+| Raccourcis | Tests, pour Windows et Mac. Dans Chrome sous Linux, sur une page d'essai : `Ctrl S` n'ouvre pas la fenêtre du navigateur, même gardé enfoncé après la fermeture du formulaire ; `Ctrl N` lui est laissé. Sur une page sans formulaire, un nouveau `Ctrl S` reste au navigateur |
 
 Les fichiers 0.8.0 ne sont pas à remettre : ils viennent de deux commits différents, d'avant la fin du plan.
 
@@ -56,10 +60,12 @@ D52 à D63 du plan sont appliquées. Celles qui changent le cahier des charges o
 | Retour, sur ordinateur, pose la question avant de perdre une opération commencée ; sur téléphone, il ferme sans question, comme avant | une condition |
 
 ## Limites connues
-- Échap ne ferme que les formulaires d'opération et de document, et les fenêtres de question. Les autres formulaires se ferment par leur bouton.
+- Échap ferme les formulaires d'opération et de document, et ceux qui se ferment aussi en touchant à côté : taux, livre, tiers, article, réglages des documents, numérotation, délai d'envoi, motif, client et numéro demandés. Si quelque chose a été saisi, une question passe d'abord, sur téléphone aussi ; « Annuler » ferme sans question. Dans un document, Échap ferme d'abord la liste des propositions.
+- Les autres formulaires ne réagissent pas à Échap. Pour le transfert, le change, le paiement, la clôture, le règlement d'une dette et la proposition de reçu, « Retour » ferme encore sans question. Le choix des livres d'un membre (des cases, pas de texte) se ferme aussi sans question.
+- Site : une connexion lente peut montrer le message d'échec avant l'application, qui le remplace en arrivant. Si `demarrage.js` lui-même ne vient pas, « Chargement… » reste.
+- Première livraison : les applications installées et les onglets de la 0.3.0 ne reçoivent aucun avis. Il faut envoyer l'adresse de téléchargement à la main.
 - Android : sans la clé, `flutter build apk` signe avec la clé d'essai, sans erreur. `docs/livraison.md` fait contrôler le certificat.
 - Après un retour du site à la version précédente, un appareil peut annoncer la version retirée pendant 24 heures.
-- Suppression de compte : si la fiche de membre est déjà partie, un nouvel essai n'efface pas les rapports de plantage de la personne. Le Directeur peut les supprimer.
 - Sans le dossier `plans-du-site/` de la version, un plantage venu du site est illisible.
 - Windows : un composant (`local_auth_windows`) ne se compile que grâce à une exemption, qu'une version future de Visual Studio retirera.
 - Tableau à colonnes sur grand écran : pas construit.

@@ -43,8 +43,10 @@ Sur GitHub, « Actions », « Installateurs », « Run workflow », choix `tout`
 3. **Contrôler sa signature.** Sans `android/key.properties`, la commande réussit quand même, avec la clé d'essai, et l'APK ne s'installerait pas par-dessus l'ancien :
 
    ```
-   apksigner verify --print-certs build/app/outputs/flutter-apk/app-release.apk
+   "$ANDROID_HOME/build-tools/<version>/apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk
    ```
+
+   `apksigner` n'est pas une commande ordinaire : il est dans le dossier du kit Android, sous le numéro des outils installés (`ls "$ANDROID_HOME/build-tools"`).
 
    L'empreinte SHA-256 du certificat doit être `035eaaf7b50f6a1cab57f10d238168040e4528f5ac466dadb5e0d016c6d65bd4`.
 4. Réunir les trois installateurs et leurs `.sha256` dans `remise/`. L'APK s'y nomme `Livre-de-Caisse-<version>.apk` ; son empreinte se fait dans ce dossier : `sha256sum Livre-de-Caisse-<version>.apk > Livre-de-Caisse-<version>.apk.sha256`.
@@ -55,6 +57,8 @@ Sur GitHub, « Actions », « Installateurs », « Run workflow », choix `tout`
    ```
 
 ## 3. Essayer, puis demander l'accord
+
+**Ces installateurs écrivent dans les vrais livres de la radio.** Faire les essais dans un livre créé pour cela, nommé « Essai », et l'archiver ensuite : aucune écriture d'essai dans un livre qui sert. Les règles en ligne sont encore les anciennes : elles refusent ce qu'elles ne connaissent pas, dont la suppression d'un compte et l'envoi des rapports de plantage. Ces refus sont attendus jusqu'à la publication des nouvelles règles ; essayer ces deux points après.
 
 - **Android** : installer par-dessus l'ancienne version ; la session et une saisie en attente sont conservées.
 - **Mac**, si possible un Intel et un Apple : ouverture malgré l'avertissement, connexion, puis mise à jour par-dessus.
@@ -75,23 +79,40 @@ Montrer le résultat au propriétaire et attendre ses trois accords.
 
 2. **Attendre 10 minutes**, puis vérifier avec l'application en ligne qu'une saisie passe toujours.
 3. **Déposer les installateurs** dans une « Release » dont l'étiquette est exactement `v<version>`, par exemple `v0.9.0`, posée sur le commit livré. Sans le `v`, ou avec un fichier renommé, les liens de `versions.json` ne mènent nulle part. Ouvrir chacun des trois liens dans une fenêtre privée.
-4. **Construire le site** (section suivante), puis **copier le `versions.json` préparé dans `build/web/`**, à la place de celui qui s'y trouve. Le copier après la construction, qui vide ce dossier, et jamais dans `web/`. Sans cette copie, la page dit « Demandez le fichier au Directeur ».
+4. **Construire le site** (section « Construire le site »).
 5. **Mettre `plans-du-site/` à l'abri**, hors de cet ordinateur.
-6. **Site** :
+6. **Facultatif, avec l'accord du propriétaire : une adresse d'essai**, avant la vraie. C'est une mise en ligne : toute personne qui a l'adresse peut l'ouvrir. Elle disparaît après un jour.
+
+   ```
+   firebase hosting:channel:deploy essai --expires 1d --project livredecaissertcmali
+   ```
+
+   Ouvrir l'adresse affichée sur un iPhone, dans Safari sur un Mac et sur un téléphone Android : connexion, saisie avec photo, aperçu d'un PDF, impression. **Elle lit et écrit les vraies données** : tout faire dans le livre « Essai ».
+7. **Site**, selon la livraison :
+
+   - **Première livraison** (rien de plus récent que la 0.3.0 en ligne) : copier d'abord le `versions.json` préparé dans `build/web/`, à la place de celui qui s'y trouve, puis publier.
+   - **Livraisons suivantes** : publier d'abord **avec les trois `null`**, sans rien copier. Le site passe à la nouvelle version, mais aucune application installée n'est invitée à se mettre à jour. Installer alors sur les appareils du Directeur, depuis la « Release » (étape 9). Si tout va bien, copier le `versions.json` préparé dans `build/web/`, **sans reconstruire**, et publier de nouveau.
 
    ```
    firebase deploy --only hosting --project livredecaissertcmali
    ```
 
-7. **Vérifier en ligne** :
+   Copier `versions.json` après la construction, qui vide ce dossier, et jamais dans `web/`. Sans cette copie, la page dit « Demandez le fichier au Directeur ».
+
+   **Un contrôle part tout seul avant chaque envoi**, adresse d'essai comprise : `dart tool/site.dart --verifier`. Il faut donc `dart` sur le poste. Il **arrête l'envoi** si le moteur d'affichage vient de Google, si un plan du code (`.map`) est resté dans `build/web/`, ou si `versions.json` est illisible ou porte un autre numéro que `pubspec.yaml`. Il **avertit sans arrêter** quand les trois liens sont `null` : c'est voulu au premier envoi d'une livraison suivante, une erreur sinon. Il ne sait pas si `build/web/` vient du bon commit.
+8. **Vérifier en ligne** :
 
    ```
    curl -sI https://livredecaissertcmali.web.app/
    curl -s https://livredecaissertcmali.web.app/versions.json
    ```
 
-   La première réponse porte `content-security-policy`, `permissions-policy`, `x-frame-options: DENY`, `x-content-type-options: nosniff`, `referrer-policy` et `cache-control: no-cache`. La seconde donne le bon numéro et les trois liens, pas une page HTML. Puis, dans un navigateur : connexion, aperçu d'un PDF, `/telecharger`, `/confidentialite` et le code QR d'un reçu, sans « Content Security Policy » dans la console.
-8. **Installer par-dessus**, sans désinstaller, **les appareils du Directeur d'abord**, les autres le lendemain. Désinstaller perdrait les saisies non envoyées. Les autres appareils voient l'avis dans la journée : l'application ne demande qu'une fois toutes les 24 heures.
+   La première réponse porte `content-security-policy`, `permissions-policy`, `x-frame-options: DENY`, `x-content-type-options: nosniff`, `referrer-policy` et `cache-control: no-cache`. La seconde donne le bon numéro et, une fois `versions.json` copié, les trois liens, pas une page HTML. Puis, dans un navigateur : connexion, aperçu d'un PDF, `/telecharger`, `/confidentialite` et le code QR d'un reçu, sans « Content Security Policy » dans la console.
+9. **Installer par-dessus**, sans désinstaller, **les appareils du Directeur d'abord**, les autres le lendemain. Désinstaller perdrait les saisies non envoyées.
+10. **Prévenir** :
+
+    - **Première livraison : personne ne reçoit d'avis.** Les applications déjà installées et les onglets ouverts sur la 0.3.0 ne savent pas chercher une nouvelle version. Envoyer soi-même à chacun l'adresse `https://livredecaissertcmali.web.app/telecharger`, et demander à ceux qui utilisent le site de **recharger la page**. Pendant une heure au plus, des icônes peuvent manquer ou être fausses : l'ancien site laissait le navigateur garder ces fichiers une heure. Recharger plus tard suffit.
+    - **Livraisons suivantes** : les autres appareils voient l'avis dans la journée qui suit le second envoi, car l'application ne demande qu'une fois toutes les 24 heures. Les onglets ouverts, eux, le voient dès le premier envoi, dans le même délai.
 
 ## Revenir en arrière
 
@@ -119,8 +140,8 @@ Elle lance `flutter build web --release --no-web-resources-cdn --source-maps`, p
 
 Les tests `test/web_files_test.dart` et `test/firebase_config_test.dart` échouent si `firebase_core`, `firebase_auth`, `cloud_firestore` ou `printing` demandent une autre version que celle du site :
 
-- **Firebase** : changer `FIREBASE` dans `web/demarrage.js`.
-- **Lecteur de PDF** : remplacer `web/pdfjs/<version>/` par les fichiers du paquet npm `pdfjs-dist` (`build/pdf.min.mjs`, `build/pdf.worker.min.mjs`, `LICENSE`) et changer l'adresse dans `web/demarrage.js`.
+- **Firebase** : changer `FIREBASE` dans `web/demarrage.js`. **Revoir aussi `_shouldInitProactively`**, dans le même fichier : c'est un nom interne de Firebase, redéfini pour que téléphones et Safari ne chargent pas de script d'`apis.google.com`. Aucun test ne voit s'il change de nom : ouvrir le site en mode téléphone et chercher une violation dans la console.
+- **Lecteur de PDF** : ajouter `web/pdfjs/<nouvelle version>/` avec les fichiers du paquet npm `pdfjs-dist` (`build/pdf.min.mjs`, `build/pdf.worker.min.mjs`, `LICENSE`) et changer l'adresse dans `web/demarrage.js`. **Garder le dossier de la version précédente**, et lui seul : un onglet resté ouvert y prend encore son lecteur, et son aperçu échouerait. Le supprimer à la montée suivante ; le test refuse un troisième dossier.
 - **Impression** : si le petit script de `printing` a changé, reporter sa nouvelle empreinte `sha256-…` dans `firebase.json`.
 
 Puis refaire l'essai dans un vrai navigateur, ordinateur et téléphone, avec les émulateurs : connexion, saisie avec photo, aperçu, impression, export, coupure du réseau, `/v/…`, `/telecharger`, `/confidentialite`. La console ne doit citer « Content Security Policy » nulle part.
