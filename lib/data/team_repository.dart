@@ -98,17 +98,21 @@ class TeamRepository {
   /// Écrit [data] sur la fiche de [member] et supprime, dans le même lot, les
   /// invitations encore en attente à son adresse : elles lui rendraient un
   /// ancien rôle après un départ, une révocation ou la fin d'un intérim.
+  ///
+  /// Une transaction, comme [leave] : un retrait d'accès qui attendrait en file
+  /// n'aurait aucun effet sans que personne le sache.
   Future<void> _change(
     String ws,
     Member member,
     Map<String, Object?> data,
   ) async {
     final forgotten = await pendingInvitesTo(_db, ws, member.email);
-    final batch = _db.batch()..update(_members(ws).doc(member.uid), data);
-    for (final invite in forgotten) {
-      batch.delete(invite);
-    }
-    await batch.commit();
+    await _db.runTransaction<void>((tx) async {
+      tx.update(_members(ws).doc(member.uid), data);
+      for (final invite in forgotten) {
+        tx.delete(invite);
+      }
+    });
   }
 
   /// Change le rôle (jamais vers Directeur). Quitter l'intérim efface la
@@ -213,6 +217,8 @@ class TeamRepository {
 
   Future<void> restore(String ws, String uid) async {
     await _editable(ws, uid);
-    await _members(ws).doc(uid).update({'status': MemberStatus.active.name});
+    await _db.runTransaction<void>((tx) async {
+      tx.update(_members(ws).doc(uid), {'status': MemberStatus.active.name});
+    });
   }
 }

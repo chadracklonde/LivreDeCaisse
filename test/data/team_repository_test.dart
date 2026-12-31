@@ -1,3 +1,6 @@
+import '../helpers/offline_firestore.dart';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -408,5 +411,36 @@ void main() {
     for (final key in {...before.keys, ...after.keys}) {
       if (!allowed.contains(key)) expect(after[key], before[key], reason: key);
     }
+  });
+
+  test('sans réseau : retrait, rétablissement, rôle et période échouent, fiche '
+      'intacte', () async {
+    final offline = OfflineFirestore();
+    final repo = TeamRepository(offline);
+    final member = Member(
+      uid: 'u',
+      displayName: 'Awa',
+      email: 'a@radio.cd',
+      role: Role.caissierInterim,
+    );
+    final ref = offline.doc('workspaces/w/members/u');
+    await ref.set(member.toMap());
+    offline.offline = true;
+    final from = DateTime.utc(2026, 12, 1), until = DateTime.utc(2026, 12, 2);
+    for (final send in <Future<void> Function()>[
+      () => repo.revoke('w', 'u'),
+      () => repo.restore('w', 'u'),
+      () => repo.setRole('w', 'u', Role.caissier),
+      () => repo.setInterim('w', 'u', from, until),
+      () => repo.setInterimWindow('w', 'u', from, until),
+    ]) {
+      await expectLater(
+        send().timeout(const Duration(seconds: 2)),
+        throwsA(
+          isA<FirebaseException>().having((e) => e.code, 'code', 'unavailable'),
+        ),
+      );
+    }
+    expect((await ref.get()).data(), member.toMap());
   });
 }
