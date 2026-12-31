@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show compute, listEquals;
 import 'package:material_ui/material_ui.dart';
 
+import '../data/loaded.dart';
 import '../data/organization_repository.dart';
 import '../data/public_profile_repository.dart';
 import '../domain/member.dart';
@@ -97,7 +98,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
   Uint8List? _logo, _stamp;
   final _signatures = <Uint8List?>[];
 
-  StreamSubscription<Organization>? _orgSub;
+  StreamSubscription<Loaded<Organization?>>? _orgSub;
   StreamSubscription<Branding>? _brandSub;
   bool _orgLoaded = false, _brandLoaded = false;
   bool _orgError = false, _brandError = false;
@@ -116,8 +117,10 @@ class _OrganizationPageState extends State<OrganizationPage> {
   bool get _editable =>
       widget.me.can(Permission.editOrganization, DateTime.now());
 
-  bool get _fieldsOn => _editable && !_orgError;
-  bool get _modelOn => _fieldsOn && _orgLoaded && !_busy;
+  // Rien ne se saisit avant le profil : un formulaire encore vide ou par
+  // défaut remplacerait le vrai à l'enregistrement.
+  bool get _fieldsOn => _editable && !_orgError && _orgLoaded;
+  bool get _modelOn => _fieldsOn && !_busy;
   bool get _imagesOn => _editable && _brandLoaded && !_brandError;
 
   /// Emplacements réellement modifiés depuis le dernier état chargé.
@@ -141,7 +144,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
   void initState() {
     super.initState();
     _orgSub = widget.repo
-        .watch(widget.workspaceId)
+        .watchLoaded(widget.workspaceId)
         .listen(_onOrg, onError: (_) => _onOrgError());
     _brandSub = widget.repo
         .watchBranding(
@@ -179,9 +182,13 @@ class _OrganizationPageState extends State<OrganizationPage> {
       ..addAll(values.map((v) => TextEditingController(text: v)));
   }
 
-  void _onOrg(Organization o) {
+  void _onOrg(Loaded<Organization?> read) {
+    // Un profil absent du cache veut dire « pas encore reçu » : seul le
+    // serveur peut dire qu'il n'existe pas.
+    if (read.value == null && read.fromCache) return;
     // La saisie en cours n'est jamais écrasée ; sinon le formulaire suit.
     if (_dirty) return;
+    final o = read.value ?? Organization.initial();
     setState(() {
       _orgLoaded = true;
       _orgError = false;
@@ -285,6 +292,20 @@ class _OrganizationPageState extends State<OrganizationPage> {
     });
   }
 
+  /// Retire le signataire [i] et sa signature : elles vont par rang, sur les
+  /// PDF aussi.
+  void _dropSignatory(int i) {
+    _signNames.removeAt(i).dispose();
+    _signTitles.removeAt(i).dispose();
+    if (i < _signatures.length) _signatures.removeAt(i);
+    while (_signatures.isNotEmpty && _signatures.last == null) {
+      _signatures.removeLast();
+    }
+  }
+
+  bool _blankSignatory(int i) =>
+      _signNames[i].text.trim().isEmpty && _signTitles[i].text.trim().isEmpty;
+
   /// Valeurs saisies, sans les cases vides.
   List<String> _filled(List<TextEditingController> list) => [
     for (final c in list)
@@ -333,6 +354,13 @@ class _OrganizationPageState extends State<OrganizationPage> {
       _busy = true;
       _error = null;
       _info = null;
+      // Une case vidée avant un signataire : il remonte avec sa signature.
+      // Sans les images, les rangs restent tels quels.
+      if (_imagesOn) {
+        for (var i = _signNames.length - 2; i >= 0; i--) {
+          if (_blankSignatory(i) && !_blankSignatory(i + 1)) _dropSignatory(i);
+        }
+      }
     });
     try {
       final changes = _brandError ? <String, Uint8List?>{} : _changes();
@@ -342,14 +370,16 @@ class _OrganizationPageState extends State<OrganizationPage> {
         // Refus de taille avant toute écriture : rien n'est enregistré.
         await widget.repo.saveBrandingChanges(widget.workspaceId, changes);
       }
+      var count = _signNames.length;
+      while (count > 0 && _blankSignatory(count - 1)) {
+        count--;
+      }
       final signatories = <Signatory>[
-        for (var i = 0; i < _signNames.length; i++)
-          if (_signNames[i].text.trim().isNotEmpty ||
-              _signTitles[i].text.trim().isNotEmpty)
-            Signatory(
-              name: _signNames[i].text.trim(),
-              title: _signTitles[i].text.trim(),
-            ),
+        for (var i = 0; i < count; i++)
+          Signatory(
+            name: _signNames[i].text.trim(),
+            title: _signTitles[i].text.trim(),
+          ),
       ];
       String t(String k) => _ctrl[k]!.text.trim();
       await widget.repo.save(
@@ -501,11 +531,13 @@ class _OrganizationPageState extends State<OrganizationPage> {
                     key: Key('signatory-remove-$i'),
                     tooltip: 'Retirer',
                     icon: const Icon(Icons.remove_circle_outline),
-                    onPressed: () => setState(() {
-                      _dirty = true;
-                      _signNames.removeAt(i).dispose();
-                      _signTitles.removeAt(i).dispose();
-                    }),
+                    // Avec les images seulement : la signature suit.
+                    onPressed: _imagesOn
+                        ? () => setState(() {
+                            _dirty = true;
+                            _dropSignatory(i);
+                          })
+                        : null,
                   ),
                 ),
             ],
@@ -702,6 +734,10 @@ class _OrganizationPageState extends State<OrganizationPage> {
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               _gap(),
+              if (!_orgLoaded && !_orgError) ...[
+                const Text('En attente du profil. Vérifiez la connexion.'),
+                _gap(),
+              ],
               // Directeur seul : publier un contact est un geste à part.
               if (_editable) ...[
                 OutlinedButton.icon(
