@@ -17,6 +17,7 @@ import '../domain/permission.dart';
 import 'debt_form.dart' show handOver;
 import 'offline_notice.dart' show msgRateNotReceived;
 import 'operation_form.dart';
+import 'discard_dialog.dart';
 import 'receipt_form.dart' show ReceiptSheet;
 import 'team_page.dart' show PickDate;
 import 'text_dialog.dart' show answerDialog;
@@ -306,6 +307,16 @@ class _DebtPaymentFormState extends State<_DebtPaymentForm> {
     Navigator.of(context).pop();
   }
 
+  /// Retour et Échap : la question d'abord si une saisie serait perdue.
+  Future<void> _back() async {
+    if (_busy || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    final dirty = _amountTyped || _note.text.trim().isNotEmpty;
+    if (dirty && !await confirmDiscard(context)) return;
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
+      Navigator.of(context).pop();
+    }
+  }
+
   /// Pourquoi le taux du jour manque ; `null` : réponse attendue.
   String? get _noRateReason {
     final rate = _rate;
@@ -441,7 +452,11 @@ class _DebtPaymentFormState extends State<_DebtPaymentForm> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_busy,
+    // `_back` décide : fermer, demander, ou rien pendant l'envoi.
+    canPop: false,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) unawaited(_back());
+    },
     child: ReceiptSheet(
       body: _body(context),
       actions: [

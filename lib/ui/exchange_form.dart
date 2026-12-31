@@ -6,6 +6,7 @@ import '../domain/exchange_rate.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart';
+import 'discard_dialog.dart';
 import '../domain/permission.dart';
 import 'operation_form.dart';
 import 'team_page.dart' show PickDate;
@@ -242,6 +243,9 @@ class _ExchangeFormState extends State<_ExchangeForm> {
     Navigator.of(context).pop(draft);
   }
 
+  bool get _dirty =>
+      [_fromAmount, _toAmount, _note].any((c) => c.text.trim().isNotEmpty);
+
   void _submit() {
     if (_closing || !_hasRate) return;
     final invalid = _formKey.currentState!.validateGranularly();
@@ -279,46 +283,51 @@ class _ExchangeFormState extends State<_ExchangeForm> {
       minimumSize: WidgetStatePropertyAll(Size(64, 48)),
     );
     // `useSafeArea` de la feuille ne protège pas le bas (barre de gestes).
-    return SafeArea(
-      top: false,
-      minimum: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: Align(
-        alignment: Alignment.bottomCenter,
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
-                  child: Form(key: _formKey, child: _body(context)),
+    return DiscardGuard(
+      dirty: () => _dirty,
+      child: SafeArea(
+        top: false,
+        minimum: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 600),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: Form(key: _formKey, child: _body(context)),
+                  ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: OverflowBar(
-                  alignment: MainAxisAlignment.end,
-                  overflowAlignment: OverflowBarAlignment.end,
-                  spacing: 8,
-                  children: [
-                    TextButton(
-                      key: const Key('ex-cancel'),
-                      style: minButton,
-                      onPressed: _close,
-                      child: const Text('Annuler'),
-                    ),
-                    FilledButton(
-                      key: const Key('ex-save'),
-                      style: minButton,
-                      onPressed: _hasRate ? _submit : null,
-                      child: const Text('Enregistrer'),
-                    ),
-                  ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: OverflowBar(
+                    alignment: MainAxisAlignment.end,
+                    overflowAlignment: OverflowBarAlignment.end,
+                    spacing: 8,
+                    children: [
+                      TextButton(
+                        key: const Key('ex-cancel'),
+                        style: minButton,
+                        onPressed: _close,
+                        child: const Text('Annuler'),
+                      ),
+                      FilledButton(
+                        key: const Key('ex-save'),
+                        style: minButton,
+                        onPressed: _hasRate ? _submit : null,
+                        child: const Text('Enregistrer'),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

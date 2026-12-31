@@ -998,4 +998,19 @@ void main() {
       await tester.pumpAndSettle();
     }
   });
+
+  testWidgets('saisie en cours : Retour demande avant de l\'effacer', (
+    tester,
+  ) async {
+    await openForm(tester);
+    await tester.enterText(find.byKey(const Key('op-title')), 'Loyer');
+    await tester.pump();
+    {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('discard-keep')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('op-title')), findsOneWidget);
+    }
+  });
 }
