@@ -38,8 +38,44 @@ class OutboxMove {
   };
 }
 
-/// Une création d'opération, de clôture ou de reçu envoyée depuis cet appareil,
-/// décrite en clair : si elle est refusée, le document n'existe plus nulle part.
+/// Correction d'un document existant : modification, suppression, changement de
+/// statut.
+class OutboxChange {
+  const OutboxChange({
+    required this.path,
+    required this.rev,
+    required this.expect,
+  });
+
+  static OutboxChange? _fromMap(Object? m) => switch (m) {
+    {
+      'path': final String path,
+      'rev': final int rev,
+      'expect': final Map<String, Object?> expect,
+    } =>
+      OutboxChange(path: path, rev: rev, expect: expect),
+    _ => null,
+  };
+
+  /// Document corrigé, et la révision que la correction lui donne.
+  final String path;
+  final int rev;
+
+  /// Champs que le document porte à cette révision si la correction est passée :
+  /// l'entrée d'audit réservée quand il y en a une, qui seule la distingue de
+  /// celle d'un collègue.
+  final Map<String, Object?> expect;
+
+  Map<String, Object?> _toMap() => {'path': path, 'rev': rev, 'expect': expect};
+}
+
+const _changeUnknownNotice =
+    'À vérifier : impossible de savoir si cette modification a été '
+    'enregistrée. Ouvrez l\'écriture et contrôlez-la.';
+
+/// Une création d'opération, de clôture ou de reçu, ou la correction d'un
+/// document, envoyée depuis cet appareil et décrite en clair : refusée, sa
+/// saisie n'existe plus nulle part.
 class OutboxEntry {
   const OutboxEntry({
     required this.opId,
@@ -56,6 +92,7 @@ class OutboxEntry {
     this.receipt = false,
     this.docId,
     this.details,
+    this.change,
   });
 
   // Un champ ajouté plus tard doit rester facultatif ici, comme `toVerify` :
@@ -75,6 +112,7 @@ class OutboxEntry {
     receipt: m['receipt'] == true,
     docId: m['docId'] as String?,
     details: m['details'] as String?,
+    change: OutboxChange._fromMap(m['change']),
   );
 
   /// [opId] : identifiant de l'opération, de la clôture si [closure], ou
@@ -116,6 +154,11 @@ class OutboxEntry {
   static String receiptKey(String receiptId, String byUid, int firedAtMs) =>
       '$receiptId~$firedAtMs~$byUid';
 
+  /// Clé en file d'une correction : chaque envoi a son entrée, à part de celle
+  /// de la création.
+  static String changeKey(String docId, String byUid, int firedAtMs) =>
+      'change~$docId~$firedAtMs~$byUid';
+
   /// Identifiant du reçu sur le serveur, si [receipt].
   String get receiptId => opId.split('~').first;
 
@@ -123,7 +166,10 @@ class OutboxEntry {
   /// autre appareil a pu l'enregistrer, que seuls [byUid] et [firedAtMs]
   /// distinguent de celui-ci.
   bool get isOccurrence =>
-      !closure && !receipt && opId.startsWith(occurrenceIdPrefix);
+      !closure &&
+      !receipt &&
+      change == null &&
+      opId.startsWith(occurrenceIdPrefix);
 
   /// Facture de la saisie, pour un paiement, son annulation ou son reçu.
   final String? docId;
@@ -131,6 +177,9 @@ class OutboxEntry {
   /// Reste de la saisie d'un paiement ou de son annulation, ou saisie entière
   /// d'un reçu, une ligne par champ, pour la refaire sans la retrouver de mémoire.
   final String? details;
+
+  /// Renseigné si la saisie corrige un document au lieu d'en créer un.
+  final OutboxChange? change;
 
   OutboxEntry _flagged(String? notice) => OutboxEntry(
     opId: opId,
@@ -147,6 +196,7 @@ class OutboxEntry {
     receipt: receipt,
     docId: docId,
     details: details,
+    change: change,
   );
 
   Map<String, Object?> _toMap() => {
@@ -164,6 +214,7 @@ class OutboxEntry {
     if (receipt) 'receipt': true,
     'docId': ?docId,
     'details': ?details,
+    if (change case final c?) 'change': c._toMap(),
   };
 }
 
@@ -176,7 +227,8 @@ String originalKeptNotice(String target) =>
     'Copiée dans « $target », mais l\'originale n\'a pas été supprimée : '
     'vérifiez et supprimez-la si besoin.';
 
-/// File durable des créations d'opérations, de clôtures et de reçus. Une saisie
+/// File durable des créations d'opérations, de clôtures et de reçus, et des
+/// corrections de documents. Une saisie
 /// y entre avant l'envoi et en sort quand le serveur la confirme ; refusée, elle
 /// y reste jusqu'à ce que l'utilisateur la ferme, même après un redémarrage de
 /// l'application.
@@ -282,6 +334,9 @@ class Outbox {
   /// [occurrenceOnServer] : enregistrée par un autre envoi, l'échéance est à
   /// signaler, car la saisie de cette personne ne compte pas.
   ///
+  /// Une correction se juge par [changeOnServer] : vrai si le document la porte,
+  /// faux s'il ne l'a jamais reçue, `null` s'il a changé depuis sans le dire.
+  ///
   /// La copie d'un déplacement ne suffit pas : [moveNotice] rend `null` si ce
   /// déplacement a supprimé l'originale, sinon ce qu'il faut vérifier.
   Future<int> reconcile({
@@ -294,6 +349,7 @@ class Outbox {
     closureExistsOnServer,
     Future<bool> Function(OutboxEntry e)? receiptExistsOnServer,
     Future<OccurrenceFound> Function(OutboxEntry e)? occurrenceOnServer,
+    Future<bool?> Function(OutboxEntry e)? changeOnServer,
   }) async {
     final left = [
       for (final e in pending)
@@ -306,9 +362,14 @@ class Outbox {
       return 0;
     }
     var moved = 0;
-    for (final e in left) {
+    // Les plus récentes d'abord : une correction arrivée prouve celles qui l'ont
+    // précédée sur le même document, dépassées par sa révision.
+    final applied = <String>{};
+    for (final e in left.reversed) {
       final find = e.closure ? closureExistsOnServer : existsOnServer;
-      final known = e.receipt
+      final known = e.change != null
+          ? changeOnServer != null
+          : e.receipt
           ? receiptExistsOnServer != null
           : e.isOccurrence
           ? occurrenceOnServer != null
@@ -317,7 +378,22 @@ class Outbox {
       final bool exists;
       String? notice;
       try {
-        if (e.isOccurrence) {
+        if (e.change != null) {
+          var done = await changeOnServer!(e);
+          if (done == null && applied.contains(e.change!.path)) done = true;
+          if (done == true) applied.add(e.change!.path);
+          if (done == null) {
+            if (await refuse(
+              e.opId,
+              toVerify: true,
+              notice: _changeUnknownNotice,
+            )) {
+              moved++;
+            }
+            continue;
+          }
+          exists = done;
+        } else if (e.isOccurrence) {
           (:exists, :notice) = await occurrenceOnServer!(e);
         } else {
           exists = e.receipt

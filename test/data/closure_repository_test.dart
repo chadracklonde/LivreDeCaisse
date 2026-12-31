@@ -442,8 +442,9 @@ void main() {
       db.gate = null;
       expect(pending.current, 0);
       expect((await stored(c.id)).status, ClosureStatus.submitted);
-      // Seules les créations entrent dans la file.
-      expect([...box.pending, ...box.refused], isEmpty);
+      // Le refus reste signalé, même si l'écran a été quitté.
+      expect(box.pending, isEmpty);
+      expect(box.refused.single.change, isNotNull);
     });
   });
 

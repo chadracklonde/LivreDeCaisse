@@ -142,6 +142,63 @@ Future<void> commitQueued(
   }
 }
 
+/// Envoie par [commit] la correction [e] d'un document, mise en file d'abord :
+/// hors ligne, l'écran est quitté bien avant la réponse, et un refus doit rester
+/// visible. [landed] dit si le serveur l'a, comme pour [Outbox.reconcile].
+/// Les erreurs de [commit] ressortent telles quelles.
+Future<void> commitChange(
+  Outbox? outbox,
+  OutboxEntry e, {
+  required Future<void> Function() commit,
+  required Future<bool?> Function() landed,
+}) async {
+  await outbox?.add(e);
+  try {
+    await commit();
+  } catch (error) {
+    final code = error is FirebaseException ? error.code : null;
+    bool? done;
+    if (code == null || !_undecided.contains(code)) {
+      try {
+        done = await landed();
+      } catch (_) {
+        // On ne peut pas le savoir.
+      }
+    }
+    if (done == true) {
+      // Confirmation perdue : le lot renvoyé a été refusé, mais il est passé.
+      await outbox?.acknowledge(e.opId);
+      return;
+    }
+    if (done == false || code == 'permission-denied') {
+      await outbox?.refuse(e.opId);
+    } else {
+      outbox?.release(e.opId);
+    }
+    rethrow;
+  }
+  await outbox?.acknowledge(e.opId);
+}
+
+/// Si le serveur porte la correction [change] : voir [Outbox.reconcile]. Lève
+/// une erreur s'il ne répond pas ou refuse la lecture.
+Future<bool?> changeLanded(FirebaseFirestore db, OutboxChange change) async {
+  final snap = await db
+      .doc(change.path)
+      .get(const GetOptions(source: Source.server));
+  if (snap.metadata.hasPendingWrites) {
+    throw StateError('Correction pas encore confirmée : ${change.path}');
+  }
+  final data = snap.data();
+  final rev = data?['rev'];
+  if (rev is! int) return null;
+  if (rev < change.rev) return false;
+  final applied =
+      rev == change.rev &&
+      change.expect.entries.every((f) => data![f.key] == f.value);
+  return applied ? true : null;
+}
+
 /// Ce que devient l'originale d'un déplacement, d'après le serveur.
 enum _Original { deletedByUs, deletedByOther, kept, missing }
 
@@ -606,6 +663,35 @@ class OperationRepository {
     if (move == null) await outbox?.acknowledge(op.id);
   }
 
+  Future<bool?> changeOnServer(OutboxEntry e) => changeLanded(_db, e.change!);
+
+  /// Entrée de file d'une correction de [op], nommée [verb] à l'écran.
+  OutboxEntry _changeEntry(
+    String ws,
+    Member by,
+    Operation op,
+    String verb, {
+    required Map<String, Object?> expect,
+  }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return OutboxEntry(
+      opId: OutboxEntry.changeKey(op.id, by.uid, now),
+      bookId: op.bookId,
+      // Sans lecture du livre : elle retarderait l'envoi.
+      bookName: '',
+      label:
+          '$verb : ${operationLabel(op.kind, op.title, op.amountCents, op.currency, toCurrency: op.toCurrency, toAmountCents: op.toAmountCents)}',
+      dateLabel: formatDay(op.date),
+      firedAtMs: now,
+      byUid: by.uid,
+      change: OutboxChange(
+        path: _operations(ws, op.bookId).doc(op.id).path,
+        rev: op.rev + 1,
+        expect: expect,
+      ),
+    );
+  }
+
   /// Vrai si le serveur a l'opération, jamais d'après le cache. Lève une
   /// erreur s'il ne répond pas, refuse la lecture, ou si le document porte
   /// encore une écriture de cet appareil (il ne prouve alors rien).
@@ -739,11 +825,13 @@ class OperationRepository {
     if (changes.isEmpty && newPhoto == null) return;
 
     final batch = _db.batch();
+    final auditId = _audit.newId(ws);
     _addTracedChange(
       batch,
       ws,
       by,
       current,
+      auditId: auditId,
       changes: changes,
       effectAfter: after.effectCents,
       action: AuditAction.operationEdited,
@@ -752,9 +840,23 @@ class OperationRepository {
     if (newPhoto != null) {
       _addPhoto(batch, ws, current.bookId, current.id, newPhoto);
     }
-    final sent = batch.commit();
-    onSent?.call();
-    await sent;
+    final entry = _changeEntry(
+      ws,
+      by,
+      current,
+      'Modification',
+      expect: {'lastAuditId': auditId},
+    );
+    await commitChange(
+      _outbox,
+      entry,
+      commit: () {
+        final sent = batch.commit();
+        onSent?.call();
+        return sent;
+      },
+      landed: () => changeLanded(_db, entry.change!),
+    );
   }
 
   /// Suppression logique : la ligne reste, le solde est restitué et
@@ -783,12 +885,13 @@ class OperationRepository {
         ? 'Opération supprimée'
         : 'Déplacée vers « ${movedTo.name} »';
     final batch = _db.batch();
+    final traceId = auditId ?? _audit.newId(ws);
     _addTracedChange(
       batch,
       ws,
       by,
       current,
-      auditId: auditId,
+      auditId: traceId,
       changes: {'status': OpStatus.deleted.name},
       effectAfter: (_) => 0,
       action: AuditAction.operationDeleted,
@@ -797,7 +900,23 @@ class OperationRepository {
           '(${_kindFr(current.kind)}, '
           '${current.amountText})',
     );
-    await batch.commit();
+    if (movedTo != null) {
+      await batch.commit();
+      return;
+    }
+    final entry = _changeEntry(
+      ws,
+      by,
+      current,
+      'Suppression',
+      expect: {'lastAuditId': traceId},
+    );
+    await commitChange(
+      _outbox,
+      entry,
+      commit: batch.commit,
+      landed: () => changeLanded(_db, entry.change!),
+    );
   }
 
   // --------------------------------------------- Import : CashBook, sauvegarde

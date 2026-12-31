@@ -230,6 +230,7 @@ class ClosureRepository {
       by,
       c,
       action: AuditAction.closureValidated,
+      verb: 'Validation de clôture',
       changes: {
         'status': ClosureStatus.validated.name,
         'validatedByUid': by.uid,
@@ -262,6 +263,7 @@ class ClosureRepository {
       c,
       action: AuditAction.closureDeleted,
       changes: {'status': ClosureStatus.deleted.name},
+      verb: 'Suppression de clôture',
       detail:
           'Clôture supprimée : ${_amounts(c)}, soumise par '
           '${c.submittedByName}',
@@ -277,6 +279,7 @@ class ClosureRepository {
     Member by,
     Closure c, {
     required AuditAction action,
+    required String verb,
     required Map<String, Object?> changes,
     required String detail,
     required String refused,
@@ -300,7 +303,34 @@ class ClosureRepository {
         detail: detail,
       ),
     );
-    return _explained(_pending.track(batch.commit()), refused);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final entry = OutboxEntry(
+      opId: OutboxEntry.changeKey(c.id, by.uid, now),
+      bookId: c.bookId,
+      bookName: '',
+      label: '$verb : ${_amounts(c)}',
+      dateLabel: formatDay(
+        DateTime.fromMillisecondsSinceEpoch(c.submittedAtMs),
+      ),
+      firedAtMs: now,
+      byUid: by.uid,
+      change: OutboxChange(
+        path: _closures(ws, c.bookId).doc(c.id).path,
+        rev: c.rev + 1,
+        expect: {'lastAuditId': auditId},
+      ),
+    );
+    return _explained(
+      _pending.track(
+        commitChange(
+          _outbox,
+          entry,
+          commit: batch.commit,
+          landed: () => changeLanded(_db, entry.change!),
+        ),
+      ),
+      refused,
+    );
   }
 
   static String _amounts(Closure c) =>

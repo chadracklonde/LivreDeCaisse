@@ -415,6 +415,7 @@ class _HomeShellState extends State<HomeShell> {
           widget.cash.receipts.existsOnServer(widget.workspaceId, e),
       occurrenceOnServer: (e) =>
           widget.cash.recurrences.findOccurrence(widget.workspaceId, e),
+      changeOnServer: widget.cash.operations.changeOnServer,
     );
     _refreshInterim();
   }

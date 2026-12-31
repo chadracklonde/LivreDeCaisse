@@ -15,6 +15,9 @@ const _msgMoveRefused =
 const _msgOccurrenceRefused =
     "Cette échéance n'est pas dans le livre. Validez-la de nouveau dans "
     '« Récurrences », si elle y est encore à traiter.';
+const _msgChangeRefused =
+    "Cette modification n'a pas été enregistrée. Ouvrez l'écriture, vérifiez, "
+    'puis recommencez si besoin.';
 const _msgPaymentRefused =
     "Cette écriture n'a pas été acceptée : ni la facture ni le livre n'ont "
     'changé. Ouvrez la facture, vérifiez, puis refaites-la si besoin.';
@@ -225,7 +228,7 @@ class RefusedEntriesPage extends StatelessWidget {
               style: text.titleMedium,
             ),
             const SizedBox(height: 4),
-            Text(e.bookName, style: text.bodyMedium),
+            if (e.bookName.isNotEmpty) Text(e.bookName, style: text.bodyMedium),
             // Un reçu donne sa date avec ses autres champs.
             if (!e.receipt)
               Text('Datée du ${e.dateLabel}', style: text.bodyMedium),
@@ -239,6 +242,8 @@ class RefusedEntriesPage extends StatelessWidget {
             Text(
               e.toVerify
                   ? e.notice ?? _msgToVerify
+                  : e.change != null
+                  ? _msgChangeRefused
                   : e.move != null
                   ? _msgMoveRefused
                   : e.receipt
