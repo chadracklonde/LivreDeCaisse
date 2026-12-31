@@ -1740,6 +1740,59 @@ void main() {
     },
   );
 
+  testWidgets('suppression hors ligne jamais arrivée : signalée après un '
+      'redémarrage', (tester) async {
+    await putBook('b1', 'Caisse principale', usd: 1000);
+    await putRate();
+    await putMember(Role.chargeFinances, bookIds: ['b1']);
+    final cai = Member(
+      uid: 'cai',
+      displayName: 'Bob',
+      email: _cai.email,
+      role: Role.chargeFinances,
+      bookIds: const ['b1'],
+    );
+    final prefs = await SharedPreferences.getInstance();
+    cash = CashServices.fromFirestore(db, outbox: Outbox(prefs));
+    await tester.runAsync(() async {
+      final id = await cash.operations.record(
+        ws,
+        cai,
+        bookId: 'b1',
+        bookName: 'Caisse principale',
+        kind: OpKind.sortie,
+        title: 'Carburant',
+        currency: Currency.usd,
+        amountCents: 700,
+        rateX100: 280000,
+        date: DateTime.now(),
+        categoryId: 'autre',
+      );
+      final data =
+          (await db.doc('workspaces/$ws/books/b1/operations/$id').get())
+              .data()!;
+      db.gate = Completer<void>();
+      unawaited(
+        cash.operations
+            .delete(ws, cai, Operation.fromMap('b1', id, data))
+            .then((_) {}, onError: (Object _) {}),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    expect(Outbox(prefs).pending, hasLength(1));
+
+    db.gate = null;
+    cash = CashServices.fromFirestore(db, outbox: Outbox(prefs));
+    await pumpApp(tester, user: _cai, size: _desktop);
+    await tester.tap(find.text("1 saisie n'a pas été acceptée"));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Suppression : '), findsOneWidget);
+    expect(
+      find.textContaining("Cette modification n'a pas été enregistrée"),
+      findsOneWidget,
+    );
+  });
+
   testWidgets(
     'saisie faite hors ligne puis refusée : signalée après un redémarrage',
     (tester) async {

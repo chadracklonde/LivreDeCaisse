@@ -338,4 +338,27 @@ void main() {
     await tapKey(tester, 'repay-save');
     await expectUsable(tester, ['repay-over-fix', 'repay-over-save']);
   });
+
+  testWidgets('saisie en cours : Retour demande avant de l\'effacer', (
+    tester,
+  ) async {
+    await world.put(debt());
+    await open(tester);
+    await tapKey(tester, 'debt-pay');
+    await tester.enterText(find.byKey(const Key('repay-amount')), '20');
+    await tester.pump();
+    {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('discard-keep')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('discard-keep')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('repay-amount')), findsOneWidget);
+    }
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('discard-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('repay-amount')), findsNothing);
+  });
 }

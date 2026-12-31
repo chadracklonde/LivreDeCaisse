@@ -360,4 +360,25 @@ void main() {
     expect(closures.submitted, 1);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('saisie en cours : Retour demande avant de l\'effacer', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.enterText(find.byKey(const Key('cl-note')), 'Manque');
+    await tester.pump();
+    {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('discard-keep')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('discard-keep')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cl-note')), findsOneWidget);
+    }
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('discard-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('cl-note')), findsNothing);
+  });
 }

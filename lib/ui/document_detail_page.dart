@@ -644,6 +644,8 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
     var d = _doc;
     final messenger = ScaffoldMessenger.maybeOf(context);
 
+    if (!await _confirmTransform(d, target) || !mounted || _frozen()) return;
+
     // Un devis sans client : il en faut un pour la facture.
     if (d.type == DocType.quote && d.clientName.trim().isEmpty) {
       final name = await _askClient(target);
@@ -731,6 +733,49 @@ class _DocumentDetailPageState extends State<DocumentDetailPage>
       if (number == null) return;
     }
   });
+
+  /// La création est immédiate : elle se confirme, et un document déjà tiré de
+  /// [d] est nommé pour ne pas facturer deux fois.
+  Future<bool> _confirmTransform(Document d, DocType target) async {
+    final existing = await widget.documents.derivedNumber(
+      widget.workspaceId,
+      d,
+      target,
+    );
+    if (!mounted) return false;
+    final what = target.label.toLowerCase();
+    final source = d.type == DocType.quote
+        ? 'Ce devis'
+        : 'Cette facture pro forma';
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('transform-dialog'),
+        title: Text('Créer une $what ?'),
+        content: Text(
+          existing == null
+              ? 'La $what sera enregistrée tout de suite, avec un nouveau '
+                    'numéro. Pour l’enlever ensuite, il faudra l’annuler.'
+              : '$source a déjà donné la $what n° $existing. En créer une '
+                    'deuxième la compterait deux fois.',
+        ),
+        scrollable: true,
+        actions: [
+          TextButton(
+            key: const Key('transform-cancel'),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Renoncer'),
+          ),
+          FilledButton(
+            key: const Key('transform-ok'),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(existing == null ? 'Créer' : 'Créer quand même'),
+          ),
+        ],
+      ),
+    );
+    return yes ?? false;
+  }
 
   Future<String?> _askClient(DocType target) => showDialog<String>(
     context: context,

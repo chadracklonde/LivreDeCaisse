@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/operation_repository.dart' show isServerUnreachable;
 import '../data/book_repository.dart';
 import '../data/loaded.dart';
 import '../data/team_repository.dart';
@@ -15,6 +16,8 @@ import 'discard_dialog.dart';
 import 'team_books_sheet.dart';
 
 const _msgGeneric = 'Une erreur est survenue. Réessayez.';
+const _msgOffline =
+    'Cette action demande une connexion. Vérifiez la fiche avant de réessayer.';
 const _msgDirector = 'Le Directeur ne peut pas être modifié.';
 const _msgEmail = 'Saisissez une adresse e-mail valide.';
 const _msgDatesRequired =
@@ -263,8 +266,8 @@ class _TeamPageState extends State<TeamPage> {
       await action();
     } on CannotModifyDirector {
       _snack(_msgDirector);
-    } catch (_) {
-      _snack(_msgGeneric);
+    } catch (e) {
+      _snack(isServerUnreachable(e) ? _msgOffline : _msgGeneric);
     } finally {
       if (mounted) setState(() => _busy.remove(uid));
     }

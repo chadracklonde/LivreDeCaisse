@@ -5,6 +5,7 @@ import '../domain/book.dart';
 import '../domain/closure.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
+import 'discard_dialog.dart';
 import 'operation_form.dart';
 
 const _msgCountRequired =
@@ -254,6 +255,12 @@ class _ClosureFormState extends State<_ClosureForm> {
     Navigator.of(context).pop();
   }
 
+  bool get _dirty => [
+    _note,
+    ..._totals.values,
+    for (final counts in _counts.values) ...counts.values,
+  ].any((c) => c.text.trim().isNotEmpty);
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -261,80 +268,85 @@ class _ClosureFormState extends State<_ClosureForm> {
       minimumSize: WidgetStatePropertyAll(Size(64, 48)),
     );
     // `useSafeArea` de la feuille ne protège pas le bas (barre de gestes).
-    return SafeArea(
-      top: false,
-      minimum: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: Align(
-        alignment: Alignment.bottomCenter,
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
-                  child: Form(
-                    key: _formKey,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Clôture de caisse',
-                          style: theme.textTheme.titleLarge,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Livre : ${widget.book.name}',
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                        for (final c in Currency.values) _section(theme, c),
-                        const SizedBox(height: 16),
-                        TextFormField(
-                          key: const Key('cl-note'),
-                          controller: _note,
-                          decoration: const InputDecoration(
-                            labelText: 'Note (facultative)',
-                            hintText: 'Raison de l\'écart',
+    return DiscardGuard(
+      dirty: () => _dirty,
+      child: SafeArea(
+        top: false,
+        minimum: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 600),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: Form(
+                      key: _formKey,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Clôture de caisse',
+                            style: theme.textTheme.titleLarge,
                           ),
-                          maxLength: maxClosureNoteLength,
-                          minLines: 1,
-                          maxLines: 3,
-                          textCapitalization: TextCapitalization.sentences,
-                          validator: (v) =>
-                              (v ?? '').trim().length > maxClosureNoteLength
-                              ? _msgNoteTooLong
-                              : null,
-                        ),
-                      ],
+                          const SizedBox(height: 4),
+                          Text(
+                            'Livre : ${widget.book.name}',
+                            style: theme.textTheme.bodyMedium,
+                          ),
+                          for (final c in Currency.values) _section(theme, c),
+                          const SizedBox(height: 16),
+                          TextFormField(
+                            key: const Key('cl-note'),
+                            controller: _note,
+                            decoration: const InputDecoration(
+                              labelText: 'Note (facultative)',
+                              hintText: 'Raison de l\'écart',
+                            ),
+                            maxLength: maxClosureNoteLength,
+                            minLines: 1,
+                            maxLines: 3,
+                            textCapitalization: TextCapitalization.sentences,
+                            validator: (v) =>
+                                (v ?? '').trim().length > maxClosureNoteLength
+                                ? _msgNoteTooLong
+                                : null,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: OverflowBar(
-                  alignment: MainAxisAlignment.end,
-                  overflowAlignment: OverflowBarAlignment.end,
-                  spacing: 8,
-                  children: [
-                    TextButton(
-                      key: const Key('cl-cancel'),
-                      style: minButton,
-                      onPressed: _cancel,
-                      child: const Text('Annuler'),
-                    ),
-                    FilledButton(
-                      key: const Key('cl-save'),
-                      style: minButton,
-                      onPressed: _submit,
-                      child: const Text('Soumettre'),
-                    ),
-                  ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: OverflowBar(
+                    alignment: MainAxisAlignment.end,
+                    overflowAlignment: OverflowBarAlignment.end,
+                    spacing: 8,
+                    children: [
+                      TextButton(
+                        key: const Key('cl-cancel'),
+                        style: minButton,
+                        onPressed: _cancel,
+                        child: const Text('Annuler'),
+                      ),
+                      FilledButton(
+                        key: const Key('cl-save'),
+                        style: minButton,
+                        onPressed: _submit,
+                        child: const Text('Soumettre'),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

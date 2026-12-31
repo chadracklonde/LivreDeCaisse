@@ -17,6 +17,7 @@ import 'audit_log.dart';
 import 'invoices_source.dart' show stableChunks;
 import 'loaded.dart';
 import 'operation_repository.dart';
+import 'outbox.dart';
 import 'pending_writes.dart';
 
 /// Dettes et créances sans facture (`books/{b}/debts`) et leurs remboursements
@@ -32,6 +33,7 @@ class DebtRepository {
     this._audit,
     this._pending, {
     required this._operations,
+    this._outbox,
     this._now = DateTime.now,
   });
 
@@ -39,6 +41,7 @@ class DebtRepository {
   final AuditLog _audit;
   final PendingWrites _pending;
   final OperationRepository _operations;
+  final Outbox? _outbox;
   final DateTime Function() _now;
 
   /// Remboursements en cours de contrôle ou de remise à Firestore, par dette.
@@ -508,6 +511,7 @@ class DebtRepository {
       by,
       before,
       changes,
+      'Correction de dette',
       AuditAction.debtEdited,
       _editDetail(before, changes),
       'Correction refusée : $_changedMeanwhile',
@@ -541,7 +545,16 @@ class DebtRepository {
           'status': to.name,
           'rev': d.rev + 1,
         });
-      return _send(batch, onSent, refused);
+      return _sendChange(
+        ws,
+        by,
+        d,
+        to == DebtStatus.open ? 'Réouverture de dette' : 'Classement de dette',
+        {'status': to.name},
+        batch,
+        onSent,
+        refused,
+      );
     }
     await _checkUnpaid(ws, d);
     await _tracedChange(
@@ -549,9 +562,10 @@ class DebtRepository {
       by,
       d,
       {'status': to.name},
+      'Annulation de dette',
       AuditAction.debtCancelled,
       'Dette annulée : ${formatMoney(d.amountCents, d.currency)}, '
-      '${d.side.labelFr.toLowerCase()} — ${d.party}',
+          '${d.side.labelFr.toLowerCase()} — ${d.party}',
       refused,
       onSent,
     );
@@ -727,6 +741,7 @@ class DebtRepository {
     Member by,
     Debt d,
     Map<String, Object?> changes,
+    String verb,
     AuditAction action,
     String detail,
     String refused,
@@ -751,7 +766,59 @@ class DebtRepository {
         detail: detail,
       ),
     );
-    return _send(batch, onSent, refused);
+    return _sendChange(
+      ws,
+      by,
+      d,
+      verb,
+      {'lastAuditId': auditId},
+      batch,
+      onSent,
+      refused,
+    );
+  }
+
+  /// Comme [_send], pour une correction : elle reste en file jusqu'à la réponse.
+  Future<void> _sendChange(
+    String ws,
+    Member by,
+    Debt d,
+    String verb,
+    Map<String, Object?> expect,
+    WriteBatch batch,
+    void Function()? onSent,
+    String refused,
+  ) {
+    final now = _now().millisecondsSinceEpoch;
+    final entry = OutboxEntry(
+      opId: OutboxEntry.changeKey(d.id, by.uid, now),
+      bookId: d.bookId,
+      bookName: '',
+      label: '$verb : ${d.party} (${formatMoney(d.amountCents, d.currency)})',
+      dateLabel: formatDay(dateFromMs(d.dateMs)!),
+      firedAtMs: now,
+      byUid: by.uid,
+      change: OutboxChange(
+        path: _debts(ws, d.bookId).doc(d.id).path,
+        rev: d.rev + 1,
+        expect: expect,
+      ),
+    );
+    return _explained(
+      _pending.track(
+        commitChange(
+          _outbox,
+          entry,
+          commit: () {
+            final sent = batch.commit();
+            onSent?.call();
+            return sent;
+          },
+          landed: () => changeLanded(_db, entry.change!),
+        ),
+      ),
+      refused,
+    );
   }
 
   Future<void> _send(

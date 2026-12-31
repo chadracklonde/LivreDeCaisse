@@ -240,6 +240,35 @@ void main() {
     expect(pending.current, 0);
   }
 
+  group('correction hors ligne', () {
+    for (final (name, send) in <(String, Future<void> Function())>[
+      ('annulation', () => cancel('p1-1')),
+      (
+        'numéro corrigé',
+        () => _renumberTo(repo, stored, '0152/DR-RTC-MALI/2026'),
+      ),
+    ]) {
+      test('$name refusée : elle reste signalée', () async {
+        await issue();
+        gated.gate = Completer<void>();
+        final done = send();
+        unawaited(done.catchError((_) {}));
+        await _settle();
+        expect(box.pending.single.change, isNotNull);
+        gated.gate!.completeError(_error('permission-denied'));
+        await expectLater(done, _refused('refusée'));
+        expect(box.pending, isEmpty);
+        expect(box.refused.single.label, contains(_first));
+      });
+
+      test('$name confirmée : rien ne reste en file', () async {
+        await issue();
+        await send();
+        expect([...box.pending, ...box.refused], isEmpty);
+      });
+    }
+  });
+
   // Les lots exacts, rejoués sur les vraies règles par receipts.test.js.
   test('lots conformes à test/rules/receipt_batches.json', () async {
     final recording = RecordingFirestore();
@@ -946,7 +975,7 @@ void main() {
       expect(scripted.commits, isEmpty);
     });
 
-    test('refusé par le serveur : dit, reçu inchangé, rien en file', () async {
+    test('refusé par le serveur : dit, reçu inchangé, refus gardé', () async {
       final before = await raw('$_root/receipts/p1-1');
       for (final (send, text) in [
         (() => cancel('p1-1'), 'Annulation refusée'),
@@ -968,7 +997,8 @@ void main() {
         await check;
         expect(pending.current, 0);
         expect(await raw('$_root/receipts/p1-1'), before);
-        expect([...box.pending, ...box.refused], isEmpty);
+        expect(box.pending, isEmpty);
+        expect(box.refused.last.change, isNotNull);
       }
     });
   });

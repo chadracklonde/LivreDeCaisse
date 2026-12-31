@@ -637,7 +637,7 @@ class _OperationFormState extends State<_OperationForm> {
         _photoBusy;
   }
 
-  /// Échap, et Retour sur un ordinateur.
+  /// Échap et Retour.
   Future<void> _leave() async {
     if (_closing) return;
     if (_dirty && !await confirmDiscard(context)) return;
@@ -700,7 +700,7 @@ class _OperationFormState extends State<_OperationForm> {
     );
     // `useSafeArea` de la feuille ne protège pas le bas (barre de gestes).
     return PopScope(
-      canPop: !hasShortcuts,
+      canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_leave());
       },

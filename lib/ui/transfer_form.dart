@@ -7,6 +7,7 @@ import '../domain/book.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart';
+import 'discard_dialog.dart';
 import 'offline_notice.dart';
 import 'operation_form.dart';
 import 'team_page.dart' show PickDate;
@@ -173,6 +174,9 @@ class _TransferFormState extends State<_TransferForm> {
     Navigator.of(context).pop(draft);
   }
 
+  bool get _dirty =>
+      _amount.text.trim().isNotEmpty || _note.text.trim().isNotEmpty;
+
   void _submit(List<Book> choices) {
     if (_closing) return;
     final invalid = _formKey.currentState!.validateGranularly();
@@ -209,53 +213,56 @@ class _TransferFormState extends State<_TransferForm> {
         minimumSize: WidgetStatePropertyAll(Size(64, 48)),
       );
       // `useSafeArea` de la feuille ne protège pas le bas (barre de gestes).
-      return SafeArea(
-        top: false,
-        minimum: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          heightFactor: 1,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 600),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
-                    child: Form(
-                      key: _formKey,
-                      child: _body(context, snap, choices),
+      return DiscardGuard(
+        dirty: () => _dirty,
+        child: SafeArea(
+          top: false,
+          minimum: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 600),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: Form(
+                        key: _formKey,
+                        child: _body(context, snap, choices),
+                      ),
                     ),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  child: OverflowBar(
-                    alignment: MainAxisAlignment.end,
-                    overflowAlignment: OverflowBarAlignment.end,
-                    spacing: 8,
-                    children: [
-                      TextButton(
-                        key: const Key('tr-cancel'),
-                        style: minButton,
-                        onPressed: _close,
-                        child: const Text('Annuler'),
-                      ),
-                      FilledButton(
-                        key: const Key('tr-save'),
-                        style: minButton,
-                        onPressed: choices.isEmpty
-                            ? null
-                            : () => _submit(choices),
-                        child: const Text('Transférer'),
-                      ),
-                    ],
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: OverflowBar(
+                      alignment: MainAxisAlignment.end,
+                      overflowAlignment: OverflowBarAlignment.end,
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          key: const Key('tr-cancel'),
+                          style: minButton,
+                          onPressed: _close,
+                          child: const Text('Annuler'),
+                        ),
+                        FilledButton(
+                          key: const Key('tr-save'),
+                          style: minButton,
+                          onPressed: choices.isEmpty
+                              ? null
+                              : () => _submit(choices),
+                          child: const Text('Transférer'),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

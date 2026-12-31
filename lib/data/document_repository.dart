@@ -513,6 +513,29 @@ class DocumentRepository {
     }());
   }
 
+  /// Numéro d'un document [target] non annulé déjà tiré de [source], ou `null`.
+  /// Sans réponse lisible, `null` aussi : la demande de confirmation reste, sans
+  /// l'avertissement.
+  Future<String?> derivedNumber(
+    String ws,
+    Document source,
+    DocType target,
+  ) async {
+    final snap = await _serverThenCache(
+      _documents(ws).where('sourceDocId', isEqualTo: source.id),
+    );
+    for (final d in snap?.docs ?? const []) {
+      final data = d.data();
+      final number = data['number'];
+      if (data['type'] == target.code &&
+          data['status'] != DocStatus.cancelled.code &&
+          number is String) {
+        return number;
+      }
+    }
+    return null;
+  }
+
   /// Tire de [source] une facture ou une pro forma datée d'aujourd'hui, et
   /// marque [source] « Accepté » dans le même lot ; déjà acceptée, elle n'est
   /// pas réécrite. Renvoie l'identifiant du nouveau document.

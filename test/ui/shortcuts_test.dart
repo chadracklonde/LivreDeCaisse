@@ -545,13 +545,16 @@ void main() {
       expect(ops.records, isEmpty);
     }, variant: _computers);
 
-    testWidgets('téléphone : Retour ferme comme avant', (tester) async {
+    testWidgets('téléphone : Retour demande avant d\'effacer la saisie', (
+      tester,
+    ) async {
       await open(tester);
       await tester.enterText(k('op-title'), 'Vente');
       await tester.pump();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(k('discard-confirm'), findsNothing);
+      await tester.tap(k('discard-confirm'));
+      await tester.pumpAndSettle();
       expect(k('op-save'), findsNothing);
     }, variant: _phone);
   });

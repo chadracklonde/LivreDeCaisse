@@ -12,6 +12,7 @@ import '../domain/exchange_rate.dart';
 import '../domain/member.dart';
 import '../domain/money.dart';
 import '../domain/operation.dart';
+import 'discard_dialog.dart';
 import '../domain/payment.dart';
 import '../domain/permission.dart';
 import '../domain/settlement.dart';
@@ -372,6 +373,12 @@ class _PaymentFormState extends State<_PaymentForm> {
     Navigator.of(context).pop(draft);
   }
 
+  bool get _dirty =>
+      _amountTyped ||
+      _creditTyped ||
+      _note.text.trim().isNotEmpty ||
+      _payer.text != widget.invoice.clientName;
+
   Future<void> _submit() async {
     if (_closing || _asking || !_ready) return;
     final invalid = _formKey.currentState!.validateGranularly();
@@ -449,47 +456,50 @@ class _PaymentFormState extends State<_PaymentForm> {
       : null;
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    // `useSafeArea` de la feuille ne protège pas le bas (barre de gestes).
-    top: false,
-    minimum: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-    child: Align(
-      alignment: Alignment.bottomCenter,
-      heightFactor: 1,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 600),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Form(key: _formKey, child: _body(context)),
+  Widget build(BuildContext context) => DiscardGuard(
+    dirty: () => _dirty,
+    child: SafeArea(
+      // `useSafeArea` de la feuille ne protège pas le bas (barre de gestes).
+      top: false,
+      minimum: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Form(key: _formKey, child: _body(context)),
+                ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: OverflowBar(
-                alignment: MainAxisAlignment.end,
-                overflowAlignment: OverflowBarAlignment.end,
-                spacing: 8,
-                children: [
-                  TextButton(
-                    key: const Key('pay-cancel'),
-                    style: _minButton,
-                    onPressed: _close,
-                    child: const Text('Annuler'),
-                  ),
-                  FilledButton(
-                    key: const Key('pay-save'),
-                    style: _minButton,
-                    onPressed: _ready ? _submit : null,
-                    child: const Text('Enregistrer'),
-                  ),
-                ],
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: OverflowBar(
+                  alignment: MainAxisAlignment.end,
+                  overflowAlignment: OverflowBarAlignment.end,
+                  spacing: 8,
+                  children: [
+                    TextButton(
+                      key: const Key('pay-cancel'),
+                      style: _minButton,
+                      onPressed: _close,
+                      child: const Text('Annuler'),
+                    ),
+                    FilledButton(
+                      key: const Key('pay-save'),
+                      style: _minButton,
+                      onPressed: _ready ? _submit : null,
+                      child: const Text('Enregistrer'),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     ),

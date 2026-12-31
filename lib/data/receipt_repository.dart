@@ -760,7 +760,32 @@ class ReceiptRepository {
         detail: detail,
       ),
     );
-    return _explained(batch.commit(), refused);
+    final now = _now().millisecondsSinceEpoch;
+    final entry = OutboxEntry(
+      opId: OutboxEntry.changeKey(r.id, by.uid, now),
+      bookId: r.bookId,
+      bookName: '',
+      label: action == AuditAction.receiptCancelled
+          ? 'Annulation du reçu n° ${r.number}'
+          : 'Correction du numéro du reçu n° ${r.number}',
+      dateLabel: formatDay(dateFromMs(r.dateMs)!),
+      firedAtMs: now,
+      byUid: by.uid,
+      change: OutboxChange(
+        path: _receipts(ws).doc(r.id).path,
+        rev: rev,
+        expect: {'lastAuditId': auditId},
+      ),
+    );
+    return _explained(
+      commitChange(
+        _outbox,
+        entry,
+        commit: batch.commit,
+        landed: () => changeLanded(_db, entry.change!),
+      ),
+      refused,
+    );
   }
 
   // --------------------------------------------------------------- Contrôles

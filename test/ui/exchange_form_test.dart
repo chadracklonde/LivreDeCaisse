@@ -516,4 +516,25 @@ void main() {
     expect(ops.calls, hasLength(1));
     expect(find.byType(SnackBar), findsNothing);
   });
+
+  testWidgets('saisie en cours : Retour demande avant de l\'effacer', (
+    tester,
+  ) async {
+    await openForm(tester);
+    await tester.enterText(find.byKey(const Key('ex-from-amount')), '5000');
+    await tester.pump();
+    {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('discard-keep')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('discard-keep')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ex-from-amount')), findsOneWidget);
+    }
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('discard-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ex-from-amount')), findsNothing);
+  });
 }

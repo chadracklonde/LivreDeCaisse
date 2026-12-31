@@ -14,6 +14,8 @@ import 'package:livre_de_caisse/domain/member.dart';
 import 'package:livre_de_caisse/domain/role.dart';
 import 'package:livre_de_caisse/ui/team_page.dart';
 
+import '../helpers/offline_firestore.dart';
+
 const _ws = 'w1';
 
 Member _m(
@@ -148,6 +150,26 @@ void main() {
     expect(find.byKey(const Key('interim-int')), findsOneWidget);
     expect(find.byKey(const Key('interim-cai')), findsNothing);
     expect(find.textContaining('Révoqué'), findsOneWidget);
+  });
+
+  testWidgets('retrait d\'accès sans réseau : dit à l\'écran', (tester) async {
+    final offline = OfflineFirestore();
+    for (final m in [_director, _m('cai', 'Awa', Role.caissier)]) {
+      await offline.doc('workspaces/$_ws/members/${m.uid}').set(m.toMap());
+    }
+    offline.offline = true;
+    team = TeamRepository(offline);
+    await pumpPage(tester);
+    await tester.tap(find.byKey(const Key('revoke-cai')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Retirer'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('demande une connexion'), findsOneWidget);
+    expect(
+      (await offline.doc('workspaces/$_ws/members/cai').get())
+          .data()!['status'],
+      'active',
+    );
   });
 
   testWidgets('une fiche illisible est ignorée et signalée', (tester) async {

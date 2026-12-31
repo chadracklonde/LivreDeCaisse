@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:livre_de_caisse/data/loaded.dart';
 import 'package:livre_de_caisse/data/organization_repository.dart';
 import 'package:livre_de_caisse/data/public_profile_repository.dart';
 import 'package:livre_de_caisse/domain/member.dart';
@@ -23,13 +25,16 @@ Member _member(Role r) =>
 Uint8List _bytes(int n, [int v = 1]) => Uint8List.fromList(List.filled(n, v));
 
 class _CtlRepo extends OrganizationRepository {
-  _CtlRepo(super.db, {this.org, this.brand});
+  _CtlRepo(super.db, {this.org, this.brand, this.loaded});
+
+  final Stream<Loaded<Organization?>>? loaded;
 
   final Stream<Organization>? org;
   final Stream<Branding>? brand;
 
   @override
-  Stream<Organization> watch(String ws) => org ?? super.watch(ws);
+  Stream<Loaded<Organization?>> watchLoaded(String ws) =>
+      org?.map(Loaded<Organization?>.new) ?? loaded ?? super.watchLoaded(ws);
 
   @override
   Stream<Branding> watchBranding(String ws, {required bool includeSeals}) =>
@@ -381,6 +386,97 @@ void main() {
       );
     },
   );
+
+  Future<void> seedTwo() async {
+    await repo.save(
+      _ws,
+      Organization(
+        legalName: 'R',
+        country: 'C',
+        province: 'P',
+        city: 'V',
+        frequency: 'F',
+        signatories: const [
+          Signatory(name: 'Jean', title: 'Directeur'),
+          Signatory(name: 'Marie', title: 'Comptable'),
+        ],
+      ),
+    );
+    await repo.saveBranding(
+      _ws,
+      Branding(signatures: [_bytes(7, 1), _bytes(7, 2)]),
+    );
+  }
+
+  Future<List<Uint8List?>> storedSignatures() async => [
+    for (var i = 0; i < 2; i++)
+      switch ((await db.doc('workspaces/$_ws/branding/signature$i').get())
+          .data()?['data']) {
+        final String data => base64Decode(data),
+        _ => null,
+      },
+  ];
+
+  testWidgets('retirer le premier signataire retire sa signature, pas celle '
+      'du second', (tester) async {
+    await seedTwo();
+    await pumpPage(tester, Role.directeur);
+    await tester.tap(find.byKey(const Key('signatory-remove-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
+    final org = (await db.doc('workspaces/$_ws/organization/main').get())
+        .data()!;
+    expect(
+      [for (final s in org['signatories'] as List) (s as Map)['name']],
+      ['Marie'],
+    );
+    expect(await storedSignatures(), [_bytes(7, 2), null]);
+  });
+
+  testWidgets('vider le premier signataire sans le retirer décale aussi les '
+      'signatures', (tester) async {
+    await seedTwo();
+    await pumpPage(tester, Role.directeur);
+    await tester.enterText(find.byKey(const Key('signatory-name-0')), '');
+    await tester.enterText(find.byKey(const Key('signatory-title-0')), '');
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
+    expect(await storedSignatures(), [_bytes(7, 2), null]);
+  });
+
+  testWidgets('profil absent du cache seul : rien à saisir ni à enregistrer, '
+      'puis le vrai profil s\'affiche', (tester) async {
+    final org = StreamController<Loaded<Organization?>>();
+    addTearDown(org.close);
+    await pumpWith(tester, _CtlRepo(db, loaded: org.stream));
+    org.add(const Loaded<Organization?>(null, fromCache: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Kindu'), findsNothing);
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('slogan'))).enabled,
+      isFalse,
+    );
+    expect(btn(tester).onPressed, isNull);
+
+    org.add(
+      Loaded<Organization?>(
+        Organization(
+          legalName: 'Radio Réelle',
+          country: 'RDC',
+          province: 'P',
+          city: 'Goma',
+          frequency: 'F',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Goma'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('slogan'))).enabled,
+      isTrue,
+    );
+  });
 
   testWidgets('modifier le cachet seul ne touche pas aux autres images', (
     tester,
