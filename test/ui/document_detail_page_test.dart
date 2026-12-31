@@ -659,6 +659,72 @@ void main() {
   });
 
   group('transformer', () {
+    Future<List<Map<String, dynamic>>> invoices() async => [
+      for (final d
+          in (await db
+                  .collection('workspaces/$_ws/documents')
+                  .where('type', isEqualTo: 'invoice')
+                  .get())
+              .docs)
+        d.data(),
+    ];
+
+    testWidgets('demande avant de créer ; renoncer n\'écrit rien', (
+      tester,
+    ) async {
+      final d = await put(
+        doc(id: 'p', type: DocType.proforma, number: '2/P', clientName: 'ONG'),
+      );
+      await pump(tester, d, me: _dir);
+      await tapAction(tester, 'detail-transform-invoice');
+      expect(key('transform-dialog'), findsOneWidget);
+      expect(find.textContaining('enregistrée tout de suite'), findsOneWidget);
+      await tester.tap(key('transform-cancel'));
+      await tester.pumpAndSettle();
+      expect(docs.transforms, 0);
+      expect(await invoices(), isEmpty);
+      expect((await raw('p'))['status'], 'sent');
+    });
+
+    testWidgets('déjà transformé : la facture est nommée avant d\'en créer '
+        'une autre', (tester) async {
+      await put(
+        doc(
+          id: 'f',
+          number: '0007/DR-RTC-MALI/2026',
+          clientName: 'ONG',
+          sourceDocId: 'p',
+        ),
+      );
+      final d = await put(
+        doc(
+          id: 'p',
+          type: DocType.proforma,
+          number: '2/P',
+          clientName: 'ONG',
+          status: DocStatus.accepted,
+        ),
+      );
+      await pump(tester, d, me: _dir);
+      await tapAction(tester, 'detail-transform-invoice');
+      expect(
+        find.textContaining('déjà donné la facture n° 0007/DR-RTC-MALI/2026'),
+        findsOneWidget,
+      );
+      expect(find.text('Créer quand même'), findsOneWidget);
+      await tester.tap(key('transform-cancel'));
+      await tester.pumpAndSettle();
+      expect(docs.transforms, 0);
+      expect(await invoices(), hasLength(1));
+    });
+
+    Future<void> transform(WidgetTester tester, String action) async {
+      await tapAction(tester, action);
+      await tester.tap(key('transform-ok'));
+      await tester.pumpAndSettle();
+      await settleStreams(tester);
+    }
+
     testWidgets('devis en facture : repository transform, devis accepté', (
       tester,
     ) async {
@@ -677,7 +743,7 @@ void main() {
         ),
       );
       await pump(tester, d, me: _fin);
-      await tapAction(tester, 'detail-transform-invoice');
+      await transform(tester, 'detail-transform-invoice');
       expect(docs.transforms, 1);
       expect(docs.creates, 0, reason: 'jamais la création du formulaire');
       final invoices =
@@ -715,7 +781,7 @@ void main() {
         doc(id: 'p', type: DocType.proforma, number: '2/P', clientName: 'ONG'),
       );
       await pump(tester, d, me: _dir);
-      await tapAction(tester, 'detail-transform-invoice');
+      await transform(tester, 'detail-transform-invoice');
       expect((await raw('p'))['status'], 'accepted');
       final invoices = await db
           .collection('workspaces/$_ws/documents')
@@ -737,7 +803,7 @@ void main() {
         ),
       );
       await pump(tester, d, me: _fin);
-      await tapAction(tester, 'detail-transform-proforma');
+      await transform(tester, 'detail-transform-proforma');
       expect(key('number-dialog'), findsOneWidget);
       // Vide : refusé sur place.
       await tester.tap(key('number-dialog-ok'));
@@ -771,7 +837,7 @@ void main() {
         ),
       );
       await pump(tester, d, me: _fin);
-      await tapAction(tester, 'detail-transform-invoice');
+      await transform(tester, 'detail-transform-invoice');
       expect(key('number-dialog'), findsOneWidget);
       expect(
         find.text('Ce numéro est déjà utilisé pour une facture.'),
@@ -819,7 +885,7 @@ void main() {
         ),
       );
       await pump(tester, d, me: _fin);
-      await tapAction(tester, 'detail-transform-invoice');
+      await transform(tester, 'detail-transform-invoice');
       await tester.tap(key('number-dialog-cancel'));
       await tester.pumpAndSettle();
       expect((await db.collection('workspaces/$_ws/documents').get()).size, 1);
@@ -844,14 +910,14 @@ void main() {
         ),
       );
       await pump(tester, d, me: _fin);
-      await tapAction(tester, 'detail-transform-invoice');
+      await transform(tester, 'detail-transform-invoice');
       expect(key('client-dialog'), findsOneWidget);
       // Renoncer ne fait rien.
       await tester.tap(key('client-dialog-cancel'));
       await tester.pumpAndSettle();
       expect(docs.transforms, 0);
       expect((await raw('q'))['status'], 'sent');
-      await tapAction(tester, 'detail-transform-invoice');
+      await transform(tester, 'detail-transform-invoice');
       // Un nom vide est refusé sur place.
       await tester.tap(key('client-dialog-ok'));
       await tester.pumpAndSettle();
